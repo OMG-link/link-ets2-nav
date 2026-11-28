@@ -1,0 +1,200 @@
+using System.Numerics;
+using LinkEts2Nav.Core;
+using LinkEts2Nav.Map;
+using LinkEts2Nav.Runtime;
+using TruckLib.Models.Ppd;
+using TruckLib.ScsMap;
+
+namespace LinkEts2Nav.UnitTests;
+
+public sealed class TollApproachTests
+{
+    private static readonly DateTimeOffset Now = DateTimeOffset.UnixEpoch.AddDays(1);
+    private const string TollAsset = "/prefab2/tollgate/plaza.ppd";
+    private static Vector3 P(float x, float z = 0) => new(x, 0, z);
+
+    private static (DirectedRoad Edge, TollGateMap Map) Plaza(bool bypassRejoins, bool bypassHasGate = false)
+    {
+        NativeLaneCurve Curve(int index, Vector3 start, Vector3 end, params int[] next)
+            => new(index, start, end, end - start, end - start, next, []);
+        var geometry = new NativeLaneGeometry(45,
+        [
+            Curve(0, P(0), P(20), 1, 2),
+            Curve(1, P(20), P(60), 3),
+            Curve(2, P(20), P(28, 8), 4),
+            Curve(3, P(60), P(100)),
+            Curve(4, P(28, 8), P(60, 8), 5),
+            Curve(5, P(60, 8), bypassRejoins ? P(60) : P(100, 8), bypassRejoins ? [3] : []),
+            Curve(6, P(100, -5), P(0, -5))
+        ])
+        {
+            Inputs = [new(1, 0, 0, 0), new(2, 0, 0, 6)],
+            Outputs = bypassRejoins ? [new(2, 0, 0, 3), new(1, 0, 0, 6)]
+                : [new(2, 0, 0, 3), new(3, 0, 0, 5), new(1, 0, 0, 6)]
+        };
+        // The representative intentionally omits the longer chain that can share its exact ports.
+        var lane = new PrefabLanePath(45, 1, 2, 0, 0, 0, 0, 1, 1, [0, 1, 3], [P(0), P(20), P(60), P(100)], 100)
+            { NativeGeometry = geometry };
+        var edge = new DirectedRoad("prefab:000000000000002D:0:1", 1, 2, lane.Points) { LanePaths = [lane] };
+        var gates = new List<(ulong, TollGate)> { (45, new(1, 1, P(48, -2), TollBarrierKind.Manual)) };
+        if (bypassHasGate) gates.Add((45, new(4, 9, P(49, 10), TollBarrierKind.Automatic)));
+        return (edge, new(gates));
+    }
+
+    [Fact]
+    public void ABypassRejoiningTheSamePortsPreventsAPreviewUntilTheTruckIsOnTheGatedBranch()
+    {
+        var (edge, map) = Plaza(bypassRejoins: true);
+        var passage = Assert.IsType<TollRoutePassage>(TollRoutePassage.Build(edge, map));
+        Assert.Null(passage.FromEntryMeters);
+        Assert.Null(passage.FromPosition(P(15), Vector3.UnitX));
+        Assert.Equal(13, passage.FromPosition(P(35), Vector3.UnitX)!.Value, 2);
+        Assert.Null(passage.FromPosition(P(39, 8), Vector3.UnitX));
+        Assert.Null(passage.FromPosition(P(55), Vector3.UnitX));
+        Assert.Null(passage.FromPosition(P(35), -Vector3.UnitX));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ACompleteTraversalOnlyQueuesWhenTheGatedBranchBecomesInevitable(bool useGate)
+    {
+        var (edge, map) = Plaza(bypassRejoins: true);
+        var approach = new DirectedRoad("approach", 9, 1, [P(-300), P(0)]);
+        var component = new RouteComponent([approach, edge], [(0, 1), (1, 2)], 3);
+        var sdk = RouteSnapshot.Parse([new(9, 400, 50), new(1, 100, 10), new(2, 0, 0)], Now);
+        var coordinator = new GuidanceCoordinator();
+        var tolls = new TollApproachGuidance();
+        var queuedAt = new List<int>();
+        int i = 0;
+        coordinator.Queued += item =>
+        {
+            if (item.Source == TollApproachGuidance.Source) queuedAt.Add(i);
+        };
+        Vector3[] positions = [P(-250), P(15), P(39, useGate ? 0 : 8), P(55, useGate ? 0 : 8), P(75)];
+        for (; i < positions.Length; i++)
+        {
+            var position = positions[i];
+            var now = Now.AddSeconds(i);
+            var pose = new VehicleSnapshot(position.X, 0, position.Z, -.25, 10, 100, true, false, (ulong)i, now);
+            var data = new GameDataSnapshot(pose, sdk, RouteAvailability.Available, "test", true);
+            coordinator.Observe(data, now, processJourney: false);
+            tolls.Update(coordinator, data, coordinator.RouteFor(data), map, [component], component,
+                i == 0 ? 50 : null, position, Vector3.UnitX);
+            coordinator.Tick(data, now);
+        }
+        Assert.Equal(useGate ? [2] : Array.Empty<int>(), queuedAt);
+    }
+
+    [Fact]
+    public void AnUnresolvedNativeBranchCannotProveARequiredGate()
+    {
+        var (edge, map) = Plaza(bypassRejoins: true, bypassHasGate: true);
+        var lane = Assert.Single(edge.LanePaths);
+        var geometry = lane.NativeGeometry!;
+        var incomplete = geometry with
+        {
+            Curves = geometry.Curves.Select(curve => curve.Index == 4
+                ? curve with { MapIssue = new MapQueryFailure(MapQueryFailureKind.UnresolvedReference, "unresolved lane") } : curve).ToArray()
+        };
+        Assert.Null(TollRoutePassage.Build(edge with { LanePaths = [lane with { NativeGeometry = incomplete }] }, map));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void EveryRoutePathHasAGateEvenWithAnAlternativeOutletOrSeveralGatedLanes(bool bypassRejoins, bool bypassHasGate)
+    {
+        var (edge, map) = Plaza(bypassRejoins, bypassHasGate);
+        var passage = Assert.IsType<TollRoutePassage>(TollRoutePassage.Build(edge, map));
+        Assert.Equal(48, passage.FromEntryMeters!.Value, 2);
+        if (bypassHasGate) Assert.Equal(10, passage.FromPosition(P(39, 8), Vector3.UnitX)!.Value, 2);
+        var reverse = edge with { StartNodeUid = 2, EndNodeUid = 1 };
+        Assert.Null(TollRoutePassage.Build(reverse, map));
+        if (!bypassRejoins) Assert.Null(TollRoutePassage.Build(edge with { EndNodeUid = 3 }, map));
+    }
+
+    [Fact]
+    public void ProfileResolutionUsesDirectedGroupsAndTheMapInstanceOverride()
+    {
+        var descriptor = new PrefabDescriptor
+        {
+            Nodes = [new() { Position = P(0) }, new() { Position = P(100) }],
+            NavCurves = [new() { SemaphoreId = 1 }, new() { SemaphoreId = 11 }, new() { SemaphoreId = -1 }],
+            Semaphores =
+            [
+                new() { Type = SemaphoreType.UseProfile, SemaphoreId = 1, Profile = "manual", Position = P(50) },
+                new() { Type = SemaphoreType.UseProfile, SemaphoreId = 11, Profile = "automatic", Position = P(55, 8) },
+                new() { Type = SemaphoreType.ModelOnly, SemaphoreId = 1, Profile = "manual", Position = P(50, 6) }
+            ]
+        };
+        var prefab = new Prefab { Uid = 45, Nodes = [new Node { Position = P(0) }, new Node { Position = P(100) }] };
+        var profiles = new Dictionary<string, IReadOnlyList<string?>>
+        {
+            ["manual"] = ["barrier_manual"], ["automatic"] = ["barrier_automatic"], ["lights"] = ["traffic_light"]
+        };
+        Assert.Equal(new[] { TollBarrierKind.Manual, TollBarrierKind.Automatic },
+            TollGateMap.Build(prefab, TollAsset, new(descriptor, "", 0), profiles).Select(gate => gate.Kind));
+        Assert.Equal(2, TollGateMap.Build(prefab, "/prefab2/toll_norway_small_sc.ppd", new(descriptor, "", 0), profiles).Count);
+        Assert.Empty(TollGateMap.Build(prefab, "/prefab2/warehouse/gate.ppd", new(descriptor, "", 0), profiles));
+        prefab.CustomSemaphores = true;
+        Assert.Equal(11, Assert.Single(TollGateMap.Build(prefab, TollAsset, new(descriptor, "", 0), profiles,
+            position => position.Z < 5)).SemaphoreId);
+        prefab.SemaphoreProfile = "lights";
+        Assert.Empty(TollGateMap.Build(prefab, TollAsset, new(descriptor, "", 0), profiles));
+    }
+
+    [Fact]
+    public async Task PlaybackPreviewsOnceAcrossRefreshAndWithdrawsOnARouteChangeOrGatePassage()
+    {
+        var (toll, map) = Plaza(bypassRejoins: true, bypassHasGate: true);
+        var approach = new DirectedRoad("approach", 9, 1, [P(-900), P(0)]);
+        RouteSnapshot Route(ulong end, int length, DateTimeOffset time)
+            => RouteSnapshot.Parse([new(9, length + 100, 50), new(1, 100, 10), new(end, 0, 0)], time);
+        var sdk = Route(2, 900, Now);
+        var component = new RouteComponent([approach, toll], [(0, 1), (1, 2)], 3);
+        var bypass = new RouteComponent([approach, toll with { EndNodeUid = 3 }], [(0, 1), (1, 2)], 3);
+        await using var playback = new GuidancePlaybackManager(null, new NeverPlay(), () => null,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var coordinator = new GuidanceCoordinator(playback: playback);
+        var tolls = new TollApproachGuidance();
+        var spoken = new List<string>();
+        coordinator.Queued += speech => spoken.Add(speech.Text);
+        void Frame(int sec, RouteSnapshot sample, RouteComponent current, TollGateMap gates, float x, double? along, float z = 0)
+        {
+            var now = Now.AddSeconds(sec);
+            var vehicle = new VehicleSnapshot(x, 0, z, -.25, 10, 100, true, false, (ulong)sec, now);
+            var data = new GameDataSnapshot(vehicle, sample, RouteAvailability.Available, "test", true);
+            coordinator.Observe(data, now, processJourney: false);
+            tolls.Update(coordinator, data, coordinator.RouteFor(data), gates, [current], current, along, P(x, z), Vector3.UnitX);
+            coordinator.Tick(data, now);
+        }
+
+        Frame(0, sdk, component, map, -600, 300);
+        Assert.Empty(spoken);
+        Frame(1, sdk, component, map, -400, 500);
+        Assert.Equal([NavigationPrompts.TollApproachText], spoken);
+        Assert.Single(playback.Pending);
+        var refreshed = new RouteComponent([approach, toll], [(0, 1), (1, 2)], 3);
+        var farther = RouteSnapshot.Parse([new(9, 1100, 60), new(1, 200, 20), new(2, 100, 10), new(4, 0, 0)], Now.AddSeconds(2));
+        Frame(2, farther, refreshed, Plaza(true, true).Map, 39, null, 8);
+        Assert.Single(spoken);
+        Assert.Single(playback.Pending);
+        Frame(3, farther, refreshed, map, 55, 955);
+        Assert.Empty(playback.Pending);
+        Assert.Single(spoken);
+
+        // A separate route continuity can approach the site again.
+        Frame(4, Route(3, 900, Now.AddSeconds(4)), bypass, map, -400, 500);
+        Frame(5, Route(2, 900, Now.AddSeconds(5)), component, map, -380, 520);
+        Assert.Single(playback.Pending);
+        Frame(6, Route(3, 900, Now.AddSeconds(6)), bypass, map, -360, 540);
+        Assert.Empty(playback.Pending);
+        Assert.Equal(2, spoken.Count);
+    }
+
+    private sealed class NeverPlay : IGuidanceAudioPlayer
+    {
+        public Task PlayAsync(string file, CancellationToken token) => throw new InvalidOperationException("Unexpected playback.");
+    }
+}

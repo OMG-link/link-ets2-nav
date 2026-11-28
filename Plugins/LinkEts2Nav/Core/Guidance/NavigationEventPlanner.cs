@@ -306,7 +306,7 @@ public sealed class NavigationEventPlanner
     // Actual junction passages remain useful before non-junction destinations;
     // only a driving decision can itself be numbered as the target junction.
     private static bool UsesPassageHelpers(NavigationManeuver m)=>IsNavigationAction(m)&&!m.ExecutionOnly;
-    private static bool UsesJunctionOrdinal(NavigationManeuver m)=>UsesPassageHelpers(m)&&m.Kind is not (ManeuverKind.Destination or ManeuverKind.BoardFerry);
+    private static bool UsesJunctionOrdinal(NavigationManeuver m)=>UsesPassageHelpers(m)&&m.UseJunctionOrdinal&&NavigationPrompts.CanUseJunctionOrdinal(m.Kind);
     private static string VisitSuffix(double? start,long? sdkGeneration)=>sdkGeneration is {} generation
         ?":route:"+generation.ToString(CultureInfo.InvariantCulture):start is {} value?":visit:"+value.ToString("R",CultureInfo.InvariantCulture):"";
     private string FrameSuffix()=>frame is null?"":"#"+frame;

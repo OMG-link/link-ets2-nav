@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace LinkEts2Nav.Core;
 
-public enum ManeuverKind { TurnLeft, TurnRight, KeepLeft, KeepRight, Straight, UTurn, MergeLeft, MergeRight, EnterRoundabout, ExitRoundabout, PassRoundaboutExit, ChooseLanes, Destination, BoardFerry, RearLeft, RearRight, Merge }
+public enum ManeuverKind { TurnLeft, TurnRight, KeepLeft, KeepRight, Straight, UTurn, MergeLeft, MergeRight, EnterRoundabout, ExitRoundabout, PassRoundaboutExit, ChooseLanes, Destination, BoardFerry, RearLeft, RearRight, Merge, ApproachTollGate }
 
 public sealed record NavigationUnresolvedSpan(double StartMeters,double EndMeters);
 
@@ -30,6 +30,8 @@ public sealed record NavigationManeuver(string Id, ManeuverKind Kind, double Dis
 {
     /// <summary>Multiple connection curves inside one prefab share this physical-junction group.</summary>
     public string? JunctionId { get; init; }
+    /// <summary>The action selects a route through a countable junction.</summary>
+    public bool UseJunctionOrdinal { get; init; }
     public NavigationJunctionKind JunctionKind { get; init; }=NavigationJunctionKind.Ordinary;
     public bool IsMinorStraight { get; init; }
     /// <summary>Other legal outlets reachable from this visit's entrance, relative to the straight continuation.</summary>
@@ -159,7 +161,8 @@ public sealed class NavigationManeuverDetector
             {
                 if(end>=vehicleAlong && (current.ObservedLane is {} observed?ReversesHeading(observed):current.LanePaths.All(ReversesHeading)))
                     result.Add(new("return:"+current.Id,ManeuverKind.UTurn,offset-vehicleAlong,current.Id,current.Id)
-                        {JunctionId="prefab:"+PrefabKey(current),EndDistanceMeters=end-vehicleAlong});
+                        {JunctionId="prefab:"+PrefabKey(current),EndDistanceMeters=end-vehicleAlong,
+                            UseJunctionOrdinal=current.Junction?.IsAnyJunction==true});
                 confirmedUntil=end;offset=end;continue;
             }
             // Non-crossing components have one authority for roles, lane fate,
@@ -293,6 +296,7 @@ public sealed class NavigationManeuverDetector
                         {
                             EndDistanceMeters = end - vehicleAlong,
                             JunctionId = "prefab:" + prefab,
+                            UseJunctionOrdinal = !chooseForStraight && kind != ManeuverKind.Straight,
                             HasSeparateApproachRoad = previous is not null && PrefabKey(previous) is null,
                             Instruction=chooseForStraight?NavigationPrompts.Action(kind):null,
                             JunctionLaneInstruction=lanes is null?null:NavigationPrompts.Action(kind)+"，"+lanes,

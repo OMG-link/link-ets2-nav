@@ -21,6 +21,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
 {
     private readonly NavigationStructurePlanner structurePlanner = new(spokenCityNames,log);
     private readonly FerryNavigationProgress ferryProgress=new();
+    private readonly TollApproachGuidance tollApproach = new();
     public FerryTravelExpectation? ExpectedFerry=>ferryProgress.Expected;
     private readonly LaneRoutePlanner lanePlanner = new();
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<RouteComponent,NavigationStructurePlan> structures = new();
@@ -58,7 +59,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         if (Coordinator.LastQueued("navigation") is null) lastSpoken = null;
         var diagnostic = Collect(data, nearby, now);
         Coordinator.Tick(data, now);
-        foreach (var due in Coordinator.LatestTriggers.Where(r => r.Source == "navigation" && r.Disposition == TriggerDisposition.Queued)
+        foreach (var due in Coordinator.LatestTriggers.Where(r => (r.Source == "navigation" || r.Source == TollApproachGuidance.Source) && r.Disposition == TriggerDisposition.Queued)
                      .OrderBy(r => r.Trigger.Priority))
         {
             lastSpoken = due.Trigger.Text;
@@ -146,7 +147,13 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
                 }
             }
         }
-        if (along is null) return Suspend("当前位置未唯一匹配连续导航道路，暂不提示转向。", now);
+        var tolls = tollApproach.Update(Coordinator, data, stable, nearby.TollGates, components,
+            route, along, position, vehicle.ForwardDirection);
+        if (along is null)
+        {
+            var diagnostic = SuspendNavigation("当前位置未唯一匹配连续导航道路，暂不提示转向。", now);
+            return diagnostic with { Next = tolls.FirstOrDefault(), Upcoming = tolls };
+        }
         var structure=StructureFor(route);
         if(!ReferenceEquals(publishedStructure,structure))
         {
@@ -223,8 +230,11 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         string state = yardApproach ? "货场出口方向提示（距出口采用直线距离）。" : defer ? "正在通过当前路口。" : next is not null ? "沿游戏导航路线提供基础路口提示。"
             : confirmedContinuation ? "当前可见路线没有非直行动作，沿当前道路行驶，等待下一操作提示。"
             : "当前连续路径内没有可确认的普通路口操作。";
-        Report(state, next, now);
-        return new(state, next, lastSpoken) { LaneRoute = laneRoute, LaneMerges = merges, RoadForks=structure.Forks, Upcoming = upcoming, ConfirmedAheadMeters = confirmedAhead, DeferredUntilJunctionExit = defer };
+        var actions = tolls.Count == 0 ? upcoming : upcoming.Concat(tolls).OrderBy(m => m.DistanceMeters).ToArray();
+        var nextAction = actions.FirstOrDefault(NavigationEventPlanner.IsNavigationAction);
+        if (nextAction?.Kind == ManeuverKind.ApproachTollGate) state = NavigationPrompts.TollApproachText;
+        Report(state, nextAction, now);
+        return new(state, nextAction, lastSpoken) { LaneRoute = laneRoute, LaneMerges = merges, RoadForks=structure.Forks, Upcoming = actions, ConfirmedAheadMeters = confirmedAhead, DeferredUntilJunctionExit = defer };
     }
 
     private static NavigationManeuver Relative(NavigationManeuver m,double along)=>m with
@@ -276,6 +286,12 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
 
     public NavigationDiagnostic Suspend(string state, DateTimeOffset now)
     {
+        tollApproach.Withdraw(Coordinator);
+        return SuspendNavigation(state, now);
+    }
+
+    private NavigationDiagnostic SuspendNavigation(string state, DateTimeOffset now)
+    {
         SuspendSources();
         if(guidance is null)Coordinator.ClearPreparation();
         Report(state, null, now);
@@ -301,8 +317,14 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
 
     public void Reset()
     {
+        tollApproach.Reset();
         ferryProgress.Reset();
-        if(guidance is null)Coordinator.Reset();else SuspendSources();
+        if (guidance is null) Coordinator.Reset();
+        else
+        {
+            SuspendSources();
+            Coordinator.ClearSource(TollApproachGuidance.Source);
+        }
         planningSession=null;eventPlanner.Reset();progress.Reset();narrowPlanner.Reset();cityPlanner.Reset();cityEntries.Reset();citySession=null;cityFrame=null;
         structures.Clear();publishedStructure=null;publishedGeneration=-1;mapIdentity=null;routeBuildGeneration=0;structureFirstNodeOrdinal=0;
         connectionFailureSignature=null;

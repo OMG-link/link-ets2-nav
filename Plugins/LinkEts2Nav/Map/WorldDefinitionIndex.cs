@@ -13,12 +13,14 @@ public sealed class WorldDefinitionIndex
     public IReadOnlyDictionary<string,GameResourceDefinition> Models {get;}
     public IReadOnlyDictionary<string,GameResourceDefinition> Signs {get;}
     public IReadOnlyDictionary<string,GameResourceDefinition> Prefabs {get;}
+    internal IReadOnlyDictionary<string, IReadOnlyList<string?>> SemaphoreProfiles { get; }
     internal WorldDefinitionIndex(GameDataManager data)
     {
         var cameras=new Dictionary<string,(float,bool)>(StringComparer.Ordinal);
         var models=new Dictionary<string,GameResourceDefinition>(StringComparer.Ordinal);
         var signs=new Dictionary<string,GameResourceDefinition>(StringComparer.Ordinal);
         var prefabs=new Dictionary<string,GameResourceDefinition>(StringComparer.Ordinal);
+        var profiles = new Dictionary<string, IReadOnlyList<string?>>(StringComparer.Ordinal);
         foreach(string path in data.GetFiles("/unit/hookup/").Where(p=>p.EndsWith(".sii",StringComparison.OrdinalIgnoreCase)))
             data.TryDefinitions(path,document=>
             {
@@ -30,7 +32,7 @@ public sealed class WorldDefinitionIndex
                 }
             });
         foreach(string path in data.GetFiles("/def/world/").Where(p=>p.EndsWith(".sii",StringComparison.OrdinalIgnoreCase)&&
-            new[]{"model.","sign.","prefab."}.Any(prefix=>Path.GetFileName(p).StartsWith(prefix,StringComparison.Ordinal))))
+            new[]{"model.","sign.","prefab.","semaphore_profile."}.Any(prefix=>Path.GetFileName(p).StartsWith(prefix,StringComparison.Ordinal))))
             data.TryDefinitions(path,document=>
             {
                 foreach(var unit in document.OfClass("prefab_model"))
@@ -39,11 +41,14 @@ public sealed class WorldDefinitionIndex
                     if(unit.Attributes.ContainsKey("model_desc"))models[unit.Name.Split('.').Last()]=new(path,unit,Text(unit,"model_desc"));
                 foreach(var unit in document.OfClass("sign_model"))
                     if(unit.Attributes.ContainsKey("model_desc"))signs[unit.Name.Split('.').Last()]=new(path,unit,Text(unit,"model_desc"));
+                foreach (var unit in document.OfClass("tr_semaphore_profile"))
+                    profiles[unit.Name.Split('.').Last()] = TollGateMap.ReadTypes(unit);
             });
         Cameras=new ReadOnlyDictionary<string,(float,bool)>(cameras);
         Models=new ReadOnlyDictionary<string,GameResourceDefinition>(models);
         Signs=new ReadOnlyDictionary<string,GameResourceDefinition>(signs);
         Prefabs=new ReadOnlyDictionary<string,GameResourceDefinition>(prefabs);
+        SemaphoreProfiles = new ReadOnlyDictionary<string, IReadOnlyList<string?>>(profiles);
     }
     public static (float MeasurementDistance,bool ReverseDirection) CameraValues(object? distance,object? reverse)
     {

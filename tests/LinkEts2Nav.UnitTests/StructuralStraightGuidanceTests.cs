@@ -10,7 +10,7 @@ public sealed class StructuralStraightGuidanceTests
         =>new(id,ManeuverKind.Straight,distance,"in","out")
             {JunctionId=id,EndDistanceMeters=distance+30,IsMinorStraight=minor,JunctionKind=kind,StraightExitSides=NavigationSide.Left|NavigationSide.Right};
     private static NavigationManeuver A(string id,double distance,NavigationJunctionKind kind=NavigationJunctionKind.Ordinary)
-        =>new(id,ManeuverKind.TurnLeft,distance,"in","out"){JunctionId=id,EndDistanceMeters=distance+30,JunctionKind=kind};
+        =>new(id,ManeuverKind.TurnLeft,distance,"in","out"){JunctionId=id,EndDistanceMeters=distance+30,JunctionKind=kind,UseJunctionOrdinal=true};
     private static GuidanceSourcePlan Plan(params NavigationManeuver[] input)
         =>new NavigationEventPlanner().Build("s","r",Now,0,input,true,false,false,new());
     private static SpeechTrigger[] Assist(GuidanceSourcePlan plan)=>plan.Triggers.Where(t=>t.Kind==SpeechTriggerKind.ActionAssist).ToArray();
@@ -100,13 +100,30 @@ public sealed class StructuralStraightGuidanceTests
         Assert.Equal("直行通过当前路口。",Assert.Single(Assist(plan)).Text);
     }
     [Fact]
-    public void RoundaboutCountsIntermediateStraightsAndRetainsTheExitNumberAtTheNearStage()
+    public void RoundaboutOmitsTheJunctionOrdinalAndRetainsTheExitNumberAtTheNearStage()
     {
-        var ring=A("ring",500) with{Kind=ManeuverKind.EnterRoundabout,Instruction="进入环岛",NearInstruction="进入环岛，请从第二出口驶出"};
+        var ring=A("ring",500) with{Kind=ManeuverKind.EnterRoundabout,UseJunctionOrdinal=false,Instruction="进入环岛",NearInstruction="进入环岛，请从第二出口驶出"};
         var plan=Plan(S("s",400),ring);
-        Assert.Equal("两百米后，在第二个路口进入环岛。",Assert.Single(plan.Triggers,t=>t.Id.StartsWith("ring@")&&t.Id.EndsWith(":200")).Text);
+        Assert.Equal("两百米后，进入环岛。",Assert.Single(plan.Triggers,t=>t.Id.StartsWith("ring@")&&t.Id.EndsWith(":200")).Text);
         Assert.Equal("一百米后，进入环岛，请从第二出口驶出。",Assert.Single(plan.Triggers,t=>t.Id.StartsWith("ring@")&&t.Id.EndsWith(":100")).Text);
         Assert.Empty(Assist(plan));
+    }
+
+    [Theory]
+    [InlineData(ManeuverKind.TurnRight, true, "右转", "在第二个路口右转")]
+    [InlineData(ManeuverKind.ChooseLanes, true, "分岔口靠右，走右侧车道", "在第二个路口靠右，走右侧车道")]
+    [InlineData(ManeuverKind.ChooseLanes, false, "走右侧车道", "走右侧车道")]
+    [InlineData(ManeuverKind.KeepRight, false, "提前靠右", "提前靠右")]
+    [InlineData(ManeuverKind.Merge, false, "汇入主路", "汇入主路")]
+    [InlineData(ManeuverKind.ApproachTollGate, false, "进入收费站", "进入收费站")]
+    public void PreviewAndDistanceStagesRespectTheActionsExplicitOrdinalPolicy(
+        ManeuverKind kind, bool useOrdinal, string instruction, string expected)
+    {
+        var target = A("action", 200) with { Kind = kind, Instruction = instruction, UseJunctionOrdinal = useOrdinal };
+        var first = Plan(S("before", 100), target);
+        var later = Plan(S("before", 400), target with { DistanceMeters = 500, EndDistanceMeters = 530 });
+        Assert.Equal("两百米后，" + expected + "。", Assert.Single(first.Triggers, t => t.Kind == SpeechTriggerKind.Overview).Text);
+        Assert.Equal("两百米后，" + expected + "。", Assert.Single(later.Triggers, t => t.Id.EndsWith(":200")).Text);
     }
     [Theory]
     [InlineData(3,330)][InlineData(4,430)][InlineData(5,530)]

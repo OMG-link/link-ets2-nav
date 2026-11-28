@@ -68,7 +68,7 @@ public sealed class StraightPassageSideTests
     public void FilteringRemindersDoesNotRenumberTheJunctions()
     {
         var plan=Plan(Straight("left",850,NavigationSide.Left),Straight("right",900,NavigationSide.Right),
-            Straight("both",950,NavigationSide.Left|NavigationSide.Right),Target(ManeuverKind.TurnRight));
+            Straight("both",950,NavigationSide.Left|NavigationSide.Right),Target(ManeuverKind.TurnRight) with{UseJunctionOrdinal=true});
         Assert.Equal("两百米后，在第四个路口右转。",Assert.Single(plan.Triggers,t=>t.Id.EndsWith(":200")).Text);
         Assert.Equal(new[]{"直行通过第二个路口。","直行通过第三个路口。"},Passages(plan).Select(t=>t.Text));
     }

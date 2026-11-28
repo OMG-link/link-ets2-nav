@@ -176,26 +176,26 @@ public sealed class NavPlugin : Plugin
         Installation? checkedInstallation = null;
         TruckLib.ScsMap.Map? installationMap = null;
         string signature = "";
-        var hostSession = new NavigationHostSession(guidance, pipeline, navigation);
+        var hostSession = new NavigationHostSession(guidance, pipeline, navigation, trafficLightReminder, source.Store);
         var mountCheck = DateTimeOffset.MinValue;
         var scanBusySince = DateTimeOffset.MinValue;
         const string sessionChangeNotice = "车辆会话变化：已重置目标和预警状态（首次连接、读档或传送等）。";
 
-        async ValueTask ReleaseMapAsync()
+        async ValueTask<bool> ReleaseMapAsync(DateTimeOffset now)
         {
-            speech?.ClearPlan();
-            if (mapScanner is not { } previousScanner) return;
+            if (mapScanner is not { } previousScanner) return false;
 
+            hostSession.UnloadMap(previousScanner);
             mapScanner = null;
             installation = null;
             installationMap = null;
             gameLog = [];
             observedScanRevision = 0;
             scanBusySince = DateTimeOffset.MinValue;
-            pipeline.Reset();
-            navigation.Reset();
-            guidance.Reset();
+            lastScanSample = null;
+            logOutput.ResetTargets("地图已卸载，已重置导航和预警状态。", now);
             await previousScanner.DisposeAsync();
+            return true;
         }
 
         if (motionTrace is not null) ReplayCapture.Attach(motionTrace);
@@ -216,7 +216,6 @@ public sealed class NavPlugin : Plugin
                 }
                 var data = source.Capture();
                 var now = DateTimeOffset.UtcNow;
-                bool sessionChanged = hostSession.Observe(data, now, mapScanner, processJourney: false);
                 if (!data.IsVehicleUsable) speech?.ClearPlan();
                 logOutput.ReportFines(source.Store.DrainFines(), data.DroppedFineCount, now);
                 logOutput.ReportCurrentLimit(data, now);
@@ -232,12 +231,19 @@ public sealed class NavPlugin : Plugin
                 if (currentInstallation is null || currentInstallation.Type != GameType.EuroTruckSimulator2 || (!standalone && !currentInstallation.IsParsed))
                 {
                     checkedInstallation = null;
-                    await ReleaseMapAsync();
+                    if (await ReleaseMapAsync(now))
+                    {
+                        data = source.Capture();
+                        now = DateTimeOffset.UtcNow;
+                    }
+                    hostSession.Observe(data, now, null, processJourney: false);
                     Publish(new(now, standalone ? "等待 ETS2 进入游戏。" : "等待 ETS2 当前地图就绪。", data.RouteAvailability.ToString(), 0, []));
                     continue;
                 }
                 {
-                    if (!ReferenceEquals(checkedInstallation, currentInstallation) || now >= mountCheck)
+                    var hostMap = standalone ? null : currentInstallation.GetMapData();
+                    if (!ReferenceEquals(checkedInstallation, currentInstallation) || now >= mountCheck
+                        || (mapScanner is not null && !ReferenceEquals(installationMap, hostMap)))
                     {
                         checkedInstallation = currentInstallation;
                         mountCheck = now.AddSeconds(5);
@@ -246,17 +252,24 @@ public sealed class NavPlugin : Plugin
                         if (mount.ArchivePaths.Count == 0)
                         {
                             // The host can still report the installation while ETS2 unloads its archives.
-                            await ReleaseMapAsync();
+                            if (await ReleaseMapAsync(now))
+                            {
+                                data = source.Capture();
+                                now = DateTimeOffset.UtcNow;
+                            }
                         }
                         else
                         {
                             string nextSignature = mount.Signature;
-                            var hostMap = standalone ? null : currentInstallation.GetMapData();
                             mapScanner ??= new BackgroundMapScanner(cancellationToken: token);
                             if (!ReferenceEquals(installation, currentInstallation) || nextSignature != signature || !ReferenceEquals(installationMap, hostMap))
                             {
-                                mapScanner.Invalidate();
-                                pipeline.Reset(); navigation.Reset(); guidance.Reset();
+                                hostSession.ChangeMapSource(mapScanner);
+                                data = source.Capture();
+                                now = DateTimeOffset.UtcNow;
+                                lastScanSample = null;
+                                observedScanRevision = 0;
+                                scanBusySince = DateTimeOffset.MinValue;
                                 logOutput.ResetTargets((standalone ? "准备导航地图：" : "准备复用宿主地图并补充附近缺失对象：") + currentInstallation.Path, now);
                                 gameLog = log;
                                 resourceVersion++;
@@ -266,6 +279,7 @@ public sealed class NavPlugin : Plugin
                             }
                         }
                     }
+                    bool sessionChanged = hostSession.Observe(data, now, mapScanner, processJourney: false);
                     if (mapScanner is null)
                     {
                         Publish(new(now, "等待 ETS2 加载地图资源。", data.RouteAvailability.ToString(), 0, []));
@@ -309,7 +323,7 @@ public sealed class NavPlugin : Plugin
                     lastScanSample=scanSample;
                     if (mapScanner.Request(new(scanSample.Item1,
                         data.SessionId, currentInstallation.Path, gameLog, position) {
-                        HostMap = standalone ? null : currentInstallation.GetMapData(),
+                        HostMap = installationMap,
                         UseNavigationIndex = standalone,
                         Route = data.RouteAvailability == RouteAvailability.Available ? data.Route : null,
                         RouteGeneration=data.NavigationRoute.GeometryGeneration,

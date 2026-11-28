@@ -32,6 +32,16 @@ public sealed class TrafficSignalBinder
     private RoadPathSource? paths;
     private IReadOnlyList<DirectedRoad>? previousPaths;
     private NativeLaneGraph? throughTraffic;
+
+    internal void Reset()
+    {
+        paths?.Dispose();
+        paths = null;
+        previousMap = null;
+        previousPaths = null;
+        throughTraffic = null;
+    }
+
     public TrafficSignalSelection? Match(GameDataSnapshot game,NearbyMapSnapshot nearby,NavigationDiagnostic navigation,out string reason)
     {
         reason="等待停止线前的唯一受控车道";
@@ -89,6 +99,7 @@ public sealed class TrafficSignalBinder
     private void PrepareUnroutedApproach(NearbyMapSnapshot nearby)
     {
         if(ReferenceEquals(previousMap,nearby.Map)&&ReferenceEquals(previousPaths,nearby.PrefabPaths))return;
+        Reset();
         previousMap=nearby.Map;previousPaths=nearby.PrefabPaths;
         paths=new(nearby.Map,nearby.PrefabPaths,native:nearby.NativeGraph,
             playerAccess:nearby.Data is {} data?data.SpeedLimits.RoadPlayerAccess:null);
@@ -121,7 +132,7 @@ public sealed class TrafficLightReminderPolicy
     private long cycle;
     public TrafficLightDecision Update(GameDataSnapshot data,TrafficSignalSelection? selection,DateTimeOffset now,string missingReason,bool audioReady=true)
     {
-        if(session!=data.SessionId){session=data.SessionId;target=null;phase=null;remaining=null;cycle=0;notified=false;ClearTiming();}
+        if(session!=data.SessionId){Reset();session=data.SessionId;}
         if(!data.IsVehicleUsable||data.Vehicle is not {SdkActive:true,Paused:false} vehicle)
         {ClearTiming();return new(new("暂停或定位失效，撤销准备提醒"));}
         if(selection is null){ClearTiming();return new(new(missingReason));}
@@ -162,6 +173,15 @@ public sealed class TrafficLightReminderPolicy
         notified=true;
         return new(Diagnostic("已安排红灯即将变绿提醒",true),selection.Control.Id+":red:"+cycle);
     }
+    internal void Reset()
+    {
+        session = target = null;
+        phase = null;
+        remaining = null;
+        cycle = 0;
+        notified = false;
+        ClearTiming();
+    }
     private void ClearTiming(){previousAt=default;progressAt=default;stoppedAt=null;clockVerified=false;}
 }
 
@@ -193,5 +213,11 @@ public sealed class TrafficLightReminderRuntime
     {
         guidance.WithdrawNotifications(Source);
         return policy.Update(data,null,now,reason).Diagnostic;
+    }
+
+    internal void Reset()
+    {
+        binder.Reset();
+        policy.Reset();
     }
 }

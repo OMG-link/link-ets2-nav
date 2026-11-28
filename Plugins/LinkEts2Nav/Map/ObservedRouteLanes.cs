@@ -6,24 +6,22 @@ namespace LinkEts2Nav.Map;
 /// <summary>Observed lane choices on SDK visits where different native paths lead around the same ring or return.</summary>
 internal sealed class ObservedRouteLanes
 {
-    internal sealed record Choice(int Visit,PrefabLanePath Lane,IReadOnlyList<DirectedRoad> Path);
+    internal sealed record Choice(int Visit,PrefabLanePath Lane,RouteComponent Path);
     private sealed record Passage(int Visit,DirectedRoad Edge,Vector3 Minimum,Vector3 Maximum);
-    private readonly IReadOnlyList<DirectedRoad> baseline;
-    private readonly DirectedRoad[] original;
+    private readonly RouteComponent baseline;
     private readonly Passage[] visits;
-    private IReadOnlyList<DirectedRoad> precedingChoices;
+    private RouteComponent precedingChoices;
     private int currentVisit=-1;
-    private readonly Dictionary<PrefabLanePath,IReadOnlyList<DirectedRoad>> choices=new(ReferenceEqualityComparer.Instance);
-    public IReadOnlyList<DirectedRoad> Current {get;private set;}
+    private readonly Dictionary<PrefabLanePath,RouteComponent> choices=new(ReferenceEqualityComparer.Instance);
+    public RouteComponent Current {get;private set;}
 
-    private ObservedRouteLanes(IReadOnlyList<DirectedRoad> route,Passage[] visits)
+    private ObservedRouteLanes(RouteComponent route,Passage[] visits)
     {
         this.visits=visits;
-        original=route.ToArray();
         baseline=Current=precedingChoices=route;
     }
 
-    public static ObservedRouteLanes? Create(IReadOnlyList<DirectedRoad> route,IReadOnlyDictionary<ulong,RoundaboutStructure>? rings)
+    public static ObservedRouteLanes? Create(RouteComponent route,IReadOnlyDictionary<ulong,RoundaboutStructure>? rings)
     {
         var visits=new List<Passage>();
         for(int i=0;i<route.Count;i++)
@@ -38,12 +36,6 @@ internal sealed class ObservedRouteLanes
         return visits.Count>0?new(route,visits.ToArray()):null;
     }
 
-    public bool Matches(IReadOnlyList<DirectedRoad> path)
-    {
-        if(original.Length!=path.Count)return false;
-        for(int i=0;i<original.Length;i++)if(!ReferenceEquals(original[i],path[i]))return false;
-        return true;
-    }
     public void Reset()
     {
         Current=precedingChoices=baseline;
@@ -72,9 +64,8 @@ internal sealed class ObservedRouteLanes
             if(!ownsPassage(edge))continue;
             if(second<=nearest+DirectedPathMatcher.ProjectionTieMeters || ReferenceEquals(Current[visit].ObservedLane,best))return null;
             if(visit==currentVisit && choices.TryGetValue(best,out var known))return new(visit,best,known);
-            var copy=(visit==currentVisit?precedingChoices:Current).ToArray();
-            copy[visit]=PrefabPathGeometry.WithObservedLane(edge,best);
-            return new(visit,best,copy);
+            var previous = visit == currentVisit ? precedingChoices : Current;
+            return new(visit, best, previous.WithLane(visit, PrefabPathGeometry.WithObservedLane(edge, best)));
         }
         return null;
     }

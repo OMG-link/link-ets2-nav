@@ -137,7 +137,7 @@ public sealed class FerryTravelTests
         var store = Store();
         var guidance = new GuidanceCoordinator { JourneyEstimateProvider = _ => new(1000, 60, null) };
         var warnings = new WarningPlans();
-        var host = new NavigationHostSession(guidance, new(warnings, guidance), new(guidance: guidance));
+        var host = new NavigationHostSession(guidance, new(warnings, guidance), new(guidance: guidance), new(guidance, new()), store);
         var spoken = new List<string>();
         guidance.Queued += item => spoken.Add(item.Text);
         Assert.True(host.Observe(store.Capture(Now), Now, null));
@@ -166,7 +166,7 @@ public sealed class FerryTravelTests
         var guidance = new GuidanceCoordinator(playback: playback) { JourneyEstimateProvider = _ => new(1000, 60, null) };
         var navigation = new NavigationRuntime(guidance: guidance);
         var warnings = new WarningPlans();
-        var host = new NavigationHostSession(guidance, new(warnings, guidance), navigation);
+        var host = new NavigationHostSession(guidance, new(warnings, guidance), navigation, new(guidance, new()), new());
         var map = new TruckLib.ScsMap.Map();
         var road = TruckLib.ScsMap.Road.Add(map, Vector3.Zero, new(0, 0, 300), default);
         var route = RouteSnapshot.Parse([new(road.Node.Uid, 300, 30), new(road.ForwardNode.Uid, 0, 0)], Now);
@@ -203,10 +203,11 @@ public sealed class FerryTravelTests
     public void EarlyHostFramesReportLostPositionOnceAndWaitForActiveTelemetryToStartTheJourney()
     {
         var guidance = new GuidanceCoordinator { JourneyEstimateProvider = _ => new(1000, 60, null) };
-        var host = new NavigationHostSession(guidance, new(guidance: guidance), new(guidance: guidance));
+        var store = Store();
+        var host = new NavigationHostSession(guidance, new(guidance: guidance), new(guidance: guidance), new(guidance, new()), store);
         var spoken = new List<string>();
         guidance.Queued += item => spoken.Add(item.Text);
-        var first = Store().Capture(Now);
+        var first = store.Capture(Now);
         var weak = first with { IsVehicleUsable = false, PositionSignal = new(true, 1) };
         host.Observe(weak with { Vehicle = weak.Vehicle! with { Paused = true } }, Now, null);
         Assert.Empty(spoken);
@@ -216,6 +217,59 @@ public sealed class FerryTravelTests
         host.Observe(first, Now, null);
         Assert.Equal(2, spoken.Count);
         Assert.StartsWith("准备出发", spoken[1]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MapTransitionsDiscardOldRouteAndPlaybackWithinTheSameVehicleSession(bool unload)
+    {
+        await using var scanner = new BackgroundMapScanner(cancellationToken: TestContext.Current.CancellationToken);
+        await using var playback = new GuidancePlaybackManager(null, new NoAudio(), () => null, cancellationToken: TestContext.Current.CancellationToken);
+        var store = new GameSnapshotStore();
+        var map = new TruckLib.ScsMap.Map();
+        var road = TruckLib.ScsMap.Road.Add(map, Vector3.Zero, new(0, 0, 300), default);
+        var route = RouteSnapshot.Parse([new(road.Node.Uid, 300, 30), new(road.ForwardNode.Uid, 0, 0)], Now);
+        store.UpdateVehicle(Pose(0, 0) with { Z = 20, HeadingTurns = .5 });
+        store.UpdateRoute(route);
+        store.ExpectFerry(Expectation());
+        store.UpdateTrafficSignals(new(Now, [new(1, Vector3.Zero, Quaternion.Identity, SignalPhase.Red, 1)]));
+        var guidance = new GuidanceCoordinator(playback: playback) { JourneyEstimateProvider = _ => new(1000, 60, null) };
+        var warnings = new WarningPlans();
+        var navigation = new NavigationRuntime(guidance: guidance);
+        var host = new NavigationHostSession(guidance, new(warnings, guidance), navigation, new(guidance, new()), store);
+        var spoken = new List<string>();
+        guidance.Queued += item => spoken.Add(item.Text);
+        var before = store.Capture(Now);
+        Assert.True(host.Observe(before, Now, scanner));
+        var nearby = new NearbyMapSnapshot(map, [], [], []);
+        navigation.Process(before, nearby, Now);
+        int built = navigation.StructureBuildCount;
+        Assert.True(built > 0);
+        Assert.NotEmpty(playback.Pending);
+        long scope = scanner.Retries.ScopeVersion;
+
+        if (unload) host.UnloadMap(scanner);
+        else host.ChangeMapSource(scanner);
+
+        var cleared = store.Capture(Now);
+        Assert.Equal(before.SessionId, cleared.SessionId);
+        Assert.Equal(RouteAvailability.Unknown, cleared.RouteAvailability);
+        Assert.Empty(cleared.NavigationRoute.FullRoute.Nodes);
+        Assert.Empty(cleared.TrafficSignals.Signals);
+        Assert.Empty(playback.Pending);
+        Assert.Empty(guidance.Timeline.Sources);
+        Assert.Equal(scope + 1, scanner.Retries.ScopeVersion);
+        Assert.Equal(2, warnings.Clears);
+        Assert.False(host.Observe(cleared, Now, unload ? null : scanner));
+        Assert.Single(spoken);
+
+        store.UpdateRoute(route);
+        var fresh = store.Capture(Now);
+        Assert.False(host.Observe(fresh, Now, scanner));
+        navigation.Process(fresh, nearby, Now);
+        Assert.Equal(built + 1, navigation.StructureBuildCount);
+        Assert.Equal(2, spoken.Count(text => text.StartsWith("准备出发")));
     }
 
     private sealed class WarningPlans : IWarningPlanner

@@ -120,6 +120,7 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
         planner?.ClearPlan();guidance?.Suspend("landmarks");
         previousMap = null;
         paths?.Dispose();paths = null;
+        speedLimits = null;
         lastWarning = null;
     }
 }

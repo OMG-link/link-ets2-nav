@@ -425,17 +425,26 @@ public sealed class RoadPathSourceTests
     }
 
     [Fact]
-    public void ReplacingAnEdgeInAnExistingComponentUpdatesItsLaneMembership()
+    public void CopiedComponentCollectionKeepsItsMappingWhenTheCacheBuildsAnotherRoute()
     {
         var first = Passage(42,1,2,0,0);
         var other = Passage(43,3,4,8,8);
         using var source = new RoadPathSource(new GameMap(), native: new NativeLaneGraph([first,other]));
         var sdk = Route((1,50),(2,0));
-        var component = Assert.Single(source.GetRouteComponents(sdk));
-        Assert.Single(source.MatchRoutePosition(Point(25), Vector3.UnitX, sdk).Path);
-        component[0] = other;
-        Assert.Empty(source.MatchRoutePosition(Point(25), Vector3.UnitX, sdk).Path);
-        Assert.Single(source.MatchRoutePosition(Point(25,8), Vector3.UnitX, sdk).Path);
+        var published = source.GetRouteComponents(sdk);
+        var copy = published.ToArray();
+        var component = Assert.Single(copy);
+        Assert.Throws<NotSupportedException>(() => ((IList<RouteComponent>)published).Clear());
+        Assert.False((object)component is IList<DirectedRoad>);
+        Assert.Throws<NotSupportedException>(() => ((IList<(int Start, int End)>)component.SourceNodeRanges)[0] = (1,0));
+
+        var rebuilt = Assert.Single(source.GetRouteComponents(Route((3,50),(4,0))));
+        copy[0] = rebuilt;
+        Assert.Same(first, Assert.Single(component));
+        Assert.Equal((0,1), Assert.Single(component.SourceNodeRanges));
+        Assert.Equal(0, component.FirstLiveVisit(1));
+        Assert.Empty(source.MatchRoutePosition(Point(25), Vector3.UnitX, Route((3,50),(4,0))).Path);
+        Assert.Same(other, Assert.Single(source.MatchRoutePosition(Point(25,8), Vector3.UnitX, Route((3,50),(4,0))).Path));
     }
 
     [Theory]

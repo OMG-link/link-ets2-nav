@@ -7,16 +7,14 @@ using GameMap = TruckLib.ScsMap.Map;
 namespace LinkEts2Nav.Map;
 
 /// <summary>A concrete SDK entry in a complete known geometry component.</summary>
-public sealed record RouteComponentEntry(IReadOnlyList<DirectedRoad> Route,int VisitIndex,double AlongMeters);
+public sealed record RouteComponentEntry(RouteComponent Route,int VisitIndex,double AlongMeters);
 
 /// <summary>Builds provable directed road paths; unknown prefab geometry is never invented.</summary>
 public sealed class RoadPathSource:IDisposable
 {
-    private sealed record RouteChunks(GameMap Window,List<List<DirectedRoad>> Chunks,
-        Dictionary<IReadOnlyList<DirectedRoad>,List<(int Start,int End)>> SdkVisits,
+    private sealed record RouteChunks(GameMap Window,IReadOnlyList<RouteComponent> Chunks,
         IReadOnlyList<MapQueryIssue> Issues,IReadOnlyList<string> Diagnostics);
-    private RouteChunks CaptureRouteChunks(IReadOnlyList<string> diagnostics)=>new(sourceMap,cachedChunks,
-        new(sdkVisits,ReferenceEqualityComparer.Instance),mapIssues.ToArray(),diagnostics);
+    private RouteChunks CaptureRouteChunks(IReadOnlyList<string> diagnostics)=>new(sourceMap,cachedChunks,mapIssues.ToArray(),diagnostics);
     private readonly IMapRetryScheduler? retries;
     private readonly FerryJourneyIndex? ferries;
     private MapRetryHandle<RouteChunks>? routeRetry;
@@ -70,12 +68,10 @@ public sealed class RoadPathSource:IDisposable
     private readonly HashSet<(ulong,ulong)> reportedLoadedConnectionFailures = new();
     private ulong[]? cachedNodes;
     private (bool Truncated,ulong? Terminal) cachedRouteMeaning;
-    private readonly Dictionary<IReadOnlyList<DirectedRoad>,List<(int Start,int End)>> sdkVisits=new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<IReadOnlyList<DirectedRoad>,ObservedRouteLanes> observedLanes=new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<RouteComponent,ObservedRouteLanes> observedLanes=new(ReferenceEqualityComparer.Instance);
     private readonly IReadOnlyDictionary<ulong,RoundaboutStructure>? rings;
-    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyList<DirectedRoad>,List<(int Start,int End)>> variantVisits=new();
     public int RouteStructureBuildCount { get; private set; }
-    private List<List<DirectedRoad>> cachedChunks = [];
+    private IReadOnlyList<RouteComponent> cachedChunks = [];
     private IReadOnlyList<DirectedRoad>? navigationGraph;
     private readonly IReadOnlyDictionary<NativeRoadKey,DirectedRoad>? preparedEdges;
 
@@ -148,35 +144,32 @@ public sealed class RoadPathSource:IDisposable
     }
 
     /// <summary>Finds one live SDK route component and the player's coordinate on its published geometry.</summary>
-    public (IReadOnlyList<DirectedRoad> Path, double? AlongMeters) MatchRoutePosition(
+    public (RouteComponent Path, double? AlongMeters) MatchRoutePosition(
         Vector3 position, Vector3 heading, RouteSnapshot route, int currentNodeIndex = 0)
     {
-        (IReadOnlyList<DirectedRoad> Path, double? AlongMeters) result = ([], null);
-        ObservedRouteLanes? selected=null;ObservedRouteLanes.Choice? choice=null;List<(int Start,int End)>? sourceVisits=null;
+        (RouteComponent Path, double? AlongMeters) result = (RouteComponent.Empty, null);
+        ObservedRouteLanes? selected=null;ObservedRouteLanes.Choice? choice=null;
         foreach (var chunk in GetRouteComponents(route))
         {
             int firstVisit = FirstLiveVisit(chunk, currentNodeIndex);
             if (!IsPositionOnPath(position, chunk, heading, firstVisit))continue;
-            IReadOnlyList<DirectedRoad> path=chunk;double? station=null;
-            if(observedLanes.TryGetValue(chunk,out var lanes) && lanes.Matches(chunk))
+            RouteComponent path=chunk;double? station=null;
+            if(observedLanes.TryGetValue(chunk,out var lanes))
             {
                 path=lanes.Current;
                 if(lanes.Propose(position,heading,firstVisit,matcher,edge=>IsPositionOnPath(position,[edge],heading,0)) is {} proposal
                     && matcher.ProjectDistance(position,heading,proposal.Path,firstVisit,proposal.Visit) is {} onVisit)
                 {
-                    selected=lanes;choice=proposal;path=proposal.Path;station=onVisit;sourceVisits=sdkVisits[chunk];
+                    selected=lanes;choice=proposal;path=proposal.Path;station=onVisit;
                 }
             }
             station??=matcher.ProjectDistance(position,heading,path,firstVisit);
             if(station is not {} along)continue;
-            if (result.AlongMeters.HasValue) return ([], null);
+            if (result.AlongMeters.HasValue) return (RouteComponent.Empty, null);
             result = (path, along);
         }
         if(selected is not null && choice is not null)
-        {
             selected.Accept(choice);
-            variantVisits.GetValue(choice.Path,_=>sourceVisits!);
-        }
         return result;
     }
 
@@ -190,8 +183,8 @@ public sealed class RoadPathSource:IDisposable
         var components=GetRouteComponents(route);
         foreach(var component in components)
         {
-            double along=0;var visits=sdkVisits[component];
-            IReadOnlyList<DirectedRoad> path=observedLanes.TryGetValue(component,out var lanes)&&lanes.Matches(component)?lanes.Current:component;
+            double along=0;var visits=component.SourceNodeRanges;
+            var path=observedLanes.TryGetValue(component,out var lanes)?lanes.Current:component;
             for(int i=0;i<component.Count;i++)
             {
                 if(visits[i].Start==sourceNodeIndex)return new(path,i,along);
@@ -226,11 +219,11 @@ public sealed class RoadPathSource:IDisposable
                 : Unknown("无导航：监测点不在当前唯一必经连接链，可能存在分岔");
         }
         if (availability != RouteAvailability.Available) return Unknown();
-        IReadOnlyList<IReadOnlyList<DirectedRoad>> chunks = GetRouteChunks(position, route);
+        IReadOnlyList<RouteComponent> chunks = GetRouteComponents(route);
         if(observedLanes.Count>0)
         {
             if(MatchRoutePosition(position,heading,route).AlongMeters is null)return Unknown("车辆在当前原生行驶通路上的位置不确定");
-            chunks=chunks.Select(chunk=>observedLanes.TryGetValue(chunk,out var variants)&&variants.Matches(chunk)?variants.Current:chunk).ToArray();
+            chunks=chunks.Select(chunk=>observedLanes.TryGetValue(chunk,out var variants)?variants.Current:chunk).ToArray();
         }
         var playerChunks = chunks.Select((path, index) => (Path: path, Index: index))
             .Where(p => IsPositionOnPath(position, p.Path) && matcher.ProjectDistance(position, heading, p.Path).HasValue)
@@ -261,10 +254,8 @@ public sealed class RoadPathSource:IDisposable
         { RouteDistanceLowerBoundMeters = lowerBound };
     }
 
-    private List<List<DirectedRoad>> GetRouteChunks(Vector3 position, RouteSnapshot route) => GetRouteComponents(route);
-
     /// <summary>Build topology once per directed UID sequence. Position only selects a cached component.</summary>
-    public List<List<DirectedRoad>> GetRouteComponents(RouteSnapshot route)
+    public IReadOnlyList<RouteComponent> GetRouteComponents(RouteSnapshot route)
     {
         if(retries is null)return BuildRouteComponents(route);
         var ids=RouteStructureIdentity.Nodes(route);
@@ -279,7 +270,7 @@ public sealed class RoadPathSource:IDisposable
             var window=context.Snapshot;
             var diagnostics=new List<string>();
             using var query=new RoadPathSource(window,diagnostics.Add,retry:false);
-            var chunks=query.BuildRouteComponents(route);
+            query.BuildRouteComponents(route);
             var value=query.CaptureRouteChunks(diagnostics);
             var keys=query.MapIssues.OfType<MissingMapObjects>().SelectMany(i=>i.Keys)
                 .Concat(operationKeys.Where(k=>!context.Contains(k))).Distinct().ToArray();
@@ -292,20 +283,19 @@ public sealed class RoadPathSource:IDisposable
         if(!ReferenceEquals(result.Window,sourceMap))throw new NavigationContractException("Route components and the consuming native graph must belong to the same adopted window.");
 #endif
         cachedNodes=ids;
-        sdkVisits.Clear();foreach(var pair in result.SdkVisits)sdkVisits.Add(pair.Key,pair.Value);
         cachedRouteMeaning=meaning;RouteStructureBuildCount++;cachedChunks=result.Chunks;
         PrepareObservedLanes();
         foreach(var issue in result.Issues)ReportMapIssue(issue);
         foreach(var message in result.Diagnostics)diagnosticLog?.Invoke(message);
         return cachedChunks;
     }
-    private List<List<DirectedRoad>> BuildRouteComponents(RouteSnapshot route)
+    private IReadOnlyList<RouteComponent> BuildRouteComponents(RouteSnapshot route)
     {
         var ids=RouteStructureIdentity.Nodes(route);
         var meaning=(route.MayBeTruncated,route.ConfirmedGoalUid);
         if(cachedNodes is not null&&cachedNodes.SequenceEqual(ids)&&cachedRouteMeaning==meaning)return cachedChunks;
-        cachedNodes=null;cachedChunks=[];sdkVisits.Clear();
-        List<DirectedRoad>? chunk = null;
+        var chunks = new List<(List<DirectedRoad> Roads, List<(int Start, int End)> Ranges)>();
+        bool startChunk = true;
         for (int i = 1; i < ids.Length; i++)
         {
             int sdkStart=i-1;
@@ -337,7 +327,7 @@ public sealed class RoadPathSource:IDisposable
                 // Verified transport has no ordinary road edge. It remains a
                 // normal boundary between the two drivable route components.
                 if(ferries?.Connects(key.Item1,key.Item2)==true||ferries?.TryPortPassage(key.Item1,key.Item2,out _)==true)
-                {chunk=null;continue;}
+                {startChunk=true;continue;}
                 if(ambiguous.Contains(key))ReportMapIssue(new MapQueryFailure(MapQueryFailureKind.Ambiguous,
                     $"已加载导航连接冲突：{key.Item1:X16}/{key.Item2:X16}"));
                 else
@@ -358,11 +348,13 @@ public sealed class RoadPathSource:IDisposable
                             diagnosticLog?.Invoke($"导航连接解析错误：已加载的 SDK 相邻节点 {key.Item1:X16} → {key.Item2:X16} 无可验证的行驶连接；起点：{firstIssue.Reason}；终点：{secondIssue.Reason}");
                     }
                 }
-                chunk = null; continue;
+                startChunk = true; continue;
             }
-            if (chunk is null) { chunk = new(); cachedChunks.Add(chunk);sdkVisits.Add(chunk,[]); }
-            chunk.Add(directed);sdkVisits[chunk].Add((sdkStart,i));
+            if (startChunk) { chunks.Add(([], [])); startChunk = false; }
+            chunks[^1].Roads.Add(directed);
+            chunks[^1].Ranges.Add((sdkStart, i));
         }
+        cachedChunks = Array.AsReadOnly(chunks.Select(chunk => new RouteComponent(chunk.Roads, chunk.Ranges, route.Nodes.Count)).ToArray());
         cachedNodes=ids;cachedRouteMeaning=meaning;RouteStructureBuildCount++;
         foreach(var component in cachedChunks)DirectedPathMatcher.RegisterComponent(component);
         PrepareObservedLanes();
@@ -382,31 +374,12 @@ public sealed class RoadPathSource:IDisposable
         foreach(var lanes in observedLanes.Values)lanes.Reset();
     }
 
-    private List<(int Start,int End)> Visits(IReadOnlyList<DirectedRoad> component)
-        =>variantVisits.TryGetValue(component,out var visits)?visits:sdkVisits[component];
+    internal bool IsSameSdkComponent(RouteComponent first, RouteComponent second)
+        => ReferenceEquals(first.SourceNodeRanges, second.SourceNodeRanges);
 
-    // A baseline component and each of its measured lane variants share the same SDK visit table.
-    internal bool IsSameSdkComponent(IReadOnlyList<DirectedRoad> first,IReadOnlyList<DirectedRoad> second)
-        =>ReferenceEquals(Visits(first),Visits(second));
+    public IReadOnlyList<int> SourceNodeIndices(RouteComponent component) => component.SourceNodeIndices;
 
-    /// <summary>Stable identities of this component's visits in the untrimmed SDK route.</summary>
-    public IReadOnlyList<int> SourceNodeIndices(IReadOnlyList<DirectedRoad> component)
-        =>Visits(component).Select(v=>v.Start).ToArray();
-
-    /// <summary>Excludes consumed SDK visits from position matching, preserving full path mileage and geometry.</summary>
-    public int FirstLiveVisit(IReadOnlyList<DirectedRoad> component,int currentNodeIndex)
-    {
-        if(component.Count==0)return 0;
-#if DEBUG
-        if(cachedNodes is null||currentNodeIndex<0||currentNodeIndex>=cachedNodes.Length)
-            throw new NavigationContractException("The progress index must belong to the full ingress route.");
-#endif
-        var visits=Visits(component);
-        int index=visits.FindIndex(v=>v.End>=currentNodeIndex);
-        if(index>=0 && index+1<component.Count && visits[index].End==currentNodeIndex
-            && component[index].ReturnsToEntry && component[index+1].Id==component[index].Id)index++;
-        return index<0?component.Count:index;
-    }
+    public int FirstLiveVisit(RouteComponent component, int currentNodeIndex) => component.FirstLiveVisit(currentNodeIndex);
 
     /// <summary>Uses all nearby roads so a parallel non-route road cannot borrow route geometry.</summary>
     public bool IsPositionOnPath(Vector3 position, IReadOnlyList<DirectedRoad> path)

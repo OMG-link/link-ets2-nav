@@ -1,5 +1,8 @@
+using ETS2LA.Backend.Events;
 using ETS2LA.Game;
+using ETS2LA.Game.SDK;
 using LinkEts2Nav.Map;
+using LinkEts2Nav.Runtime;
 
 namespace LinkEts2Nav.UnitTests;
 
@@ -90,6 +93,75 @@ public sealed class OfficialArchiveMountTests
         ]);
         Assert.Equal(winter, Assert.Single(plan.ArchivePaths));
         Assert.False(plan.HasMods);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StandaloneClearsThePreviousSdkRouteWhenItsMapChanges(bool unload)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        string root = Directory.CreateTempSubdirectory("nav-map-change-").FullName;
+        string first = Path.Combine(root, "first");
+        string second = Path.Combine(root, "second");
+        Installation Game(string path, bool unmounted)
+        {
+            Directory.CreateDirectory(path);
+            string mount = $"[fs] device {Path.Combine(path, "base.scs")} mounted to scs pool.";
+            File.WriteAllLines(Path.Combine(path, "game.log.txt"), unmounted ? [mount, "[hashfs] base.scs: Unmounted."] : [mount]);
+            return new()
+            {
+                Type = GameType.EuroTruckSimulator2, Path = path, DocumentsPath = path,
+                ExecutablePath = Path.Combine(path, "eurotrucks2.exe"), IsParsed = true
+            };
+        }
+        var original = Game(first, false);
+        var changed = Game(second, unload);
+        var observed = new TaskCompletionSource<(string Before, NavDiagnosticSnapshot After)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string before = "";
+        int ticks = 0;
+        Task run = NavPlugin.RunStandaloneAsync(() =>
+        {
+            switch (++ticks)
+            {
+                case 2:
+                    Events.Current.Publish(Ets2LaGameDataSource.NavigationTopic, new NavigationData
+                    {
+                        entries = [new() { nodeUid = 1, distanceToEnd = 500, timeToEnd = 50 }, new() { nodeUid = 2 }]
+                    });
+                    break;
+                case 4:
+                    before = NavDiagnostics.Current.RouteState;
+                    break;
+                case 5:
+                    observed.SetResult((before, NavDiagnostics.Current));
+                    break;
+            }
+            return ticks < 4 ? original : changed;
+        }, stop.Token);
+        try
+        {
+            var completed = await Task.WhenAny(run, observed.Task).WaitAsync(TimeSpan.FromSeconds(5), stop.Token);
+            if (completed == run) await run;
+            var (oldRoute, diagnostic) = await observed.Task;
+            Assert.Equal("Available", oldRoute);
+            Assert.Equal("Unknown", diagnostic.RouteState);
+            if (unload) Assert.Contains("等待 ETS2 加载地图资源", diagnostic.State);
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await run.WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            finally
+            {
+                File.Delete(Path.Combine(first, "game.log.txt"));
+                File.Delete(Path.Combine(second, "game.log.txt"));
+                Directory.Delete(first);
+                Directory.Delete(second);
+                Directory.Delete(root);
+            }
+        }
     }
 
     [Theory]

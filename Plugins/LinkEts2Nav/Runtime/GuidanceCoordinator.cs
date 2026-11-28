@@ -191,18 +191,25 @@ public sealed class GuidanceCoordinator
         =>Timeline.ObservePassage(source,eventPrefix,observedAt);
     public void Observe(GameDataSnapshot data,DateTimeOffset now,bool processJourney=true)
     {
+        if (data.FerryArrival is { } arrival && arrival.CurrentSessionId == data.SessionId)
+            TryResumeAfterFerry(arrival);
         var route = ObserveFrame(data, now);
         if(processJourney) UpdateJourney(data, now, route);
     }
+
+    internal bool TryResumeAfterFerry(VerifiedFerryArrival arrival)
+    {
+        if (arrival.PreviousSessionId != session || !journey.ResumeAfterFerry(arrival.CurrentSessionId))
+            return false;
+        Reset(preserveJourney: true);
+        session = arrival.CurrentSessionId;
+        routes.ResumeAfterFerry(session);
+        log("已确认轮渡抵达："+arrival.SourceId+" → "+arrival.TargetId+"；空间状态已重置，继续原导航旅程。");
+        return true;
+    }
+
     internal NavigationRouteState ObserveFrame(GameDataSnapshot data,DateTimeOffset now)
     {
-        if(data.FerryArrival is {} arrival&&arrival.PreviousSessionId==session&&arrival.CurrentSessionId==data.SessionId
-            &&journey.ResumeAfterFerry(data.SessionId))
-        {
-            Reset(preserveJourney:true);session=data.SessionId;
-            routes.ResumeAfterFerry(data.SessionId);
-            log("已确认轮渡抵达："+arrival.SourceId+" → "+arrival.TargetId+"；空间状态已重置，继续原导航旅程。");
-        }
         EnsureSession(data.SessionId);playback?.BeginUpdate();
         bool knownRunning=data.Vehicle is {SdkActive:true,Paused:false};
         playback?.SetPositionIndependentPlayback(knownRunning);
@@ -274,12 +281,24 @@ public sealed class GuidanceCoordinator
         finally {playback?.ApplyBatch(latest,active);}
     }
     private void EnsureSession(string value)
-    {if(session!=value){Reset();session=value;}}
-    public void Reset(bool preserveJourney=false)
+    {if(session!=value)ResetForSession(value);}
+    internal void ResetForSession(string? value)
     {
-        pendingJourney=null;nextJourneyEstimate=default;journeyEstimateFailure=null;Timeline.Reset();Scheduler.Reset();if(!preserveJourney)journey.Reset();playback?.Reset();ClearPreparation();
+        Reset();
+        session = value;
+    }
+    public void Reset() => Reset(preserveJourney: false);
+
+    private void Reset(bool preserveJourney)
+    {
+        if (!preserveJourney)
+        {
+            pendingJourney = null;
+            journey.Reset();
+            routes.Reset();
+        }
+        nextJourneyEstimate=default;journeyEstimateFailure=null;Timeline.Reset();Scheduler.Reset();playback?.Reset();ClearPreparation();
         latest=[];lastQueued.Clear();notifications.Clear();environment.Reset();environmentFrame=null;session=null;
-        if(!preserveJourney)routes.Reset();
         publishedContinuity.Clear();lock(gate){lastPlayed=null;playedBySource.Clear();}
     }
 }

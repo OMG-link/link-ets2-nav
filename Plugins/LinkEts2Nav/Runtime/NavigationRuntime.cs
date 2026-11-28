@@ -23,7 +23,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
     private readonly FerryNavigationProgress ferryProgress=new();
     public FerryTravelExpectation? ExpectedFerry=>ferryProgress.Expected;
     private readonly LaneRoutePlanner lanePlanner = new();
-    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyList<DirectedRoad>,NavigationStructurePlan> structures = new();
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<RouteComponent,NavigationStructurePlan> structures = new();
     private NavigationStructurePlan? publishedStructure;
     private long publishedGeneration=-1;
     private NavigationMapIdentity? mapIdentity;
@@ -115,11 +115,11 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         // Every known SDK component is planned in full before position matching.
         // Unknown map gaps keep their separate coordinate frames; they are never
         // bridged by a player-dependent route or a fabricated distance.
-        NavigationStructurePlan StructureFor(IReadOnlyList<DirectedRoad> component)
+        NavigationStructurePlan StructureFor(RouteComponent component)
         {
             if(structures.TryGetValue(component,out var known))return known;
             var selectedLanes=lanePlanner.Build(component);
-            var built=structurePlanner.Build(component,sdkRoute,nearby,paths,selectedLanes,paths.SourceNodeIndices(component),firstNodeOrdinal:stable.FirstNodeOrdinal);
+            var built=structurePlanner.Build(component,sdkRoute,nearby,paths,selectedLanes,component.SourceNodeIndices,firstNodeOrdinal:stable.FirstNodeOrdinal);
             structures.Add(component,built);
             StructureBuildCount++;
             return built;
@@ -159,7 +159,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         if(structuralUpdate)
         {
             double? knownOrigin=publishedStructure is {} previous && planningSession==data.SessionId
-                && publishedGeneration==stable.GeometryGeneration && paths.IsSameSdkComponent(previous.Route,route)?routeOrigin:null;
+                && publishedGeneration==stable.GeometryGeneration && previous.Route is RouteComponent previousComponent && paths.IsSameSdkComponent(previousComponent,route)?routeOrigin:null;
             routeOrigin=progress.Update(data.SessionId,route,0,knownOrigin);
         }
         double playerAlong=routeOrigin+along.Value;
@@ -196,9 +196,9 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             Coordinator.Publish(eventPlanner.Build(data.SessionId,routeRevision,vehicle.ReceivedAt,
                 playerAlong,plannedActions,true,false,tail,Coordinator.Scheduler,progress.Frame,initialEnd,
                 Coordinator.WillReplaceSource("navigation",routeRevision),routeOrigin+continuationEnd,stable.ContinuityGeneration));
-            var previousCityRoute=planningSession==data.SessionId&&publishedGeneration==stable.GeometryGeneration?publishedStructure?.Route:null;
+            var previousCityRoute=planningSession==data.SessionId&&publishedGeneration==stable.GeometryGeneration?publishedStructure?.Route as RouteComponent:null;
             if(previousCityRoute is not null&&(!route.Any(e=>e.ObservedLane is not null)
-                ||!paths.SourceNodeIndices(previousCityRoute).SequenceEqual(paths.SourceNodeIndices(route))))previousCityRoute=null;
+                ||!previousCityRoute.SourceNodeIndices.SequenceEqual(route.SourceNodeIndices)))previousCityRoute=null;
             var entries=cityEntries.Build(route,playerAlong,nearby.SpeedLimits,routeOrigin,nearby.PrefabPaths,previousCityRoute,out var removedEntries)
                 .Select(e=>e with{Id=e.Id+"#"+progress.Frame}).ToArray();
             var withdrawn=removedEntries.Select(id=>id+"#"+progress.Frame).ToArray();

@@ -130,6 +130,22 @@ public sealed class GameSnapshotStore
     public void ExpectFerry(LinkEts2Nav.Map.FerryTravelExpectation? expectation)
     {lock(gate)if(pendingFerry is null)ferryExpectation=expectation;}
 
+    internal void ResetMapState()
+    {
+        lock (gate)
+        {
+            route = new([], string.Empty, RouteAvailability.Unknown, default);
+            zeroNavigationSince = null;
+            zeroNavigationSamples = 0;
+            routeClearedByTelemetry = false;
+            trafficSignals = TrafficSignalSnapshot.Empty;
+            pendingFerry = null;
+            ferryExpectation = null;
+            ferryArrival = null;
+            ferryEvents.Reset();
+        }
+    }
+
     public void UpdateVehicle(VehicleSnapshot next,FerryTelemetrySample? ferry=null)
     {
         lock (gate)
@@ -174,6 +190,7 @@ public sealed class GameSnapshotStore
                     if(verified)handledFerryEvent=ferryEvents.Latest!.Sequence;
                     else route=new(Array.Empty<RouteNode>(),string.Empty,RouteAvailability.Unknown,default);
                     pendingFerry=null;ferryExpectation=null;
+                    trafficSignals=TrafficSignalSnapshot.Empty;
                     zeroNavigationSince=null;zeroNavigationSamples=0;routeClearedByTelemetry=false;fines.ResetSession();positionSignal.Reset();
                     if(identityChanged)ferryEvents.Reset();
                 }
@@ -238,6 +255,7 @@ public sealed class GameSnapshotStore
             {
                 // A dead telemetry stream must not leave a possible transfer pending forever.
                 session++;pendingFerry=null;ferryExpectation=null;ferryArrival=null;
+                trafficSignals=TrafficSignalSnapshot.Empty;
                 zeroNavigationSince=null;zeroNavigationSamples=0;routeClearedByTelemetry=false;fines.ResetSession();
                 route=new(Array.Empty<RouteNode>(),string.Empty,RouteAvailability.Unknown,default);
                 positionSignal.Reset();if(vehicle is {} current)positionSignal.Update(null,current);

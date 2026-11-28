@@ -181,19 +181,25 @@ public sealed class NativeReturnPassageTests
     }
 
     [Fact]
-    public void ReplacingAPublicComponentEdgeInvalidatesItsObservedGeometry()
+    public void ObservedLaneVariantsShareVisitRangesAfterSwitchingLanesAndRebuildingTheCache()
     {
         var passage=ServiceLanes(true,detour:true,sharedSuffix:true);
-        using var source=new RoadPathSource(new TruckLib.ScsMap.Map(),[passage]);
-        var sdk=RouteSnapshot.Parse([new(10,100,10),new(10,0,0)],DateTimeOffset.UnixEpoch);
-        var published=Assert.Single(source.GetRouteComponents(sdk));
-        var observed=source.MatchRoutePosition(new(32,0,-5),-Vector3.UnitZ,sdk);
-        Assert.NotNull(observed.Path.Single().ObservedLane);
-        var replacement=new DirectedRoad(passage.Id,10,10,[new(2,0,0),new(2,0,-40)]);
-        published[0]=replacement;
-        Assert.Same(replacement,source.GetRouteEntry(sdk,0)!.Route.Single());
-        var current=source.MatchRoutePosition(new(2,0,-5),-Vector3.UnitZ,sdk);
-        Assert.Same(replacement,current.Path.Single());Assert.Equal(5,current.AlongMeters!.Value,3);
+        var onward=new DirectedRoad("prefab:99:0:1",10,20,[new(2,0,-40),new(42,0,-40)]);
+        using var source=new RoadPathSource(new TruckLib.ScsMap.Map(),[passage,onward]);
+        var sdk=RouteSnapshot.Parse([new(10,1000,50),new(10,400,20),new(20,0,0)],DateTimeOffset.UnixEpoch);
+        var baseline=Assert.Single(source.GetRouteComponents(sdk));
+        var outer=source.MatchRoutePosition(new(32,0,-5),-Vector3.UnitZ,sdk).Path;
+        var inner=source.MatchRoutePosition(new(2,0,-5),-Vector3.UnitZ,sdk).Path;
+        Assert.NotSame(outer,inner);
+        Assert.Same(baseline.SourceNodeRanges,outer.SourceNodeRanges);
+        Assert.Same(baseline.SourceNodeRanges,inner.SourceNodeRanges);
+        Assert.Same(inner,source.GetRouteEntry(sdk,0)!.Route);
+
+        var shorter=RouteSnapshot.Parse([new(10,400,20),new(20,0,0)],DateTimeOffset.UnixEpoch);
+        Assert.NotSame(baseline.SourceNodeRanges,Assert.Single(source.GetRouteComponents(shorter)).SourceNodeRanges);
+        Assert.Equal(new[]{(0,1),(1,2)},outer.SourceNodeRanges);
+        Assert.Equal(1,outer.FirstLiveVisit(2));
+        Assert.Equal(1,inner.FirstLiveVisit(2));
     }
 
     [Fact]

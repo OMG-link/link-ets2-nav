@@ -154,20 +154,20 @@ public static class RoundaboutRouteAdapter
         var actions=new List<NavigationManeuver>();
         if(!startsInside)
             actions.Add(new(id+":enter",ManeuverKind.EnterRoundabout,start,entry.Id,exit.Id)
-            {EndDistanceMeters=end,JunctionId="roundabout:"+ringId,SpeechSequenceId=sequence,HasSdkVisitIdentity=true,
+            {EntryDistanceMeters=start,EndDistanceMeters=end,JunctionId="roundabout:"+ringId,SpeechSequenceId=sequence,HasSdkVisitIdentity=true,
                 SpeechSequenceStartDistanceMeters=start,Instruction="进入环岛",
                 NearInstruction=exitNumber is {} number?"进入环岛，请从第"+NavigationPrompts.Number(number)+"出口驶出":"进入环岛"});
         foreach(var cue in passed)
         {
             actions.Add(new(id+":exit:"+cue.Number,ManeuverKind.PassRoundaboutExit,
                 start+cue.AlongMeters,entry.Id,exit.Id)
-            {EndDistanceMeters=end,JunctionId="roundabout:"+ringId,ExecutionOnly=true,SpeechSequenceId=sequence,HasSdkVisitIdentity=true,
+            {EntryDistanceMeters=start,EndDistanceMeters=end,JunctionId="roundabout:"+ringId,ExecutionOnly=true,SpeechSequenceId=sequence,HasSdkVisitIdentity=true,
                 SpeechSequenceStartDistanceMeters=start,SpeechSequenceOrder=cue.Number,
                 Instruction="经过第"+NavigationPrompts.Number(cue.Number)+"出口"});
         }
         if(departure is {} along)
             actions.Add(new(id+":exit:"+(exitNumber?.ToString()??"selected"),ManeuverKind.ExitRoundabout,start+along,entry.Id,exit.Id)
-            {EndDistanceMeters=end,JunctionId="roundabout:"+ringId,ExecutionOnly=true,SpeechSequenceId=sequence,HasSdkVisitIdentity=true,
+            {EntryDistanceMeters=start,EndDistanceMeters=end,JunctionId="roundabout:"+ringId,ExecutionOnly=true,SpeechSequenceId=sequence,HasSdkVisitIdentity=true,
                 SpeechSequenceStartDistanceMeters=start,SpeechSequenceOrder=exitNumber??1,Instruction="驶出环岛"});
         return actions.ToArray();
     }

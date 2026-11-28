@@ -6,11 +6,15 @@ namespace LinkEts2Nav.Runtime;
 public sealed record GuidancePointDiagnostic(string EventId,string TriggerId,string Text,double RemainingMeters,bool Enabled)
 {
     public double? WindowStartRemainingMeters {get;init;}
+    public int? DistanceStageMeters { get; init; }
 }
 public sealed record GuidanceSequenceEndDiagnostic(string Source,string SequenceId,double? RemainingMeters,bool ObservedPassage);
+public sealed record GuidanceActionDiagnostic(string Source, string? CoordinateFrame, double PlayerAlong, NavigationActionPlanning Action);
 public sealed record GuidanceDiagnostic(int EventCount,int TriggerCount,
     IReadOnlyList<QueuedGuidanceSpeech> Pending,IReadOnlyList<GuidanceTriggerResult> LatestTriggers,string? LastPlayed)
 {
+    public IReadOnlyList<GuidanceActionDiagnostic> Actions { get; init; } = [];
+    public IReadOnlyList<GuidancePlaybackReceipt> Playback { get; init; } = [];
     public IReadOnlyList<GuidancePointDiagnostic> Upcoming {get;init;}=[];
     public IReadOnlyList<GuidanceSequenceEndDiagnostic> SequenceEnds {get;init;}=[];
 }
@@ -54,10 +58,15 @@ public sealed class GuidanceCoordinator
     public string? LastPlayed(string source){lock(gate)return playedBySource.GetValueOrDefault(source);}
     public string? LastQueued(string source)=>lastQueued.GetValueOrDefault(source);
     public GuidanceDiagnostic Diagnostic
-    {get{lock(gate)return new(Timeline.Sources.Sum(p=>p.Events.Count),Timeline.Sources.Sum(p=>p.Triggers.Count),playback?.Pending??[],latest,lastPlayed){Upcoming=Timeline.Sources.SelectMany(p=>p.Triggers
+    {get{lock(gate)return new(Timeline.Sources.Sum(p=>p.Events.Count),Timeline.Sources.Sum(p=>p.Triggers.Count),playback?.Pending??[],latest,lastPlayed)
+        {
+        Playback=playback?.RecentPlayback??[],
+        Actions=Timeline.Sources.SelectMany(p=>p.ActionPlanning.Select(action=>new GuidanceActionDiagnostic(p.Source,p.CoordinateFrame,p.PlayerAlongMeters,action)))
+            .OrderBy(item=>Math.Abs(item.Action.ActionAlong-item.PlayerAlong)).Take(64).ToArray(),
+        Upcoming=Timeline.Sources.SelectMany(p=>p.Triggers
         .Where(t=>!Scheduler.IsConsumed(p.Source,t.Id)&&!t.Silent)
         .Select(t=>new GuidancePointDiagnostic(t.EventId,t.Id,t.Text,t.AlongMeters-p.PlayerAlongMeters,t.Enabled)
-            {WindowStartRemainingMeters=t.Window?.StartAlongMeters-p.PlayerAlongMeters}))
+            {WindowStartRemainingMeters=t.Window?.StartAlongMeters-p.PlayerAlongMeters,DistanceStageMeters=t.DistanceStageMeters}))
         .OrderBy(p=>p.RemainingMeters).Take(64).ToArray(),SequenceEnds=Timeline.Sources.SelectMany(p=>p.Sequences
             .Select(s=>new GuidanceSequenceEndDiagnostic(p.Source,s.Id,s.EndAlongMeters-p.PlayerAlongMeters,s.Ended))).ToArray()};}}
     internal NavigationRouteState RouteFor(GameDataSnapshot data)
@@ -109,6 +118,8 @@ public sealed class GuidanceCoordinator
             var replaced=plan.ReplacedSequenceIds.ToHashSet(StringComparer.Ordinal);
             playback?.Withdraw(plan.Source,previous.Sequences.Where(s=>replaced.Contains(s.Id)).SelectMany(s=>s.Events).Select(e=>e.Id));
         }
+        if (playback is not null && plan.DeferredEventIds.Count != 0)
+            Scheduler.ForgetEvent(plan.Source, playback.DeferPending(plan.Source, plan.DeferredEventIds.ToHashSet(StringComparer.Ordinal)));
         playback?.Refresh(plan.Source,plan.Triggers);
     }
     public void PublishLandmarks(WarningSnapshot snapshot,IReadOnlyList<PlannedCameraWarning> plans,

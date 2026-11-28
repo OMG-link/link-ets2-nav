@@ -44,6 +44,8 @@ public sealed record SpeechTrigger(string Id,string EventId,SpeechTriggerKind Ki
 {
     public SpeechTriggerWindow? Window { get; init; }
     public SpeechFollowOn? FollowOn {get;init;}
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? DistanceStageMeters { get; init; }
     public int Priority { get; init; } = 10;
     public double SequenceOrder { get; init; }
     public bool Enabled { get; init; } = true;
@@ -121,6 +123,8 @@ public sealed record GuidanceSourcePlan(string Source,string SessionId,string Ro
     public IReadOnlyList<SpeechTrigger> Triggers=>Sequences.SelectMany(s=>s.Triggers).ToArray();
     public string? CoordinateFrame { get; init; }
     public bool PrepareWhileInactive { get; init; }
+    public IReadOnlyList<NavigationActionPlanning> ActionPlanning { get; init; } = [];
+    internal IReadOnlyList<string> DeferredEventIds { get; init; } = [];
     /// <summary>Explicit replacements are removed rather than retained through a moving map window.</summary>
     private IReadOnlyList<string> replacedSequenceIds=Array.Empty<string>();
     public IReadOnlyList<string> ReplacedSequenceIds

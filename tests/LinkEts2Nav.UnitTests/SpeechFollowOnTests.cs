@@ -63,6 +63,10 @@ public sealed class SpeechFollowOnTests
         var first=await harness.Next();Assert.Equal("turn then straight",first.Text);
         harness.Manager.ApplyBatch(Due(Helper()),true);
         first.Done.SetResult();await harness.Played("turn then straight");
+        var receipt=Assert.Single(harness.Manager.RecentPlayback);
+        Assert.True(receipt.Completed);
+        Assert.Equal("turn then straight",receipt.SpokenText);
+        Assert.Equal("first:execute",receipt.TriggerId);
         Assert.Empty(harness.Manager.Pending);
         harness.Manager.ApplyBatch(Due(Helper()),true);Assert.Empty(harness.Manager.Pending);
         Assert.False(harness.Player.Started.Reader.TryRead(out _));
@@ -107,6 +111,10 @@ public sealed class SpeechFollowOnTests
         // Expiry prevents the failed primary from retrying ahead of the independent helper.
         harness.Manager.ApplyBatch(End("first"),true);
         var helper=await harness.Next();Assert.Equal(fallback?"beep":"straight",helper.Text);helper.Done.SetResult();
+        var receipt=Assert.Single(harness.Manager.RecentPlayback,item=>item.TriggerId=="first:execute");
+        Assert.Equal(fallback,receipt.Completed);
+        Assert.Null(receipt.SpokenText);
+        if(fallback)Assert.Equal(SpeechPlaybackOrigin.Fallback,receipt.Origin);
     }
 
     [Fact]

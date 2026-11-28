@@ -22,6 +22,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
     private readonly NavigationStructurePlanner structurePlanner = new(spokenCityNames,log);
     private readonly FerryNavigationProgress ferryProgress=new();
     private readonly TollApproachGuidance tollApproach = new();
+    private (string Id, double End)[] publishedTollExits = [];
     public FerryTravelExpectation? ExpectedFerry=>ferryProgress.Expected;
     private readonly LaneRoutePlanner lanePlanner = new();
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<RouteComponent,NavigationStructurePlan> structures = new();
@@ -32,15 +33,14 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
     private string? laneSession;
     private long laneGeneration=-1;
     private long structureFirstNodeOrdinal;
-    private double routeOrigin;
-    public int StructureBuildCount { get; private set; }
+        public int StructureBuildCount { get; private set; }
     public int EventPlanBuildCount { get; private set; }
     /// <summary>Reword future named events without resetting progress or consumed triggers.</summary>
     public void RefreshSpeechNames(){structures.Clear();publishedStructure=null;}
     internal GuidanceCoordinator Coordinator { get; } = guidance ?? GuidanceCoordinator.ForAnalysis(speech);
     private string? planningSession;
     private readonly NavigationEventPlanner eventPlanner=new();
-    private readonly RouteProgressTracker progress=new();
+    private readonly NavigationRouteProgress progress=new();
     private readonly EnvironmentPreviewPlanner cityPlanner=new();
     private readonly EnvironmentPreviewPlanner narrowPlanner=new();
     private readonly CityEntryEventBuilder cityEntries=new(log,spokenCityNames);
@@ -163,88 +163,73 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         }
         var laneRoute=structure.Lanes;
         bool structuralUpdate=!ReferenceEquals(publishedStructure,structure)||planningSession!=data.SessionId||publishedGeneration!=stable.GeometryGeneration;
-        if(structuralUpdate)
-        {
-            double? knownOrigin=publishedStructure is {} previous && planningSession==data.SessionId
-                && publishedGeneration==stable.GeometryGeneration && previous.Route is RouteComponent previousComponent && paths.IsSameSdkComponent(previousComponent,route)?routeOrigin:null;
-            routeOrigin=progress.Update(data.SessionId,route,0,knownOrigin);
-        }
-        double playerAlong=routeOrigin+along.Value;
-        var upcoming=structure.Actions.Select(m=>Relative(m,along.Value)).Where(m=>m.DistanceMeters>=0).ToArray();
-        IReadOnlyList<NavigationManeuver> plannedActions=structuralUpdate && structure.RoundaboutRanges.Count>0
-            ?[..structure.Actions.Where(m=>m.HasSdkVisitIdentity && m.DistanceMeters<along.Value).Select(m=>Relative(m,along.Value)),..upcoming]
-            :upcoming;
+        var progressFrame = progress.Align(data.SessionId, stable.GeometryGeneration, route, structure,
+            along.Value, structuralUpdate, yardApproach);
+        double routeOrigin = progressFrame.RouteOrigin, playerAlong = progressFrame.PlayerAlong;
+        var upcoming = progressFrame.Upcoming;
+        var next = progressFrame.Next;
+        var componentEnd = progressFrame.CurrentPassageEnd;
         var merges=structure.Merges.Select(m=>m with{DistanceMeters=m.DistanceMeters-along.Value,
             EndDistanceMeters=m.EndDistanceMeters-along.Value}).Where(m=>m.DistanceMeters>=0).ToArray();
-        bool confirmedContinuation=!yardApproach&&!upcoming.Any(NavigationEventPlanner.IsNavigationAction);
-        double confirmedAhead=Math.Max(0,structure.ConfirmationEndAfter(along.Value)-along.Value);
-        var next=upcoming.FirstOrDefault(NavigationEventPlanner.IsNavigationAction);
-        var currentRing=structure.RoundaboutRanges.SingleOrDefault(r=>
-            (along>r.StartMeters||r.StartsInside&&along==r.StartMeters)&&along<r.EndMeters);
-        var currentJunction=yardApproach?null:currentRing is {} ring?"roundabout:"+ring.RingId:CurrentJunction(structure,along.Value);
-        double? lastActionEnd=structure.Actions.LastOrDefault(NavigationEventPlanner.IsNavigationAction)?.EndDistanceMeters;
-        double continuationEnd=structure.ConfirmationEndAfter(lastActionEnd??along.Value);
-        double? componentEnd=structure.Actions.Where(NavigationEventPlanner.IsNavigationAction)
-            .Where(m=>m.DistanceMeters<along&&m.EndDistanceMeters>along).Select(m=>m.EndDistanceMeters).FirstOrDefault();
-        if(!yardApproach&&currentRing is {StartsInside:true})componentEnd=currentRing.EndMeters;
         var tolls = tollApproach.Update(Coordinator, data, stable, nearby.TollGates, components,
             route, along, position, vehicle.ForwardDirection, upcoming, componentEnd - along);
-        bool defer=componentEnd is not null&&currentJunction is not null&&next is not null&&currentJunction!=next.JunctionId;
+        var tollExits = tolls.Select(toll => (toll.Id, End: playerAlong + toll.DistanceMeters)).ToArray();
+        bool tollConstraintsChanged = publishedTollExits.Length != tollExits.Length
+            || publishedTollExits.Zip(tollExits).Any(pair => pair.First.Id != pair.Second.Id
+                || Math.Abs(pair.First.End - pair.Second.End) > .5);
+        bool defer=componentEnd is not null&&progressFrame.CurrentJunction is not null&&next is not null&&progressFrame.CurrentJunction!=next.JunctionId;
         if(citySession!=data.SessionId){cityEntries.Reset();citySession=data.SessionId;}
-        if(cityFrame!=progress.Frame)
+        if(cityFrame!=progressFrame.CoordinateFrame)
         {
             Coordinator.ClearSource(CityEntryEventBuilder.Kind);cityPlanner.Reset();Coordinator.ClearSource(NarrowRoadEventBuilder.Kind);
-            narrowPlanner.Reset();cityFrame=progress.Frame;
+            narrowPlanner.Reset();cityFrame=progressFrame.CoordinateFrame;
         }
-        if(structuralUpdate)
+        if (structuralUpdate || tollConstraintsChanged)
         {
-            // Only newly discovered structure can create/re-anchor speech points.
-            // Ordinary progress never calls any event planner or geometry recognizer.
+            // A newly proven toll crossing constrains the next action just like a junction exit.
             double? initialEnd=componentEnd is {} end?routeOrigin+end:null;
-            bool tail=!yardApproach&&(lastActionEnd??0)<continuationEnd;
+            bool tail=!yardApproach&&(progressFrame.LastActionEnd??0)<progressFrame.ContinuationEnd;
             Coordinator.Publish(eventPlanner.Build(data.SessionId,routeRevision,vehicle.ReceivedAt,
-                playerAlong,plannedActions,true,false,tail,Coordinator.Scheduler,progress.Frame,initialEnd,
-                Coordinator.WillReplaceSource("navigation",routeRevision),routeOrigin+continuationEnd,stable.ContinuityGeneration));
+                playerAlong,progressFrame.PlannedActions,true,false,tail,Coordinator.Scheduler,progressFrame.CoordinateFrame,initialEnd,
+                Coordinator.WillReplaceSource("navigation",routeRevision),routeOrigin+progressFrame.ContinuationEnd,stable.ContinuityGeneration,
+                passageConstraints: tolls));
+            publishedTollExits = tollExits;
+            EventPlanBuildCount++;
+        }
+        if (structuralUpdate)
+        {
             var previousCityRoute=planningSession==data.SessionId&&publishedGeneration==stable.GeometryGeneration?publishedStructure?.Route as RouteComponent:null;
             if(previousCityRoute is not null&&(!route.Any(e=>e.ObservedLane is not null)
                 ||!previousCityRoute.SourceNodeIndices.SequenceEqual(route.SourceNodeIndices)))previousCityRoute=null;
             var entries=cityEntries.Build(route,playerAlong,nearby.SpeedLimits,routeOrigin,nearby.PrefabPaths,previousCityRoute,out var removedEntries)
-                .Select(e=>e with{Id=e.Id+"#"+progress.Frame}).ToArray();
-            var withdrawn=removedEntries.Select(id=>id+"#"+progress.Frame).ToArray();
+                .Select(e=>e with{Id=e.Id+"#"+progressFrame.CoordinateFrame}).ToArray();
+            var withdrawn=removedEntries.Select(id=>id+"#"+progressFrame.CoordinateFrame).ToArray();
             foreach(string id in withdrawn)cityPlanner.Withdraw(id);
             if(Coordinator.WillReplaceSource(CityEntryEventBuilder.Kind,routeRevision))
                 cityPlanner.Reconcile(entries.Select(e=>e.Id).ToHashSet(StringComparer.Ordinal),playerAlong,Coordinator.Scheduler,CityEntryEventBuilder.Kind);
             var city=cityPlanner.Build(CityEntryEventBuilder.Kind,playerAlong,entries,Coordinator.Scheduler,true);
             Coordinator.Publish(new(CityEntryEventBuilder.Kind,data.SessionId,routeRevision,playerAlong,true,vehicle.ReceivedAt,city.Sequences)
-                {CoordinateFrame=progress.Frame,ReplacedSequenceIds=withdrawn});
+                {CoordinateFrame=progressFrame.CoordinateFrame,ReplacedSequenceIds=withdrawn});
             var narrow=NarrowRoadEventBuilder.Build(route,nearby.SpeedLimits,routeOrigin)
-                .Select(e=>e with{Id=e.Id+"#"+progress.Frame}).ToArray();
+                .Select(e=>e with{Id=e.Id+"#"+progressFrame.CoordinateFrame}).ToArray();
             if(Coordinator.WillReplaceSource(NarrowRoadEventBuilder.Kind,routeRevision))
                 narrowPlanner.Reconcile(narrow.Select(e=>e.Id).ToHashSet(StringComparer.Ordinal),playerAlong,Coordinator.Scheduler,NarrowRoadEventBuilder.Kind);
             var narrowPlan=narrowPlanner.Build(NarrowRoadEventBuilder.Kind,playerAlong,narrow,Coordinator.Scheduler,true);
-            Coordinator.Publish(new(NarrowRoadEventBuilder.Kind,data.SessionId,routeRevision,playerAlong,true,vehicle.ReceivedAt,narrowPlan.Sequences){CoordinateFrame=progress.Frame});
-            EventPlanBuildCount++;
+            Coordinator.Publish(new(NarrowRoadEventBuilder.Kind,data.SessionId,routeRevision,playerAlong,true,vehicle.ReceivedAt,narrowPlan.Sequences){CoordinateFrame=progressFrame.CoordinateFrame});
         }
         foreach(string source in new[]{"navigation",CityEntryEventBuilder.Kind,NarrowRoadEventBuilder.Kind})
             Coordinator.UpdateProgress(source,data.SessionId,playerAlong,vehicle.ReceivedAt,true);
         if(guidance is not null)lastSpoken=Coordinator.LastPlayed("navigation");
         publishedStructure=structure;planningSession=data.SessionId;publishedGeneration=stable.GeometryGeneration;
         string state = yardApproach ? "货场出口方向提示（距出口采用直线距离）。" : defer ? "正在通过当前路口。" : next is not null ? "沿游戏导航路线提供基础路口提示。"
-            : confirmedContinuation ? "当前可见路线没有非直行动作，沿当前道路行驶，等待下一操作提示。"
+            : progressFrame.ConfirmedContinuation ? "当前可见路线没有非直行动作，沿当前道路行驶，等待下一操作提示。"
             : "当前连续路径内没有可确认的普通路口操作。";
         var actions = tolls.Count == 0 ? upcoming : upcoming.Concat(tolls).OrderBy(m => m.DistanceMeters).ToArray();
         var nextAction = actions.FirstOrDefault(NavigationEventPlanner.IsNavigationAction);
         if (nextAction?.Kind == ManeuverKind.ApproachTollGate) state = NavigationPrompts.TollApproachText;
         Report(state, nextAction, now);
-        return new(state, nextAction, lastSpoken) { LaneRoute = laneRoute, LaneMerges = merges, RoadForks=structure.Forks, Upcoming = actions, ConfirmedAheadMeters = confirmedAhead, DeferredUntilJunctionExit = defer };
+        return new(state, nextAction, lastSpoken) { LaneRoute = laneRoute, LaneMerges = merges, RoadForks=structure.Forks, Upcoming = actions, ConfirmedAheadMeters = progressFrame.ConfirmedAhead, DeferredUntilJunctionExit = defer };
     }
-
-    private static NavigationManeuver Relative(NavigationManeuver m,double along)=>m with
-    {
-        DistanceMeters=m.DistanceMeters-along,EndDistanceMeters=m.EndDistanceMeters-along,
-        SpeechSequenceStartDistanceMeters=m.SpeechSequenceStartDistanceMeters-along,
-        ApproachInterval=m.ApproachInterval is {} interval?new(interval.StartMeters-along,interval.EndMeters-along):null
-    };
 
     // Missing map tails are normal. A failure inside the already constructed
     // continuous graph is different: retain the physical edge identities for replay diagnosis.
@@ -267,23 +252,6 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
                 log?.Invoke($"导航连接解析错误：已加载的连续路线内存在未能确认的连接；对象={edge?.Id}，入口={edge?.StartNodeUid:X16}，出口={edge?.EndNodeUid:X16}，原因={(unresolved?"合流或分流结构未定":"原生几何或路口连接无法解析")}。");
         }
         connectionFailureSignature=failure;
-    }
-
-    private static string? CurrentJunction(NavigationStructurePlan plan,double along)
-    {
-        double offset=0;
-        foreach(var edge in plan.Route)
-        {
-            double end=offset+RouteGeometry.Length(edge);
-            if(along>offset && along<end)
-            {
-                if(!edge.Id.StartsWith("prefab:",StringComparison.Ordinal))return null;
-                var parts=edge.Id.Split(':');
-                return parts.Length==4 ? "prefab:"+parts[1] : null;
-            }
-            offset=end;
-        }
-        return null;
     }
 
     public NavigationDiagnostic Suspend(string state, DateTimeOffset now)
@@ -320,6 +288,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
     public void Reset()
     {
         tollApproach.Reset();
+        publishedTollExits = [];
         ferryProgress.Reset();
         if (guidance is null) Coordinator.Reset();
         else

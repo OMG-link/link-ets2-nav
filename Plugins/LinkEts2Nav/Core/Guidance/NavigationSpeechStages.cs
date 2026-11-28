@@ -1,0 +1,60 @@
+namespace LinkEts2Nav.Core.Guidance;
+
+internal readonly record struct NavigationPreview(double? InitialDistance, int? FirstStage, int? SpokenMeters);
+
+/// <summary>Builds the common preview, distance and execution points after the first briefing is placed.</summary>
+internal static class NavigationSpeechStages
+{
+    private static readonly int[] Stages = [NavigationPrompts.MaximumPreviewDistanceMeters,500,200,100];
+    internal const int JunctionLaneDistance=200;
+
+    internal static int? Classify(double distance) => DistancePreviewStages.FirstStage(distance, Stages);
+
+    internal static NavigationPreview Preview(NavigationActionVisit visit)
+    {
+        if (visit.BriefingAlong is not { } start) return default;
+        double distance = Math.Max(0, visit.Along - start);
+        return new(distance, Classify(distance), distance >= 50 ? (int)NavigationPrompts.RoundDistance(distance) : null);
+    }
+
+    internal static void Add(NavigationActionVisit state, NavigationPreview preview, int ordinal, int countStage,
+        bool active, bool silent, List<SpeechTrigger> triggers)
+    {
+        var m = state.Maneuver;
+        var initial = preview.InitialDistance;
+        var firstStage = preview.FirstStage;
+        string overviewId=state.Id+":overview";
+        if(!m.ExecutionOnly&&initial is >=50)
+        {
+            int rounded=preview.SpokenMeters!.Value;
+            string text=initial>Stages[0]?NavigationPrompts.Continue(initial.Value)
+                :NavigationPrompts.AtDistance(m.Kind,rounded,firstStage==countStage?ordinal:0,Instruction(m,firstStage??rounded));
+            triggers.Add(new(overviewId,state.Id,SpeechTriggerKind.Overview,state.BriefingAlong!.Value,text)
+                {Enabled=active,DistanceStageMeters=firstStage,StrictCrossing=state.BriefingStrict,SequenceOrder=-initial.Value,Silent=silent,SkipAtSpeedKph=firstStage==100?60:null});
+        }
+        foreach(int stage in Stages)
+        {
+            if(m.ExecutionOnly||initial is null||!DistancePreviewStages.Includes(initial.Value,stage,Stages))continue;
+            string text=NavigationPrompts.AtDistance(m.Kind,stage,stage==countStage?ordinal:0,Instruction(m,stage));
+            triggers.Add(new(state.Id+":"+stage,state.Id,SpeechTriggerKind.Advance,state.Along-stage,text)
+                {Enabled=active,DistanceStageMeters=stage,Silent=silent,SequenceOrder=-stage,SkipAtSpeedKph=stage==100?60:null});
+        }
+        if(state.BriefingAlong is {} start)
+        {
+            double executionAlong=Math.Max(state.Along-20,start);
+            bool strict=executionAlong==start&&state.BriefingStrict;
+            // A preceding action can leave no part of this action's interval
+            // available. Its normal end still closes the series; do not cue it late.
+            if(state.EndAlong is {} finish&&(executionAlong>finish||executionAlong==finish&&strict))return;
+            triggers.Add(new(state.Id+":execute",state.Id,SpeechTriggerKind.Execution,executionAlong,NavigationPrompts.Execute(m.Kind,m.ExecutionInstruction??Instruction(m,0)))
+                {Enabled=active,StrictCrossing=strict,Silent=silent,Priority=0,SequenceOrder=m.ExecutionOnly?m.SpeechSequenceOrder:0,
+                    Window=new(start,ExecutionDue,state.BriefingStrict)});
+        }
+    }
+
+    internal static string? Instruction(NavigationManeuver m,int stage)=>stage<=JunctionLaneDistance&&m.JunctionLaneInstruction is {} lanes
+        ?lanes:stage is 0 or 100?m.NearInstruction??m.Instruction:m.Instruction;
+    private static bool ExecutionDue(SpeechTriggerContext context)
+        =>context.DistanceToEventMeters<=Math.Max(0,context.SpeedMetersPerSecond)*2;
+
+}

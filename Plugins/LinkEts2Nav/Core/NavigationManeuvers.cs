@@ -28,6 +28,8 @@ public static class NavigationManeuverDirections
 public sealed record NavigationManeuver(string Id, ManeuverKind Kind, double DistanceMeters,
     string EntryId, string ExitId)
 {
+    /// <summary>The confirmed physical entry relative to the same origin as the action point.</summary>
+    public double? EntryDistanceMeters { get; init; }
     /// <summary>Multiple connection curves inside one prefab share this physical-junction group.</summary>
     public string? JunctionId { get; init; }
     /// <summary>The action selects a route through a countable junction.</summary>
@@ -150,7 +152,7 @@ public sealed class NavigationManeuverDetector
             if (ranges.FirstOrDefault(r=>r.StartVisitIndex==i) is {} ring)
             {
                 result.AddRange(ring.Actions.Where(a=>a.DistanceMeters>=vehicleAlong).Select(a=>a with
-                {DistanceMeters=a.DistanceMeters-vehicleAlong,EndDistanceMeters=a.EndDistanceMeters-vehicleAlong,
+                {DistanceMeters=a.DistanceMeters-vehicleAlong,EntryDistanceMeters=a.EntryDistanceMeters-vehicleAlong,EndDistanceMeters=a.EndDistanceMeters-vehicleAlong,
                     SpeechSequenceStartDistanceMeters=a.SpeechSequenceStartDistanceMeters-vehicleAlong}));
                 confirmedUntil=ring.EndMeters;offset=ring.EndMeters;i=ring.EndVisitIndexExclusive-1;continue;
             }
@@ -161,7 +163,7 @@ public sealed class NavigationManeuverDetector
             {
                 if(end>=vehicleAlong && (current.ObservedLane is {} observed?ReversesHeading(observed):current.LanePaths.All(ReversesHeading)))
                     result.Add(new("return:"+current.Id,ManeuverKind.UTurn,offset-vehicleAlong,current.Id,current.Id)
-                        {JunctionId="prefab:"+PrefabKey(current),EndDistanceMeters=end-vehicleAlong,
+                        {JunctionId="prefab:"+PrefabKey(current),EntryDistanceMeters=offset-vehicleAlong,EndDistanceMeters=end-vehicleAlong,
                             UseJunctionOrdinal=current.Junction?.IsAnyJunction==true});
                 confirmedUntil=end;offset=end;continue;
             }
@@ -173,7 +175,7 @@ public sealed class NavigationManeuverDetector
                 if(end>=vehicleAlong)
                     foreach(var action in componentActions.GetValueOrDefault(i)??[])
                         result.Add(action with{DistanceMeters=action.DistanceMeters-vehicleAlong,
-                            EndDistanceMeters=action.EndDistanceMeters-vehicleAlong,
+                            EntryDistanceMeters=action.EntryDistanceMeters-vehicleAlong,EndDistanceMeters=action.EndDistanceMeters-vehicleAlong,
                             SpeechSequenceStartDistanceMeters=action.SpeechSequenceStartDistanceMeters-vehicleAlong});
                 confirmedUntil=end;offset=end;continue;
             }
@@ -219,7 +221,7 @@ public sealed class NavigationManeuverDetector
                         if(warning is null)forkIssues.Add(new(prefab,current.StartNodeUid,current.EndNodeUid,"直接合流已确认，但主路来车方向无法唯一确定"));
                         result.Add(new($"direct-join:{prefab}:{current.StartNodeUid:X16}:{current.EndNodeUid:X16}",kind,
                             offset-vehicleAlong,i>0?route[i-1].Id:current.Id,current.Id)
-                        {EndDistanceMeters=end-vehicleAlong,JunctionId="prefab:"+prefab,
+                        {EntryDistanceMeters=offset-vehicleAlong,EndDistanceMeters=end-vehicleAlong,JunctionId="prefab:"+prefab,
                             ExecutionInstruction=warning is null?null:NavigationPrompts.Action(kind)+"，"+warning,
                             HasSeparateApproachRoad=i>0&&PrefabKey(route[i-1]) is null});
                         confirmedUntil=end;offset=end;continue;
@@ -233,14 +235,14 @@ public sealed class NavigationManeuverDetector
                         result.Add(new($"merge:{prefab}:{current.StartNodeUid:X16}:{current.EndNodeUid:X16}",
                             mergeKind, offset - vehicleAlong, i > 0 ? route[i - 1].Id : current.Id,
                             i + 1 < route.Count ? route[i + 1].Id : current.Id)
-                        { EndDistanceMeters = end - vehicleAlong, JunctionId = "prefab:" + prefab,
+                        { EntryDistanceMeters = offset - vehicleAlong, EndDistanceMeters = end - vehicleAlong, JunctionId = "prefab:" + prefab,
                             JunctionKind=rampJunction?NavigationJunctionKind.Ramp:NavigationJunctionKind.Ordinary,
                             HasSeparateApproachRoad = i > 0 && PrefabKey(route[i - 1]) is null });
                     }
                     else if(!merge.Ambiguous&&anyJunction)
                         result.Add(new($"prefab:{prefab}:{current.StartNodeUid:X16}:{current.EndNodeUid:X16}",ManeuverKind.Straight,
                             offset-vehicleAlong,i>0?route[i-1].Id:current.Id,i+1<route.Count?route[i+1].Id:current.Id)
-                        {EndDistanceMeters=end-vehicleAlong,JunctionId="prefab:"+prefab,
+                        {EntryDistanceMeters=offset-vehicleAlong,EndDistanceMeters=end-vehicleAlong,JunctionId="prefab:"+prefab,
                             JunctionKind=rampJunction?NavigationJunctionKind.Ramp:NavigationJunctionKind.Ordinary,
                             IsMinorStraight=current.Junction?.IsJunction==true&&current.IsMinorStraight,IsMainRoadContinuation=true,
                             StraightExitSides=AlternativeExitSides(current,connections),
@@ -294,7 +296,7 @@ public sealed class NavigationManeuverDetector
                         result.Add(new($"prefab:{prefab}:{current.StartNodeUid:X16}:{current.EndNodeUid:X16}",
                             chooseForStraight?ManeuverKind.ChooseLanes:kind, offset - vehicleAlong, previous?.Id ?? current.Id, following?.Id ?? current.Id)
                         {
-                            EndDistanceMeters = end - vehicleAlong,
+                            EntryDistanceMeters = offset - vehicleAlong, EndDistanceMeters = end - vehicleAlong,
                             JunctionId = "prefab:" + prefab,
                             UseJunctionOrdinal = !chooseForStraight && kind != ManeuverKind.Straight,
                             HasSeparateApproachRoad = previous is not null && PrefabKey(previous) is null,

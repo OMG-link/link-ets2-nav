@@ -74,13 +74,29 @@ public sealed class ReplayCommandTests : IDisposable
         Assert.Equal(0, Run("fixture", "--help").Status);
     }
 
+    [Fact]
+    public void GuidanceIncludesRecordedTimingAndIdentifiesOlderFramesWithoutEvidence()
+    {
+        Trace("motion.jsonl", Row(7, 0, "a", Nodes(90)),
+            Row(8, 1, "a", null, new { Actions = new[] { new { FirstStageMeters = 500, SpokenPreviewMeters = 350 } } }));
+        var result = Run("guidance", "--input", directory.FullName, "--from-frame", "7", "--to-frame", "8");
+        Assert.Equal(0, result.Status);
+        using var json = JsonDocument.Parse(result.Output);
+        var frames = json.RootElement.GetProperty("frames").EnumerateArray().ToArray();
+        Assert.Equal(JsonValueKind.Null, frames[0].GetProperty("guidance").ValueKind);
+        var action = Assert.Single(frames[1].GetProperty("guidance").GetProperty("Actions").EnumerateArray());
+        Assert.Equal(500, action.GetProperty("FirstStageMeters").GetInt32());
+        Assert.Equal(350, action.GetProperty("SpokenPreviewMeters").GetInt32());
+    }
+
     private static RouteNode[] Nodes(float remaining) => [new(1, remaining, 15), new(2, 0, 0)];
 
-    private static object Row(int frame, int seconds, string session, RouteNode[]? nodes) => new
+    private static object Row(int frame, int seconds, string session, RouteNode[]? nodes, object? guidance = null) => new
     {
         Schema = 1, Sequence = frame, UpdatedAt = Start.AddSeconds(seconds), SessionId = session,
         ResourceId = "test-resource", RouteAvailability = nodes is { Length: 0 } ? RouteAvailability.None : RouteAvailability.Available,
-        Route = new { Revision = "unchanged-revision", Availability = RouteAvailability.Available, ReceivedAt = Start.AddSeconds(seconds), Nodes = nodes }
+        Route = new { Revision = "unchanged-revision", Availability = RouteAvailability.Available, ReceivedAt = Start.AddSeconds(seconds), Nodes = nodes },
+        Guidance = guidance
     };
 
     private void Trace(string name, params object[] rows)

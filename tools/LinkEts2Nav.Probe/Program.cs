@@ -5,6 +5,9 @@ using LinkEts2Nav.Map;
 using LinkEts2Nav.Probe;
 using TruckLib.Sii;
 
+if (args.FirstOrDefault() == "replay")
+    return ReplayCommand.Run(args[1..], Console.Out, Console.Error);
+
 if (args.Length == 0 || args.Contains("--help"))
 {
     Console.WriteLine("Usage: LinkEts2Nav.Probe --game-path <ETS2 directory> --x <world X> --z <world Z> [--radius 1000] [--game-log <game.log.txt>] [--archive <name.scs> ...] [--inspect-model <virtual PMG path>]");
@@ -14,6 +17,7 @@ if (args.Length == 0 || args.Contains("--help"))
     Console.WriteLine("Mileage target definitions only: --game-path <directory> --export-mileage-targets <output directory> [--game-log <game.log.txt>].");
     Console.WriteLine("SVG: --game-path <ETS2 directory> --prefab-svg <virtual .ppd path> --output <file.svg> [--game-log <game.log.txt>]");
     Console.WriteLine("Navigation: --game-path <directory> --x <world X> --z <world Z> --check-routes <count> --seed <integer> --output <report.json> [--radius 2500]");
+    Console.WriteLine("Replay regression fixtures: replay --help");
     Console.WriteLine("Reads local game archives only; does not start ETS2 or ETS2LA. Default mounts installed official archives, not the active profile. Explicit --archive order is highest priority first.");
     return 0;
 }

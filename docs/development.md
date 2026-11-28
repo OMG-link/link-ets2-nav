@@ -230,7 +230,36 @@ dotnet run --project tools/LinkEts2Nav.Speech -- --model-dir "<model-directory>"
 输入 `{"id":"special","text":"五百米处，有测速照相，限速六十五。"}`，返回完整缓存 WAV 路径；重复输入复用本地数字和完整拼接缓存。工具不会自动播放音频。
 
 
-运动判定采样保存在宿主输出目录的 `Cache/LinkEts2Nav/Diagnostics/motion.jsonl`，上一段为 `motion.previous.jsonl`。每段约 8 MiB，最多保留两段；重启宿主也会轮换。采样记录每次预警判定实际使用的位置、朝向、时间、路线状态、资源标识、区块、已校准探头和判定结果。路线节点内容未改变时省略 `Route.Nodes`，回放时沿用同文件上一条非空节点列表；每段首条记录始终包含节点。`Sequence` 跳号表示异步写入队列满时丢失了采样，不能当作连续轨迹。文件写入失败只关闭采样，不中断预警。它用于重放插件判定输入，不是游戏录像；重建道路几何仍需对应版本的游戏地图资源。这些文件含本机安装路径和行驶位置，位于忽略的产物目录，不随源码提交。
+运动判定采样保存在宿主输出目录的 `Cache/LinkEts2Nav/Diagnostics/motion.jsonl`，上一段为 `motion.previous.jsonl`。每段约 8 MiB，最多保留两段；重启宿主也会轮换。采样记录每次预警判定实际使用的位置、朝向、时间、路线状态、资源标识、区块、已校准探头和判定结果。路线节点内容未改变时省略 `Route.Nodes`，回放时沿用同文件上一条显式节点列表，空数组表示没有节点；每段首条记录始终包含节点。`Sequence` 跳号表示异步写入队列满时丢失了采样，不能当作连续轨迹。文件写入失败只关闭采样，不中断预警。它用于重放插件判定输入，不是游戏录像；重建道路几何仍需对应版本的游戏地图资源。这些文件含本机安装路径和行驶位置，位于忽略的产物目录，不随源码提交。
+
+### 从回放生成单组件回归夹具
+
+构建一次探针后，直接运行 DLL 可让脚本从标准输出读取 JSON。输入可为保存的回放目录或单个 JSONL 文件。目录输入先读 `motion.previous.jsonl`，再读 `motion.jsonl`。
+
+```powershell
+dotnet build tools/LinkEts2Nav.Probe
+$probe = 'tools/LinkEts2Nav.Probe/bin/Debug/net10.0/LinkEts2Nav.Probe.dll'
+dotnet $probe replay --help
+dotnet $probe replay inspect --input $replay
+dotnet $probe replay inspect --input $replay --camera-id '5d31aff1a8070001:0'
+```
+
+`inspect` 列出每次录制的帧号和时间边界、会话和路线变化、缺失帧号、缺少节点前缀的帧、地图挂载签名、存档版本、区块和探头。指定探头时还会列出它各帧的历史判定，供选择片段。重启录制器后帧号可能重复，用检查结果中的 `recording` 编号选择。范围两端都包含，可用 `--frame`、`--from-frame` 和 `--to-frame`，或带时区的 ISO 8601 `--from-time` 和 `--to-time`。选中的范围若存在缺帧或缺少恢复节点所需的前缀，命令会报告缺项。
+
+- `route-ingress` 保存原始 SDK 节点及采集时间。测试入口 `ReplayFixtureDriver.ParseRoutes` 调用实际的 `RouteSnapshot.Parse`，由断言判断哪些节点应保留。
+- `speed-limit` 用 `--camera-id` 选择录制时已校准的测速点。生成时按录制区块重建车辆到探头的局部路径，保存几何、标牌投影、道路类别、交通区和限速规则。它默认使用录制时的安装目录及回放旁的 `game-log.txt`，可用 `--game-path` 和 `--game-log` 指定位置。导出需要能核对构建版本和修订号的 ETS2 Windows 安装，以及挂载签名相符的档案和模组。测试入口 `ReplayFixtureDriver.ResolveSpeedLimits` 用夹具重建地图查询数据，调用实际的 `SpeedLimitResolver.ResolveOnPath`。
+
+以下是仓库中两条回归测试的来源和生成命令。将 `$speedReplay` 指向宿主保存的对应回放。输出路径需为新文件。
+
+```powershell
+$routeReplay = 'artifacts/navigation/2026-11-08-duplicate-sdk-route-node'
+$speedReplay = '<replay root>/2026-11-28-014831-795-00428ac0'
+dotnet $probe replay fixture --input $routeReplay --component route-ingress --recording 2 --from-frame 106 --to-frame 107 --output duplicate-sdk-node.json
+dotnet $probe replay fixture --input $speedReplay --component speed-limit --camera-id '5d31aff1a8070001:0' --frame 4603 --output swedish-camera-speed-limit.json
+dotnet test tests/LinkEts2Nav.UnitTests --no-restore --filter 'FullyQualifiedName~ReplayRegressionTests'
+```
+
+把新夹具放在 `tests/LinkEts2Nav.UnitTests/Fixtures/Replay/`，在单测中调用对应的驱动并编写预期行为断言。两条示例分别断言重复记录归一化后路线可用，以及瑞典测速点应采用 80 km/h。夹具随测试嵌入，运行单测只需已有的构建依赖。CLI 成功时退出码为 `0`，参数错误为 `2`，输入或资源缺失为 `3`，数据格式或文件读写错误为 `4`。错误以 JSON 写到标准错误。
 
 未校准且挂点部件有效的探头按挂点位置的直线距离在 500 米内提醒一次，不使用导航方向判定，也不附加限速或 200 米阶段。首次发现已在 500 米内时立即提醒。预生成包包含完整固定文案；扫描刷新或目标临时消失不重置去重状态，经过附近并离开至少 50 米后再次接近可重新提醒。暂停、过期车辆数据及倒车期间不触发。
 

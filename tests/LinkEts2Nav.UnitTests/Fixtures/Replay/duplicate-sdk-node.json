@@ -1,0 +1,150 @@
+{
+  "schema": 1,
+  "component": "route-ingress",
+  "nodeLists": [
+    [
+      {
+        "uid": 6167524598594994178,
+        "distanceToEndMeters": 10331.875,
+        "timeToEndSeconds": 1001.00946
+      },
+      {
+        "uid": 6167524599953948673,
+        "distanceToEndMeters": 10298.086,
+        "timeToEndSeconds": 987.82935
+      },
+      {
+        "uid": 6167565524163952641,
+        "distanceToEndMeters": 10253.122,
+        "timeToEndSeconds": 983.0685
+      },
+      {
+        "uid": 219714428152709120,
+        "distanceToEndMeters": 10172.464,
+        "timeToEndSeconds": 905.4771
+      },
+      {
+        "uid": 6171602453515796483,
+        "distanceToEndMeters": 9779.2705,
+        "timeToEndSeconds": 868.47064
+      },
+      {
+        "uid": 190304747336828167,
+        "distanceToEndMeters": 9508.104,
+        "timeToEndSeconds": 832.94904
+      },
+      {
+        "uid": 190301539535226093,
+        "distanceToEndMeters": 6030.917,
+        "timeToEndSeconds": 634.2527
+      },
+      {
+        "uid": 5883130855706918914,
+        "distanceToEndMeters": 2897.4143,
+        "timeToEndSeconds": 455.19537
+      },
+      {
+        "uid": 5883130852452139012,
+        "distanceToEndMeters": 2137.4143,
+        "timeToEndSeconds": 351.7668
+      },
+      {
+        "uid": 5885913407555436544,
+        "distanceToEndMeters": 2089.961,
+        "timeToEndSeconds": 347.3006
+      },
+      {
+        "uid": 5885913417235890177,
+        "distanceToEndMeters": 1873.29,
+        "timeToEndSeconds": 326.90805
+      },
+      {
+        "uid": 5885893909368602626,
+        "distanceToEndMeters": 1821.5217,
+        "timeToEndSeconds": 322.03574
+      },
+      {
+        "uid": 5885893905769889795,
+        "distanceToEndMeters": 1709.0217,
+        "timeToEndSeconds": 251.44751
+      },
+      {
+        "uid": 210725311598362624,
+        "distanceToEndMeters": 1511.002,
+        "timeToEndSeconds": 232.81035
+      },
+      {
+        "uid": 5894810157095649280,
+        "distanceToEndMeters": 1305.8689,
+        "timeToEndSeconds": 213.50371
+      },
+      {
+        "uid": 5894830158842232834,
+        "distanceToEndMeters": 1226.0051,
+        "timeToEndSeconds": 135.9871
+      },
+      {
+        "uid": 5894829407583666179,
+        "distanceToEndMeters": 1163.0039,
+        "timeToEndSeconds": 129.31639
+      },
+      {
+        "uid": 176628141897679171,
+        "distanceToEndMeters": 1102.6692,
+        "timeToEndSeconds": 123.63783
+      },
+      {
+        "uid": 6167202917204688897,
+        "distanceToEndMeters": 997.66614,
+        "timeToEndSeconds": 112.51987
+      },
+      {
+        "uid": 6167202914881044483,
+        "distanceToEndMeters": 885.16614,
+        "timeToEndSeconds": 101.93163
+      },
+      {
+        "uid": 176585630115299471,
+        "distanceToEndMeters": 843.1691,
+        "timeToEndSeconds": 97.48489
+      },
+      {
+        "uid": 6547376304214639163,
+        "distanceToEndMeters": 809.89105,
+        "timeToEndSeconds": 84.35284
+      },
+      {
+        "uid": 6547376292067934715,
+        "distanceToEndMeters": 711.1965,
+        "timeToEndSeconds": 66.93614
+      },
+      {
+        "uid": 6547376300548817402,
+        "distanceToEndMeters": 351.01,
+        "timeToEndSeconds": 33.036236
+      },
+      {
+        "uid": 6547376300548817402,
+        "distanceToEndMeters": 351.01,
+        "timeToEndSeconds": 33.036236
+      },
+      {
+        "uid": 6547376290868363772,
+        "distanceToEndMeters": 0,
+        "timeToEndSeconds": 0
+      }
+    ]
+  ],
+  "samples": [
+    {
+      "frame": 106,
+      "receivedAt": "2026-11-08T13:32:28.572358+00:00",
+      "nodes": 0
+    },
+    {
+      "frame": 107,
+      "receivedAt": "2026-11-08T13:32:28.572358+00:00",
+      "nodes": 0
+    }
+  ]
+}

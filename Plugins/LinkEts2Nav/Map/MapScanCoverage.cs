@@ -12,9 +12,15 @@ public sealed class MapScanCoverage
     public float NearbyRadius { get; }
     public IReadOnlyList<(Vector3 From, Vector3 To)> RouteSegments { get; }
     public IReadOnlyList<SectorCoordinate> Sectors { get; }
-    private MapScanCoverage(Vector3 position, float radius, List<(Vector3 From, Vector3 To)> segments)
+    private MapScanCoverage(Vector3 position, float radius, List<(Vector3 From, Vector3 To)> segments,
+        IReadOnlyList<SectorCoordinate>? recordedSectors = null)
     {
         Position = position; NearbyRadius = radius; RouteSegments = segments;
+        if (recordedSectors is not null)
+        {
+            Sectors = recordedSectors;
+            return;
+        }
         var sectors = NearbyCameraScanner.SectorsNear(position, radius + 100).ToHashSet();
         foreach (var (from, to) in segments)
         {
@@ -25,6 +31,8 @@ public sealed class MapScanCoverage
         }
         Sectors = Array.AsReadOnly(sectors.OrderBy(s => s.X).ThenBy(s => s.Z).ToArray());
     }
+    internal static MapScanCoverage FromRecordedSectors(Vector3 position, IReadOnlyList<SectorCoordinate> sectors)
+        => new(position, 1100, [], sectors);
     public static MapScanCoverage Create(Vector3 position, float radius, TruckLib.ScsMap.Map? host,
         RouteSnapshot? route, double remaining)
         =>CreateCore(position,radius,host is null?null:new System.Collections.ObjectModel.ReadOnlyDictionary<ulong,INode>(host.Nodes),route,remaining);

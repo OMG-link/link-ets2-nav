@@ -78,6 +78,7 @@ public sealed record MonitoredCamera(string Id, Vector3 MonitoringPosition, Vect
 /// </summary>
 public sealed class DirectedPathMatcher
 {
+    internal const double DefaultHorizontalTolerance = 12;
     internal const double ProjectionTieMeters=2;
     private readonly double _horizontalTolerance;
     private readonly double _verticalTolerance;
@@ -100,7 +101,7 @@ public sealed class DirectedPathMatcher
         }
     }
 
-    public DirectedPathMatcher(double horizontalToleranceMeters = 12,
+    public DirectedPathMatcher(double horizontalToleranceMeters = DefaultHorizontalTolerance,
         double verticalToleranceMeters = 3, double minimumDirectionDot = 0.5)
     {
         if (!double.IsFinite(horizontalToleranceMeters) || horizontalToleranceMeters <= 0)

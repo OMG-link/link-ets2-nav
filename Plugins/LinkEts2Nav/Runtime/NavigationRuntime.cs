@@ -147,12 +147,12 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
                 }
             }
         }
-        var tolls = tollApproach.Update(Coordinator, data, stable, nearby.TollGates, components,
-            route, along, position, vehicle.ForwardDirection);
         if (along is null)
         {
+            var localTolls = tollApproach.Update(Coordinator, data, stable, nearby.TollGates, components,
+                route, null, position, vehicle.ForwardDirection);
             var diagnostic = SuspendNavigation("当前位置未唯一匹配连续导航道路，暂不提示转向。", now);
-            return diagnostic with { Next = tolls.FirstOrDefault(), Upcoming = tolls };
+            return diagnostic with { Next = localTolls.FirstOrDefault(), Upcoming = localTolls };
         }
         var structure=StructureFor(route);
         if(!ReferenceEquals(publishedStructure,structure))
@@ -187,6 +187,8 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         double? componentEnd=structure.Actions.Where(NavigationEventPlanner.IsNavigationAction)
             .Where(m=>m.DistanceMeters<along&&m.EndDistanceMeters>along).Select(m=>m.EndDistanceMeters).FirstOrDefault();
         if(!yardApproach&&currentRing is {StartsInside:true})componentEnd=currentRing.EndMeters;
+        var tolls = tollApproach.Update(Coordinator, data, stable, nearby.TollGates, components,
+            route, along, position, vehicle.ForwardDirection, upcoming, componentEnd - along);
         bool defer=componentEnd is not null&&currentJunction is not null&&next is not null&&currentJunction!=next.JunctionId;
         if(citySession!=data.SessionId){cityEntries.Reset();citySession=data.SessionId;}
         if(cityFrame!=progress.Frame)

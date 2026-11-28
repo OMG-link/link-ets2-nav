@@ -6,13 +6,13 @@ using LinkEts2Nav.Map;
 
 namespace LinkEts2Nav.Runtime;
 
-/// <summary>One preview for each route visit, with live proof of the remaining path to a barrier.</summary>
+/// <summary>Route guidance with live proof of the remaining path to a barrier.</summary>
 internal sealed class TollApproachGuidance
 {
     internal const string Source = "toll-approach";
-    internal const int PreviewMeters = 500;
     private sealed record Passage(int Visit, double Entry, double Exit, TollRoutePassage Graph);
     private sealed record Notice(string VisitKey, (ulong Prefab, ulong Entry) Entrance, NavigationManeuver Action);
+    private readonly Dictionary<string, NavigationEventPlanner> speech = new(StringComparer.Ordinal);
     private readonly ConditionalWeakTable<RouteComponent, Passage[]> plans = new();
     private IReadOnlyList<Notice> previousNotices = [];
     private TollGateMap? gates;
@@ -20,7 +20,8 @@ internal sealed class TollApproachGuidance
 
     public IReadOnlyList<NavigationManeuver> Update(GuidanceCoordinator guidance, GameDataSnapshot data,
         NavigationRouteState route, TollGateMap map, IReadOnlyList<RouteComponent> components,
-        RouteComponent matched, double? along, Vector3 position, Vector3 heading)
+        RouteComponent matched, double? along, Vector3 position, Vector3 heading,
+        IReadOnlyList<NavigationManeuver>? precedingActions = null, double? initialBoundary = null)
     {
         if (!ReferenceEquals(gates, map))
         {
@@ -43,22 +44,19 @@ internal sealed class TollApproachGuidance
             if (known is null && candidates.Count(other => other.Entrance == candidate.Entrance) == 1)
             {
                 var matches = previousNotices.Where(prior => prior.Entrance == candidate.Entrance
-                    && Math.Abs(prior.Action.DistanceMeters - candidate.Action.DistanceMeters) <= PreviewMeters).Take(2).ToArray();
+                    && Math.Abs(prior.Action.DistanceMeters - candidate.Action.DistanceMeters) <= NavigationPrompts.MaximumPreviewDistanceMeters).Take(2).ToArray();
                 if (matches.Length == 1) known = matches[0];
             }
             return known is null ? candidate : candidate with { Action = candidate.Action with { Id = known.Action.Id } };
         }).ToArray();
         var confirmed = notices.Select(notice => notice.Action).ToArray();
-        var sequences = confirmed.Select(maneuver => new SpeechSequence(maneuver.Id,
-            new RouteSpeechEnd(maneuver.DistanceMeters),
-            [new(maneuver.Id, maneuver.DistanceMeters, NavigationPrompts.TollApproachText)],
-            [new(maneuver.Id + ":preview", maneuver.Id, SpeechTriggerKind.Advance,
-                maneuver.DistanceMeters - PreviewMeters, NavigationPrompts.TollApproachText)])).ToArray();
-        if (sequences.Length == 0)
+        if (confirmed.Length == 0)
         {
             Withdraw(guidance);
             return confirmed;
         }
+        var actions = (precedingActions ?? []).Concat(confirmed).OrderBy(action => action.DistanceMeters).ToArray();
+        var sequences = confirmed.SelectMany(PlanSpeech).ToArray();
         var active = sequences.Select(sequence => sequence.Id).ToHashSet(StringComparer.Ordinal);
         var plan = new GuidanceSourcePlan(Source, data.SessionId, data.Route.Revision, 0, true,
             data.Vehicle!.ReceivedAt, sequences)
@@ -69,6 +67,34 @@ internal sealed class TollApproachGuidance
         previous = plan;
         previousNotices = notices;
         return confirmed;
+
+        IEnumerable<SpeechSequence> PlanSpeech(NavigationManeuver maneuver)
+        {
+            var predecessor = actions.LastOrDefault(action => action.DistanceMeters < maneuver.DistanceMeters
+                && NavigationEventPlanner.IsNavigationAction(action) && !action.ExecutionOnly);
+            if (predecessor is not null && predecessor.EndDistanceMeters is null) yield break;
+            double? boundary = predecessor?.EndDistanceMeters ?? initialBoundary;
+            if (boundary >= maneuver.DistanceMeters) yield break;
+
+            if (!speech.TryGetValue(maneuver.Id, out var planner))
+                speech.Add(maneuver.Id, planner = new(Source));
+            // The gate is the origin of this visit's speech plan. Updating a lane's
+            // distance moves the truck in that frame and preserves all stage IDs.
+            double gate = maneuver.DistanceMeters;
+            var plan = planner.Build(data.SessionId, data.Route.Revision, data.Vehicle!.ReceivedAt,
+                -gate, [maneuver], true, false, false, guidance.Scheduler, initialBoundaryAlong: boundary - gate);
+            foreach (var sequence in plan.Sequences)
+            {
+                var events = sequence.Events.Select(e => e with { AlongMeters = e.AlongMeters + gate }).ToArray();
+                var triggers = sequence.Triggers.Select(t => t with
+                {
+                    AlongMeters = t.AlongMeters + gate,
+                    Window = t.Window is {} window
+                        ? new SpeechTriggerWindow(window.StartAlongMeters + gate, window.ShouldTrigger, window.StrictStart) : null
+                }).ToArray();
+                yield return new(sequence.Id, new RouteSpeechEnd(sequence.EndAlongMeters!.Value + gate), events, triggers, sequence.Ended);
+            }
+        }
 
         IEnumerable<Notice> Find(RouteComponent component, double? station)
         {
@@ -85,7 +111,7 @@ internal sealed class TollApproachGuidance
                 string id = FormattableString.Invariant($"toll:{passage.Graph.PrefabUid:X16}:{edge.StartNodeUid:X16}:{visit}:{route.ContinuityGeneration}");
                 yield return new(id, (passage.Graph.PrefabUid, edge.StartNodeUid),
                     new(id, ManeuverKind.ApproachTollGate, remaining.Value, edge.Id, edge.Id)
-                    { EndDistanceMeters = remaining, Instruction = NavigationPrompts.Action(ManeuverKind.ApproachTollGate) });
+                    { EndDistanceMeters = remaining });
             }
         }
     }
@@ -105,6 +131,7 @@ internal sealed class TollApproachGuidance
     {
         previous = null;
         previousNotices = [];
+        speech.Clear();
         gates = null;
         plans.Clear();
     }

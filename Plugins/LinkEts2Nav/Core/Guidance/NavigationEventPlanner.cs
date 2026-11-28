@@ -3,7 +3,7 @@ using System.Globalization;
 namespace LinkEts2Nav.Core.Guidance;
 
 /// <summary>Places speech on the route when actions are discovered, never when they become current.</summary>
-public sealed class NavigationEventPlanner
+public sealed class NavigationEventPlanner(string source = "navigation")
 {
     private static readonly int[] Stages = [NavigationPrompts.MaximumPreviewDistanceMeters,500,200,100];
     private const int JunctionLaneDistance=200;
@@ -80,7 +80,7 @@ public sealed class NavigationEventPlanner
         {
             if(!actions.TryGetValue(key,out var state))
                 actions[key]=state=new(m,key+"@0"+FrameSuffix(),playerAlong+m.DistanceMeters,playerAlong){SdkRouteGeneration=sdkVisit};
-            else if(start is null&&scheduler.IsConsumed("navigation",SpeechSequence.EndTriggerId(state.Id))
+            else if(start is null&&scheduler.IsConsumed(source,SpeechSequence.EndTriggerId(state.Id))
                 &&state.EndAlong is {} oldEnd&&playerAlong+m.DistanceMeters>oldEnd)
             {
                 int generation=state.Generation+1;
@@ -118,7 +118,7 @@ public sealed class NavigationEventPlanner
         {
             var state=ordered[i];var m=state.Maneuver;
             string sequence=SequenceId(state);
-            if(scheduler.IsConsumed("navigation",SpeechSequence.EndTriggerId(sequence)))continue;
+            if(scheduler.IsConsumed(source,SpeechSequence.EndTriggerId(sequence)))continue;
             if(m.AnnouncementMode==NavigationAnnouncementMode.DistancePreview)
             {
                 environmentEvents.Add(new(state.Id,"lane-reduction",state.Along,state.EndAlong,
@@ -260,8 +260,8 @@ public sealed class NavigationEventPlanner
             }
         }
         auxiliaries.AddRange(dense);
-        if(replaceRoute)environment.Reconcile(environmentEvents.Select(e=>e.Id).ToHashSet(StringComparer.Ordinal),playerAlong,scheduler,"navigation");
-        var environmental=environment.Build("navigation",playerAlong,environmentEvents,scheduler,active);
+        if(replaceRoute)environment.Reconcile(environmentEvents.Select(e=>e.Id).ToHashSet(StringComparer.Ordinal),playerAlong,scheduler,source);
+        var environmental=environment.Build(source,playerAlong,environmentEvents,scheduler,active);
         var complete=events.GroupBy(e=>e.SequenceId).Where(g=>sequences.TryGetValue(g.Key,out var end)&&end.End is not null)
             .Select(g=>new SpeechSequence(g.Key,new RouteSpeechEnd(sequences[g.Key].End!.Value),g.ToArray(),
                 triggers.Where(t=>g.Any(e=>e.Id==t.EventId)).ToArray(),sequences[g.Key].Ended)).ToArray();
@@ -271,7 +271,7 @@ public sealed class NavigationEventPlanner
         complete=complete.Select(s=>s.MapTriggers(t=>t.Kind==SpeechTriggerKind.Execution
             ?t with{Text=executionTexts[t.EventId]}:t)).ToArray();
         complete=JoinPassages(ordered,complete,auxiliaries);
-        return new("navigation",sessionId,routeRevision,playerAlong,active,observedAt,[..complete,..auxiliaries,..environmental.Sequences])
+        return new(source,sessionId,routeRevision,playerAlong,active,observedAt,[..complete,..auxiliaries,..environmental.Sequences])
             {PrepareWhileInactive=active,CoordinateFrame=coordinateFrame,ReplacedSequenceIds=replacedSequences.ToArray()};
     }
     // Keep physical series independent. Playback confirms the optional second
@@ -287,7 +287,7 @@ public sealed class NavigationEventPlanner
         {
             if(t.Kind!=SpeechTriggerKind.Execution)return t;
             var state=ordered.FirstOrDefault(p=>p.Id==t.EventId);
-            if(state is null||state.Maneuver.ExecutionOnly||state.Maneuver.Kind==ManeuverKind.EnterRoundabout
+            if(state is null||state.Maneuver.ExecutionOnly||state.Maneuver.Kind is ManeuverKind.EnterRoundabout or ManeuverKind.ApproachTollGate
                 ||state.Maneuver.AnnouncementMode!=NavigationAnnouncementMode.Normal)return t;
             double nextAction=ordered.Where(p=>p.Along>state.Along&&IsNavigationAction(p.Maneuver))
                 .Select(p=>p.Along).DefaultIfEmpty(double.PositiveInfinity).Min();
@@ -323,7 +323,7 @@ public sealed class NavigationEventPlanner
     private static string Execution(IReadOnlyList<ActionPlan> list,int i,double playerAlong)
     {
         var m=list[i].Maneuver;string text=NavigationPrompts.Execute(m.Kind,m.ExecutionInstruction??Instruction(m,0));
-        if(m.ExecutionOnly||m.Kind==ManeuverKind.EnterRoundabout||m.AnnouncementMode!=NavigationAnnouncementMode.Normal)return text;
+        if(m.ExecutionOnly||m.Kind is ManeuverKind.EnterRoundabout or ManeuverKind.ApproachTollGate||m.AnnouncementMode!=NavigationAnnouncementMode.Normal)return text;
         int next=ActionIndex(list,i+1);if(next<0||list[next].Maneuver.ExecutionOnly||list[next].Maneuver.JunctionId==m.JunctionId)return text;
         var current = list[i];
         var following = list[next];

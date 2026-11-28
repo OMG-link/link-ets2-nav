@@ -145,13 +145,13 @@ public sealed class TollApproachTests
     }
 
     [Fact]
-    public async Task PlaybackPreviewsOnceAcrossRefreshAndWithdrawsOnARouteChangeOrGatePassage()
+    public async Task PlaybackUsesNavigationStagesAcrossRefreshAndWithdrawsOnARouteChangeOrGatePassage()
     {
         var (toll, map) = Plaza(bypassRejoins: true, bypassHasGate: true);
-        var approach = new DirectedRoad("approach", 9, 1, [P(-900), P(0)]);
+        var approach = new DirectedRoad("approach", 9, 1, [P(-1400), P(0)]);
         RouteSnapshot Route(ulong end, int length, DateTimeOffset time)
             => RouteSnapshot.Parse([new(9, length + 100, 50), new(1, 100, 10), new(end, 0, 0)], time);
-        var sdk = Route(2, 900, Now);
+        var sdk = Route(2, 1400, Now);
         var component = new RouteComponent([approach, toll], [(0, 1), (1, 2)], 3);
         var bypass = new RouteComponent([approach, toll with { EndNodeUid = 3 }], [(0, 1), (1, 2)], 3);
         await using var playback = new GuidancePlaybackManager(null, new NeverPlay(), () => null,
@@ -170,27 +170,67 @@ public sealed class TollApproachTests
             coordinator.Tick(data, now);
         }
 
-        Frame(0, sdk, component, map, -600, 300);
-        Assert.Empty(spoken);
-        Frame(1, sdk, component, map, -400, 500);
-        Assert.Equal([NavigationPrompts.TollApproachText], spoken);
-        Assert.Single(playback.Pending);
+        Frame(0, sdk, component, map, -1100, 300);
+        Frame(1, sdk, component, map, -952, 448);
+        Frame(2, sdk, component, map, -452, 948);
         var refreshed = new RouteComponent([approach, toll], [(0, 1), (1, 2)], 3);
-        var farther = RouteSnapshot.Parse([new(9, 1100, 60), new(1, 200, 20), new(2, 100, 10), new(4, 0, 0)], Now.AddSeconds(2));
-        Frame(2, farther, refreshed, Plaza(true, true).Map, 39, null, 8);
-        Assert.Single(spoken);
+        var farther = RouteSnapshot.Parse([new(9, 1600, 60), new(1, 200, 20), new(2, 100, 10), new(4, 0, 0)], Now.AddSeconds(3));
+        Frame(3, farther, refreshed, Plaza(true, true).Map, -451, 949);
+        Assert.Equal(3, spoken.Count);
+        Frame(4, farther, refreshed, map, -151, 1249);
+        Frame(5, farther, refreshed, map, -51, 1349);
+        Frame(6, farther, refreshed, map, 39, null, 8);
+        Assert.Equal(new[]
+        {
+            NavigationPrompts.Continue(1148),
+            NavigationPrompts.AtDistance(ManeuverKind.ApproachTollGate, 1000),
+            NavigationPrompts.AtDistance(ManeuverKind.ApproachTollGate, 500),
+            NavigationPrompts.AtDistance(ManeuverKind.ApproachTollGate, 200),
+            NavigationPrompts.AtDistance(ManeuverKind.ApproachTollGate, 100),
+            NavigationPrompts.TollApproachText
+        }, spoken);
         Assert.Single(playback.Pending);
-        Frame(3, farther, refreshed, map, 55, 955);
+        Frame(7, farther, refreshed, map, 55, 1455);
         Assert.Empty(playback.Pending);
-        Assert.Single(spoken);
 
-        // A separate route continuity can approach the site again.
-        Frame(4, Route(3, 900, Now.AddSeconds(4)), bypass, map, -400, 500);
-        Frame(5, Route(2, 900, Now.AddSeconds(5)), component, map, -380, 520);
+        Frame(8, Route(3, 1400, Now.AddSeconds(8)), bypass, map, -400, 1000);
+        Frame(9, Route(2, 1400, Now.AddSeconds(9)), component, map, -380, 1020);
         Assert.Single(playback.Pending);
-        Frame(6, Route(3, 900, Now.AddSeconds(6)), bypass, map, -360, 540);
+        Frame(10, Route(3, 1400, Now.AddSeconds(10)), bypass, map, -360, 1040);
         Assert.Empty(playback.Pending);
-        Assert.Equal(2, spoken.Count);
+        Assert.Equal(7, spoken.Count);
+    }
+
+    [Fact]
+    public void FirstPreviewWaitsForThePrecedingRoundaboutExit()
+    {
+        var (toll, map) = Plaza(bypassRejoins: false);
+        var approach = new DirectedRoad("approach", 9, 1, [P(-500), P(0)]);
+        var sdk = RouteSnapshot.Parse([new(9, 600, 60), new(1, 100, 10), new(2, 0, 0)], Now);
+        var component = new RouteComponent([approach, toll], [(0, 1), (1, 2)], 3);
+        var coordinator = new GuidanceCoordinator();
+        var tolls = new TollApproachGuidance();
+        var spoken = new List<string>();
+        coordinator.Queued += cue => spoken.Add(cue.Text);
+
+        void Frame(int second, float x)
+        {
+            var now = Now.AddSeconds(second);
+            var vehicle = new VehicleSnapshot(x, 0, 0, -.25, 10, 100, true, false, (ulong)second, now);
+            var data = new GameDataSnapshot(vehicle, sdk, RouteAvailability.Available, "test", true);
+            coordinator.Observe(data, now, processJourney: false);
+            var ring = new NavigationManeuver("ring", ManeuverKind.EnterRoundabout, -260 - x, "in", "out")
+            { EndDistanceMeters = -212 - x };
+            tolls.Update(coordinator, data, coordinator.RouteFor(data), map, [component], component, x + 500,
+                P(x), Vector3.UnitX, [ring]);
+            coordinator.Tick(data, now);
+        }
+
+        Frame(0, -300);
+        Frame(1, -212);
+        Assert.Empty(spoken);
+        Frame(2, -211);
+        Assert.Equal([NavigationPrompts.AtDistance(ManeuverKind.ApproachTollGate, 250)], spoken);
     }
 
     private sealed class NeverPlay : IGuidanceAudioPlayer

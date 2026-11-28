@@ -18,7 +18,7 @@ public static class NavigationPrompts
         ManeuverKind.ChooseLanes => "按指定车道行驶",
         ManeuverKind.Destination => "到达目的地",
         ManeuverKind.BoardFerry => "进入码头",
-        ManeuverKind.ApproachTollGate => "前方收费站",
+        ManeuverKind.ApproachTollGate => "有收费站",
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
@@ -34,7 +34,12 @@ public static class NavigationPrompts
     }
 
     public static string Execute(ManeuverKind kind, string? instruction = null)
-        =>kind==ManeuverKind.Destination?(instruction??"到达目的地附近，导航结束")+"。":(instruction ?? Action(kind)) + "。";
+        => kind switch
+        {
+            ManeuverKind.Destination => (instruction ?? "到达目的地附近，导航结束") + "。",
+            ManeuverKind.ApproachTollGate when instruction is null => TollApproachText,
+            _ => (instruction ?? Action(kind)) + "。"
+        };
 
     /// <summary>Announces a second nearby action relative to the action being executed.</summary>
     public static string Then(string first, ManeuverKind next, double distanceMeters, string? instruction = null)
@@ -46,7 +51,12 @@ public static class NavigationPrompts
     }
 
     public static string Immediate(ManeuverKind kind, string? instruction = null)
-        => kind == ManeuverKind.Straight ? "保持直行。" : "即将" + (instruction ?? Action(kind)) + "。";
+        => kind switch
+        {
+            ManeuverKind.Straight => "保持直行。",
+            ManeuverKind.ApproachTollGate when instruction is null => TollApproachText,
+            _ => "即将" + (instruction ?? Action(kind)) + "。"
+        };
 
     // Zero ordinal means topology could not prove how many physical intersections lie ahead.
     public static string FirstLayer(ManeuverKind kind, double distance, int junctionOrdinal, string? instruction = null)
@@ -110,6 +120,8 @@ public static class NavigationPrompts
     public static IEnumerable<string> AllTexts()
     {
         yield return TollApproachText;
+        for (int distance = 50; distance <= MaximumPreviewDistanceMeters; distance += 50)
+            yield return AtDistance(ManeuverKind.ApproachTollGate, distance);
         foreach (var kind in Enum.GetValues<ManeuverKind>())
         {
             // Lane selection carries its actual lane set in Instruction and is

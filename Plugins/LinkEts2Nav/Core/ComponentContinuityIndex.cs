@@ -61,7 +61,8 @@ public sealed class ComponentContinuityIndex
                     ?Enumerable.Range(0,starts.Count).Select(i=>i==0?0:n-(starts[starts.Count-i])).ToArray():[];
                 return new PrefabLanePath(p.PrefabUid,p.ExitNodeUid,p.EntryNodeUid,p.ExitLane,p.EntryLane,p.ExitOrder,p.EntryOrder,
                     p.ExitLaneCount,p.EntryLaneCount,p.CurveIndices.Reverse().ToArray(),p.Points.Reverse().ToArray(),p.LengthMeters)
-                    {NativeGeometry=Reversed(p.NativeGeometry),CurveStartPointIndices=reversedStarts};
+                    {NativeGeometry=Reversed(p.NativeGeometry),CurveStartPointIndices=reversedStarts,
+                        LaneSeams=p.LaneSeams,ReverseSeams=!p.ReverseSeams};
             }).ToArray()
         };
     }
@@ -386,8 +387,9 @@ public sealed class ComponentContinuityIndex
             if(upstreamReferenceOrders is not null)
             {
                 distance=0;current=false;
-                var terminal=Advance(exit.EndNodeUid,path.ExitOrder,NativeLaneGraph.Prefab(initial)!,
-                    upstreamReferenceOrders.Select(order=>(Order:order,Distance:0d)).ToArray());
+                var terminal=Advance(path,NativeLaneGraph.Prefab(initial)!,
+                    prefabs[path.PrefabUid].Where(e=>e.EndNodeUid==path.ExitNodeUid).SelectMany(e=>e.LanePaths)
+                        .Where(p=>upstreamReferenceOrders.Contains(p.ExitOrder)).Select(p=>(Path:p,Distance:0d)).ToArray());
                 if(terminal is {} upstreamResult)return upstreamResult;
             }
             else
@@ -450,16 +452,19 @@ public sealed class ComponentContinuityIndex
                     return Result(ComponentLaneFate.Continues,false,referenceEnd);
                 distance=LaneTraceDistance.Advance(distance,Length(localLane.Lane));
                 if(distance>ComponentContinuity.WindowMeters)return Result(ComponentLaneFate.Continues,false,distance);
-                ulong node=localLane.Edge.EndNodeUid;int lane=localLane.Lane.ExitOrder;
+                ulong node=localLane.Edge.EndNodeUid;
                 var mainEnds=references.Where(r=>r.Local.Death is null&&r.Local.Lane.ExitNodeUid==node)
-                    .Select(r=>(Order:r.Local.Lane.ExitOrder,Distance:LaneTraceDistance.Advance(r.StartDistance,Length(r.Local.Lane)))).ToArray();
-                var advance=Advance(node,lane,NativeLaneGraph.Prefab(localLane.Edge)!,mainEnds);
+                    .Select(r=>(Path:r.Local.Lane,Distance:LaneTraceDistance.Advance(r.StartDistance,Length(r.Local.Lane)))).ToArray();
+                var advance=Advance(localLane.Lane,NativeLaneGraph.Prefab(localLane.Edge)!,mainEnds);
                 if(advance is {} traced)return traced;
             }
 
-            MapQueryResult<ComponentLaneOutcome>? Advance(ulong node,int lane,string previousPrefab,(int Order,double Distance)[] mainEnds)
+            MapQueryResult<ComponentLaneOutcome>? Advance(PrefabLanePath source,string previousPrefab,(PrefabLanePath Path,double Distance)[] mainEnds)
             {
-                var mainOrders=mainEnds.Select(r=>r.Order).ToHashSet();
+                ulong node = source.ExitNodeUid;
+                var attachment = source.LaneSeams?.Get(node);
+                if (attachment?.Issue is { } seamIssue) return Missing(seamIssue.Reason,node,seamIssue);
+                var seam = attachment?.Value;
                 string? previousRoad=null;
                 while(true)
                 {
@@ -468,17 +473,21 @@ public sealed class ComponentContinuityIndex
                     if(roads.Length==0)break;
                     if(roads.Length!=1||next.Length!=1)return Missing("相接普通道路不唯一",node,new MapQueryFailure(MapQueryFailureKind.Ambiguous,"相接普通道路不唯一"));
                     var road=roads[0];double length=LaneTraceDistance.Positive(RouteGeometry.Length(road),$"Road {road.Id}");
-                    mainEnds=mainEnds.Select(r=>(r.Order,Distance:LaneTraceDistance.Advance(r.Distance,length))).ToArray();
+                    mainEnds=mainEnds.Select(r=>(r.Path,Distance:LaneTraceDistance.Advance(r.Distance,length))).ToArray();
                     trace.Add(new(road,null,distance,length));distance=LaneTraceDistance.Advance(distance,length);node=road.EndNodeUid;previousRoad=road.Id;
                     if(distance>ComponentContinuity.WindowMeters)return Result(ComponentLaneFate.Continues,false,distance);
                 }
+                bool Connects(PrefabLanePath from, PrefabLanePath to) => seam is not null && previousRoad is null
+                    ? LaneRouteConnections.Connects(seam,from,to) : from.ExitOrder==to.EntryOrder;
                 var component=(starts.GetValueOrDefault(node)??[]).Where(e=>NativeLaneGraph.Prefab(e) is not null&&NativeLaneGraph.Prefab(e)!=previousPrefab).ToArray();
+                if (seam is not null && !component.SelectMany(e => e.LanePaths).Any(p => Connects(source,p)))
+                    return Result(ComponentLaneFate.Continues,false,distance);
                 if(component.Length==0)return Missing("500米窗口内相接组件尚未加载",node);
                 if(component.Any(e=>e.Junction?.IsJunction==true))
                     return Result(ComponentLaneFate.Continues,false,distance);
                 if(component.Select(e=>NativeLaneGraph.Prefab(e)).Distinct().Count()!=1)
                     return Missing("相接预制件不唯一",node,new MapQueryFailure(MapQueryFailureKind.Ambiguous,"相接预制件不唯一"));
-                var options=component.SelectMany(e=>e.LanePaths.Where(p=>p.EntryOrder==lane).Select(p=>Inspect(e,p))).ToArray();
+                var options=component.SelectMany(e=>e.LanePaths.Where(p=>Connects(source,p)).Select(p=>Inspect(e,p))).ToArray();
                 chosen=Choose(options);
                 if(chosen is null&&upstreamReferenceOrders is not null
                     &&options.All(o=>!o.IdentityPreserved&&o.Issue is null))
@@ -494,7 +503,7 @@ public sealed class ComponentContinuityIndex
                 }
                 if(chosen is null)return Missing("相接组件车道没有唯一原生延续",node,
                     options.Select(p=>p.Issue).OfType<MapQueryIssue>().FirstOrDefault()??new MapQueryFailure(MapQueryFailureKind.Ambiguous,"相接组件车道没有唯一原生延续"));
-                var mainCandidates=component.SelectMany(e=>e.LanePaths.Where(p=>mainOrders.Contains(p.EntryOrder)).Select(p=>Inspect(e,p))).ToArray();
+                var mainCandidates=component.SelectMany(e=>e.LanePaths.Where(p=>mainEnds.Any(r=>Connects(r.Path,p))).Select(p=>Inspect(e,p))).ToArray();
 #if DEBUG
                 // Remove this check once lane analysis stops returning issues on reference candidates.
                 var invalidReference=mainCandidates.FirstOrDefault(candidate=>candidate.Issue is not null);
@@ -502,7 +511,7 @@ public sealed class ComponentContinuityIndex
                     throw new NavigationContractException($"Main lane reference {invalidReference.Edge.Id}, entry lane {invalidReference.Lane.EntryOrder}: {invalidReference.Issue!.Reason}");
 #endif
                 references=mainCandidates.Where(p=>p.IdentityPreserved)
-                    .SelectMany(m=>mainEnds.Where(r=>r.Order==m.Lane.EntryOrder).Select(r=>new Reference(m,r.Distance))).ToArray();
+                    .SelectMany(m=>mainEnds.Where(r=>Connects(r.Path,m.Lane)).Select(r=>new Reference(m,r.Distance))).ToArray();
                 mains=references.Select(r=>r.Local).ToArray();
                 trace.Add(new(chosen.Edge,chosen.Lane,distance,Length(chosen.Lane)));current=false;
                 return null;

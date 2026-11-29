@@ -137,11 +137,15 @@ public sealed class AuxiliaryLaneIndex
                 while(true)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    var attachment = previous.LanePaths.FirstOrDefault()?.LaneSeams?.Get(previous.EndNodeUid);
+                    if (attachment?.Issue is { } seamIssue) { Missing(seamIssue.Reason,seamIssue); break; }
+                    var seam = attachment?.Value;
                     // A shared road node also exposes the opposite-direction prefab. Never turn back into the component just left.
                     var next=graph.From(previous.EndNodeUid).Where(e=>e.EndNodeUid!=previous.StartNodeUid
                         &&(NativeLaneGraph.Prefab(previous) is not {} p||NativeLaneGraph.Prefab(e)!=p)).ToArray();
                     if(next.Length==0)
                     {
+                        if (seam is not null) break;
                         const string reason="下游原生道路/预制件尚未加载";
                         Missing(reason,missingConnection?.Invoke(previous.EndNodeUid)
                             ??new MapQueryFailure(MapQueryFailureKind.UnresolvedReference,reason));break;
@@ -157,14 +161,21 @@ public sealed class AuxiliaryLaneIndex
                     if(next.Select(NativeLaneGraph.Prefab).Distinct().Count()!=1){Missing("控制接口对应多个预制件");break;}
                     // These are known, ordinary exclusions, not incomplete map data.
                     if(next.Any(e=>e.Junction?.IsJunction==true))break;
-                    var sidePaths=next.SelectMany(e=>e.LanePaths).Where(p=>side.Contains(p.EntryOrder)&&p.EntryLaneCount==count).ToArray();
-                    var mainPaths=next.SelectMany(e=>e.LanePaths).Where(p=>main.Contains(p.EntryOrder)&&p.EntryLaneCount==count).ToArray();
+                    var previousPaths = seam is null ? [] : graph.InPrefab(previous).Where(e=>e.EndNodeUid==previous.EndNodeUid).SelectMany(e=>e.LanePaths).ToArray();
+                    bool Meets(PrefabLanePath candidate, HashSet<int> group) => seam is null
+                        ? group.Contains(candidate.EntryOrder)&&candidate.EntryLaneCount==count
+                        : previousPaths.Any(p=>group.Contains(p.ExitOrder)&&LaneRouteConnections.Connects(seam,p,candidate));
+                    var sidePaths=next.SelectMany(e=>e.LanePaths).Where(p=>Meets(p,side)).ToArray();
+                    var mainPaths=next.SelectMany(e=>e.LanePaths).Where(p=>Meets(p,main)).ToArray();
                     if(sidePaths.Length==0||mainPaths.Length==0)
                     {
+                        if (seam is not null) break;
                         const string reason="车道继承缺少原生连接";
                         Missing(reason,missingConnection?.Invoke(previous.EndNodeUid)
                             ??new MapQueryFailure(MapQueryFailureKind.UnresolvedReference,reason));break;
                     }
+                    side = sidePaths.Select(p=>p.EntryOrder).ToHashSet();
+                    main = mainPaths.Select(p=>p.EntryOrder).ToHashSet();
                     var terminals=new List<AuxiliaryLaneTerminal>();bool merged=false;
                     foreach(var edge in next)
                     {

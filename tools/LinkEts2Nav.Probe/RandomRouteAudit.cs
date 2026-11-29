@@ -10,8 +10,6 @@ namespace LinkEts2Nav.Probe;
 internal static class RandomRouteAudit
 {
     private const double SpeedMetersPerSecond = 12;
-    // Measured 3D tolerance of matching PPD endpoints. Keep direct prefab joins conservative.
-    private const double PrefabSeamMeters = .55;
     private static readonly double[] VisitFractions = [.2, .5, .8];
     private sealed record Step(ulong Owner, ulong From, ulong To, int Entry, int Exit, int Inputs, int Outputs,
         double Meters, Road? Road, PrefabLanePath? Lane);
@@ -26,7 +24,7 @@ internal static class RandomRouteAudit
         var unplanned = new List<object>();
         var speechRoutes = new List<object>();
         long frames = 0, matchedFrames = 0, completeLaneFrames = 0;
-        int attempts = 0, finished = 0, matchedRoutes = 0, routesWithPrefabs = 0, prefabStarts = 0;
+        int attempts = 0, finished = 0, matchedRoutes = 0, routesWithPrefabs = 0, prefabStarts = 0, prefabSeams = 0;
         string stage = "map scan";
         try
         {
@@ -57,6 +55,7 @@ internal static class RandomRouteAudit
                 string key = string.Join('-', nodes.Select(n => n.Uid.ToString("X16")));
                 if (!seen.Add(key)) continue;
                 if (walk.Any(s => s.Lane is not null)) routesWithPrefabs++;
+                prefabSeams += walk.Zip(walk.Skip(1)).Count(pair => pair.First.Lane is not null && pair.Second.Lane is not null);
                 if (walk[0].Lane is not null) prefabStarts++;
                 int samples = 0;
                 var missingFractions = new Dictionary<int, List<double>>();
@@ -113,7 +112,7 @@ internal static class RandomRouteAudit
 
         var report = new { x = center.X, z = center.Z, radius, seed, requested = count, attempts,
             generated = seen.Count, finished, plannedRoutes = finished - unplanned.Count, matchedRoutes, routesWithPrefabs,
-            prefabStarts, frames, matchedFrames, completeLaneFrames, failures, unplanned, unmatched, unmatchedSamples, speechRoutes };
+            prefabStarts, prefabSeams, frames, matchedFrames, completeLaneFrames, failures, unplanned, unmatched, unmatchedSamples, speechRoutes };
         var path = Path.GetFullPath(output);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
@@ -214,7 +213,7 @@ internal static class RandomRouteAudit
     {
         if (before.Owner == after.Owner) return false;
         if (before.Lane is {} left && after.Lane is {} right)
-            return left.ExitLane == right.EntryLane && Vector3.Distance(left.Points[^1], right.Points[0]) <= PrefabSeamMeters;
+            return LaneRouteConnections.Between(left, right, adjacent: true).Same;
         return before.Outputs == after.Inputs && before.Exit == after.Entry;
     }
 

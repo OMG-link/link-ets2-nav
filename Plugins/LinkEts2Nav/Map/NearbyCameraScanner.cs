@@ -127,7 +127,10 @@ public sealed class NearbyCameraScanner
                 if(data.GetPrefabNavigationDescription(prefab,resource) is not {} descriptor)continue;
                 prefabSources.Add(new(prefab,descriptor));prefabResources[prefab.Uid]=resource!;
             }
-            var permissions=PrefabPlayerAccessWindow.Build(prefabSources,speedReader,data.Map,issues.Add,cancellationToken);
+            var seams = data.LaneSeams(nextMap);
+            typedIssues.AddRange(seams.Prepare(nextMap.MapItems.Values.OfType<Prefab>(), cancellationToken));
+            var permissions=PrefabPlayerAccessWindow.Build(prefabSources,speedReader.RoadLanePlayerAccess,
+                speedReader.RoadPlayerAccess,speedReader.RulePlayerAccess,data.Map.ConnectedItems,issues.Add,cancellationToken,seams);
             foreach(var source in prefabSources)
             {
                 cancellationToken.ThrowIfCancellationRequested();var prefab=source.Prefab;string resource=prefabResources[prefab.Uid];
@@ -179,7 +182,7 @@ public sealed class NearbyCameraScanner
                 return result;
             }
             foreach(var road in nextMap.MapItems.Values.OfType<Road>()) roundaboutIndex.AddRoad(road,speedReader);
-            roundaboutIndex.BuildNewSectors(sectors,cancellationToken,need);
+            roundaboutIndex.BuildNewSectors(sectors,cancellationToken,need,seams);
             typedIssues.AddRange(roundaboutIndex.MapIssues);
             var builtRoundabouts = roundaboutIndex.Structures;
             var roundaboutMembers = builtRoundabouts.SelectMany(ring => ring.PrefabUids).ToHashSet();
@@ -188,7 +191,10 @@ public sealed class NearbyCameraScanner
                 cancellationToken.ThrowIfCancellationRequested();
                 var prefab = source.Prefab;
                 var access = permissions[prefab.Uid];
-                var paths = nextGeometry[(prefab.Uid, access.CacheKey)].Paths;
+                var paths = nextGeometry[(prefab.Uid, access.CacheKey)].Paths.Select(edge => edge with
+                {
+                    LanePaths = edge.LanePaths.Select(path => path with { LaneSeams = seams }).ToArray()
+                }).ToArray();
                 junctions.AddRange(roundaboutMembers.Contains(prefab.Uid) ? paths
                     : WithJunctionLanes(prefab, access.Descriptor, prefabResources[prefab.Uid], paths));
             }

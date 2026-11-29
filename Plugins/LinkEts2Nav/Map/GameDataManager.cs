@@ -24,6 +24,7 @@ public sealed class GameDataManager:IDisposable
     private static readonly ConditionalWeakTable<IFileSystem,Scope> defaults=new();
     private readonly GameResourceStore resources;
     private readonly ConcurrentDictionary<string,Lazy<GameSiiDocument>> documents=new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<ulong, NativeLaneSeam> completedLaneSeams = new();
     private readonly ConcurrentDictionary<(string Kind,string Resource),Lazy<object>> projections=new();
     private readonly Lazy<WorldDefinitionIndex> world;
     private readonly object preparation=new();
@@ -193,6 +194,12 @@ public sealed class GameDataManager:IDisposable
             return descriptor;
         });
     }
+    internal NativeLaneSeamIndex LaneSeams(NativeMap window) => new(window, prefab =>
+    {
+        string path = World.Prefabs.GetValueOrDefault(prefab.Model.ToString())?.Descriptor
+            ?? throw new LinkEts2Nav.Core.NavigationContractException($"Prefab {prefab.Uid:X16} ({prefab.Model}) has no native PPD for lane matching.");
+        return GetPrefabDescription(path);
+    }, completedLaneSeams);
     internal PrefabSignalResolution ResolvePrefabSignals(Prefab prefab, string resource,
         IReadOnlyDictionary<byte, string> countries, IReadOnlyList<LimitRegion> removals)
     {

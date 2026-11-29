@@ -31,6 +31,8 @@ public sealed record RoundaboutCurve(RoundaboutCurveKey Key, ulong? PrefabUid,
     public bool TrafficKnown { get; init; } = true;
     public int EntryLane { get; init; } = -1;
     public int ExitLane { get; init; } = -1;
+    internal bool UsesPrefabSeam { get; init; }
+    internal bool ClosedAttachment { get; init; }
     /// <summary>Upstream Road.InterpolateCurve lateral basis at the same uniform parameters as Points.</summary>
     public IReadOnlyList<Vector3>? RoadNormals { get; init; }
 }
@@ -152,7 +154,7 @@ public sealed class RoundaboutBuilder
                 successors[current] = next = Choose(curve);
             if (next is null)
             {
-                if (curve.Next.Count == 0 && curve.ExitNode != 0)
+                if (curve.Next.Count == 0 && curve.ExitNode != 0 && !curve.ClosedAttachment)
                 {
                     unresolvedBoundaryNodes.Add(curve.ExitNode);
                     if(graph.TryGetValue(start,out var entrance)&&entrance.Points.Count>0)
@@ -160,7 +162,7 @@ public sealed class RoundaboutBuilder
                 }
                 // A missing referenced curve is incomplete map data, not a permanent dead end.
                 cacheable = curve.Next.All(graph.ContainsKey)
-                    && !(curve.Next.Count == 0 && curve.ExitNode != 0); break;
+                    && !(curve.Next.Count == 0 && curve.ExitNode != 0 && !curve.ClosedAttachment); break;
             }
             current = next;
         }
@@ -191,7 +193,7 @@ public sealed class RoundaboutBuilder
             var end=current.Points[^1];
             var heading=Vector3.Normalize(tangent);
             bool Parallel(RoundaboutCurve c)=>Vector3.Dot(heading,Vector3.Normalize(Direction(c.Points,true)))>=.98f;
-            if(current.PrefabUid.HasValue&&current.ExitLane>=0)
+            if(!current.UsesPrefabSeam && current.PrefabUid.HasValue&&current.ExitLane>=0)
             {
                 // Adjacent prefab ports share a control node across every lane. Only
                 // a physical seam continues this lane, even if the next PPD renumbers it.

@@ -33,7 +33,7 @@ public static class RoundaboutDirection
             if(!a.Next.Contains(b.Key))return false;
             if(a.Key.ItemUid==b.Key.ItemUid)return true;
             if(a.ExitNode==0||a.ExitNode!=b.EntryNode)return false;
-            return a.PrefabUid is null||b.PrefabUid is null||a.ExitLane>=0&&a.ExitLane==b.EntryLane;
+            return a.UsesPrefabSeam||a.PrefabUid is null||b.PrefabUid is null||a.ExitLane>=0&&a.ExitLane==b.EntryLane;
         }
         bool closed=ring.Select((key,i)=>graph[key].ProvenTraffic&&graph[key].TrafficKnown
             &&LegalConnection(graph[key],graph[ring[(i+1)%ring.Count]])).All(v=>v);

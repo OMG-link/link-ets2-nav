@@ -16,6 +16,7 @@ public sealed class RoundaboutMapIndex
     private readonly HashSet<SectorCoordinate> built = [];
     private readonly Dictionary<SectorCoordinate, HashSet<RoundaboutBoundaryDependency>> waitingBoundaries = [];
     private readonly HashSet<SectorCoordinate> dirtyAttachments = [];
+    private readonly Dictionary<ulong, MapQueryResult<NativeLaneSeam?>> attachments = [];
     public IReadOnlyList<MapQueryIssue> MapIssues {get;private set;}=[];
     public IReadOnlyDictionary<SectorCoordinate, IReadOnlySet<ulong>> UnresolvedBoundaryNodes =>
         waitingBoundaries.ToDictionary(p => p.Key, p => (IReadOnlySet<ulong>)p.Value.Select(d=>d.NodeUid).ToHashSet());
@@ -163,7 +164,22 @@ public sealed class RoundaboutMapIndex
 
     public void BuildNewSectors(IEnumerable<SectorCoordinate> sectors, CancellationToken token = default,
         Func<ulong,MapQueryIssue>? missingConnection=null)
+        => BuildNewSectors(sectors, token, missingConnection, null);
+
+    internal void BuildNewSectors(IEnumerable<SectorCoordinate> sectors, CancellationToken token,
+        Func<ulong,MapQueryIssue>? missingConnection, NativeLaneSeamIndex? seams)
     {
+        if (seams is not null)
+            foreach (ulong node in curves.Values.Where(curve => curve.ExitNode != 0 && curve.PrefabUid.HasValue)
+                .Select(curve => curve.ExitNode).Distinct().Where(seams.HasNode))
+            {
+                var result = seams.Get(node);
+                if (!attachments.TryGetValue(node, out var prior) || !prior.IsSuccess)
+                {
+                    attachments[node] = result;
+                    if (result.IsSuccess && prior.Issue is not null) AttachmentsAdded([node]);
+                }
+            }
         // A completed attachment can dirty an older search cell outside the new
         // active window. Its native curves are already retained by this index.
         var fresh = sectors.Concat(dirtyAttachments)
@@ -172,7 +188,20 @@ public sealed class RoundaboutMapIndex
         var graph = curves.Values.ToDictionary(c => c.Key, c =>
         {
             if (c.ExitNode == 0) return c;
-            var next = inputs[c.ExitNode].Where(n => n.Key.ItemUid != c.Key.ItemUid).Select(n => n.Key);
+            var candidates = inputs[c.ExitNode].Where(n => n.Key.ItemUid != c.Key.ItemUid);
+            if (c.PrefabUid is ulong owner && attachments.TryGetValue(c.ExitNode, out var attachment))
+            {
+                if (attachment.Value is { } seam && seam.Owns(owner))
+                {
+                    var paired = candidates.Where(n => n.PrefabUid is ulong other
+                        && seam.Connects(owner, c.ExitLane, other, n.EntryLane)).Select(n => n.Key);
+                    return c with { Next = c.Next.Concat(paired).Distinct().ToArray(),
+                        UsesPrefabSeam = true, ClosedAttachment = true };
+                }
+                if (attachment.Issue is not null)
+                    candidates = candidates.Where(n => n.PrefabUid is null);
+            }
+            var next = candidates.Select(n => n.Key);
             return c with { Next = c.Next.Concat(next).Distinct().ToArray() };
         });
         var classified=structures.Values.Where(r=>r.SpecialDefinitionId is not null).SelectMany(r=>r.PrefabUids).ToHashSet();
@@ -216,7 +245,7 @@ public sealed class RoundaboutMapIndex
             dirtyAttachments.Remove(sector);
         }
         MapIssues=waitingBoundaries.Values.SelectMany(nodes=>nodes).Distinct()
-            .Select(p=>(missingConnection?.Invoke(p.NodeUid)
+            .Select(p=>(attachments.GetValueOrDefault(p.NodeUid).Issue ?? missingConnection?.Invoke(p.NodeUid)
                 ??new MapQueryFailure(MapQueryFailureKind.UnresolvedReference,$"环岛搜索接口{p.NodeUid:X16}未解析外部附件，缺少其所属区块证据"))
                 with{QueryAnchor=p.QueryAnchor})
             .ToArray();

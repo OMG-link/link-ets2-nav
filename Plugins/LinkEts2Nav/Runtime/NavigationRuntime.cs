@@ -120,6 +120,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         {
             if(structures.TryGetValue(component,out var known))return known;
             var selectedLanes=lanePlanner.Build(component);
+            if (selectedLanes.MapIssue is { } seamIssue) paths.ReportMapIssue(seamIssue);
             var built=structurePlanner.Build(component,sdkRoute,nearby,paths,selectedLanes,component.SourceNodeIndices,firstNodeOrdinal:stable.FirstNodeOrdinal);
             structures.Add(component,built);
             StructureBuildCount++;

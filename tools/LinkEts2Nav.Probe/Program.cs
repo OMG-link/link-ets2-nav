@@ -9,6 +9,8 @@ if (args.FirstOrDefault() == "replay")
     return ReplayCommand.Run(args[1..], Console.Out, Console.Error);
 if (args.FirstOrDefault() == "audit-traffic-signals")
     return TrafficSignalAudit.Run(args[1..]);
+if (args.FirstOrDefault() == "audit-prefab-lane-seams")
+    return PrefabLaneSeamAudit.Run(args[1..]);
 
 if (args.FirstOrDefault() == "audit-junction-lanes")
     return JunctionLaneAudit.Run(args[1..], Console.Out, Console.Error);

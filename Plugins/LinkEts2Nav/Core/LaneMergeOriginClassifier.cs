@@ -162,24 +162,33 @@ public sealed class LaneMergeOriginClassifier
                 if(Budget() is {} roadEnd)return roadEnd;
             }
             var source=(lanes.GetValueOrDefault(boundary)??[]).Where(p=>p.PrefabUid!=ending.PrefabUid).ToArray();
-            if(!source.Any(p=>p.ExitOrder==ending.EntryOrder&&p.ExitLaneCount==ending.EntryLaneCount)
-                ||!source.Any(p=>p.ExitOrder==main.EntryOrder&&p.ExitLaneCount==main.EntryLaneCount))
+            var attachment = lastRoad is null ? ending.LaneSeams?.Get(boundary) : null;
+            if (attachment?.Issue is { } seamIssue) return Missing(seamIssue.Reason,seamIssue);
+            var seam = attachment?.Value;
+            var target = entries.GetValueOrDefault((ending.PrefabUid,ending.EntryNodeUid)) ?? [];
+            bool Matches(PrefabLanePath from, int order) => seam is null
+                ? from.ExitOrder==order && from.ExitLaneCount==ending.EntryLaneCount
+                : target.Any(to=>to.EntryOrder==order&&LaneRouteConnections.Connects(seam,from,to));
+            bool Side(PrefabLanePath from) => Matches(from,ending.EntryOrder);
+            bool Main(PrefabLanePath from) => Matches(from,main.EntryOrder);
+            if(!source.Any(Side) || !source.Any(Main))
             {
+                if (seam is not null) return Decision(LaneMergeKind.Uncertain,$"接口{boundary:X16}没有配对的上游车道");
                 string reason=$"接口{boundary:X16}上游地图或原生车道继承未确认";
                 return Missing(reason,missingConnection?.Invoke(boundary)
                     ??new MapQueryFailure(MapQueryFailureKind.UnresolvedReference,reason));
             }
-            var relevant=source.Where(p=>p.ExitLaneCount==ending.EntryLaneCount&&orders.Values.Contains(p.ExitOrder))
+            var relevant=source.Where(p=>orders.Values.Any(order=>Matches(p,order)))
                 .Select(p=>(Path:p,Evidence:IdentityOf(p,
-                    p.ExitOrder==ending.EntryOrder?aMin:p.ExitOrder==main.EntryOrder?bMin:Math.Min(aMin,bMin),
-                    p.ExitOrder==ending.EntryOrder?a:p.ExitOrder==main.EntryOrder?b:Math.Max(a,b)))).ToArray();
+                    Side(p)?aMin:Main(p)?bMin:Math.Min(aMin,bMin),
+                    Side(p)?a:Main(p)?b:Math.Max(a,b)))).ToArray();
             if(relevant.FirstOrDefault(p=>p.Evidence.Kind==Identity.Unknown
-                &&(p.Path.ExitOrder==ending.EntryOrder||p.Path.ExitOrder==main.EntryOrder)) is var incomplete&&incomplete.Path is not null)
+                &&(Side(p.Path)||Main(p.Path))) is var incomplete&&incomplete.Path is not null)
                 return Missing("Upstream lane identity cannot be established from native continuity.",incomplete.Evidence.Issue);
             births.AddRange(relevant.Where(p=>p.Evidence.Kind==Identity.Continues).SelectMany(p=>p.Evidence.Births));
             source=relevant.Where(p=>p.Evidence.Kind==Identity.Continues).Select(p=>p.Path).ToArray();
-            var side=source.Where(p=>p.ExitOrder==ending.EntryOrder&&p.ExitLaneCount==ending.EntryLaneCount).ToArray();
-            var kept=source.Where(p=>p.ExitOrder==main.EntryOrder&&p.ExitLaneCount==main.EntryLaneCount).ToArray();
+            var side=source.Where(Side).ToArray();
+            var kept=source.Where(Main).ToArray();
             if(side.Length==0||kept.Length==0)
                 return Missing("Upstream physical predecessors have no surviving native lane identity.");
             var sideLengths=side.Select(p=>LaneTraceDistance.Positive(new LanePolyline(p.Points).Length,$"Native lane {p.PrefabUid:X16}:{p.EntryOrder}->{p.ExitOrder}")).ToArray();
@@ -197,7 +206,7 @@ public sealed class LaneMergeOriginClassifier
             // Different entrances are decisive after the known native prefixes fit the total budget.
             if(fromA[0]==fromB[0]&&(side.Select(p=>p.EntryLane).Distinct().Count()!=1||kept.Select(p=>p.EntryLane).Distinct().Count()!=1))
                 return Missing("同一来源入口内的上游车道槽尚未唯一确认");
-            projection=orders.ToDictionary(p=>p.Key,p=>source.Where(v=>v.ExitOrder==p.Value&&v.ExitLaneCount==ending.EntryLaneCount).ToArray());
+            projection=orders.ToDictionary(p=>p.Key,p=>source.Where(v=>Matches(v,p.Value)).ToArray());
             ending=side[0];main=kept[0];
             prefixA=sideLengths.Max();prefixB=keptLengths.Max();
             prefixMinA=sideLengths.Min();prefixMinB=keptLengths.Min();

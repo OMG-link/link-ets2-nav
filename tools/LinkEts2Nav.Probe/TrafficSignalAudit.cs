@@ -163,7 +163,7 @@ internal static class TrafficSignalAudit
     private static bool HasBaseMap(IReadOnlyList<string> paths)
         => paths.Any(path => Path.GetFileName(path) is "base_map.scs" or "base.scs");
 
-    private static IReadOnlyList<string> MountedArchives(string root, string gameLog, FileVersionInfo version)
+    internal static IReadOnlyList<string> MountedArchives(string root, string gameLog, FileVersionInfo version)
     {
         var lines = File.ReadAllLines(gameLog);
         var build = ReplaySpeedExport.ReadBuild(lines);

@@ -18,6 +18,8 @@ public sealed class PrefabPlacement
     }
     public Vector3 ToWorldDirection(Vector3 direction)
         => new(direction.X*cos-direction.Z*sin,direction.Y,direction.X*sin+direction.Z*cos);
+    internal float ControlHeightAdjustment(int control, Vector3 mapNode)
+        => mapNode.Y - ToWorld(ControlNodes[control].Position).Y;
     public static bool TryCreate(Prefab prefab,PrefabDescriptor descriptor,out PrefabPlacement placement)
     {
         PrefabDescriptorInput.AssertInstance(prefab,descriptor);

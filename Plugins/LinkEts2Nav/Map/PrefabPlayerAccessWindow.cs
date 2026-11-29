@@ -18,7 +18,8 @@ public static class PrefabPlayerAccessWindow
 
     internal static IReadOnlyDictionary<ulong,PrefabPlayerProjection> Build(IEnumerable<PrefabPermissionSource> input,
         Func<Road,bool,IReadOnlyList<bool?>?> laneAccess,Func<Road,bool,bool?> directionAccess,Func<string,bool?> ruleAccess,
-        Func<ulong,IReadOnlyList<MapItem>>? connected=null,Action<string>? diagnostic=null,CancellationToken token=default)
+        Func<ulong,IReadOnlyList<MapItem>>? connected=null,Action<string>? diagnostic=null,CancellationToken token=default,
+        NativeLaneSeamIndex? seams = null)
     {
         var sources=input.ToArray();var starts=new int[sources.Length];int count=0;
         for(int i=0;i<sources.Length;i++){starts[i]=count;count=checked(count+sources[i].Descriptor.NavCurves.Count);}
@@ -56,16 +57,28 @@ public static class PrefabPlayerAccessWindow
                 }
             }
         }
-        // Direct prefab attachments use the original native lane slots, not a guessed spatial nearest lane.
-        var interfaces=ports.GroupBy(p=>(p.NodeUid,p.Input,p.Slot)).ToDictionary(g=>g.Key,g=>g.ToArray());
         var joined=new HashSet<Port>();
-        foreach(var p in ports.Where(p=>!p.Input&&p.NodeUid!=0))
+        var interfaces = ports.ToDictionary(p => (p.NodeUid, sources[p.Source].Prefab.Uid, p.Input, p.Slot));
+        foreach (var group in ports.Where(port => port.NodeUid != 0).GroupBy(port => port.NodeUid))
         {
-            var matches=(interfaces.GetValueOrDefault((p.NodeUid,true,p.Slot))??[]).Where(q=>q.Source!=p.Source).ToArray();
-            if(matches.Length!=1)continue;
-            var q=matches[0];
-            if((interfaces.GetValueOrDefault((p.NodeUid,false,p.Slot))??[]).Count(e=>e.Source!=q.Source)!=1)continue;
-            Edge(p.Vertex,q.Vertex);joined.Add(p);joined.Add(q);
+            ulong node = group.Key;
+            var seam = seams?.Get(node).Value;
+            if (seams is null)
+            {
+                var adjacent = group.Select(port => sources[port.Source]).DistinctBy(source => source.Prefab.Uid).Take(3).ToArray();
+                if (adjacent.Length == 2)
+                    seam = NativeLaneSeamIndex.Match(node, NativeLaneSeamIndex.Ports(adjacent[0].Prefab, adjacent[0].Descriptor, node),
+                        NativeLaneSeamIndex.Ports(adjacent[1].Prefab, adjacent[1].Descriptor, node));
+            }
+            if (seam is null) continue;
+            foreach (var pair in seam.Pairs)
+                if (interfaces.TryGetValue((node, pair.From, false, pair.ExitSlot), out var p)
+                    && interfaces.TryGetValue((node, pair.To, true, pair.EntrySlot), out var q))
+                {
+                    Edge(p.Vertex, q.Vertex);
+                    joined.Add(p);
+                    joined.Add(q);
+                }
         }
         var owners=new Dictionary<ulong,IReadOnlyList<MapItem>>();
         IReadOnlyList<MapItem> Owners(Port p)

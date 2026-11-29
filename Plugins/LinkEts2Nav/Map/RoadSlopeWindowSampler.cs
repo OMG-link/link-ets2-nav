@@ -26,7 +26,7 @@ public sealed class RoadSlopeWindowSampler(IReadOnlyDictionary<ulong,List<Road>>
     {
         var key=(node,incoming,excludePrefab,common);
         if(cached.TryGetValue(key,out var found))return found;
-        var sample=Read(node,incoming,excludePrefab,common,null,0,0,[],[]);
+        var sample=Read(node,incoming,excludePrefab,common,null,null,0,0,[],[]);
         var road=(incidentRoads.GetValueOrDefault(node)??[]).FirstOrDefault();
         Vector3? anchor=road is not null?(road.Node.Uid==node?road.Node.Position:road.ForwardNode.Position)
             :(prefabPaths??[]).Where(e=>e.Points.Count>0&&(e.StartNodeUid==node||e.EndNodeUid==node))
@@ -35,7 +35,7 @@ public sealed class RoadSlopeWindowSampler(IReadOnlyDictionary<ulong,List<Road>>
         return cached[key]=sample;
     }
 
-    private RoadSlopeWindow Read(ulong node,bool incoming,string? excludePrefab,bool common,int? lane,
+    private RoadSlopeWindow Read(ulong node,bool incoming,string? excludePrefab,bool common,int? lane,PrefabLanePath? previousPrefab,
         double covered,double rise,HashSet<ulong> roads,HashSet<ulong> usedPrefabs)
     {
         RoadSlopeWindow Result(double? angle,MissingMapObjects? dependency=null)
@@ -72,13 +72,34 @@ public sealed class RoadSlopeWindowSampler(IReadOnlyDictionary<ulong,List<Road>>
                     throw new NotSupportedException($"Road {road.Uid:X16} at node {node:X16}: slope sample {i} contains nonfinite coordinates.");
                 previous=point;
             }
-            return Read(forward?road.ForwardNode.Uid:road.Node.Uid,incoming,excludePrefab,common,lane,covered,rise,roads,usedPrefabs);
+            return Read(forward?road.ForwardNode.Uid:road.Node.Uid,incoming,excludePrefab,common,lane,null,covered,rise,roads,usedPrefabs);
         }
 
+        var nearby = incoming ? incomingPrefabs : outgoingPrefabs;
+        var seams = previousPrefab?.LaneSeams ?? (lane is null && excludePrefab is not null
+            ? nearby[node].SelectMany(e=>e.LanePaths).FirstOrDefault()?.LaneSeams : null);
+        var attachment = seams?.Get(node);
+        if (attachment?.Issue is MissingMapObjects dependency) return Result(null, dependency);
+        var seam = attachment?.Value;
+        bool Fits(PrefabLanePath path)
+        {
+            if (seam is not null && previousPrefab is not null)
+                return incoming ? LaneRouteConnections.Connects(seam,path,previousPrefab)
+                    : LaneRouteConnections.Connects(seam,previousPrefab,path);
+            if (seam is not null && lane is null && excludePrefab is not null)
+            {
+                ulong other = path.PrefabUid == seam.First.Prefab ? seam.Second.Prefab : seam.First.Prefab;
+                if (!string.Equals(excludePrefab,other.ToString("X16"),StringComparison.OrdinalIgnoreCase)) return false;
+                return seam.Pairs.Any(pair=>incoming ? pair.From==path.PrefabUid&&pair.ExitSlot==path.ExitLane
+                    : pair.To==path.PrefabUid&&pair.EntrySlot==path.EntryLane);
+            }
+            return lane is null || (incoming ? path.ExitOrder : path.EntryOrder)==lane;
+        }
         var edges=(incoming?incomingPrefabs:outgoingPrefabs)[node].Where(e=>NativeLaneGraph.Prefab(e)!=excludePrefab&&!usedPrefabs.Contains(e.LanePaths.FirstOrDefault()?.PrefabUid??0))
-            .Where(e=>e.LanePaths.Any(p=>lane is null||(incoming?p.ExitOrder:p.EntryOrder)==lane)).ToArray();
+            .Where(e=>e.LanePaths.Any(Fits)).ToArray();
         if(edges.Length==0)
         {
+            if (seam is not null) return Complete();
             if(missingConnection?.Invoke(node) is MissingMapObjects missing)
                 return Result(null,missing);
             return Complete();
@@ -86,7 +107,7 @@ public sealed class RoadSlopeWindowSampler(IReadOnlyDictionary<ulong,List<Road>>
         if(edges.Any(e=>rampPassages.Contains((NativeLaneGraph.Prefab(e)!,e.StartNodeUid,e.EndNodeUid)))
             ||common&&edges.Select(e=>incoming?e.StartNodeUid:e.EndNodeUid).Distinct().Skip(1).Any())
             return Complete();
-        var paths=edges.SelectMany(e=>e.LanePaths).Where(p=>lane is null||(incoming?p.ExitOrder:p.EntryOrder)==lane)
+        var paths=edges.SelectMany(e=>e.LanePaths).Where(Fits)
             .DistinctBy(p=>(p.PrefabUid,p.EntryLane,p.ExitLane,string.Join(',',p.CurveIndices))).ToArray();
         var windows=new List<RoadSlopeWindow>();
         foreach(var path in paths)
@@ -104,7 +125,7 @@ public sealed class RoadSlopeWindowSampler(IReadOnlyDictionary<ulong,List<Road>>
                     throw new NotSupportedException($"Prefab {path.PrefabUid:X16} at node {node:X16}: slope sample {i} on lane {path.EntryOrder}->{path.ExitOrder} contains nonfinite coordinates.");
             }
             windows.Add(Read(incoming?path.EntryNodeUid:path.ExitNodeUid,incoming,excludePrefab,common,
-                incoming?path.EntryOrder:path.ExitOrder,distance,height,new(roads),visited));
+                incoming?path.EntryOrder:path.ExitOrder,path,distance,height,new(roads),visited));
         }
         var dependencies=windows.Select(w=>w.MapIssue).OfType<MissingMapObjects>().ToArray();
         if(dependencies.Length>0)

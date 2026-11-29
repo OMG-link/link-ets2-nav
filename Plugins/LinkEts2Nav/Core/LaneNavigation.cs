@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json.Serialization;
+using LinkEts2Nav.Map;
 namespace LinkEts2Nav.Core;
 
 public enum LaneBlinker { NoBlinker=0, NoBlinkerForced=1, Right=2, Left=4 }
@@ -12,6 +13,8 @@ public sealed record PrefabLanePath(ulong PrefabUid,ulong EntryNodeUid,ulong Exi
     /// <summary>Shared player-permitted native curve graph for local continuity tools.</summary>
     [JsonIgnore]
     public NativeLaneGeometry? NativeGeometry {get;init;}
+    internal NativeLaneSeamIndex? LaneSeams { get; init; }
+    internal bool ReverseSeams { get; init; }
     public IReadOnlyList<int> CurveStartPointIndices { get; init; } = [];
     /// <summary>Native lamp command for each incoming PPD curve, aligned with CurveIndices.</summary>
     public IReadOnlyList<LaneBlinker> CurveBlinkers { get; init; } = [];
@@ -28,7 +31,11 @@ public sealed record LaneRouteTransfer(string FromEdgeId,string ToEdgeId,IReadOn
     public bool AllowedLaneChange { get; init; }
 }
 public sealed record LaneNavigationPlan(IReadOnlyList<LaneRouteSection> Sections,IReadOnlyList<LaneRouteTransfer> Transfers,
-    bool Complete,string? Failure);
+    bool Complete,string? Failure)
+{
+    [JsonIgnore]
+    public MapQueryIssue? MapIssue { get; init; }
+}
 
 /// <summary>Selects concrete lane chains subject to every official entry/exit pair, preferring continuous lanes.</summary>
 public sealed class LaneRoutePlanner
@@ -51,6 +58,13 @@ public sealed class LaneRoutePlanner
         var layers=route.Select((edge,index)=>(edge,index)).Where(p=>p.edge.Id.StartsWith("prefab:",StringComparison.Ordinal)).ToArray();
         if(layers.Length==0)return cached=new([],[],false,"当前路线没有可选择的预制件车道路径");
         if(layers.Any(p=>p.edge.LanePaths.Count==0))return cached=new([],[],false,"预制件车道图缺失，未虚构车道路径");
+        for (int i = 1; i < layers.Length; i++)
+        {
+            if (layers[i].index != layers[i - 1].index + 1) continue;
+            var path = layers[i - 1].edge.LanePaths[0];
+            if (path.LaneSeams?.Get(path.ExitNodeUid).Issue is { } issue)
+                return cached = new([], [], false, issue.Reason) { MapIssue = issue };
+        }
         var costs=new List<(int Changes,double Length)[]>();var parents=new List<int[]>();
         for(int layer=0;layer<layers.Length;layer++)
         {

@@ -43,6 +43,7 @@ public sealed class GameDataManager:IDisposable
     internal IFileSystem SequentialMapReads()=>resources.SequentialMapReads();
     internal string? NavigationIndexFile {get;}
     internal string MapPath=>mapPath;
+    internal string MapVersion {get; init;} = "unversioned dataset";
     public GameMapData Map {get;}
     public WorldDefinitionIndex World=>world.Value;
     public IReadOnlyList<string> Diagnostics=>Array.Empty<string>();
@@ -78,11 +79,18 @@ public sealed class GameDataManager:IDisposable
         {
             const string mapPath="/map/europe.mbd";
             string? indexFile=onDemand?NavigationIndexPath(mount.ArchivePaths):null;
-            var manager=new GameDataManager(mount.FileSystem,mount.ActiveModPaths,map,mapPath,mount,indexFile);
+            var manager=new GameDataManager(mount.FileSystem,mount.ActiveModPaths,map,mapPath,mount,indexFile)
+                {MapVersion=ReadGameVersion(gamePath)??"unversioned dataset"};
             transferred=true;
             return manager;
         }
         finally { if(!transferred)mount.Dispose(); }
+    }
+
+    internal static string? ReadGameVersion(string gamePath)
+    {
+        string executable = Path.Combine(gamePath, "bin", "win_x64", "eurotrucks2.exe");
+        return File.Exists(executable) ? System.Diagnostics.FileVersionInfo.GetVersionInfo(executable).FileVersion : null;
     }
 
     private static string NavigationIndexPath(IReadOnlyList<string> archives)

@@ -1,6 +1,7 @@
 using System.Numerics;
 using LinkEts2Nav.Core;
 using LinkEts2Nav.Core.Guidance;
+using LinkEts2Nav.Map;
 
 namespace LinkEts2Nav.UnitTests;
 
@@ -40,6 +41,14 @@ public sealed class NavigationManeuverTests
             order,exit,3,3,[order],passage.Points,RouteGeometry.Length(passage)){NativeGeometry=geometry};
         through=through with{LaneConnections=connections,LanePaths=Enumerable.Range(0,allThrough?3:2).Select(i=>Lane(through,i,i)).ToArray()};
         right=right with{LaneConnections=connections,LanePaths=[Lane(right,2,0)]};
+        if (!missingConnection)
+        {
+            var layout = new JunctionLaneLayout(JunctionLaneBoundary.Conflict,
+                [new(0, P(-4, -1), -4, new HashSet<ulong> { 3 }), new(1, P(0, -1), 0, new HashSet<ulong> { 3 }),
+                    new(2, P(4, -1), 4, allThrough ? new HashSet<ulong> { 3, 4 } : new HashSet<ulong> { 4 })]);
+            through = through with { JunctionLanes = layout };
+            right = right with { JunctionLanes = layout };
+        }
         var target=turning?right:through;
         var action=Assert.Single(Detector.FindSequence([incoming,target],0,[incoming,through,right]));
         Assert.Equal(expectedKind,action.Kind);
@@ -440,11 +449,12 @@ public sealed class NavigationManeuverTests
     }
 
     [Fact]
-    public void ComplexCircularPrefabCannotBecomeANetLeftTurnOrSkipToALaterInstruction()
+    public void NativeWindingPassageConfirmsItsEndAndPreservesTheLaterTurn()
     {
         var entry = R("entry", 1, 2, P(0, 100), P(0, 0));
         var circular = R("prefab:CIRCLE:0:1", 2, 3, P(0, 0), P(0, -1),
-            P(40, -1), P(40, -41), P(-40, -41), P(-40, -1), P(-41, -1)) with{Junction=new(2,2,1)};
+            P(40, -1), P(40, -41), P(-40, -41), P(-40, -1), P(-41, -1)) with
+            { Junction = new(2, 2, 1), NativeEntryTangent = -Vector3.UnitZ, NativeExitTangent = -Vector3.UnitX };
         var alternative = R("prefab:CIRCLE:0:2", 2, 4, P(0, 0), P(0, -60)) with{Junction=new(2,2,1)};
         var exit = R("exit", 3, 5, P(-41, -1), P(-141, -1));
         var straight = R("straight", 4, 6, P(0, -60), P(0, -160));
@@ -452,13 +462,68 @@ public sealed class NavigationManeuverTests
         var laterStraight = J("later-straight", 5, 8, P(-141, -1), P(-241, -1)) with{NativeEntryTangent=-Vector3.UnitX};
         DirectedRoad[] route = [entry, circular, exit, laterTurn];
         DirectedRoad[] graph = [entry, circular, alternative, exit, straight, laterTurn, laterStraight];
-        Assert.Null(Detector.FindNext(route, 0, graph));
-        Assert.Null(Detector.FindNext(route, 105, graph)); // still inside the complex junction
+        var sequence = Detector.FindSequence(route, 0, graph, out double confirmed);
+        Assert.Equal(new[] { ManeuverKind.TurnLeft, ManeuverKind.TurnRight }, sequence.Select(action => action.Kind));
+        Assert.Equal(route.Sum(RouteGeometry.Length), confirmed, .001);
+        var whileInside = Assert.Single(Detector.FindSequence(route, 105, graph, out confirmed));
+        Assert.Equal(ManeuverKind.TurnRight, whileInside.Kind);
+        Assert.Equal(route.Sum(RouteGeometry.Length), confirmed, .001);
         double circularLength = circular.Points.Zip(circular.Points.Skip(1))
             .Sum(p => (double)Vector3.Distance(p.First, p.Second));
         var after = Detector.FindNext(route, 100 + circularLength + 10, graph);
         Assert.Equal(ManeuverKind.TurnRight, after!.Kind);
         Assert.Equal("exit", after.EntryId);
+    }
+
+    [Fact]
+    public void SoleForwardOutletRecordsWhyItDoesNotNeedAnAction()
+    {
+        var selected = J("prefab:SOLE:0:1", 2, 3, P(0, 0), P(0, -100))
+            with { NativeEntryTangent = -Vector3.UnitZ, NativeExitTangent = -Vector3.UnitZ };
+        var reversal = J("prefab:SOLE:0:2", 2, 4, P(0, 0), P(0, 100))
+            with { NativeEntryTangent = -Vector3.UnitZ, NativeExitTangent = Vector3.UnitZ };
+        var detector = Detector;
+        Assert.Empty(detector.FindSequence([selected], 0, [selected, reversal], out double confirmed));
+        Assert.Equal(RouteGeometry.Length(selected), confirmed, .001);
+        Assert.Equal(JunctionNoActionReason.SoleForwardOutlet, detector.JunctionNoActions[0]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SoleNativeOutletIsPlannedEvenWhenJoinPriorityIsUndetermined(bool turns)
+    {
+        Vector3 exit = turns ? -Vector3.UnitX : -Vector3.UnitZ;
+        Vector3 end = P(0, -60);
+        NativeLaneGeometry geometry = new(71, [
+            new(0, P(0, 0), end, -Vector3.UnitZ, exit, [], []),
+            new(1, P(10, 0), end, -Vector3.UnitZ, exit, [], [])
+        ]);
+        LaneConnection[] lanes = [new(2, 0, 3, 0), new(4, 0, 3, 0)];
+        DirectedRoad Passage(ulong entry, int curve, Vector3 start)
+        {
+            Vector3[] points = [start, end];
+            return R($"prefab:TIED:{curve}:2", entry, 3, points) with
+            {
+                Junction = new(2, 2, 1),
+                NativeEntryTangent = -Vector3.UnitZ, NativeExitTangent = exit, LaneConnections = lanes,
+                LanePaths = [new(71, entry, 3, 0, 0, 0, 0, 1, 1, [curve], points, Vector3.Distance(start, end))
+                    { NativeGeometry = geometry }]
+            };
+        }
+        var selected = Passage(2, 0, P(0, 0));
+        var peer = Passage(4, 1, P(10, 0));
+        Assert.Equal(RoadJoinRole.Ambiguous, RoadJoinClassifier.Classify(selected).Role);
+        var detector = Detector;
+        var actions = detector.FindSequence([selected], 0, [selected, peer], out double confirmed, out bool unresolved);
+        Assert.False(unresolved);
+        Assert.Equal(RouteGeometry.Length(selected), confirmed, .001);
+        if (turns) Assert.Equal(ManeuverKind.TurnLeft, Assert.Single(actions).Kind);
+        else
+        {
+            Assert.Empty(actions);
+            Assert.Equal(JunctionNoActionReason.SoleOutletFollowsNativeLanes, detector.JunctionNoActions[0]);
+        }
     }
 
     [Fact]

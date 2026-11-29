@@ -185,18 +185,25 @@ public sealed class RoundaboutMapIndex
             structures[declared.Id]=declared;
             classified.UnionWith(declared.PrefabUids);
         }
+        classified.UnionWith(structures.Values.SelectMany(structure => structure.PrefabUids));
+        var prefabsBySector = prefabs.ToLookup(prefab => prefab.Value.Sector);
+        var curvesByOwner = graph.Values.ToLookup(curve => curve.Key.ItemUid);
         foreach (var sector in fresh)
         {
             token.ThrowIfCancellationRequested();
             // All dictionaries used to memoize this sector's search die with this builder.
-            var builder = new RoundaboutBuilder(graph);
+            var builder = new RoundaboutBuilder(graph, curvesByOwner);
             var additions = new List<RoundaboutStructure>();
             var missing = new HashSet<RoundaboutBoundaryDependency>();
-            foreach (var pair in prefabs.Where(p => p.Value.Sector == sector).OrderBy(p => p.Key))
+            foreach (var pair in prefabsBySector[sector].OrderBy(p => p.Key))
             {
-                if (structures.Values.Concat(additions).Any(r => r.PrefabUids.Contains(pair.Key))) continue;
+                if (classified.Contains(pair.Key)) continue;
                 var found = builder.Find(pair.Key, pair.Value.Entrances, token);
-                if (found is not null) additions.Add(found);
+                if (found is not null)
+                {
+                    additions.Add(found);
+                    classified.UnionWith(found.PrefabUids);
+                }
                 else missing.UnionWith(builder.BoundaryDependencies);
             }
             foreach(var check in builder.DirectionChecks)diagnostics.Add(check.ToString());

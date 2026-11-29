@@ -13,8 +13,6 @@ public sealed class ComponentManeuverPlanner
     public IReadOnlyDictionary<int,IReadOnlyList<NavigationManeuver>> Build(IReadOnlyList<DirectedRoad> route,
         IReadOnlyList<DirectedRoad> source,LaneNavigationPlan? selected=null,Func<ulong,MapQueryIssue>? missing=null,Func<int,bool>? excludeVisit=null)
     {
-        if(!ReferenceEquals(graph,source))
-        {index=ComponentContinuityIndex.Build(new(source),missing);graph=source;}
         var result=new Dictionary<int,IReadOnlyList<NavigationManeuver>>();var issues=new List<MapQueryIssue>();var unresolved=new List<NavigationUnresolvedSpan>();
         var selections=(selected?.Sections??[]).ToDictionary(s=>s.SourceVisitIndex,s=>s.Path);
 #if DEBUG
@@ -26,6 +24,8 @@ public sealed class ComponentManeuverPlanner
         {
             if(excludeVisit?.Invoke(i)==true)continue;
             var edge=route[i];if(edge.Junction?.IsJunction==true||edge.ReturnsToEntry)continue;
+            if(!ReferenceEquals(graph,source))
+            {index=ComponentContinuityIndex.Build(new(source),missing);graph=source;}
             var entry=index!.ForEntry(edge.Id);var exit=index.ForExit(edge.Id);
             if(entry is null&&exit is null)
             {

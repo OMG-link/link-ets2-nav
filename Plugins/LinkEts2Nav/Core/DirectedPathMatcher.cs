@@ -6,12 +6,14 @@ namespace LinkEts2Nav.Core;
 /// <summary>Native prefab control-interface and crossing counts.</summary>
 public sealed record PrefabJunctionInfo(int EntranceCount,int ExitCount,int CrossingCount)
 {
-    public bool IsJunction => EntranceCount>=2 && ExitCount>=2 && CrossingCount>0;
+    public bool IsJunction => IsCrossingApproach ?? (EntranceCount>=2 && ExitCount>=2 && CrossingCount>0);
+    internal bool? IsCrossingApproach { get; init; }
+    internal bool? IsForkApproach { get; init; }
     public int InterfaceCount { get; init; }
     /// <summary>Native control-interface widths, measured between the outermost input/output lane centers.</summary>
     public IReadOnlyList<double> InterfaceWidths { get; init; }=[];
-    public bool IsRampJunction => !IsJunction && CrossingCount==0 && InterfaceCount>=3
-        && ExitCount>=2;
+    public bool IsRampJunction => !IsJunction && (IsForkApproach ?? ((IsCrossingApproach == false || CrossingCount==0) && InterfaceCount>=3
+        && ExitCount>=2));
     /// <summary>Opposite-direction exits do not create a choice for this approach.</summary>
     public bool IsRampPassage(int reachableExitInterfaces)=>IsRampJunction&&reachableExitInterfaces>=2;
     public bool IsAnyJunction => IsJunction || IsRampJunction;
@@ -42,6 +44,8 @@ public sealed record DirectedRoad(
     /// <summary>Loaded road-reference half-width; absent for prefabs and unresolved road definitions.</summary>
     public double? ReferenceHalfWidthMeters { get; init; }
     public PrefabJunctionInfo? Junction { get; init; }
+    internal LinkEts2Nav.Map.JunctionLaneLayout? JunctionLanes { get; init; }
+    internal LinkEts2Nav.Map.MissingMapObjects? JunctionLaneDependency { get; init; }
     /// <summary>Only the chosen entrance and exit are interfaces at least three meters wide.</summary>
     public bool IsMinorStraight { get; init; }
     /// <summary>World-space endpoint tangents from native PPD rotations.</summary>

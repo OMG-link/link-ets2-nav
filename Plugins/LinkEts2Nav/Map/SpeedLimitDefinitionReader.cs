@@ -238,7 +238,7 @@ public sealed class SpeedLimitDefinitionReader
         if(road.LeftHandTraffic)Array.Reverse(lanes);
         return Array.AsReadOnly(lanes);
     }
-    public bool? RulePlayerAccess(string name)=>playerAccess.Read(string.IsNullOrEmpty(name)||name.StartsWith("traffic_rule.",StringComparison.Ordinal)?name:"traffic_rule."+name);
+    public bool? RulePlayerAccess(string name)=>name is "cross_line" or "cross_line_s" ? null : playerAccess.Read(string.IsNullOrEmpty(name)||name.StartsWith("traffic_rule.",StringComparison.Ordinal)?name:"traffic_rule."+name);
 
     private bool HasSingleTrackRule(string name,HashSet<string> seen)
     {

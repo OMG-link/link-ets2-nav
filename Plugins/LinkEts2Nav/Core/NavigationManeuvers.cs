@@ -50,7 +50,7 @@ public sealed record NavigationManeuver(string Id, ManeuverKind Kind, double Dis
     public NavigationAnnouncementMode AnnouncementMode { get; init; }
     /// <summary>Optional action-specific wording; distance scheduling remains shared.</summary>
     public string? Instruction { get; init; }
-    /// <summary>Direction and required entry lanes for the final approach to an ordinary junction.</summary>
+    /// <summary>Direction and required lanes at the stopping or conflict boundary of a junction.</summary>
     public string? JunctionLaneInstruction { get; init; }
     public string? NearInstruction { get; init; }
     public string? ExecutionInstruction { get; init; }
@@ -65,6 +65,14 @@ public sealed record NavigationManeuver(string Id, ManeuverKind Kind, double Dis
     public LaneActionInterval? ApproachInterval { get; init; }
 }
 
+internal enum JunctionNoActionReason
+{
+    AlreadyEntered,
+    SoleForwardOutlet,
+    SoleOutletFollowsNativeLanes,
+    NativeReturnDoesNotReverseHeading
+}
+
 /// <summary>
 /// Derives instructions from a continuous directed route and its legal outgoing connections.
 /// Own one detector on a serialized loop. Graph snapshots must be immutable; their lookup
@@ -75,6 +83,8 @@ public sealed class NavigationManeuverDetector
     internal ComponentManeuverPlanner Components {get;}=new();
     internal Func<ulong,LinkEts2Nav.Map.MapQueryIssue>? MissingConnection {get;set;}
     internal IReadOnlyList<NavigationUnresolvedSpan> OrdinaryUnresolvedSpans=>UnresolvedSpans.Except(Components.Unresolved).ToArray();
+    internal IReadOnlyDictionary<int, JunctionNoActionReason> JunctionNoActions { get; private set; } =
+        new Dictionary<int, JunctionNoActionReason>();
     public IReadOnlyList<RoadForkDiagnostic> ForkDiagnostics { get; private set; }=[];
     public IReadOnlyList<NavigationUnresolvedSpan> UnresolvedSpans { get; private set; }=[];
     private const double TurnAngleDegrees = 45;
@@ -125,6 +135,8 @@ public sealed class NavigationManeuverDetector
         ArgumentNullException.ThrowIfNull(route);
         ArgumentNullException.ThrowIfNull(graph);
         var result = new List<NavigationManeuver>();
+        var noActions = new Dictionary<int, JunctionNoActionReason>();
+        JunctionNoActions = noActions;
         var forkIssues=new List<RoadForkDiagnostic>();ForkDiagnostics=forkIssues;
         var ranges=roundaboutRanges??[];
         ValidateRoundaboutRanges(route,ranges);
@@ -156,6 +168,7 @@ public sealed class NavigationManeuverDetector
                     SpeechSequenceStartDistanceMeters=a.SpeechSequenceStartDistanceMeters-vehicleAlong}));
                 confirmedUntil=ring.EndMeters;offset=ring.EndMeters;i=ring.EndVisitIndexExclusive-1;continue;
             }
+            if (end >= vehicleAlong && current.JunctionLaneDependency is not null) return result;
             // A PPD can assign both ends of parallel, straight service lanes to
             // one SDK interface. A U-turn requires the permitted lanes to reverse.
             if(current.ReturnsToEntry&&current.LanePaths.Any(p=>p.CurveIndices.Count>0&&p.LengthMeters>.001
@@ -164,7 +177,10 @@ public sealed class NavigationManeuverDetector
                 if(end>=vehicleAlong && (current.ObservedLane is {} observed?ReversesHeading(observed):current.LanePaths.All(ReversesHeading)))
                     result.Add(new("return:"+current.Id,ManeuverKind.UTurn,offset-vehicleAlong,current.Id,current.Id)
                         {JunctionId="prefab:"+PrefabKey(current),EntryDistanceMeters=offset-vehicleAlong,EndDistanceMeters=end-vehicleAlong,
+                            JunctionLaneInstruction=JunctionInstruction(current,ManeuverKind.UTurn),
                             UseJunctionOrdinal=current.Junction?.IsAnyJunction==true});
+                else if (end >= vehicleAlong)
+                    noActions[i] = JunctionNoActionReason.NativeReturnDoesNotReverseHeading;
                 confirmedUntil=end;offset=end;continue;
             }
             // Non-crossing components have one authority for roles, lane fate,
@@ -184,29 +200,52 @@ public sealed class NavigationManeuverDetector
             if (PrefabKey(current) is null) confirmedUntil = end;
             if (PrefabKey(current) is { } prefab && end >= vehicleAlong)
             {
-                // Unsupported winding geometry remains a barrier while the vehicle
-                // approaches or traverses it. A normal, already entered turn does not.
                 var connections = prefabStarts.GetValueOrDefault((prefab, current.StartNodeUid)) ?? [];
+                string? laneSelection = current.JunctionLanes?.Instruction(current.EndNodeUid);
+                var previous = i > 0 ? route[i - 1] : null;
+                var following = i + 1 < route.Count ? route[i + 1] : null;
                 bool rampJunction=current.Junction?.IsRampPassage(connections.Length)==true;
                 bool anyJunction=current.Junction?.IsJunction==true||rampJunction;
-                bool structuralSingle=connections.Length==1&&anyJunction;
-                if(!structuralSingle&&current.ForkInfo is null&&ComplexInternalBend(current))return result;
-                if (!structuralSingle&&ComplexInternalBend(current)) return result;
                 if (offset < vehicleAlong)
                 {
                     if ((prefabEnds.GetValueOrDefault((prefab, current.EndNodeUid)) ?? [])
                         .Any(e => e.StartNodeUid != current.StartNodeUid))
                     {
                         var role = RoadJoinClassifier.Classify(current).Role;
-                        if (role is RoadJoinRole.Entering or RoadJoinRole.Ambiguous)
+                        if (role == RoadJoinRole.Entering || role == RoadJoinRole.Ambiguous
+                            && (!HasNativePassage(current) || current.JoinPriorityDependency is not null))
                         { hasUnresolvedJoin = true; firstUnresolvedJoinAlong = Math.Min(firstUnresolvedJoinAlong, offset); unresolvedSpans.Add(new(offset,end)); }
                     }
+                    noActions[i] = JunctionNoActionReason.AlreadyEntered;
                     confirmedUntil = end; offset = end; continue;
                 }
-                if (connections.Length!=1&&!NativeGeometrySupported(current)) return result;
-                if (!connections.Any(g => g[0].EndNodeUid == current.EndNodeUid)) return result;
+                if (!connections.Any(g => g[0].EndNodeUid == current.EndNodeUid))
+                {
+                    forkIssues.Add(new(prefab, current.StartNodeUid, current.EndNodeUid, "The selected outlet is absent from the current native graph."));
+                    return result;
+                }
                 if (connections.Length == 1)
                 {
+                    if (laneSelection is not null)
+                    {
+                        var direction = NativeTangent(current, true) is {} laneEntry && NativeTangent(current, false) is {} laneExit
+                            ? LaneSelectionDirection(Angle(laneEntry, laneExit)) : (ManeuverKind?)null;
+                        var kind = direction == ManeuverKind.Straight ? ManeuverKind.ChooseLanes : direction;
+                        result.Add(new($"prefab:{prefab}:{current.StartNodeUid:X16}:{current.EndNodeUid:X16}", kind ?? ManeuverKind.ChooseLanes,
+                            offset - vehicleAlong, previous?.Id ?? current.Id, following?.Id ?? current.Id)
+                        {
+                            EntryDistanceMeters = offset - vehicleAlong, EndDistanceMeters = end - vehicleAlong,
+                            JunctionId = "prefab:" + prefab, UseJunctionOrdinal = kind.HasValue && kind != ManeuverKind.ChooseLanes,
+                            Instruction = direction is null ? "请" + laneSelection
+                                : kind == ManeuverKind.ChooseLanes ? NavigationPrompts.Action(direction.Value) : null,
+                            JunctionLaneInstruction = direction is null ? "请" + laneSelection
+                                : NavigationPrompts.Action(direction.Value) + "，" + laneSelection,
+                            HasSeparateApproachRoad = previous is not null && PrefabKey(previous) is null
+                        });
+                        confirmedUntil = end;
+                        offset = end;
+                        continue;
+                    }
                     // Native shared curves prove an immediate side-road join even
                     // when the through entrance also has another legal outlet.
                     var direct=DirectJunctionJoin.Find(current,prefabEnds.GetValueOrDefault((prefab,current.EndNodeUid))??[]);
@@ -227,11 +266,33 @@ public sealed class NavigationManeuverDetector
                         confirmedUntil=end;offset=end;continue;
                     }
                     var merge = MergeDecision(current, prefab);
+                    if (merge.Ambiguous && HasNativePassage(current) && current.JoinPriorityDependency is null)
+                    {
+                        // A priority tie at a confluence does not create another
+                        // route choice. All approach lanes reach this sole outlet.
+                        if (NativeTangent(current, true) is not { } entry || NativeTangent(current, false) is not { } exit)
+                            throw MissingJunctionDirection(current);
+                        var direction = LaneSelectionDirection(Angle(entry, exit));
+                        if (direction == ManeuverKind.Straight)
+                            noActions[i] = JunctionNoActionReason.SoleOutletFollowsNativeLanes;
+                        else
+                            result.Add(new($"prefab:{prefab}:{current.StartNodeUid:X16}:{current.EndNodeUid:X16}", direction,
+                                offset - vehicleAlong, previous?.Id ?? current.Id, following?.Id ?? current.Id)
+                            {
+                                EntryDistanceMeters = offset - vehicleAlong,
+                                EndDistanceMeters = end - vehicleAlong,
+                                JunctionId = "prefab:" + prefab,
+                                UseJunctionOrdinal = true,
+                                HasSeparateApproachRoad = previous is not null && PrefabKey(previous) is null
+                            });
+                        confirmedUntil = end;
+                        offset = end;
+                        continue;
+                    }
                     if (merge.Ambiguous)
                     { hasUnresolvedJoin = true; firstUnresolvedJoinAlong = Math.Min(firstUnresolvedJoinAlong, offset); unresolvedSpans.Add(new(offset,end)); }
                     if (merge.Kind is { } mergeKind)
                     {
-                        if(ComplexInternalBend(current)||!NativeGeometrySupported(current))return result;
                         result.Add(new($"merge:{prefab}:{current.StartNodeUid:X16}:{current.EndNodeUid:X16}",
                             mergeKind, offset - vehicleAlong, i > 0 ? route[i - 1].Id : current.Id,
                             i + 1 < route.Count ? route[i + 1].Id : current.Id)
@@ -251,48 +312,31 @@ public sealed class NavigationManeuverDetector
                 // All angle-based maneuvers share this junction-only rule.
                 if (connections.Length >= 2 && current.Junction?.IsJunction == true)
                 {
-                    var previous = i > 0 ? route[i - 1] : null;
-                    var following = i + 1 < route.Count ? route[i + 1] : null;
                     var entry = NativeTangent(current, true);
-                    if (entry is null) return result;
-                    var exits = new List<(ulong End, Vector2 Direction, string? RoadType)>();
-                    Vector2? chosen = null;
-                    foreach (var group in connections)
+                    var chosen = NativeTangent(current, false);
+                    var exits = entry.HasValue && chosen.HasValue
+                        ? JunctionExitDirections(current, connections, previous, following) : null;
+                    bool mainContinuation = false;
+                    ManeuverKind? actionDirection = exits is null ? null : ClassifyJunctionAngles(entry!.Value,
+                        chosen!.Value, exits, previous?.RoadType, current.EndNodeUid, out mainContinuation);
+                    if (actionDirection is null && (laneSelection is not null || exits is null && HasNativePassage(current)))
                     {
-                        var valid = group.Where(Valid).Where(NativeGeometrySupported).ToArray();
-                        if (valid.Length == 0) return result;
-                        Vector2? direction;
-                        string? roadType = null;
-                        if (group[0].EndNodeUid == current.EndNodeUid)
-                        {
-                            direction = NativeTangent(current, false);
-                            chosen = direction;
-                            roadType = following?.RoadType;
-                        }
-                        else
-                        {
-                            var outside = (roadStarts.GetValueOrDefault(group[0].EndNodeUid) ?? [])
-                                .Where(e => previous is null || e.Id != previous.Id)
-                                .GroupBy(e => (e.Id, e.StartNodeUid, e.EndNodeUid)).Select(g => g.First()).ToArray();
-                            if (outside.Length > 1) return result;
-                            if (outside.Length == 1)
-                            {
-                                if (!Valid(outside[0]) || !valid.Any(c => Connected(c, outside[0]))) return result;
-                                roadType = outside[0].RoadType;
-                            }
-                            var headings = valid.Select(c => NativeTangent(c, false)).ToArray();
-                            if (headings.Any(h => h is null)) return result;
-                            direction = headings[0];
-                            if (headings.Any(h => Vector2.Dot(direction!.Value, h!.Value) < .98f)) return result;
-                        }
-                        if (direction is null) return result;
-                        exits.Add((group[0].EndNodeUid, direction.Value, roadType));
+                        if (!entry.HasValue || !chosen.HasValue)
+                            throw MissingJunctionDirection(current);
+                        actionDirection = LaneSelectionDirection(Angle(entry.Value, chosen.Value));
                     }
-                    if (chosen is null) return result;
-                    if (ClassifyJunctionAngles(entry.Value, chosen.Value, exits, previous?.RoadType, current.EndNodeUid, out bool mainContinuation) is { } kind)
+                    if (actionDirection is null)
                     {
-                        string? lanes=JunctionLaneSelection(current);
-                        bool chooseForStraight=lanes is not null&&kind==ManeuverKind.Straight;
+                        if (exits is null)
+                        {
+                            forkIssues.Add(new(prefab, current.StartNodeUid, current.EndNodeUid, "The route has no verified native outlet direction."));
+                            return result;
+                        }
+                        noActions[i] = JunctionNoActionReason.SoleForwardOutlet;
+                    }
+                    if (actionDirection is { } kind)
+                    {
+                        bool chooseForStraight=laneSelection is not null&&kind==ManeuverKind.Straight;
                         result.Add(new($"prefab:{prefab}:{current.StartNodeUid:X16}:{current.EndNodeUid:X16}",
                             chooseForStraight?ManeuverKind.ChooseLanes:kind, offset - vehicleAlong, previous?.Id ?? current.Id, following?.Id ?? current.Id)
                         {
@@ -301,10 +345,11 @@ public sealed class NavigationManeuverDetector
                             UseJunctionOrdinal = !chooseForStraight && kind != ManeuverKind.Straight,
                             HasSeparateApproachRoad = previous is not null && PrefabKey(previous) is null,
                             Instruction=chooseForStraight?NavigationPrompts.Action(kind):null,
-                            JunctionLaneInstruction=lanes is null?null:NavigationPrompts.Action(kind)+"，"+lanes,
+                            JunctionLaneInstruction=laneSelection is null?null:NavigationPrompts.Action(kind)+"，"+laneSelection,
                             IsMainRoadContinuation = mainContinuation&&!chooseForStraight,
                             IsMinorStraight=kind==ManeuverKind.Straight&&!chooseForStraight&&current.IsMinorStraight,
-                            StraightExitSides=AlternativeExitSides(entry.Value,chosen.Value,current.EndNodeUid,exits.Select(e=>(e.End,e.Direction)))
+                            StraightExitSides=exits is null ? NavigationSide.None
+                                : AlternativeExitSides(entry!.Value, chosen!.Value, current.EndNodeUid, exits.Select(e=>(e.End,e.Direction)))
                         });
                     }
                 }
@@ -322,6 +367,43 @@ public sealed class NavigationManeuverDetector
             offset = end;
         }
         return result.OrderBy(a=>a.DistanceMeters).ToArray();
+    }
+
+    private List<(ulong End, Vector2 Direction, string? RoadType)>? JunctionExitDirections(DirectedRoad current,
+        DirectedRoad[][] connections, DirectedRoad? previous, DirectedRoad? following)
+    {
+        var exits = new List<(ulong End, Vector2 Direction, string? RoadType)>();
+        foreach (var group in connections)
+        {
+            ulong exit = group[0].EndNodeUid;
+            var valid = group.Where(Valid).Where(NativeGeometrySupported).ToArray();
+            if (valid.Length == 0) return null;
+            Vector2? direction;
+            string? roadType = null;
+            if (exit == current.EndNodeUid)
+            {
+                direction = NativeTangent(current, false);
+                roadType = following?.RoadType;
+            }
+            else
+            {
+                var outside = (roadStarts.GetValueOrDefault(exit) ?? []).Where(edge => previous is null || edge.Id != previous.Id)
+                    .DistinctBy(edge => (edge.Id, edge.StartNodeUid, edge.EndNodeUid)).ToArray();
+                if (outside.Length > 1) return null;
+                if (outside.Length == 1)
+                {
+                    if (!Valid(outside[0]) || !valid.Any(edge => Connected(edge, outside[0]))) return null;
+                    roadType = outside[0].RoadType;
+                }
+                var headings = valid.Select(edge => NativeTangent(edge, false)).ToArray();
+                direction = headings[0];
+                if (!direction.HasValue || headings.Any(heading => !heading.HasValue
+                    || Vector2.Dot(direction.Value, heading.Value) < .98f)) return null;
+            }
+            if (direction is null) return null;
+            exits.Add((exit, direction.Value, roadType));
+        }
+        return exits;
     }
 
     [System.Diagnostics.Conditional("DEBUG")]
@@ -355,20 +437,27 @@ public sealed class NavigationManeuverDetector
         indexedGraph = graph;
     }
 
-    private static string? JunctionLaneSelection(DirectedRoad passage)
-    {
-        if(passage.LaneConnections is not {} topology || passage.LanePaths.FirstOrDefault() is not {} path
-            || path.EntryLaneCount<2 || path.NativeGeometry is not {} geometry)return null;
+    private static string? JunctionInstruction(DirectedRoad passage, ManeuverKind direction)
+        => passage.JunctionLanes?.Instruction(passage.EndNodeUid) is { } lanes
+            ? NavigationPrompts.Action(direction) + "，" + lanes
+            : null;
 
-        // Slots identify native connections. Orders count from the driver's left.
-        // An unaccounted entrance lane is missing evidence about its possible exits.
-        var inputs=geometry.Inputs.Where(p=>p.NodeUid==passage.StartNodeUid).OrderBy(p=>p.Order).ToArray();
-        var outlets=topology.Where(c=>c.EntryNode==passage.StartNodeUid).ToLookup(c=>c.EntryLane);
-        if(inputs.Length!=path.EntryLaneCount||inputs.Where((p,i)=>p.Order!=i||!outlets.Contains(p.Slot)).Any())return null;
-        var selected=inputs.Where(p=>outlets[p.Slot].Any(c=>c.ExitNode==passage.EndNodeUid)).ToArray();
-        if(!selected.Select(p=>p.Slot).ToHashSet().SetEquals(passage.LanePaths.Select(p=>p.EntryLane)))return null;
-        return LaneInstructionFormatter.Selection(inputs.Length,selected.Select(p=>p.Order).ToArray());
-    }
+    private static bool HasNativePassage(DirectedRoad passage)
+        => passage.LanePaths.Count > 0 && passage.LanePaths.All(path => path.NativeGeometry is not null
+            && path.EntryNodeUid == passage.StartNodeUid && path.ExitNodeUid == passage.EndNodeUid && path.CurveIndices.Count > 0);
+
+    private static NavigationContractException MissingJunctionDirection(DirectedRoad passage)
+        => new($"{passage.JunctionLanes?.MapContext}, {passage.Id}, "
+            + $"approach {passage.StartNodeUid:X16}, exit {passage.EndNodeUid:X16}, "
+            + $"boundaries [{passage.JunctionLanes?.BoundaryEvidence}]: the junction choice requires a native direction.");
+
+    private static ManeuverKind LaneSelectionDirection(double angle) => angle switch
+    {
+        <= -150 or >= 150 => ManeuverKind.UTurn,
+        <= -TurnAngleDegrees => ManeuverKind.TurnLeft,
+        >= TurnAngleDegrees => ManeuverKind.TurnRight,
+        _ => ManeuverKind.Straight
+    };
 
     private (ManeuverKind? Kind, bool Ambiguous) MergeDecision(DirectedRoad selected, string prefab)
     {
@@ -395,23 +484,6 @@ public sealed class NavigationManeuverDetector
         }
         if (Math.Abs(side) < .1) return (null, true);
         return (side > 0 ? ManeuverKind.MergeLeft : ManeuverKind.MergeRight, false);
-    }
-
-    private static bool ComplexInternalBend(DirectedRoad prefab)
-    {
-        Vector2? previous = null;
-        double absoluteDegrees = 0;
-        for (int i = FirstLanePoint(prefab); i < LastLanePoint(prefab); i++)
-        {
-            var delta = prefab.Points[i + 1] - prefab.Points[i];
-            var horizontal = new Vector2(delta.X, delta.Z);
-            if (horizontal.LengthSquared() <= .000001f) continue;
-            var direction = Vector2.Normalize(horizontal);
-            if (previous is { } before) absoluteDegrees += Math.Abs(Angle(before, direction));
-            if (absoluteDegrees > 160) return true;
-            previous = direction;
-        }
-        return false;
     }
 
     /// <summary>Junction rule: classify all turns, reversals and shallow directions together.

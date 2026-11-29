@@ -61,7 +61,7 @@ public sealed class ReloadableSpeechHandoffTests:IDisposable
         await Await(first.CancellationSeen.Task);Assert.False(first.DisposeEntered.Task.IsCompleted);Assert.False(switching.IsCompleted);
         first.AllowExit.SetResult();Assert.True(await switching.WaitAsync(TimeSpan.FromSeconds(4),TestContext.Current.CancellationToken));
         await Await(second.Started.Task);Assert.True(first.Disposed);Assert.Equal(1,first.DisposeCalls);
-        Assert.Same(names,resources.Names);Assert.Contains("Paris",names);Assert.Equal(next,settings.Read().ActiveDirectory);
+        Assert.DoesNotContain("Paris",names);Assert.Contains("Paris",resources.Names);Assert.Equal(next,settings.Read().ActiveDirectory);
         var events=order.ToArray();Assert.True(Array.IndexOf(events,"cancel-old")<Array.IndexOf(events,"exit-old"));
         Assert.True(Array.IndexOf(events,"exit-old")<Array.IndexOf(events,"dispose-old"));
         Assert.True(Array.IndexOf(events,"dispose-old")<Array.IndexOf(events,"start-new"));

@@ -1,3 +1,4 @@
+using LinkEts2Nav.Core;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -10,6 +11,12 @@ public sealed record SpeechUsageEntry(string Text,DateTimeOffset FirstSeenAt,Dat
     public long EnqueuedCount {get;init;}
     public long PlayedCount {get;init;}
     public long FallbackCount {get;init;}
+    public long GenericFallbackPlayedCount {get;init;}
+    public long RecordedFragmentPlayedCount {get;init;}
+    public long HybridPlayedCount {get;init;}
+    public long LocalSynthesisPlayedCount {get;init;}
+    public long WaitCount {get;init;}
+    public double WaitMilliseconds {get;init;}
     public long PlaybackFailureCount {get;init;}
     public long SupersededCount {get;init;}
     public long WithdrawnCount {get;init;}
@@ -68,9 +75,15 @@ public sealed class SpeechUsageCollector
         Contexts=e.Contexts.Append(new(speech.Source,speech.Stage??(speech.IsNotification?"Notification":"Unknown"),speech.EventDescription??""))
             .Distinct().OrderBy(c=>c.Source,StringComparer.Ordinal).ThenBy(c=>c.Stage,StringComparer.Ordinal).ThenBy(c=>c.EventDescription,StringComparer.Ordinal).ToArray()
     });
-    public void Played(string text,SpeechPlaybackOrigin origin)=>Change(text,e=>origin==SpeechPlaybackOrigin.Fallback
+    public void Played(string text,SpeechPlaybackOrigin origin,SpeechAudioSource? source=null,bool genericFallback=false)=>Change(text,e=>origin==SpeechPlaybackOrigin.Fallback
         ?e with{FallbackCount=e.FallbackCount+1}
-        :e with{PlayedCount=e.PlayedCount+1,ExactPackPlayedCount=e.ExactPackPlayedCount+(origin==SpeechPlaybackOrigin.ExactPack?1:0)});
+        :e with{PlayedCount=e.PlayedCount+1,ExactPackPlayedCount=e.ExactPackPlayedCount+(source==SpeechAudioSource.Recording||origin==SpeechPlaybackOrigin.ExactPack?1:0),
+            GenericFallbackPlayedCount=e.GenericFallbackPlayedCount+(genericFallback?1:0),
+            RecordedFragmentPlayedCount=e.RecordedFragmentPlayedCount+(source==SpeechAudioSource.RecordedFragments?1:0),
+            HybridPlayedCount=e.HybridPlayedCount+(source==SpeechAudioSource.Hybrid?1:0),
+            LocalSynthesisPlayedCount=e.LocalSynthesisPlayedCount+(source==SpeechAudioSource.LocalSynthesis?1:0)});
+    public void Waited(string text,double milliseconds)=>Change(text,e=>e with
+        {WaitCount=e.WaitCount+1,WaitMilliseconds=e.WaitMilliseconds+milliseconds});
     public void PlaybackFailed(string text)=>Change(text,e=>e with{PlaybackFailureCount=e.PlaybackFailureCount+1});
     public void Superseded(string text)=>Change(text,e=>e with{SupersededCount=e.SupersededCount+1});
     public void Withdrawn(string text)=>Change(text,e=>e with{WithdrawnCount=e.WithdrawnCount+1});
@@ -203,12 +216,14 @@ public sealed class SpeechUsageStore:IAsyncDisposable
         string output=Path.Combine(directory,"Exports",DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss-fff",CultureInfo.InvariantCulture)+"-"+Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(output);
         await File.WriteAllTextAsync(Path.Combine(output,"speech-usage.json"),JsonSerializer.Serialize(snapshot,Json),new UTF8Encoding(false));
-        var csv=new StringBuilder("Text,Enqueued,Played,Fallback,PlaybackFailures,Superseded,Withdrawn,Reworded,CurrentlyPreGenerated,ExactPackPlayed,PreparationRequests,PreparationFailures,PreparationCancelled,PreparationMilliseconds,MaximumPreparationMilliseconds,WorkerCacheHits,WorkerCacheMisses,WorkerCacheUnknown,FirstSeenAt,LastSeenAt,Contexts\r\n");
+        var csv=new StringBuilder("Text,Enqueued,Played,Fallback,PlaybackFailures,Superseded,Withdrawn,Reworded,CurrentlyPreGenerated,ExactPackPlayed,PreparationRequests,PreparationFailures,PreparationCancelled,PreparationMilliseconds,MaximumPreparationMilliseconds,WorkerCacheHits,WorkerCacheMisses,WorkerCacheUnknown,FirstSeenAt,LastSeenAt,Contexts,GenericFallbackPlayed,RecordedFragmentPlayed,HybridPlayed,LocalSynthesisPlayed,WaitCount,WaitMilliseconds\r\n");
         foreach(var e in snapshot.Entries)
             csv.AppendLine(string.Join(",",new object?[]{e.Text,e.EnqueuedCount,e.PlayedCount,e.FallbackCount,e.PlaybackFailureCount,e.SupersededCount,
                 e.WithdrawnCount,e.RewordedCount,e.CurrentlyPreGenerated,e.ExactPackPlayedCount,e.PreparationCount,e.PreparationFailureCount,e.PreparationCancelledCount,
                 e.PreparationMilliseconds,e.MaximumPreparationMilliseconds,e.WorkerCacheHitCount,e.WorkerCacheMissCount,e.WorkerCacheUnknownCount,
-                e.FirstSeenAt.ToString("O"),e.LastSeenAt.ToString("O"),JsonSerializer.Serialize(e.Contexts)}.Select(Csv)));
+                e.FirstSeenAt.ToString("O"),e.LastSeenAt.ToString("O"),JsonSerializer.Serialize(e.Contexts),
+                e.GenericFallbackPlayedCount,e.RecordedFragmentPlayedCount,e.HybridPlayedCount,e.LocalSynthesisPlayedCount,
+                e.WaitCount,e.WaitMilliseconds}.Select(Csv)));
         await File.WriteAllTextAsync(Path.Combine(output,"speech-usage.csv"),csv.ToString(),new UTF8Encoding(true));
         return output;
     }

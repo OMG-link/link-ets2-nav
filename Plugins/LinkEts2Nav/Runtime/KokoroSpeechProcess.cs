@@ -1,3 +1,4 @@
+using LinkEts2Nav.Core;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
@@ -14,7 +15,7 @@ public interface ISpeechSynthesisDiagnostics
     bool? LastCacheHit {get;}
 }
 
-internal enum SpeechUnavailableReason { MissingRecording, MissingModel, UnreadableModel }
+public enum SpeechUnavailableReason { MissingRecording, MissingModel, UnreadableModel, Disabled }
 
 internal sealed class SpeechUnavailableException(SpeechUnavailableReason reason, string message) : Exception(message)
 {
@@ -22,7 +23,7 @@ internal sealed class SpeechUnavailableException(SpeechUnavailableReason reason,
 }
 
 /// <summary>One persistent child process keeps native inference out of the host and serializes requests.</summary>
-public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechSynthesizer,ISpeechSynthesisDiagnostics
+public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparationSynthesizer,ISpeechSynthesisDiagnostics
 {
     public bool? LastCacheHit {get;private set;}
     private Process? process;
@@ -30,7 +31,13 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechSynthesi
     private readonly Queue<string> errors = new();
     private long nextId;
 
-    public async Task<string> SynthesizeAsync(string text, CancellationToken cancellationToken)
+    public async Task<string> SynthesizeAsync(string text,CancellationToken cancellationToken)
+        => (await SendAsync(new(text),false,cancellationToken).ConfigureAwait(false)).File;
+
+    public Task<PreparedSpeechAudio> PrepareAsync(SpeechUtterance utterance,CancellationToken cancellationToken)
+        => SendAsync(utterance,true,cancellationToken);
+
+    private async Task<PreparedSpeechAudio> SendAsync(SpeechUtterance utterance,bool structured,CancellationToken cancellationToken)
     {
         LastCacheHit=null;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -40,7 +47,7 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechSynthesi
         {
             if (process is null || process.HasExited) await StartAsync().ConfigureAwait(false);
             string id = Interlocked.Increment(ref nextId).ToString(System.Globalization.CultureInfo.InvariantCulture);
-            await process!.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { id, text }).AsMemory(), deadline.Token);
+            await process!.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { id, text=utterance.Text, structured, content=utterance.Content }, JsonSerializerOptions.Web).AsMemory(), deadline.Token);
             await process.StandardInput.FlushAsync(deadline.Token);
             string? line = await process.StandardOutput.ReadLineAsync(deadline.Token);
             if (line is null || line.Length > 32768)
@@ -76,8 +83,16 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechSynthesi
                 throw new IOException("Speech worker returned a file outside its cache.");
             try { SpeechFiles.SpeechPackFormat.ValidateWave(path); }
             catch (InvalidDataException e) { throw new IOException("Speech worker returned invalid WAV audio.", e); }
+            string spoken = root.TryGetProperty("spokenText",out var actual) && actual.ValueKind==JsonValueKind.String
+                ? actual.GetString()! : utterance.Text;
+            if(structured&&spoken!=utterance.Text&&spoken!=utterance.Content?.Names?.GenericText)
+                throw new IOException("Speech worker returned wording outside the preparation request.");
+            SpeechAudioSource source=SpeechAudioSource.LocalSynthesis;
+            if(root.TryGetProperty("audioSource",out var audioSource) && audioSource.ValueKind!=JsonValueKind.Null
+                && (!audioSource.TryGetInt32(out int value)||!Enum.IsDefined(source=(SpeechAudioSource)value)))
+                throw new IOException("Speech worker returned an unknown audio source.");
             completed=true;
-            return path;
+            return new(path,spoken,source,LastCacheHit);
         }
         finally
         {

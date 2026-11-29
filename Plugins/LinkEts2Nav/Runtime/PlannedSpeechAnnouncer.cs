@@ -32,11 +32,15 @@ public sealed class PlannedSpeechAnnouncer : IWarningPlanner, IAsyncDisposable
     }
 
     public static string DistanceText(int meters,int? speedLimitKph=null,CameraWarningKind kind=CameraWarningKind.Calibrated)
+        => DistanceUtterance(meters,speedLimitKph,kind).Text;
+
+    internal static SpeechUtterance DistanceUtterance(int meters,int? speedLimitKph,CameraWarningKind kind)
     {
-        if(kind==CameraWarningKind.UncalibratedProximity)return UncalibratedText;
-        string prefix=meters>0?NavigationPrompts.Number(meters).Replace("二百","两百",StringComparison.Ordinal)+"米处，":"";
-        string limit=speedLimitKph is >0 and <=300?"，限速"+Number(speedLimitKph.Value):"";
-        return prefix+"有测速照相"+limit+"。";
+        if(kind==CameraWarningKind.UncalibratedProximity)return new(UncalibratedText);
+        string? distance=meters>0?NavigationPrompts.Number(meters).Replace("二百","两百",StringComparison.Ordinal):null;
+        string? speed=speedLimitKph is >0 and <=300?Number(speedLimitKph.Value):null;
+        string carrier=(distance is null?"":"米处，")+"有测速照相"+(speed is null?"。":"，限速");
+        return new(distance+carrier+(speed is null?"":speed+"。"),new(Camera:new(carrier,distance,speed,speedLimitKph)));
     }
 
     public static string Number(int value)

@@ -8,6 +8,7 @@
     <DefineConstants>$(DefineConstants);SPEECH_PACK_TOOL</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../Plugins/LinkEts2Nav/Core/SpeechUtterance.cs" Link="SpeechUtterance.cs" />
     <Compile Include="../../Plugins/LinkEts2Nav/Core/JourneySpeechText.cs" Link="JourneySpeechText.cs" />
     <Compile Include="../../Plugins/LinkEts2Nav/Runtime/SpeechGenerationProtocol.cs" Link="SpeechGenerationProtocol.cs" />
     <Compile Include="../../Plugins/LinkEts2Nav/Runtime/SpeechPackFormat.cs" Link="SpeechPackFormat.cs" />

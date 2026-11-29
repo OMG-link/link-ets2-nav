@@ -13,7 +13,7 @@ internal static class GuidanceTestSeries
         var now=DateTimeOffset.UtcNow;
         var e=new GuidanceEvent(speech.EventId,100,speech.Text){SpeechSequenceId=speech.SequenceId};
         var point=new SpeechTrigger(speech.TriggerId,speech.EventId,SpeechTriggerKind.Advance,0,speech.Text)
-            {SequenceOrder=speech.SequenceOrder,Priority=speech.Priority};
+            {SequenceOrder=speech.SequenceOrder,Priority=speech.Priority,Content=speech.Content,FollowOn=speech.FollowOn,Standalone=speech.Standalone};
         var timeline=new GuidanceTimeline();
         timeline.Publish(new(speech.Source,"test","r",ended?101:0,true,now,
             [Route(speech.SequenceId,100,[e],ended?[]:[point],ended)]));

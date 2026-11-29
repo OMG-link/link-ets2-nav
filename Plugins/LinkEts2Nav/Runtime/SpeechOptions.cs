@@ -54,7 +54,9 @@ public sealed class SpeechOptions
         {
             bool hasSpeech = value.PreparedSpeechOnly || File.Exists(Path.Combine(modelDirectory, "model.onnx"))
                 || File.Exists(Path.Combine(packDirectory, "manifest.json"))
-                || File.Exists(Path.Combine(packDirectory, "CityNames", "manifest.json"));
+                || File.Exists(Path.Combine(packDirectory, "CityNames", "manifest.json"))
+                || File.Exists(Path.Combine(packDirectory, "Navigation", "manifest.json"))
+                || File.Exists(Path.Combine(packDirectory, "Journey", "manifest.json"));
             if (!hasSpeech || !File.Exists(workerPath)) return value;
         }
 

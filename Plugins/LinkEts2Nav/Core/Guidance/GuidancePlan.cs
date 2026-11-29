@@ -36,7 +36,11 @@ public sealed record SpeechTriggerWindow
 }
 
 /// <summary>A separate cue included in a longer sentence; covered only after that sentence actually plays.</summary>
-public sealed record SpeechFollowOn(string EventId,string SequenceId,string TriggerId,string StandaloneText);
+public sealed record SpeechFollowOn(string EventId,string SequenceId,string TriggerId,string StandaloneText)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SpeechContent? StandaloneContent { get; init; }
+}
 
 /// <summary>A concrete location before an event, independently of its cached audio.</summary>
 public sealed record SpeechTrigger(string Id,string EventId,SpeechTriggerKind Kind,
@@ -44,6 +48,12 @@ public sealed record SpeechTrigger(string Id,string EventId,SpeechTriggerKind Ki
 {
     public SpeechTriggerWindow? Window { get; init; }
     public SpeechFollowOn? FollowOn {get;init;}
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SpeechContent? Content {get;init;}
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SpeechUtterance? Standalone {get;init;}
+    [JsonIgnore]
+    internal SpeechUtterance? MainUtterance => FollowOn is {} follow?new(follow.StandaloneText,follow.StandaloneContent):Standalone;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? DistanceStageMeters { get; init; }
     public int Priority { get; init; } = 10;

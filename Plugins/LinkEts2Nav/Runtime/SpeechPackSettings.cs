@@ -4,7 +4,10 @@ using System.Text.Json.Nodes;
 namespace LinkEts2Nav.Runtime;
 
 public sealed record SpeechPackSelection(long Revision,string Directory,
-    IReadOnlyDictionary<string,string> Fixed,IReadOnlyDictionary<string,string> Names);
+    IReadOnlyDictionary<string,string> Fixed,IReadOnlyDictionary<string,string> Names)
+{
+    internal SpeechPackResources? Resources { get; init; }
+}
 public sealed record SpeechPackSettingView(string ConfiguredDirectory,string ResolvedDirectory,string? ActiveDirectory);
 
 /// <summary>Local user configuration; saving never copies, removes or synthesizes audio.</summary>
@@ -16,6 +19,7 @@ public sealed class SpeechPackSettings(string hostDirectory)
     private SpeechPackSelection? pending;
     private string? active;
     private long revision;
+    internal string ResourceCache => Path.Combine(hostDirectory,"Cache","LinkEts2Nav","SpeechResources");
     private string ConfigFile=>Path.Combine(hostDirectory,"Settings","LinkEts2Nav.Speech.json");
     public SpeechPackSelection? Pending=>Volatile.Read(ref pending);
     internal string? ActiveDirectory => Volatile.Read(ref active);
@@ -31,7 +35,7 @@ public sealed class SpeechPackSettings(string hostDirectory)
         directory=directory.Trim();
         string resolved=Path.GetFullPath(directory,hostDirectory);
         // Full checks run away from the UI dispatcher, before touching the old settings.
-        var validated=await Task.Run(()=>Validate(resolved,token),token);
+        var (validated,resources)=await Task.Run(()=>(Validate(resolved,token),SpeechPackResources.Capture(resolved,ResourceCache,token)),token);
         await saving.WaitAsync(token);
         try
         {
@@ -46,7 +50,7 @@ public sealed class SpeechPackSettings(string hostDirectory)
                 File.Move(temporary,ConfigFile,true);
             }
             finally {if(File.Exists(temporary))File.Delete(temporary);}
-            var selection=new SpeechPackSelection(Interlocked.Increment(ref revision),resolved,validated.Fixed,validated.Names);
+            var selection=new SpeechPackSelection(Interlocked.Increment(ref revision),resolved,validated.Fixed,validated.Names){Resources=resources};
             Volatile.Write(ref pending,selection);
             return selection;
         }
@@ -59,7 +63,8 @@ public sealed class SpeechPackSettings(string hostDirectory)
         string text=File.ReadAllText(ConfigFile);
         return(JsonNode.Parse(text) as JsonObject??throw new InvalidDataException("语音配置格式无效。"),text);
     }
-    private static (IReadOnlyDictionary<string,string> Fixed,IReadOnlyDictionary<string,string> Names) Validate(string directory, CancellationToken token)
+    private static (IReadOnlyDictionary<string,string> Fixed,IReadOnlyDictionary<string,string> Names) Validate(
+        string directory,CancellationToken token)
     {
         if(!Directory.Exists(directory))throw new DirectoryNotFoundException("语音包目录不存在。");
         IReadOnlyDictionary<string,string> Load(string path,bool names=false)
@@ -71,7 +76,9 @@ public sealed class SpeechPackSettings(string hostDirectory)
             return files;
         }
         var fixedFiles=Load(directory);var names=Load(Path.Combine(directory,"CityNames"),names:true);
-        if(fixedFiles.Count+names.Count==0)throw new InvalidDataException("该目录没有可用的 manifest.json 或 CityNames/manifest.json。");
+        var navigation=Load(Path.Combine(directory,"Navigation"));var journey=Load(Path.Combine(directory,"Journey"));
+        if(fixedFiles.Count+names.Count+navigation.Count+journey.Count==0)
+            throw new InvalidDataException("该目录没有可用的语音包清单。");
         return(fixedFiles,names);
     }
 }

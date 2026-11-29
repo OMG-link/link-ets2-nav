@@ -9,7 +9,7 @@ namespace LinkEts2Nav.Map;
 /// Each confirmed urban entry sign on the directed route marks a physical entrance.
 /// The same town may have multiple entrances without an intervening signed exit.
 /// </summary>
-public sealed class CityEntryEventBuilder(Action<string>? log=null,IReadOnlySet<string>? spokenCityNames=null)
+public sealed class CityEntryEventBuilder(Action<string>? log=null)
 {
     public const string Kind="city-entry";
     private sealed record Landmark(string SignId,string RoadId,ulong From,ulong To,
@@ -105,7 +105,12 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null,IReadOnlySet<
             if(!ids.Add(id))id+=":"+sign.SignId;
             foreach(var board in station)board.EventId=id;
             if(sign.Along>=playerAlongMeters)
-                result.Add(new(id,Kind,sign.Along,sign.Along,meters=>Text(meters,sign.CityName is {} name&&spokenCityNames?.Contains(name)==true?name:null)));
+                result.Add(new(id,Kind,sign.Along,sign.Along,meters=>Text(meters,sign.CityName))
+                {
+                    Speech=sign.CityName is {} name
+                        ? meters=>NamedSpeechWording.Bind(Text(meters,name),"进入",name,"城区，请注意减速慢行","进入城区，请注意减速慢行")
+                        : null
+                });
         }
         if(removed.Count>0)removed=removed.Except(result.Select(e=>e.Id),StringComparer.Ordinal).ToArray();
         return result;

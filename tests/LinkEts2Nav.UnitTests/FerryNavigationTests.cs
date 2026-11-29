@@ -27,18 +27,18 @@ public sealed class FerryNavigationTests
     private static GameDataSnapshot Data(RouteSnapshot route,float z,DateTimeOffset now,bool paused=false)
         =>new(new(0,0,z,.5,10,1000,true,paused,100,now),route,RouteAvailability.Available,"session",!paused){NavigationRoute=NavigationRouteState.Empty.Accept(route)};
 
-    [Theory][InlineData(false)][InlineData(true)]
-    public void FerryIsAnActionWithShortFarPreviewsAndFullNearDirection(bool nameClips)
+    [Fact]
+    public void FerryIsAnActionWithShortFarPreviewsAndFullNearDirection()
     {
         var scene=Scene();var coordinator=new GuidanceCoordinator();var queued=new List<QueuedGuidanceSpeech>();coordinator.Queued+=queued.Add;
-        var runtime=new NavigationRuntime(guidance:coordinator,spokenCityNames:nameClips?new HashSet<string>{"Port A","Port B"}:null);
+        var runtime=new NavigationRuntime(guidance:coordinator);
         foreach(float z in new[]{0f,700,1000,1100,1181})
         {
             var data=Data(scene.Route,z,Now);runtime.Process(data,scene.Map,Now);coordinator.Tick(data,Now);
         }
         Assert.Contains(queued,q=>q.Text=="五百米后，进入码头。");
         Assert.Contains(queued,q=>q.Text=="两百米后，进入码头。");
-        string full=nameClips?"进入Port A码头，乘坐前往Port B的轮渡":FerryNavigationPrompts.Generic;
+        const string full="进入Port A码头，乘坐前往Port B的轮渡";
         Assert.Contains(queued,q=>q.Text=="一百米后，"+full+"。");Assert.Contains(queued,q=>q.Text==full+"。");
         Assert.DoesNotContain(queued,q=>q.Text==NavigationPrompts.Continue());
         // Both known shores are planned, while only the current component publishes its event table.
@@ -137,6 +137,11 @@ public sealed class FerryNavigationTests
     }
 
     [Fact]
-    public void PartialNameAvailabilityNeverSendsAnUncachedForeignPlaceToTheLocalVoice()
-        =>Assert.Equal(FerryNavigationPrompts.Generic,FerryNavigationPrompts.Passage("Port A","Port B",new HashSet<string>{"Port A"}));
+    public void FerryPassageKeepsBothOriginalNamesAndIndependentGenericWording()
+    {
+        var speech=FerryNavigationPrompts.Passage("Port A","Port B");
+        Assert.Equal("Port A",speech.First);
+        Assert.Equal("Port B",speech.Second);
+        Assert.Equal(FerryNavigationPrompts.Generic,speech.GenericText);
+    }
 }

@@ -102,14 +102,12 @@ public sealed class NavPlugin : Plugin
         finally { PlayerSettingsSession.CloseAsync().GetAwaiter().GetResult(); }
     }
 
-    private static PlannedSpeechAnnouncer? CreateSpeech(NavigationLogReporter log, CancellationToken token,out IReadOnlySet<string> cityNames,out ReloadableSpeech? resources,SpeechUsageCollector? usage=null)
+    private static PlannedSpeechAnnouncer? CreateSpeech(NavigationLogReporter log, CancellationToken token,out ReloadableSpeech? resources,SpeechUsageCollector? usage=null)
     {
-        cityNames=new HashSet<string>(StringComparer.Ordinal);
         resources=null;
         var options = SpeechOptions.Load(AppContext.BaseDirectory);
         if (!options.Enabled) return null;
         resources=new ReloadableSpeech(options,SpeechPackSettings.Current,message=>log.Event(message,DateTimeOffset.UtcNow));
-        cityNames=resources.Names;
         log.Event(options.PreparedSpeechOnly
             ? "预录语音已启用，文件缓存=" + options.CacheDirectory
             : "TTS 已启用：按预警触发顺序预生成，音色=" + options.Voice + "，文件缓存=" + options.CacheDirectory,
@@ -140,14 +138,14 @@ public sealed class NavPlugin : Plugin
         await using var motionTrace = navigationOnly ? null : new NavigationTraceRecorder(
             Path.Combine(AppContext.BaseDirectory, "Cache", "LinkEts2Nav", "Diagnostics"),
             message => logOutput.Event(message, DateTimeOffset.UtcNow));
-        await using var speech = CreateSpeech(logOutput, token,out var cityNames,out var speechResources,speechUsage.Collector);
+        await using var speech = CreateSpeech(logOutput, token,out var speechResources,speechUsage.Collector);
         await using var playback=new GuidancePlaybackManager(speech?.Queue,new Ets2LaGuidanceAudioPlayer(),
             ()=>Ets2LaGuidanceAudioPlayer.FallbackFile(AppContext.BaseDirectory,message=>logOutput.Event(message,DateTimeOffset.UtcNow),allowCustom:speech is null),
             message=>logOutput.Event(message,DateTimeOffset.UtcNow),token,speechUsage.Collector);
         var guidance=new GuidanceCoordinator(speech?.Queue,playback,message=>logOutput.Event(message,DateTimeOffset.UtcNow));
         var pipeline = new WarningPipeline(speech,guidance);
         var navigation = new NavigationRuntime(speech?.Queue,
-            message => logOutput.Event(message, DateTimeOffset.UtcNow),guidance,cityNames);
+            message => logOutput.Event(message, DateTimeOffset.UtcNow),guidance);
         var signalOptions=TrafficLightReminderOptions.Load(AppContext.BaseDirectory);
         var trafficLightReminder=new TrafficLightReminderRuntime(guidance,signalOptions);
         void Publish(NavDiagnosticSnapshot snapshot, bool isWarning = false)
@@ -211,7 +209,6 @@ public sealed class NavPlugin : Plugin
                 speechUsage.ThrowIfFaulted();
                 if(speechResources is not null&&await speechResources.ApplyPendingAsync(speech!.Queue))
                 {
-                    navigation.RefreshSpeechNames();
                     logOutput.Event("预生成语音包已切换："+SpeechPackSettings.Current.Read().ActiveDirectory,DateTimeOffset.UtcNow);
                 }
                 var data = source.Capture();

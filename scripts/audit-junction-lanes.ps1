@@ -1,3 +1,10 @@
+<#
+.SYNOPSIS
+Audits installed ETS2 official map archives against an independent native approach and outlet inventory.
+.DESCRIPTION
+Compares original and masked signal and road-marking data on the same installed map.
+Writes the JSON report even when validation fails. The probe exits with code 1 when the report contains failures.
+#>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$GamePath,

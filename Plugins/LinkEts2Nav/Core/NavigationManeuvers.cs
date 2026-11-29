@@ -195,8 +195,7 @@ public sealed class NavigationManeuverDetector
                 bool rampJunction=current.Junction?.IsRampPassage(connections.Length)==true;
                 bool anyJunction=current.Junction?.IsJunction==true||rampJunction;
                 bool structuralSingle=connections.Length==1&&anyJunction;
-                if(!structuralSingle&&current.ForkInfo is null&&ComplexInternalBend(current))return result;
-                if (!structuralSingle&&ComplexInternalBend(current)) return result;
+                if (laneSelection is null && !structuralSingle && ComplexInternalBend(current)) return result;
                 if (offset < vehicleAlong)
                 {
                     if ((prefabEnds.GetValueOrDefault((prefab, current.EndNodeUid)) ?? [])
@@ -208,22 +207,24 @@ public sealed class NavigationManeuverDetector
                     }
                     confirmedUntil = end; offset = end; continue;
                 }
-                if (connections.Length!=1&&!NativeGeometrySupported(current)) return result;
+                if (laneSelection is null && connections.Length != 1 && !NativeGeometrySupported(current)) return result;
                 if (!connections.Any(g => g[0].EndNodeUid == current.EndNodeUid)) return result;
                 if (connections.Length == 1)
                 {
-                    if (laneSelection is not null && NativeTangent(current, true) is {} laneEntry
-                        && NativeTangent(current, false) is {} laneExit)
+                    if (laneSelection is not null)
                     {
-                        var direction = LaneSelectionDirection(Angle(laneEntry, laneExit));
+                        var direction = NativeTangent(current, true) is {} laneEntry && NativeTangent(current, false) is {} laneExit
+                            ? LaneSelectionDirection(Angle(laneEntry, laneExit)) : (ManeuverKind?)null;
                         var kind = direction == ManeuverKind.Straight ? ManeuverKind.ChooseLanes : direction;
-                        result.Add(new($"prefab:{prefab}:{current.StartNodeUid:X16}:{current.EndNodeUid:X16}", kind,
+                        result.Add(new($"prefab:{prefab}:{current.StartNodeUid:X16}:{current.EndNodeUid:X16}", kind ?? ManeuverKind.ChooseLanes,
                             offset - vehicleAlong, previous?.Id ?? current.Id, following?.Id ?? current.Id)
                         {
                             EntryDistanceMeters = offset - vehicleAlong, EndDistanceMeters = end - vehicleAlong,
-                            JunctionId = "prefab:" + prefab, UseJunctionOrdinal = kind != ManeuverKind.ChooseLanes,
-                            Instruction = kind == ManeuverKind.ChooseLanes ? NavigationPrompts.Action(direction) : null,
-                            JunctionLaneInstruction = NavigationPrompts.Action(direction) + "，" + laneSelection,
+                            JunctionId = "prefab:" + prefab, UseJunctionOrdinal = kind.HasValue && kind != ManeuverKind.ChooseLanes,
+                            Instruction = direction is null ? "请" + laneSelection
+                                : kind == ManeuverKind.ChooseLanes ? NavigationPrompts.Action(direction.Value) : null,
+                            JunctionLaneInstruction = direction is null ? "请" + laneSelection
+                                : NavigationPrompts.Action(direction.Value) + "，" + laneSelection,
                             HasSeparateApproachRoad = previous is not null && PrefabKey(previous) is null
                         });
                         confirmedUntil = end;
@@ -275,45 +276,21 @@ public sealed class NavigationManeuverDetector
                 if (connections.Length >= 2 && current.Junction?.IsJunction == true)
                 {
                     var entry = NativeTangent(current, true);
-                    if (entry is null) return result;
-                    var exits = new List<(ulong End, Vector2 Direction, string? RoadType)>();
-                    Vector2? chosen = null;
-                    foreach (var group in connections)
-                    {
-                        var valid = group.Where(Valid).Where(NativeGeometrySupported).ToArray();
-                        if (valid.Length == 0) return result;
-                        Vector2? direction;
-                        string? roadType = null;
-                        if (group[0].EndNodeUid == current.EndNodeUid)
-                        {
-                            direction = NativeTangent(current, false);
-                            chosen = direction;
-                            roadType = following?.RoadType;
-                        }
-                        else
-                        {
-                            var outside = (roadStarts.GetValueOrDefault(group[0].EndNodeUid) ?? [])
-                                .Where(e => previous is null || e.Id != previous.Id)
-                                .GroupBy(e => (e.Id, e.StartNodeUid, e.EndNodeUid)).Select(g => g.First()).ToArray();
-                            if (outside.Length > 1) return result;
-                            if (outside.Length == 1)
-                            {
-                                if (!Valid(outside[0]) || !valid.Any(c => Connected(c, outside[0]))) return result;
-                                roadType = outside[0].RoadType;
-                            }
-                            var headings = valid.Select(c => NativeTangent(c, false)).ToArray();
-                            if (headings.Any(h => h is null)) return result;
-                            direction = headings[0];
-                            if (headings.Any(h => Vector2.Dot(direction!.Value, h!.Value) < .98f)) return result;
-                        }
-                        if (direction is null) return result;
-                        exits.Add((group[0].EndNodeUid, direction.Value, roadType));
-                    }
-                    if (chosen is null) return result;
-                    var actionDirection = ClassifyJunctionAngles(entry.Value, chosen.Value, exits, previous?.RoadType,
-                        current.EndNodeUid, out bool mainContinuation);
+                    var chosen = NativeTangent(current, false);
+                    var exits = entry.HasValue && chosen.HasValue
+                        ? JunctionExitDirections(current, connections, previous, following) : null;
+                    bool mainContinuation = false;
+                    ManeuverKind? actionDirection = exits is null ? null : ClassifyJunctionAngles(entry!.Value,
+                        chosen!.Value, exits, previous?.RoadType, current.EndNodeUid, out mainContinuation);
                     if (actionDirection is null && laneSelection is not null)
+                    {
+                        if (!entry.HasValue || !chosen.HasValue)
+                            throw new NavigationContractException($"{current.JunctionLanes?.MapContext}, "
+                                + $"approach {current.StartNodeUid:X16}, exit {current.EndNodeUid:X16}, "
+                                + $"boundaries [{current.JunctionLanes?.BoundaryEvidence}]: the junction choice requires a native direction.");
                         actionDirection = LaneSelectionDirection(Angle(entry.Value, chosen.Value));
+                    }
+                    if (exits is null && actionDirection is null) return result;
                     if (actionDirection is { } kind)
                     {
                         bool chooseForStraight=laneSelection is not null&&kind==ManeuverKind.Straight;
@@ -328,7 +305,8 @@ public sealed class NavigationManeuverDetector
                             JunctionLaneInstruction=laneSelection is null?null:NavigationPrompts.Action(kind)+"，"+laneSelection,
                             IsMainRoadContinuation = mainContinuation&&!chooseForStraight,
                             IsMinorStraight=kind==ManeuverKind.Straight&&!chooseForStraight&&current.IsMinorStraight,
-                            StraightExitSides=AlternativeExitSides(entry.Value,chosen.Value,current.EndNodeUid,exits.Select(e=>(e.End,e.Direction)))
+                            StraightExitSides=exits is null ? NavigationSide.None
+                                : AlternativeExitSides(entry!.Value, chosen!.Value, current.EndNodeUid, exits.Select(e=>(e.End,e.Direction)))
                         });
                     }
                 }
@@ -346,6 +324,43 @@ public sealed class NavigationManeuverDetector
             offset = end;
         }
         return result.OrderBy(a=>a.DistanceMeters).ToArray();
+    }
+
+    private List<(ulong End, Vector2 Direction, string? RoadType)>? JunctionExitDirections(DirectedRoad current,
+        DirectedRoad[][] connections, DirectedRoad? previous, DirectedRoad? following)
+    {
+        var exits = new List<(ulong End, Vector2 Direction, string? RoadType)>();
+        foreach (var group in connections)
+        {
+            ulong exit = group[0].EndNodeUid;
+            var valid = group.Where(Valid).Where(NativeGeometrySupported).ToArray();
+            if (valid.Length == 0) return null;
+            Vector2? direction;
+            string? roadType = null;
+            if (exit == current.EndNodeUid)
+            {
+                direction = NativeTangent(current, false);
+                roadType = following?.RoadType;
+            }
+            else
+            {
+                var outside = (roadStarts.GetValueOrDefault(exit) ?? []).Where(edge => previous is null || edge.Id != previous.Id)
+                    .DistinctBy(edge => (edge.Id, edge.StartNodeUid, edge.EndNodeUid)).ToArray();
+                if (outside.Length > 1) return null;
+                if (outside.Length == 1)
+                {
+                    if (!Valid(outside[0]) || !valid.Any(edge => Connected(edge, outside[0]))) return null;
+                    roadType = outside[0].RoadType;
+                }
+                var headings = valid.Select(edge => NativeTangent(edge, false)).ToArray();
+                direction = headings[0];
+                if (!direction.HasValue || headings.Any(heading => !heading.HasValue
+                    || Vector2.Dot(direction.Value, heading.Value) < .98f)) return null;
+            }
+            if (direction is null) return null;
+            exits.Add((exit, direction.Value, roadType));
+        }
+        return exits;
     }
 
     [System.Diagnostics.Conditional("DEBUG")]

@@ -102,7 +102,6 @@ public sealed class NearbyCameraScanner
             var knownMasks = semaphoreMasks.Where(area => area.Nodes.All(node => node is Node)).Select(area =>
                 new LimitRegion(area.Uid.ToString("X16"), area.Nodes.Select(node => node.Position).ToArray(), area.Range, false)).ToArray();
             bool IsRemoved(Vector3 position) => knownMasks.Length != semaphoreMasks.Length || knownMasks.Any(area => area.Contains(position));
-            var junctionPlanning = new JunctionLanePlanning(data, semaphoreMasks);
             var areas = new List<FreeNavigationArea>();
             var issues = new List<string>();
             var nextGeometry = new Dictionary<(ulong Uid,string Access), (IReadOnlyList<DirectedRoad> Paths, NativeLaneGeometry? Geometry, IReadOnlyList<FreeNavigationArea> Areas)>();
@@ -145,8 +144,7 @@ public sealed class NearbyCameraScanner
                 string resource, IReadOnlyList<DirectedRoad> paths)
             {
                 if (paths.Count == 0) return paths;
-                var (junction, analyzer) = junctionPlanning.Analyze(prefab, descriptor, resource);
-                if (analyzer is null) return paths;
+                (PrefabJunctionInfo Junction, JunctionLaneAnalyzer? Analyzer)? analysis = null;
                 var result = new List<DirectedRoad>(paths.Count);
                 foreach (var approach in paths.GroupBy(path => path.StartNodeUid))
                 {
@@ -154,9 +152,6 @@ public sealed class NearbyCameraScanner
                     foreach (ulong node in approach.Select(path => path.EndNodeUid).Append(approach.Key).Distinct())
                         if (GameDataManager.DescribeMissingNativeObjects(nextMap, node) is MissingMapObjects missing)
                             dependencies.AddRange(missing.Keys);
-                    if (prefab.CustomSemaphores)
-                        dependencies.AddRange(semaphoreMasks.SelectMany(mask => mask.Nodes).Where(node => node is not Node)
-                            .Select(node => new MapObjectKey(MapObjectKind.Node, node.Uid)));
                     if (dependencies.Count > 0)
                     {
                         var dependency = new MissingMapObjects(dependencies, $"Prefab {prefab.Uid:X16} needs native junction objects.")
@@ -166,9 +161,11 @@ public sealed class NearbyCameraScanner
                         continue;
                     }
                     int index = Enumerable.Range(0, prefab.Nodes.Count).Single(index => prefab.Nodes[index].Uid == approach.Key);
-                    var lanes = analyzer.ForApproach(index);
-                    var decision = lanes is null ? junction with { CrossingCount = 0 } : junction with
-                        { HasApproachControl = lanes.Boundary is JunctionLaneBoundary.Signal or JunctionLaneBoundary.MarkedStop };
+                    analysis ??= paths[0].Junction is { CrossingCount: 0 } native
+                        ? (native, null)
+                        : JunctionLanePlanning.Analyze(prefab, descriptor, $"map {data.MapVersion}, {resource}");
+                    var (decision, lanes) = JunctionLanePlanning.PlanApproach(analysis.Value.Junction, analysis.Value.Analyzer, index,
+                        approach.First().ForkInfo is { Branches.Count: >= 2 });
                     result.AddRange(approach.Select(path => path with { Junction = decision, JunctionLanes = lanes }));
                 }
                 return result;

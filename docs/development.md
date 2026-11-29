@@ -364,9 +364,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/export-prefab-svg.ps
 
 ## 交叉路口与角度指引范围
 
-`PrefabJunctionClassifier` 复用 PPD 的 `Intersections`，不再按采样曲线求几何交点。入口、出口按具有有效 InputLines、OutputLines 的控制接口计数，而不是车道数量。只有至少两个入口、两个出口，并存在不同入口、不同出口之间的横向交叉组，才设置 `PrefabJunctionInfo.IsJunction`。
+路口选道按实际放置实例的有向进路分析。先应用玩家通行权限，再沿 PPD 原生连接追踪所有可达出口。本进路遇到原生交叉冲突时按平面路口处理。无冲突的独立分流按匝道处理，其余进路无需路口选道。
 
 标志依据 [SCS Blender Tools 的 PIF 定义](https://github.com/SCSSoftware/BlenderTools/blob/master/addon/io_scs_tools/consts.py)：记录组头中的 `0xF0` 表示组大小，`0x10000` 是分流、`0x20000` 是汇合；两类均排除。`0x40000` 的尖角交叉仍属于交叉。组内曲线再按原生 Next 关系追溯入口及出口，排除同入口车道交织和同出口收敛。无有效交叉记录时不猜测。
+
+平面路口在本行驶路径首次进入冲突区的位置取点，冲突范围跨过曲线接缝时沿原生路径向上游回溯。绕行车道使用共同截面或自身离开进路前的边界。沿同一条有向参考线，以局部切线计算各取点的横向偏移并从左到右编号。车道列表和每条车道的可达出口先于路线筛选生成。信号灯、停止线和让行线资料独立供地图其他功能使用。
+
+使用 `./scripts/audit-junction-lanes.ps1 -GamePath <ETS2 安装目录> -Output <报告.json>` 扫描基础地图和已挂载的官方 DLC。报告逐条记录原生进路和出口、取点曲线和边界、车道顺序及可达出口，并比较原始输入和屏蔽信号与标记后的结果。全部组合有记录且检查全部通过时，脚本返回 0。
 
 `NavigationManeuverDetector` 将全部角度分类统一为路口规则 `ClassifyJunctionAngles`：左转、右转、掉头、左右前方及直行均只在已确认交叉路口计算。普通道路节点分岔和未经确认的预制件不调用这组规则。基于车道连接结构的合并、驶出和已识别环岛仍按各自规则处理。`LaneExitApproach` 可独立从专属外侧车道及上游新增车道原生分叉生成驶出动作，不依赖被禁用的角度指引；该结构依据优先于把专属出口误当作直行的几何结果。
 

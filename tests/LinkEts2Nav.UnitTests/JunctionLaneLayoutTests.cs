@@ -2,6 +2,7 @@ using System.Numerics;
 using LinkEts2Nav.Core;
 using LinkEts2Nav.Core.Guidance;
 using LinkEts2Nav.Map;
+using LinkEts2Nav.Probe;
 using LinkEts2Nav.Runtime;
 using TruckLib.Models.Ppd;
 using TruckLib.ScsMap;
@@ -10,11 +11,79 @@ namespace LinkEts2Nav.UnitTests;
 
 public class JunctionLaneLayoutTests
 {
-    [Theory]
-    [InlineData(true, false, "Signal")]
-    [InlineData(false, true, "MarkedStop")]
-    [InlineData(false, false, "Conflict")]
-    public void SingleEntranceExpandsIntoThreeLanesWithNonconsecutiveOutlets(bool signal, bool marked, string boundary)
+    [Fact]
+    public void AuditRetainsAnIndependentlyKnownCrossingWhenPlanningReturnsNoLayout()
+    {
+        Assert.NotNull(JunctionLaneAudit.LayoutFailure(true, [12UL, 13UL], null));
+        Assert.Null(JunctionLaneAudit.LayoutFailure(false, [12UL, 13UL], null));
+    }
+
+    [Fact]
+    public void AuditRejectsAnOutletSampleEvenWhenItBelongsToTheRightRoute()
+    {
+        int[] path = [4, 6, 8];
+        Assert.False(JunctionLaneAudit.IsInboundPoint(path, 8, .2f, 6, .4f));
+        Assert.False(JunctionLaneAudit.IsInboundPoint(path, 6, .5f, 6, .4f));
+        Assert.True(JunctionLaneAudit.IsInboundPoint(path, 6, .4f, 6, .4f));
+    }
+
+    [Fact]
+    public void SlipLaneUsesItsDepartureBoundaryBeforeItsOutlet()
+    {
+        var west = new Quaternion(0, .70710677f, 0, .70710677f);
+        var south = Quaternion.Identity;
+        var (prefab, descriptor) = Fixture([
+            Curve(P(0, 40), P(0, 25), 1, 2),
+            Curve(P(0, 25), P(0, 5), 3),
+            Native(P(0, 25), P(-18, 20), 20, south, west, -1, 4),
+            Curve(P(0, 5), P(0, -30)),
+            Native(P(-18, 20), P(-25, -15), 40, west, south, -1)
+        ], [3], [4]);
+        Assert.True(PrefabPlacement.TryCreate(prefab, descriptor, out var placement));
+        var analyzer = new JunctionLaneAnalyzer(prefab, descriptor, placement, [new() { CurveId = 3, Position = 5, Radius = 1 }], "map fixture");
+        var layout = Assert.IsType<JunctionLaneLayout>(analyzer.ForApproach(0));
+        var slip = Assert.Single(layout.Lanes.SelectMany(lane => lane.Points), point => point.Exit == 13);
+        Assert.Equal(JunctionLanePointKind.ChannelBoundary, slip.Kind);
+        Assert.Equal(2, slip.Curve);
+        Assert.True(JunctionLaneAudit.IsInboundPoint(slip.Path, slip.Curve, slip.Parameter, slip.BoundaryCurve, slip.BoundaryParameter));
+    }
+
+    [Fact]
+    public void CoincidentBranchTracksAtEarlierBoundaryCountAsOneLane()
+    {
+        var (prefab, descriptor) = Fixture([
+            Curve(P(0, 40), P(0, 25), 1, 2),
+            Curve(P(0, 25), P(0, -50)),
+            Curve(P(0, 25), P(0, 24), 3),
+            Native(P(0, 24), P(-3, 2), 24, Quaternion.Identity, Quaternion.Identity, -1, 4),
+            Curve(P(-3, 2), P(-3, -25))
+        ], [1], [4]);
+        Assert.True(PrefabPlacement.TryCreate(prefab, descriptor, out var placement));
+        var analyzer = new JunctionLaneAnalyzer(prefab, descriptor, placement, [new() { CurveId = 4, Position = 5, Radius = 1 }], "map fixture");
+        var layout = Assert.IsType<JunctionLaneLayout>(analyzer.ForApproach(0));
+        var lane = Assert.Single(layout.Lanes);
+        Assert.Equal(new ulong[] { 12, 13 }, lane.Exits.Order());
+        Assert.Equal(new[] { 1, 4 }, lane.Points.Select(point => point.Curve).Order());
+    }
+
+    [Fact]
+    public void AConfirmedSingleOutletSelectionDoesNotRequireADirection()
+    {
+        var layout = new JunctionLaneLayout(JunctionLaneBoundary.Conflict,
+            [new(0, P(-4, 0), -4, new HashSet<ulong>()), new(1, P(0, 0), 0, new HashSet<ulong> { 12 })]);
+        var passage = new DirectedRoad("prefab:1:0:1", 11, 12, [P(0, 0), P(0, -40)])
+            { Junction = new(2, 2, 1), JunctionLanes = layout, NativeEntryTangent = Vector3.Zero };
+        string? required = layout.Instruction(12);
+        Assert.NotNull(JunctionLaneAudit.ActionFailure(required, null));
+        var action = Assert.IsType<NavigationManeuver>(new NavigationManeuverDetector().FindNext([passage], 0, [passage]));
+        Assert.Equal(ManeuverKind.ChooseLanes, action.Kind);
+        Assert.Equal("请走右侧车道", action.JunctionLaneInstruction);
+        Assert.False(action.IsMainRoadContinuation);
+        Assert.Null(JunctionLaneAudit.ActionFailure(required, action));
+    }
+
+    [Fact]
+    public void SingleEntranceExpandsIntoThreeLanesWithNonconsecutiveOutlets()
     {
         var (prefab, descriptor) = Fixture([
             Curve(P(0, 40), P(0, 25), 1, 2, 3),
@@ -29,13 +98,51 @@ public class JunctionLaneLayoutTests
                 new() { CurveId = 4, Position = 10, Radius = 1 },
                 new() { CurveId = 5, Position = 9, Radius = 1 },
                 new() { CurveId = 6, Position = 8, Radius = 1 }
-            ], signal ? new HashSet<int> { 4, 5, 6 } : new HashSet<int>(),
-            marked ? [P(-4, 12), P(0, 10), P(4, 8)] : [], "map fixture");
+            ], "map fixture");
         var layout = Assert.IsType<JunctionLaneLayout>(analyzer.ForApproach(0));
-        Assert.Equal(boundary, layout.Boundary.ToString());
+        Assert.Equal(JunctionLaneBoundary.Conflict, layout.Boundary);
         Assert.Equal(new[] { -4f, 0f, 4f }, layout.Lanes.Select(lane => MathF.Round(lane.Position.X)));
         Assert.Equal("走左侧第一、第三车道", layout.Instruction(12));
-        Assert.Equal("走左侧第二车道", layout.Instruction(13));
+        Assert.Equal("走中间车道", layout.Instruction(13));
+    }
+
+    [Fact]
+    public void TwoEntranceLanesCanExposeThreeRankedLanesBeforeConflicts()
+    {
+        var (prefab, descriptor) = Fixture([
+            Curve(P(-4, 40), P(-4, 30), 2, 3),
+            Curve(P(4, 40), P(4, 30), 4),
+            Curve(P(-4, 30), P(-4, 5)),
+            Curve(P(-4, 30), P(0, 5)),
+            Curve(P(4, 30), P(4, 5))
+        ], [2, 4], [3]);
+        descriptor.Nodes[0].InputLines = [0, 1];
+        Assert.True(PrefabPlacement.TryCreate(prefab, descriptor, out var placement));
+        var conflicts = new[] { 2, 3, 4 }.Select(curve => new Intersection
+            { CurveId = (uint)curve, Position = descriptor.NavCurves[curve].Length, Radius = 1 }).ToArray();
+        var analyzer = new JunctionLaneAnalyzer(prefab, descriptor, placement, conflicts, "map fixture");
+        var layout = Assert.IsType<JunctionLaneLayout>(analyzer.ForApproach(0));
+        Assert.Equal(new[] { 2, 3, 4 }, layout.Lanes.Select(lane => lane.Curve));
+        Assert.Equal("走左侧第一、第三车道", layout.Instruction(12));
+        Assert.Equal("走中间车道", layout.Instruction(13));
+    }
+
+    [Fact]
+    public void LaterConflictCanExtendFurtherUpstreamAcrossACurveJoin()
+    {
+        var (prefab, descriptor) = Fixture([
+            Curve(P(0, 40), P(0, 30), 1),
+            Curve(P(0, 30), P(0, 20), 2),
+            Curve(P(0, 20), P(0, 0))
+        ], [2], []);
+        Assert.True(PrefabPlacement.TryCreate(prefab, descriptor, out var placement));
+        var analyzer = new JunctionLaneAnalyzer(prefab, descriptor, placement,
+            [new() { CurveId = 1, Position = 9, Radius = 1 }, new() { CurveId = 2, Position = 1, Radius = 15 }], "map fixture");
+        var layout = Assert.IsType<JunctionLaneLayout>(analyzer.ForApproach(0));
+        var point = Assert.Single(Assert.Single(layout.Lanes).Points);
+        Assert.Equal(0, point.Curve);
+        Assert.Equal(.6f, point.Parameter, .0001f);
+        Assert.Equal(JunctionLanePointKind.ConflictStart, point.Kind);
     }
 
     [Fact]
@@ -47,7 +154,7 @@ public class JunctionLaneLayoutTests
             Curve(P(0, 25), P(6, 0))
         ], [1], [2]);
         Assert.True(PrefabPlacement.TryCreate(prefab, descriptor, out var placement));
-        var analyzer = new JunctionLaneAnalyzer(prefab, descriptor, placement, [], new HashSet<int> { 1, 2 }, [], "map fixture");
+        var analyzer = new JunctionLaneAnalyzer(prefab, descriptor, placement, [new() { CurveId = 1, Position = 1, Radius = 2 }, new() { CurveId = 2, Position = 1, Radius = 2 }], "map fixture");
         var layout = Assert.IsType<JunctionLaneLayout>(analyzer.ForApproach(0));
         Assert.Equal(new ulong[] { 12, 13 }, Assert.Single(layout.Lanes).Exits.Order());
         Assert.Null(layout.Instruction(12));
@@ -57,28 +164,11 @@ public class JunctionLaneLayoutTests
     }
 
     [Fact]
-    public void SemaphoreProfileUsesThePlacedOverrideAndRejectsBarriersAndModelOnlyLocators()
-    {
-        var prefab = new Prefab { SemaphoreProfile = "actual" };
-        var profiles = new Dictionary<string, IReadOnlyList<string?>>
-        {
-            ["actual"] = ["barrier_automatic", "traffic_light"],
-            ["locator"] = ["traffic_light"]
-        };
-        var signal = new TruckLib.Models.Ppd.Semaphore { Type = SemaphoreType.UseProfile, Profile = "locator", SemaphoreId = 1 };
-        Assert.True(JunctionLanePlanning.IsTrafficLight(prefab, signal, profiles));
-        signal.SemaphoreId = 0;
-        Assert.False(JunctionLanePlanning.IsTrafficLight(prefab, signal, profiles));
-        signal.Type = SemaphoreType.ModelOnly;
-        Assert.False(JunctionLanePlanning.IsTrafficLight(prefab, signal, profiles));
-    }
-
-    [Fact]
-    public void PlacedSignalSampleUsesBothStaggeredStopPositionsAndSpeaksBeforeEntry()
+    public void PlacedCurvedApproachSpeaksBeforeEntryWithControlsMasked()
     {
         // ETS2 1.62.3.3, placed prefab 53C7716AA80E0001. The seven local native
         // curves below retain the input 9, the paths 10→16→8 and 11→17→4,
-        // and the original positions and directions at both stop lines.
+        // and its curved and straight approach geometry.
         var north = new Quaternion(0, 1, 0, 0);
         var northwest = new Quaternion(0, .880686f, 0, .47370058f);
         var west = new Quaternion(0, .70710677f, 0, .70710677f);
@@ -93,11 +183,27 @@ public class JunctionLaneLayoutTests
         ], [6], [5]);
         prefab.Uid = 0x53C7716AA80E0001;
         Assert.True(PrefabPlacement.TryCreate(prefab, descriptor, out var placement));
-        var analyzer = new JunctionLaneAnalyzer(prefab, descriptor, placement, [], new HashSet<int> { 3, 4 }, [], "ETS2 1.62.3.3");
+        descriptor.NavCurves[3].TrafficRule = "cross_line";
+        descriptor.NavCurves[4].TrafficRule = "cross_line_s";
+        descriptor.Semaphores.Add(new TruckLib.Models.Ppd.Semaphore { SemaphoreId = 5 });
+        // Deliberately place test markings away from the native crossing entrances.
+        descriptor.Signs.Add(new() { Model = "stop_line", Position = P(-2, -80) });
+        descriptor.Signs.Add(new() { Model = "yield_line", Position = P(-9, -70) });
+        var masked = JunctionLaneAudit.MaskRoadControls(descriptor);
+        Intersection[] conflicts =
+        [
+            new() { CurveId = 3, Position = 1, Radius = 1 },
+            new() { CurveId = 4, Position = 1, Radius = 1 }
+        ];
+        var analyzer = new JunctionLaneAnalyzer(prefab, descriptor, placement, conflicts, "ETS2 1.62.3.3");
         var layout = Assert.IsType<JunctionLaneLayout>(analyzer.ForApproach(0));
-        Assert.Equal(new[] { 4, 3 }, layout.Lanes.Select(lane => lane.Curve));
-        Assert.InRange(Vector3.Distance(P(-2.25f, -57.580723f), layout.Lanes[0].Position), 0, .001f);
-        Assert.InRange(Vector3.Distance(P(-19.088898f, -54.300816f), layout.Lanes[1].Position), 0, .001f);
+        var clean = new JunctionLaneAnalyzer(prefab, masked, placement, conflicts, "ETS2 1.62.3.3");
+        Assert.True(JunctionLaneAudit.SameLayout(layout, clean.ForApproach(0)));
+        Assert.All(masked.NavCurves, curve => Assert.Equal(-1, curve.SemaphoreId));
+        Assert.Empty(masked.Semaphores);
+        Assert.Empty(masked.Signs);
+        Assert.Equal(2, descriptor.Signs.Count);
+        Assert.Equal(2, layout.Lanes.Count);
 
         var passages = PrefabPathGeometry.Build(prefab, descriptor).Select(passage => passage with
             { Junction = new(2, 2, 1), JunctionLanes = layout }).ToArray();
@@ -136,7 +242,7 @@ public class JunctionLaneLayoutTests
         prefab.Uid = 0x50BFD38B73A80001;
         Assert.True(PrefabPlacement.TryCreate(prefab, descriptor, out var placement));
         var analyzer = new JunctionLaneAnalyzer(prefab, descriptor, placement,
-            [new() { CurveId = 5, Position = 11.1f, Radius = 5.1f }], new HashSet<int>(), [], "ETS2 1.62.3.3");
+            [new() { CurveId = 5, Position = 11.1f, Radius = 5.1f }], "ETS2 1.62.3.3");
         var layout = Assert.IsType<JunctionLaneLayout>(analyzer.ForApproach(0));
         Assert.Equal(JunctionLaneBoundary.Conflict, layout.Boundary);
         Assert.Equal(new[] { 5, 3 }, layout.Lanes.Select(lane => lane.Curve));

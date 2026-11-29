@@ -11,6 +11,8 @@
 
 **负责上下文压缩的 Agent 必须在摘要中明确记录当前会话 Agent 的角色身份。会话恢复后继续沿用该身份。**
 
+编写任何 .NET 程序时，应防止程序崩溃触发弹窗。
+
 ## 与用户交流时的规范
 
 Use precise, clear, natural, idiomatic language. Prefer common words and readable sentences. Avoid unnecessary jargon, abstraction, coined terms, complex syntax, formality, and ambiguity.

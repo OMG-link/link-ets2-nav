@@ -102,6 +102,7 @@ public sealed class NearbyCameraScanner
             var knownMasks = semaphoreMasks.Where(area => area.Nodes.All(node => node is Node)).Select(area =>
                 new LimitRegion(area.Uid.ToString("X16"), area.Nodes.Select(node => node.Position).ToArray(), area.Range, false)).ToArray();
             bool IsRemoved(Vector3 position) => knownMasks.Length != semaphoreMasks.Length || knownMasks.Any(area => area.Contains(position));
+            var junctionPlanning = new JunctionLanePlanning(data, semaphoreMasks);
             var areas = new List<FreeNavigationArea>();
             var issues = new List<string>();
             var nextGeometry = new Dictionary<(ulong Uid,string Access), (IReadOnlyList<DirectedRoad> Paths, NativeLaneGeometry? Geometry, IReadOnlyList<FreeNavigationArea> Areas)>();
@@ -135,12 +136,57 @@ public sealed class NearbyCameraScanner
                     var navigationGeometry = PrefabPathGeometry.BuildNavigation(prefab, access.Descriptor, continuity);
                     geometry=(navigationGeometry.Paths,navigationGeometry.Geometry,FreeNavigationArea.Build(prefab,source.Descriptor));
                 }
-                nextGeometry[key]=geometry;junctions.AddRange(geometry.Paths);areas.AddRange(geometry.Areas);
+                nextGeometry[key] = geometry;
+                areas.AddRange(geometry.Areas);
                 if (geometry.Geometry is { } nativeGeometry) nativeGeometries.Add(nativeGeometry);
+            }
+
+            IEnumerable<DirectedRoad> WithJunctionLanes(Prefab prefab, TruckLib.Models.Ppd.PrefabDescriptor descriptor,
+                string resource, IReadOnlyList<DirectedRoad> paths)
+            {
+                if (paths.Count == 0) return paths;
+                var (junction, analyzer) = junctionPlanning.Analyze(prefab, descriptor, resource);
+                if (analyzer is null) return paths;
+                var result = new List<DirectedRoad>(paths.Count);
+                foreach (var approach in paths.GroupBy(path => path.StartNodeUid))
+                {
+                    var dependencies = new List<MapObjectKey>();
+                    foreach (ulong node in approach.Select(path => path.EndNodeUid).Append(approach.Key).Distinct())
+                        if (GameDataManager.DescribeMissingNativeObjects(nextMap, node) is MissingMapObjects missing)
+                            dependencies.AddRange(missing.Keys);
+                    if (prefab.CustomSemaphores)
+                        dependencies.AddRange(semaphoreMasks.SelectMany(mask => mask.Nodes).Where(node => node is not Node)
+                            .Select(node => new MapObjectKey(MapObjectKind.Node, node.Uid)));
+                    if (dependencies.Count > 0)
+                    {
+                        var dependency = new MissingMapObjects(dependencies, $"Prefab {prefab.Uid:X16} needs native junction objects.")
+                            { QueryAnchor = approach.First().EntryInterface };
+                        typedIssues.Add(dependency);
+                        result.AddRange(approach.Select(path => path with { JunctionLaneDependency = dependency }));
+                        continue;
+                    }
+                    int index = Enumerable.Range(0, prefab.Nodes.Count).Single(index => prefab.Nodes[index].Uid == approach.Key);
+                    var lanes = analyzer.ForApproach(index);
+                    var decision = lanes is null ? junction with { CrossingCount = 0 } : junction with
+                        { HasApproachControl = lanes.Boundary is JunctionLaneBoundary.Signal or JunctionLaneBoundary.MarkedStop };
+                    result.AddRange(approach.Select(path => path with { Junction = decision, JunctionLanes = lanes }));
+                }
+                return result;
             }
             foreach(var road in nextMap.MapItems.Values.OfType<Road>()) roundaboutIndex.AddRoad(road,speedReader);
             roundaboutIndex.BuildNewSectors(sectors,cancellationToken,need);
             typedIssues.AddRange(roundaboutIndex.MapIssues);
+            var builtRoundabouts = roundaboutIndex.Structures;
+            var roundaboutMembers = builtRoundabouts.SelectMany(ring => ring.PrefabUids).ToHashSet();
+            foreach (var source in prefabSources)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var prefab = source.Prefab;
+                var access = permissions[prefab.Uid];
+                var paths = nextGeometry[(prefab.Uid, access.CacheKey)].Paths;
+                junctions.AddRange(roundaboutMembers.Contains(prefab.Uid) ? paths
+                    : WithJunctionLanes(prefab, access.Descriptor, prefabResources[prefab.Uid], paths));
+            }
             areaCache ??= new(data);
             var regionData=areaCache.Update(nextMap,sectors,
                 junctions.SelectMany(e=>e.Points).Concat(nextMap.MapItems.Values.OfType<Road>().Where(r=>r.Node is Node&&r.ForwardNode is Node)
@@ -158,7 +204,6 @@ public sealed class NearbyCameraScanner
             // passage reports its component dependencies through RoadPathSource.
             cancellationToken.ThrowIfCancellationRequested();
             var builtRoadNames = new RoadNameIndex(nextMap.MapItems.Values);
-            var builtRoundabouts = roundaboutIndex.Structures;
             var builtRoadStructures = roundaboutIndex.RoadAnnotations;
             geometryCache = nextGeometry;
             junctionGeometry = junctions;

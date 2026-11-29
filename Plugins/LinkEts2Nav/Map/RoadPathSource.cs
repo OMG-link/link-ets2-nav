@@ -350,6 +350,7 @@ public sealed class RoadPathSource:IDisposable
                 }
                 startChunk = true; continue;
             }
+            if (directed.JunctionLaneDependency is { } dependency) ReportMapIssue(dependency);
             if (startChunk) { chunks.Add(([], [])); startChunk = false; }
             chunks[^1].Roads.Add(directed);
             chunks[^1].Ranges.Add((sdkStart, i));

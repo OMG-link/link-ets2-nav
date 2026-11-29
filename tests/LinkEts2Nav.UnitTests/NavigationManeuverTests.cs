@@ -1,6 +1,7 @@
 using System.Numerics;
 using LinkEts2Nav.Core;
 using LinkEts2Nav.Core.Guidance;
+using LinkEts2Nav.Map;
 
 namespace LinkEts2Nav.UnitTests;
 
@@ -40,6 +41,14 @@ public sealed class NavigationManeuverTests
             order,exit,3,3,[order],passage.Points,RouteGeometry.Length(passage)){NativeGeometry=geometry};
         through=through with{LaneConnections=connections,LanePaths=Enumerable.Range(0,allThrough?3:2).Select(i=>Lane(through,i,i)).ToArray()};
         right=right with{LaneConnections=connections,LanePaths=[Lane(right,2,0)]};
+        if (!missingConnection)
+        {
+            var layout = new JunctionLaneLayout(JunctionLaneBoundary.Conflict,
+                [new(0, P(-4, -1), -4, new HashSet<ulong> { 3 }), new(1, P(0, -1), 0, new HashSet<ulong> { 3 }),
+                    new(2, P(4, -1), 4, allThrough ? new HashSet<ulong> { 3, 4 } : new HashSet<ulong> { 4 })]);
+            through = through with { JunctionLanes = layout };
+            right = right with { JunctionLanes = layout };
+        }
         var target=turning?right:through;
         var action=Assert.Single(Detector.FindSequence([incoming,target],0,[incoming,through,right]));
         Assert.Equal(expectedKind,action.Kind);

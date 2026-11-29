@@ -42,6 +42,7 @@ public sealed class RoundaboutBuilder
     // Initial threshold separates the two verified rings from a nearby road-block loop (Q=.805).
     internal const double MinimumCircularity = .85;
     private readonly Dictionary<RoundaboutCurveKey, RoundaboutCurve> graph;
+    private readonly ILookup<ulong, RoundaboutCurve>? curvesByOwner;
     public List<RoundaboutDirectionResult> DirectionChecks { get; } = [];
     public List<RoundaboutLaneGeometryInfo> GeometryChecks { get; } = [];
     // Only boundary attachment gaps can be completed by another map object.
@@ -59,8 +60,16 @@ public sealed class RoundaboutBuilder
     public RoundaboutBuilder(IEnumerable<RoundaboutCurve> curves)
         : this(curves.ToDictionary(c => c.Key)) { }
 
-    internal RoundaboutBuilder(Dictionary<RoundaboutCurveKey, RoundaboutCurve> graph)
-        => this.graph = graph;
+    internal RoundaboutBuilder(Dictionary<RoundaboutCurveKey, RoundaboutCurve> graph,
+        ILookup<ulong, RoundaboutCurve>? curvesByOwner = null)
+    {
+        this.graph = graph;
+        this.curvesByOwner = curvesByOwner;
+    }
+
+    private IReadOnlyDictionary<RoundaboutCurveKey, RoundaboutCurve> RingOwners(IReadOnlyList<RoundaboutCurveKey> ring)
+        => curvesByOwner is null ? graph : ring.Select(key => key.ItemUid).Distinct()
+            .SelectMany(owner => curvesByOwner[owner]).ToDictionary(curve => curve.Key);
 
     public RoundaboutStructure? Find(ulong initialPrefab, IEnumerable<RoundaboutCurveKey> entrances,
         CancellationToken cancellationToken = default)
@@ -77,7 +86,7 @@ public sealed class RoundaboutBuilder
             var points = laneGeometry.Points;
             double quality = Circularity(points);
             if (quality < MinimumCircularity) continue;
-            var check=RoundaboutDirection.Check(graph,ring,cancellationToken);
+            var check=RoundaboutDirection.Check(RingOwners(ring),ring,cancellationToken);
             DirectionChecks.Add(check);
             if(check.OppositeWalk)continue;
             var members = ring.Select(k => graph[k].PrefabUid).OfType<ulong>().Distinct().Order().ToArray();
@@ -109,7 +118,7 @@ public sealed class RoundaboutBuilder
     {
         // Multiple lane rings of the same prefab set identify one physical roundabout.
         var id = string.Join("/", members.Select(uid => $"{uid:X16}"));
-        var ports = RoundaboutPorts.Build(graph, ring, members, token);
+        var ports = RoundaboutPorts.Build(RingOwners(ring), ring, members, token);
         var exits = ports.Exits.Select(p => new RoundaboutExit(p.BoundaryNodeUid, p.Branches)).ToArray();
         return new(id, members, ring, points, quality, exits)
         { EntryPorts=ports.Entries, ExitPorts=ports.Exits, RingLength=ports.Length,

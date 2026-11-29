@@ -11,7 +11,12 @@ public static class PrefabJunctionClassifier
     private const uint StartOrEnd = 0x00030000;
     private const uint SiblingMask = 0x000000F0;
     public static PrefabJunctionInfo Analyze(PrefabDescriptor descriptor)
+        => Analyze(descriptor, out _);
+
+    internal static PrefabJunctionInfo Analyze(PrefabDescriptor descriptor, out IReadOnlyList<Intersection> conflicts)
     {
+        var crossingCurves = new List<Intersection>();
+        conflicts = crossingCurves;
         PrefabDescriptorInput.AssertCurveIndices(descriptor);
         int count=descriptor.NavCurves.Count;
         static bool Present(int i)=>i!=-1;
@@ -56,11 +61,19 @@ public static class PrefabJunctionClassifier
                 var curves=descriptor.Intersections.Skip(i).Take(siblings).Select(p=>(int)p.CurveId).ToArray();
                 if(curves.All(i=>i>=0&&i<count)&&curves.Distinct().Count()==curves.Length)
                 {
-                    bool crossed=false;
-                    for(int a=0;a<curves.Length&&!crossed;a++)for(int b=a+1;b<curves.Length;b++)
+                    var involved = new HashSet<int>();
+                    for(int a=0;a<curves.Length;a++)for(int b=a+1;b<curves.Length;b++)
                         if(starts[curves[a]].Any(x=>starts[curves[b]].Any(y=>x!=y))
-                            &&ends[curves[a]].Any(x=>ends[curves[b]].Any(y=>x!=y))) {crossed=true;break;}
-                    if(crossed)crossings++;
+                            &&ends[curves[a]].Any(x=>ends[curves[b]].Any(y=>x!=y)))
+                        {
+                            involved.Add(a);
+                            involved.Add(b);
+                        }
+                    if(involved.Count > 0)
+                    {
+                        crossings++;
+                        foreach (int index in involved.Order()) crossingCurves.Add(descriptor.Intersections[i + index]);
+                    }
                 }
             }
             i+=siblings-1;

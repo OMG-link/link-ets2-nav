@@ -96,12 +96,19 @@ public sealed class NearbyCameraScanner
             cancellationToken.ThrowIfCancellationRequested();
             var junctions = new List<DirectedRoad>();
             var nativeGeometries = new List<NativeLaneGeometry>();
-            var signalPrefabs=new List<(Prefab Prefab,PrefabPlayerProjection Projection)>();
+            var signalPrefabs = new List<(PrefabSignalResolution Signals, PrefabPlayerProjection Access)>();
             var gates = new List<(ulong Prefab, TollGate Gate)>();
             var semaphoreMasks = nextMap.MapItems.Values.OfType<TrafficArea>().Where(area => area.RemoveSemaphores).ToArray();
-            var knownMasks = semaphoreMasks.Where(area => area.Nodes.All(node => node is Node)).Select(area =>
-                new LimitRegion(area.Uid.ToString("X16"), area.Nodes.Select(node => node.Position).ToArray(), area.Range, false)).ToArray();
-            bool IsRemoved(Vector3 position) => knownMasks.Length != semaphoreMasks.Length || knownMasks.Any(area => area.Contains(position));
+            var knownMasks = TrafficSignalMap.RemovalRegions(semaphoreMasks);
+            bool masksReady = knownMasks.Length == semaphoreMasks.Length;
+            bool IsRemoved(Vector3 position) => !masksReady || knownMasks.Any(area => area.Contains(position));
+            foreach (var area in semaphoreMasks)
+            {
+                var missing = area.Nodes.Where(node => node is not Node).Select(node => new MapObjectKey(MapObjectKind.Node, node.Uid)).ToArray();
+                if (missing.Length > 0)
+                    typedIssues.Add(new MissingMapObjects(missing, $"Semaphore removal area {area.Uid:X16} needs its native polygon.")
+                        { QueryAnchor = area.Nodes.OfType<Node>().FirstOrDefault()?.Position });
+            }
             var areas = new List<FreeNavigationArea>();
             var issues = new List<string>();
             var nextGeometry = new Dictionary<(ulong Uid,string Access), (IReadOnlyList<DirectedRoad> Paths, NativeLaneGeometry? Geometry, IReadOnlyList<FreeNavigationArea> Areas)>();
@@ -125,7 +132,8 @@ public sealed class NearbyCameraScanner
             {
                 cancellationToken.ThrowIfCancellationRequested();var prefab=source.Prefab;string resource=prefabResources[prefab.Uid];
                 var access=permissions[prefab.Uid];var key=(prefab.Uid,access.CacheKey);
-                signalPrefabs.Add((prefab,access));
+                if (masksReady || !prefab.CustomSemaphores)
+                    signalPrefabs.Add((data.ResolvePrefabSignals(prefab, resource, speedReader.CountryNames, knownMasks), access));
                 gates.AddRange(TollGateMap.Build(prefab, resource, access, data.World.SemaphoreProfiles, IsRemoved)
                     .Select(gate => (prefab.Uid, gate)));
                 roundaboutIndex.AddPrefab(prefab,access,resource);
@@ -147,7 +155,7 @@ public sealed class NearbyCameraScanner
                     .SelectMany(r=>Enumerable.Range(0,Math.Clamp((int)Math.Ceiling(r.Length/100),1,256)+1)
                         .Select(i=>r.InterpolateCurve((float)i/Math.Clamp((int)Math.Ceiling(r.Length/100),1,256)).Position))).Append(playerPosition),cancellationToken);
             var builtLimits = ProjectedSignBuilder.Build(data.ReadSpeedLimits(nextMap,regionData,cancellationToken),junctions,cancellationToken);
-            trafficSignals=new(signalPrefabs.SelectMany(p=>TrafficSignalMap.Build(p.Prefab,p.Projection)));
+            var builtSignals = TrafficSignalMap.ForPlayer(signalPrefabs);
             tollGates = new(gates);
             // One annotated geometry graph per map version, shared with navigation consumers.
             var navigation=new RoadPathSource(nextMap,junctions,playerAccess:speedReader.RoadPlayerAccess,roadHalfWidth:speedReader.ReferenceHalfWidth,missingConnection:need,reportMapIssue:typedIssues.Add);
@@ -165,6 +173,7 @@ public sealed class NearbyCameraScanner
             freeNavigationAreas = areas;
             junctionDiagnostics = issues.Distinct().ToArray();
             speedLimits = builtLimits;
+            trafficSignals = builtSignals;
             nativeGraph=builtGraph;components=builtComponents;
             roadNames=builtRoadNames;
             roundabouts=builtRoundabouts;

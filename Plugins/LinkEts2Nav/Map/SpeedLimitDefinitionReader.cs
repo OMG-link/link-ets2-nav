@@ -23,6 +23,7 @@ public sealed class SpeedLimitDefinitionReader
     private readonly Dictionary<string,TruckSpeedLimit> limits=new(StringComparer.Ordinal);
     private readonly Dictionary<string,Unit> rules=new(StringComparer.Ordinal);
     private readonly Dictionary<byte,string> countryNames=new();
+    internal IReadOnlyDictionary<byte, string> CountryNames => countryNames;
     private readonly CitySignNameReader citySignNames;
     private TruckLib.ScsMap.Map? indexedHost;
     private RoadCountryIndex? hostCountries;

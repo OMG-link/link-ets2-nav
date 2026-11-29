@@ -185,6 +185,15 @@ public sealed class GameDataManager:IDisposable
             return descriptor;
         });
     }
+    internal PrefabSignalResolution ResolvePrefabSignals(Prefab prefab, string resource,
+        IReadOnlyDictionary<byte, string> countries, IReadOnlyList<LimitRegion> removals)
+    {
+        var descriptor = GetPrefabDescription(resource);
+        var metadata = Projection("ppd-signal-metadata", GameResourceStore.Key(resource),
+            () => PrefabSignalLocators.Read(descriptor.Semaphores.Count == 0 ? default : GetResource(resource).Span,
+                descriptor.Semaphores.Count));
+        return TrafficSignalMap.Resolve(prefab, resource, descriptor, metadata, World.SignalProfiles, countries, removals);
+    }
     /// <summary>The effective navigation descriptor for a particular loaded instance.</summary>
     internal PrefabDescriptor? GetPrefabNavigationDescription(Prefab prefab,string? resource)
     {

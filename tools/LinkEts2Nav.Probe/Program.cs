@@ -7,6 +7,8 @@ using TruckLib.Sii;
 
 if (args.FirstOrDefault() == "replay")
     return ReplayCommand.Run(args[1..], Console.Out, Console.Error);
+if (args.FirstOrDefault() == "audit-traffic-signals")
+    return TrafficSignalAudit.Run(args[1..]);
 
 if (args.Length == 0 || args.Contains("--help"))
 {

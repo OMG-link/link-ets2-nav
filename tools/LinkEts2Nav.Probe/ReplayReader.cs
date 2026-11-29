@@ -13,7 +13,7 @@ internal sealed record ReplayRow(int Schema, long Sequence, DateTimeOffset Updat
     RouteAvailability RouteAvailability, ReplayRoute Route, SectorCoordinate[]? Sectors, CameraObservation[]? Cameras,
     CameraDiagnostic[]? Decisions);
 
-internal sealed record ReplayFrame(int Recording, string File, int Line, ReplayRow Row, RouteNode[]? Nodes);
+internal sealed record ReplayFrame(int Recording, string File, int Line, ReplayRow Row, RouteNode[]? Nodes, JsonElement? Guidance);
 internal sealed record ReplayGap(int Recording, long FromFrame, long ToFrame, DateTimeOffset AfterTime, DateTimeOffset BeforeTime);
 
 internal sealed class MissingReplayInput(string message, object? details = null) : Exception(message)
@@ -27,7 +27,7 @@ internal sealed class ReplayReader
     public string DirectoryPath { get; }
     public List<ReplayFrame> Frames { get; } = [];
 
-    public ReplayReader(string input)
+    public ReplayReader(string input, bool includeGuidance = false)
     {
         var path = Path.GetFullPath(input);
         bool directory = Directory.Exists(path);
@@ -69,7 +69,14 @@ internal sealed class ReplayReader
                 // Rotation writes a self-contained first line. A prefix removed from a
                 // file must not inherit route nodes from another rotation or recorder run.
                 nodes = row.Route.Nodes ?? nodes;
-                Frames.Add(new(recording, Path.GetFileName(file), lineNumber, row, nodes));
+                JsonElement? guidance = null;
+                if (includeGuidance)
+                {
+                    using var document = JsonDocument.Parse(line);
+                    if (document.RootElement.TryGetProperty("Guidance", out var recorded) && recorded.ValueKind != JsonValueKind.Null)
+                        guidance = recorded.Clone();
+                }
+                Frames.Add(new(recording, Path.GetFileName(file), lineNumber, row, nodes, guidance));
                 previous = row;
             }
         }

@@ -1,0 +1,124 @@
+using System.Globalization;
+
+namespace LinkEts2Nav.Core.Guidance;
+
+/// <summary>One occurrence mapped onto stable route metres.</summary>
+internal sealed class NavigationActionVisit(NavigationManeuver maneuver, string id, double along,double discoveredAlong)
+{
+    public NavigationManeuver Maneuver = maneuver;
+    public readonly string Id = id;
+    public double Along = along;
+    public readonly double DiscoveredAlong = discoveredAlong;
+    public double? EntryAlong;
+    public double? EndAlong;
+    public LaneActionInterval? Approach;
+    public double? SequenceStartAlong;
+    public long? SdkRouteGeneration;
+    public SpeechSequence? DenseSummary;
+    public double? BriefingAlong;
+    public bool BriefingStrict;
+    public NavigationBriefingReason BriefingReason;
+    public string? PredecessorId;
+    public double? OrdinalCountAlong;
+    public int? JunctionOrdinal;
+    public int Generation;
+    public bool BoundaryOnly;
+}
+
+/// <summary>Reconciles structural observations with previously identified route visits.</summary>
+internal sealed class NavigationActionVisits
+{
+    private readonly Dictionary<string,NavigationActionVisit> actions = new(StringComparer.Ordinal);
+    private string? frame;
+
+    public void Reset(string? coordinateFrame)
+    {
+        actions.Clear();
+        frame = coordinateFrame;
+    }
+
+    public NavigationActionVisit[] Align(double playerAlong, IReadOnlyList<NavigationManeuver> maneuvers,
+        bool replaceRoute, long? sdkRouteGeneration, string source, SpeechTriggerScheduler scheduler,
+        HashSet<string> replacedSequences, IReadOnlyList<NavigationManeuver> passageConstraints)
+    {
+        // The retained physical entrance anchors one visit even after the SDK
+        // truncates its route prefix or selects a different exit. Distinct later
+        // visits have distinct entrance positions, without another lifecycle cache.
+        if(sdkRouteGeneration is {} routeVersion)
+            foreach(var previous in actions.Where(p=>p.Value.SdkRouteGeneration is {} old && old!=routeVersion).ToArray())
+            {
+                replacedSequences.Add(SequenceId(previous.Value));actions.Remove(previous.Key);
+            }
+        var constraintIds = passageConstraints.Select(action => action.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var key in actions.Where(pair => pair.Value.BoundaryOnly && !constraintIds.Contains(pair.Value.Maneuver.Id))
+            .Select(pair => pair.Key).ToArray())
+            actions.Remove(key);
+        var inputs=new List<(NavigationManeuver Maneuver,string Key,double? Start,long? Generation)>();
+        foreach(var m in maneuvers.Concat(passageConstraints))
+        {
+            long? sdkVisit=m.HasSdkVisitIdentity?sdkRouteGeneration:null;
+            double? start=null;
+            if(m.SpeechSequenceId is not null&&m.SpeechSequenceStartDistanceMeters is {} relative)
+            {
+                double candidate=playerAlong+relative;
+                start=sdkVisit.HasValue?candidate:actions.Values.Where(p=>p.Maneuver.SpeechSequenceId==m.SpeechSequenceId)
+                    .Select(p=>p.SequenceStartAlong).Concat(inputs.Where(p=>p.Maneuver.SpeechSequenceId==m.SpeechSequenceId).Select(p=>p.Start))
+                    .FirstOrDefault(p=>p is {} v&&Math.Abs(v-candidate)<=.0001)??candidate;
+            }
+            string key=m.Id+VisitSuffix(start,sdkVisit);
+            // A geometric refinement also carries earlier physical actions. Update the
+            // ones already planned without introducing a newly discovered cue behind the truck.
+            if(sdkVisit.HasValue && m.DistanceMeters<0 && !actions.ContainsKey(key))continue;
+            if(start is null)
+            {
+                // One route can visit the same physical entrance/exit repeatedly.
+                // Match existing occurrences by their nearest route position when
+                // a prefix is trimmed; never overwrite another visit in this batch.
+                var used=inputs.Select(p=>p.Key).ToHashSet(StringComparer.Ordinal);
+                var existing=actions.Where(p=>p.Value.Maneuver.Id==m.Id&&!used.Contains(p.Key))
+                    .OrderBy(p=>Math.Abs(p.Value.Along-(playerAlong+m.DistanceMeters))).FirstOrDefault();
+                if(existing.Value is not null)key=existing.Key;
+                else if(used.Contains(key))key+=":occurrence:"+inputs.Count(p=>p.Maneuver.Id==m.Id);
+            }
+            inputs.Add((m,key,start,sdkVisit));
+        }
+        var incoming=inputs.Select(p=>p.Key).ToHashSet(StringComparer.Ordinal);
+        if(replaceRoute)
+            foreach(var key in actions.Where(p=>p.Value.Along>playerAlong&&!incoming.Contains(p.Key)).Select(p=>p.Key).ToArray())
+                actions.Remove(key);
+        foreach(var (m,key,start,sdkVisit) in inputs)
+        {
+            if(!actions.TryGetValue(key,out var state))
+                actions[key]=state=new(m,key+"@0"+FrameSuffix(),playerAlong+m.DistanceMeters,playerAlong){SdkRouteGeneration=sdkVisit};
+            else if(start is null&&scheduler.IsConsumed(source,SpeechSequence.EndTriggerId(state.Id))
+                &&state.EndAlong is {} oldEnd&&playerAlong+m.DistanceMeters>oldEnd)
+            {
+                int generation=state.Generation+1;
+                actions[key]=state=new(m,key+"@"+generation+FrameSuffix(),playerAlong+m.DistanceMeters,playerAlong){Generation=generation};
+            }
+            state.Maneuver=m;
+            state.BoundaryOnly=constraintIds.Contains(m.Id);
+            state.SequenceStartAlong=start;
+            // Rebuilds can refine geometry or the route coordinate mapping.
+            // Keep occurrence IDs and the consumed ledger, not stale coordinates.
+            state.Along=playerAlong+m.DistanceMeters;
+            state.EntryAlong=playerAlong+m.EntryDistanceMeters;
+            state.Approach=m.ApproachInterval is {} interval
+                ? new(playerAlong+interval.StartMeters,playerAlong+interval.EndMeters) : null;
+            if(m.EndDistanceMeters is {} end)
+            {
+                if(start is null)state.EndAlong = playerAlong+end;
+                else foreach(var member in actions.Values.Where(p=>p.Maneuver.SpeechSequenceId==m.SpeechSequenceId
+                    && (sdkVisit.HasValue?p.SdkRouteGeneration==sdkVisit:p.SequenceStartAlong==start)))
+                    member.EndAlong=playerAlong+end;
+            }
+        }
+        return actions.Values.OrderBy(p=>p.Along).ThenBy(p=>p.Maneuver.SpeechSequenceOrder).ToArray();
+    }
+
+    private static string VisitSuffix(double? start,long? sdkGeneration)=>sdkGeneration is {} generation
+        ?":route:"+generation.ToString(CultureInfo.InvariantCulture):start is {} value?":visit:"+value.ToString("R",CultureInfo.InvariantCulture):"";
+    internal string FrameSuffix()=>frame is null?"":"#"+frame;
+    internal string SequenceId(NavigationActionVisit state)=>state.Maneuver.SpeechSequenceId is not {} shared?state.Id
+        :shared+(state.SequenceStartAlong is {} visit?VisitSuffix(visit,state.SdkRouteGeneration):"@"+state.Generation)+FrameSuffix();
+}

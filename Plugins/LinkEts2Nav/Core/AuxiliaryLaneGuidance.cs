@@ -60,7 +60,7 @@ public static class AuxiliaryLaneGuidance
                 var kind=left?ManeuverKind.KeepLeft:ManeuverKind.KeepRight;
                 var action=existing??new NavigationManeuver("auxiliary-exit:"+corridor.Id+":"+terminal.Terminal.Edge.Id,kind,end,"lane",terminal.Terminal.Edge.Id){JunctionId=junction,JunctionKind=NavigationJunctionKind.Ramp};
                 result.Remove(action);
-                result.Add(action with{Kind=kind,DistanceMeters=AuxiliaryLaneTiming.ActionPoint(interval),EndDistanceMeters=passageEnd,
+                result.Add(action with{Kind=kind,UseJunctionOrdinal=false,DistanceMeters=AuxiliaryLaneTiming.ActionPoint(interval),EndDistanceMeters=passageEnd,
                     ApproachInterval=interval,Instruction=null,NearInstruction=null,ExecutionInstruction=null,
                     ForkInstruction=action.ForkInstruction is {} f?f with{Kind=kind,Text=null}:null});
             }

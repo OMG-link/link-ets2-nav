@@ -456,10 +456,13 @@ public sealed class NavigationRuntimeTests
     {
         var texts=LinkEts2Nav.Speech.SpeechPack.DefaultTexts();
         Assert.Contains(NavigationPrompts.Continue(),texts);
+        Assert.Contains(NavigationPrompts.TollApproachText,texts);
+        for (int distance = 50; distance <= NavigationPrompts.MaximumPreviewDistanceMeters; distance += 50)
+            Assert.Contains(NavigationPrompts.AtDistance(ManeuverKind.ApproachTollGate, distance),texts);
         // Lane instructions and numbered roundabout exits are dynamic. Generic
         // "pass exit" examples are not required entries in the fixed audio pack.
         foreach(var kind in Enum.GetValues<ManeuverKind>().Where(k=>k is not
-            (ManeuverKind.ChooseLanes or ManeuverKind.PassRoundaboutExit)))
+            (ManeuverKind.ChooseLanes or ManeuverKind.PassRoundaboutExit or ManeuverKind.ApproachTollGate)))
         {
             foreach(int distance in new[]{2000,1000,500,450,400,350,300,250,200,150,100,50})
                 Assert.Contains(NavigationPrompts.AtDistance(kind,distance),texts);

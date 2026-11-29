@@ -10,6 +10,9 @@ internal static class ReplayCommand
     private const string Help = """
         Usage:
           replay inspect --input <replay directory or trace.jsonl> [--game-log <recorded log>] [--camera-id <recorded id>]
+          replay guidance --input <replay directory or trace.jsonl> [--recording <number>]
+            (--frame <sequence> | --from-frame <sequence> --to-frame <sequence> |
+              --from-time <ISO-8601 with offset> --to-time <ISO-8601 with offset>)
           replay fixture --input <replay directory or trace.jsonl> --component <route-ingress|speed-limit>
             --output <fixture.json> [--recording <number>]
             (--frame <sequence> | --from-frame <sequence> --to-frame <sequence> |
@@ -37,9 +40,10 @@ internal static class ReplayCommand
             string[] keys = command switch
             {
                 "inspect" => ["--input", "--game-log", "--camera-id"],
+                "guidance" => ["--input", "--recording", "--frame", "--from-frame", "--to-frame", "--from-time", "--to-time"],
                 "fixture" => ["--input", "--component", "--output", "--recording", "--frame",
                     "--from-frame", "--to-frame", "--from-time", "--to-time", "--camera-id", "--game-path", "--game-log"],
-                _ => throw new ArgumentException("Expected inspect or fixture. See replay --help.")
+                _ => throw new ArgumentException("Expected inspect, guidance or fixture. See replay --help.")
             };
             var options = new Dictionary<string, string>(StringComparer.Ordinal);
             for (int i = 1; i < args.Length; i += 2)
@@ -55,6 +59,24 @@ internal static class ReplayCommand
             {
                 var trace = new ReplayReader(input);
                 Write(output, Inspect(trace, options.GetValueOrDefault("--game-log"), options.GetValueOrDefault("--camera-id")));
+                return 0;
+            }
+
+            if (command == "guidance")
+            {
+                var range = ReadSelection(options);
+                var trace = new ReplayReader(input, includeGuidance: true);
+                var frames = Select(trace.Frames, range);
+                Write(output, new
+                {
+                    schema = 1, frames[0].Recording,
+                    frames = frames.Select(frame => new
+                    {
+                        frame.Row.Sequence, frame.Row.UpdatedAt, frame.Row.SessionId, frame.Row.Route.Revision,
+                        frame.Row.IsVehicleUsable, speedKph = frame.Row.Vehicle?.SpeedMetersPerSecond * 3.6,
+                        frame.Guidance
+                    })
+                });
                 return 0;
             }
 

@@ -5,6 +5,7 @@ namespace LinkEts2Nav.Core;
 public static class NavigationPrompts
 {
     public const int MaximumPreviewDistanceMeters=1000;
+    public const string TollApproachText = "前方收费站。";
     public static string Action(ManeuverKind kind) => kind switch
     {
         ManeuverKind.TurnLeft => "左转", ManeuverKind.TurnRight => "右转",
@@ -17,6 +18,7 @@ public static class NavigationPrompts
         ManeuverKind.ChooseLanes => "按指定车道行驶",
         ManeuverKind.Destination => "到达目的地",
         ManeuverKind.BoardFerry => "进入码头",
+        ManeuverKind.ApproachTollGate => "有收费站",
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
@@ -28,11 +30,16 @@ public static class NavigationPrompts
     {
         if (meters is < 50 or > 2000 || meters % 50 != 0)
             throw new ArgumentOutOfRangeException(nameof(meters));
-        return Distance(meters, round: false) + "后，" + (ordinal>1 ? "在第"+Number(ordinal)+"个路口" : "") + (instruction ?? Action(kind)) + "。";
+        return Distance(meters, round: false) + "后，" + JunctionAction(kind, instruction, ordinal) + "。";
     }
 
     public static string Execute(ManeuverKind kind, string? instruction = null)
-        =>kind==ManeuverKind.Destination?(instruction??"到达目的地附近，导航结束")+"。":(instruction ?? Action(kind)) + "。";
+        => kind switch
+        {
+            ManeuverKind.Destination => (instruction ?? "到达目的地附近，导航结束") + "。",
+            ManeuverKind.ApproachTollGate when instruction is null => TollApproachText,
+            _ => (instruction ?? Action(kind)) + "。"
+        };
 
     /// <summary>Announces a second nearby action relative to the action being executed.</summary>
     public static string Then(string first, ManeuverKind next, double distanceMeters, string? instruction = null)
@@ -44,7 +51,12 @@ public static class NavigationPrompts
     }
 
     public static string Immediate(ManeuverKind kind, string? instruction = null)
-        => kind == ManeuverKind.Straight ? "保持直行。" : "即将" + (instruction ?? Action(kind)) + "。";
+        => kind switch
+        {
+            ManeuverKind.Straight => "保持直行。",
+            ManeuverKind.ApproachTollGate when instruction is null => TollApproachText,
+            _ => "即将" + (instruction ?? Action(kind)) + "。"
+        };
 
     // Zero ordinal means topology could not prove how many physical intersections lie ahead.
     public static string FirstLayer(ManeuverKind kind, double distance, int junctionOrdinal, string? instruction = null)
@@ -52,14 +64,26 @@ public static class NavigationPrompts
         if (!double.IsFinite(distance) || distance < 0) throw new ArgumentOutOfRangeException(nameof(distance));
         if (distance > MaximumPreviewDistanceMeters) return Continue(distance);
         int meters = (int)RoundDistance(distance);
+        if (!CanUseJunctionOrdinal(kind)) junctionOrdinal = 0;
         if (meters < 50 && junctionOrdinal <= 1) return Immediate(kind,instruction);
-        string where = junctionOrdinal <= 1 ? "" : "在第" + Number(junctionOrdinal) + "个路口";
-        return (meters >= 50 ? Distance(meters,round:false) + "后，" : "") + where + (instruction ?? Action(kind)) + "。";
+        return (meters >= 50 ? Distance(meters,round:false) + "后，" : "") + JunctionAction(kind, instruction, junctionOrdinal) + "。";
     }
 
     public static string Continue(double distance)
         => "沿当前道路，继续行驶" + Distance(distance) + "。";
     public static string Continue() => "在听到下一条语音提示前，请沿当前道路行驶。";
+
+    private static string JunctionAction(ManeuverKind kind, string? instruction, int ordinal)
+    {
+        string action = instruction ?? Action(kind);
+        if (ordinal <= 1 || !CanUseJunctionOrdinal(kind)) return action;
+        if (action.StartsWith("分岔口", StringComparison.Ordinal)) action = action[3..].TrimStart('，');
+        return "在第" + Number(ordinal) + "个路口" + action;
+    }
+
+    internal static bool CanUseJunctionOrdinal(ManeuverKind kind) => kind is ManeuverKind.TurnLeft or ManeuverKind.TurnRight
+        or ManeuverKind.UTurn or ManeuverKind.RearLeft or ManeuverKind.RearRight
+        or ManeuverKind.KeepLeft or ManeuverKind.KeepRight or ManeuverKind.ChooseLanes;
 
     public static int DistanceStep(double distance) => distance > 10000 ? 1000 : distance > 1000 ? 100 : 50;
 
@@ -95,11 +119,14 @@ public static class NavigationPrompts
     public static string Generic(ManeuverKind kind) => Immediate(kind);
     public static IEnumerable<string> AllTexts()
     {
+        yield return TollApproachText;
+        for (int distance = 50; distance <= MaximumPreviewDistanceMeters; distance += 50)
+            yield return AtDistance(ManeuverKind.ApproachTollGate, distance);
         foreach (var kind in Enum.GetValues<ManeuverKind>())
         {
             // Lane selection carries its actual lane set in Instruction and is
             // synthesized through the normal dynamic-text cache.
-            if(kind==ManeuverKind.ChooseLanes)continue;
+            if(kind is ManeuverKind.ChooseLanes or ManeuverKind.ApproachTollGate)continue;
             foreach (int distance in new[] { 2000,1000,500,450,400,350,300,250,200,150,100,50 })
                 yield return AtDistance(kind,distance);
             yield return Immediate(kind);

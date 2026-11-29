@@ -136,7 +136,7 @@ public sealed class ComponentManeuverProjectionTests
         var passage=ComponentManeuverProjection.Build([before,merge],1,[fact],[]);
         Assert.Empty(passage.Actions);Assert.Empty(passage.Issues);
         var target=new NavigationManeuver("target",ManeuverKind.TurnRight,500,"in","out")
-            {JunctionId="target",EndDistanceMeters=540};
+            {JunctionId="target",EndDistanceMeters=540,UseJunctionOrdinal=true};
         var plan=new LinkEts2Nav.Core.Guidance.NavigationEventPlanner().Build("s","r",DateTimeOffset.UtcNow,0,
             [..passage.Actions,target],true,false,false,new());
         Assert.Equal("两百米后，右转。",Assert.Single(plan.Triggers,t=>t.Id.EndsWith(":200")).Text);

@@ -131,8 +131,9 @@ public static class ComponentManeuverProjection
             string? execution=!outgoing&&fact.Kind==ComponentContinuityKind.Hard
                 ?text+"，注意"+(actualTurn!.Side==NavigationSide.Left?"右":"左")+"侧来车":null;
             actions.Add(new(id,kind,position.Value,edge.Id,edge.Id)
-            {JunctionId=$"prefab:{fact.PrefabUid:X16}",JunctionKind=NavigationJunctionKind.Ramp,EndDistanceMeters=end,
+            {JunctionId=$"prefab:{fact.PrefabUid:X16}",JunctionKind=NavigationJunctionKind.Ramp,EntryDistanceMeters=offsets[visit],EndDistanceMeters=end,
                 Instruction=text,ExecutionInstruction=execution,ForkInstruction=fork,ApproachInterval=interval,
+                UseJunctionOrdinal=outgoing && fact.LegalExitCount>=2 && interval is null && kind!=ManeuverKind.Merge,
                 SpeechSequenceId=fact.StructuralConstraintId,SpeechSequenceStartDistanceMeters=fact.StructuralConstraintId is null?null:offsets[visit],
                 HasSeparateApproachRoad=visit>0&&NativeLaneGraph.Prefab(route[visit-1]) is null});
         }

@@ -54,7 +54,7 @@ internal sealed class NavigationStructurePlanner(IReadOnlySet<string>? spokenPla
             if(entry is not {} at)continue;
             upcoming=upcoming.Append(new NavigationManeuver(leg.Id,ManeuverKind.BoardFerry,at,route[^1].Id,route[^1].Id)
             {
-                EndDistanceMeters=at,JunctionId="prefab:"+leg.Source.PrefabUid.ToString("X16"),
+                EntryDistanceMeters=at,EndDistanceMeters=at,JunctionId="prefab:"+leg.Source.PrefabUid.ToString("X16"),
                 Instruction="进入码头",NearInstruction=FerryNavigationPrompts.Passage(leg.Source.Name,leg.Target.Name,spokenPlaceNames)
             }).OrderBy(m=>m.DistanceMeters).ToArray();
         }

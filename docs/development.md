@@ -242,9 +242,12 @@ $probe = 'tools/LinkEts2Nav.Probe/bin/Debug/net10.0/LinkEts2Nav.Probe.dll'
 dotnet $probe replay --help
 dotnet $probe replay inspect --input $replay
 dotnet $probe replay inspect --input $replay --camera-id '5d31aff1a8070001:0'
+dotnet $probe replay guidance --input $replay --from-frame 9500 --to-frame 9520
 ```
 
 `inspect` 列出每次录制的帧号和时间边界、会话和路线变化、缺失帧号、缺少节点前缀的帧、地图挂载签名、存档版本、区块和探头。指定探头时还会列出它各帧的历史判定，供选择片段。重启录制器后帧号可能重复，用检查结果中的 `recording` 编号选择。范围两端都包含，可用 `--frame`、`--from-frame` 和 `--to-frame`，或带时区的 ISO 8601 `--from-time` 和 `--to-time`。选中的范围若存在缺帧或缺少恢复节点所需的前缀，命令会报告缺项。
+
+`guidance` 按帧返回录制的规划与播报证据。用 `Actions` 中的动作和系列身份追踪入口、动作点、出口、首报规则及档位，再根据 `Upcoming`、`LatestTriggers` 和 `Pending` 核对准备、调度与待播。用 `Playback.Sequence` 合并连续帧重复携带的播放结果。语音正常完成时 `SpokenText` 记录实际文案，失败或只播放替代提示音时该字段为空。旧回放的数据取决于其录制版本。
 
 - `route-ingress` 保存原始 SDK 节点及采集时间。测试入口 `ReplayFixtureDriver.ParseRoutes` 调用实际的 `RouteSnapshot.Parse`，由断言判断哪些节点应保留。
 - `speed-limit` 用 `--camera-id` 选择录制时已校准的测速点。生成时按录制区块重建车辆到探头的局部路径，保存几何、标牌投影、道路类别、交通区和限速规则。它默认使用录制时的安装目录及回放旁的 `game-log.txt`，可用 `--game-path` 和 `--game-log` 指定位置。导出需要能核对构建版本和修订号的 ETS2 Windows 安装，以及挂载签名相符的档案和模组。测试入口 `ReplayFixtureDriver.ResolveSpeedLimits` 用夹具重建地图查询数据，调用实际的 `SpeedLimitResolver.ResolveOnPath`。

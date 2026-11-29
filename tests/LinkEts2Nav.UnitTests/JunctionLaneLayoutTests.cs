@@ -28,6 +28,52 @@ public class JunctionLaneLayoutTests
     }
 
     [Fact]
+    public void BypassCanReachTheCommonSectionInsideItsLastCurve()
+    {
+        var (prefab, descriptor) = Fixture([
+            Curve(P(0, 40), P(0, 25), 1, 2),
+            Curve(P(0, 25), P(0, -15)),
+            Curve(P(0, 25), P(5, -15))
+        ], [1], [2]);
+        Assert.True(PrefabPlacement.TryCreate(prefab, descriptor, out var placement));
+        var analyzer = new JunctionLaneAnalyzer(prefab, descriptor, placement,
+            [new() { CurveId = 1, Position = 26, Radius = 1 }], "map fixture");
+        var layout = Assert.IsType<JunctionLaneLayout>(analyzer.ForApproach(0));
+        Assert.Equal(2, layout.Lanes.Count);
+        var bypass = Assert.Single(layout.Lanes.SelectMany(lane => lane.Points), point => point.Exit == 13);
+        Assert.Equal(JunctionLanePointKind.Section, bypass.Kind);
+        Assert.Equal(2, bypass.Curve);
+        Assert.InRange(bypass.Parameter, .5f, .75f);
+        Assert.Equal("走右侧车道", layout.Instruction(13));
+    }
+
+    [Fact]
+    public void SectionBeyondASeparateBranchUsesItsNativeForkAndTheParallelLane()
+    {
+        var west = new Quaternion(0, .70710677f, 0, .70710677f);
+        var (prefab, descriptor) = Fixture([
+            Curve(P(0, 40), P(0, 25), 1, 2),
+            Curve(P(0, 25), P(0, -50)),
+            Native(P(0, 25), P(-20, 0), 34, Quaternion.Identity, west, -1, 3),
+            Native(P(-20, 0), P(-40, 0), 20, west, west, -1),
+            Curve(P(4.5f, 40), P(4.5f, -50))
+        ], [3], [1, 4]);
+        descriptor.Nodes[0].InputLines = [0, 4];
+        Assert.True(PrefabPlacement.TryCreate(prefab, descriptor, out var placement));
+        var analyzer = new JunctionLaneAnalyzer(prefab, descriptor, placement,
+            [new() { CurveId = 3, Position = 6, Radius = 1 }], "map fixture");
+        var layout = Assert.IsType<JunctionLaneLayout>(analyzer.ForApproach(0));
+        var bypasses = layout.Lanes.SelectMany(lane => lane.Points).Where(point => point.Exit == 13).ToArray();
+        Assert.Equal(2, layout.Lanes.Count);
+        Assert.Equal(2, bypasses.Length);
+        Assert.All(bypasses, point => Assert.Equal(JunctionLanePointKind.NativeDivergence, point.Kind));
+        Assert.All(bypasses, point => Assert.Equal(0, point.ForkCurve));
+        Assert.Contains(bypasses, point => point.Curve == 0 && point.Parameter == 1);
+        Assert.Contains(bypasses, point => point.Curve == 4 && point.Parameter is > .1f and < .3f);
+        Assert.Equal("走左侧车道", layout.Instruction(12));
+    }
+
+    [Fact]
     public void SlipLaneUsesItsDepartureBoundaryBeforeItsOutlet()
     {
         var west = new Quaternion(0, .70710677f, 0, .70710677f);
@@ -49,7 +95,7 @@ public class JunctionLaneLayoutTests
     }
 
     [Fact]
-    public void CoincidentBranchTracksAtEarlierBoundaryCountAsOneLane()
+    public void BranchesThatWereCoincidentBeforeTheSectionCanBecomeTwoLanes()
     {
         var (prefab, descriptor) = Fixture([
             Curve(P(0, 40), P(0, 25), 1, 2),
@@ -61,9 +107,9 @@ public class JunctionLaneLayoutTests
         Assert.True(PrefabPlacement.TryCreate(prefab, descriptor, out var placement));
         var analyzer = new JunctionLaneAnalyzer(prefab, descriptor, placement, [new() { CurveId = 4, Position = 5, Radius = 1 }], "map fixture");
         var layout = Assert.IsType<JunctionLaneLayout>(analyzer.ForApproach(0));
-        var lane = Assert.Single(layout.Lanes);
-        Assert.Equal(new ulong[] { 12, 13 }, lane.Exits.Order());
-        Assert.Equal(new[] { 1, 4 }, lane.Points.Select(point => point.Curve).Order());
+        Assert.Equal(new[] { 4, 1 }, layout.Lanes.Select(lane => lane.Curve));
+        Assert.Equal("走左侧车道", layout.Instruction(13));
+        Assert.Equal("走右侧车道", layout.Instruction(12));
     }
 
     [Fact]

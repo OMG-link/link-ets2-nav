@@ -6,9 +6,12 @@ using TruckLib.ScsMap;
 namespace LinkEts2Nav.Map;
 
 internal enum JunctionLaneBoundary { Conflict }
-internal enum JunctionLanePointKind { Section, ConflictStart, ChannelBoundary }
+internal enum JunctionLanePointKind { Section, ConflictStart, ChannelBoundary, NativeDivergence }
 internal sealed record JunctionLanePoint(int Curve, float Parameter, JunctionLanePointKind Kind,
-    IReadOnlyList<int> Path, ulong Exit, int BoundaryCurve, float BoundaryParameter);
+    IReadOnlyList<int> Path, ulong Exit, int BoundaryCurve, float BoundaryParameter)
+{
+    public int? ForkCurve { get; init; }
+}
 
 internal sealed record JunctionLane(int Curve, Vector3 Position, double Lateral, IReadOnlySet<ulong> Exits)
 {
@@ -47,7 +50,7 @@ internal sealed record JunctionLaneLayout(JunctionLaneBoundary Boundary, IReadOn
 /// <summary>Determine which physical lanes exist before an at-grade junction and where each leads.</summary>
 internal sealed class JunctionLaneAnalyzer
 {
-    private readonly record struct Stop(int Curve, float Parameter);
+    private readonly record struct Stop(int Curve, float Parameter, int? ForkCurve = null);
     private sealed record Movement(int[] Curves, ulong Exit, Stop? Conflict);
     private sealed record LaneSample(Movement Movement, Stop Stop, JunctionLanePoint Proof, Vector3 Point, double Lateral);
 
@@ -123,9 +126,10 @@ internal sealed class JunctionLaneAnalyzer
             // A bypass uses the common section only while still on the approach.
             var (stop, bound, kind) = movement.Conflict is { } conflict
                 ? (conflict, conflict, JunctionLanePointKind.ConflictStart)
-                : AtSection(movement, approach, referencePoint, referenceHeading);
+                : AtSection(movement, approach, referencePoint, referenceHeading, movements);
             var point = curves[stop.Curve].Position(stop.Parameter);
-            var evidence = new JunctionLanePoint(stop.Curve, stop.Parameter, kind, movement.Curves, movement.Exit, bound.Curve, bound.Parameter);
+            var evidence = new JunctionLanePoint(stop.Curve, stop.Parameter, kind, movement.Curves, movement.Exit, bound.Curve, bound.Parameter)
+                { ForkCurve = stop.ForkCurve };
             return new LaneSample(movement, stop, evidence, point, Lateral(reference, point));
         }).OrderBy(sample => sample.Lateral).ToArray();
 
@@ -185,33 +189,134 @@ internal sealed class JunctionLaneAnalyzer
     }
 
     private (Stop Point, Stop Boundary, JunctionLanePointKind Kind) AtSection(Movement movement, int approach,
-        Vector3 point, Vector3 direction)
+        Vector3 point, Vector3 direction, IReadOnlyList<Movement> movements)
     {
-        float Distance(Vector3 position) => Vector3.Dot(position - point, direction);
         var bound = ChannelBoundary(movement, approach, direction);
         foreach (int index in movement.Curves)
         {
-            var curve = curves[index];
-            float start = Distance(curve.Start);
-            if (Math.Abs(start) <= .01f) return (new(index, 0), bound, JunctionLanePointKind.Section);
-            int count = SampleCount(index);
-            float limit = bound.Curve == index ? bound.Parameter : 1;
-            for (int i = 1; i <= count; i++)
+            float limit = bound is { } boundary && boundary.Curve == index ? boundary.Parameter : 1;
+            if (ForwardSectionParameter(curves[index], point, direction, limit) is { } intersection)
             {
-                float beginParameter = limit * (i - 1) / count;
-                float endParameter = limit * i / count;
-                float end = Distance(curve.Position(endParameter));
-                if (start < -.01f && end >= -.01f)
-                    return (new(index, beginParameter + (endParameter - beginParameter) * Math.Clamp(-start / (end - start), 0, 1)),
-                        bound, JunctionLanePointKind.Section);
-                start = end;
+                var sample = new Stop(index, intersection);
+                return (sample, bound ?? sample, JunctionLanePointKind.Section);
             }
-            if (bound.Curve == index) return (bound, bound, JunctionLanePointKind.ChannelBoundary);
+            if (bound is { } leave && leave.Curve == index)
+                return (leave, leave, JunctionLanePointKind.ChannelBoundary);
         }
-        throw Failure(prefab.Nodes[approach].Uid, movement.Exit, movement.Curves, "The approach has no reachable lane boundary.");
+        if (NativeDivergence(movement, movements) is { } fork)
+            return (fork, fork, JunctionLanePointKind.NativeDivergence);
+        throw Failure(prefab.Nodes[approach].Uid, movement.Exit, movement.Curves,
+            "The bypass has no forward approach section or verified departure boundary.");
     }
 
-    private Stop ChannelBoundary(Movement movement, int approach, Vector3 direction)
+    private Stop? NativeDivergence(Movement bypass, IReadOnlyList<Movement> movements)
+    {
+        // A conflict on an outbound branch can put the normal section wholly
+        // beyond a bypass. Trace back to a native fork shared by the inbound
+        // tracks. A companion lane can use the same cross-section on its own path.
+        var branches = new HashSet<(int Curve, int Root)>();
+        var conflicts = movements.Where(movement => movement.Conflict is not null).ToArray();
+        foreach (var peer in movements.Where(movement => movement.Conflict is null && movement.Exit == bypass.Exit))
+            foreach (var crossing in conflicts.Where(movement => movement.Exit != peer.Exit))
+            {
+                int shared = 0;
+                while (shared < peer.Curves.Length && shared < crossing.Curves.Length
+                    && peer.Curves[shared] == crossing.Curves[shared]) shared++;
+                if (shared == 0 || shared == peer.Curves.Length || shared == crossing.Curves.Length) continue;
+                if (Array.IndexOf(crossing.Curves, crossing.Conflict!.Value.Curve) < shared) continue;
+                if (Vector3.DistanceSquared(curves[peer.Curves[^1]].End, curves[crossing.Curves[^1]].End) < .35f * .35f) continue;
+                branches.Add((peer.Curves[shared - 1], peer.Curves[0]));
+            }
+
+        Stop? best = null;
+        double station = double.NegativeInfinity;
+        bool bestOnPath = false;
+        foreach (var (fork, root) in branches.OrderBy(branch => branch.Curve))
+        {
+            var center = curves[fork].End;
+            var heading = curves[fork].EndTangent;
+            heading.Y = 0;
+            if (heading.LengthSquared() <= .000001f) continue;
+            heading = Vector3.Normalize(heading);
+            float width = Vector3.Distance(curves[root].Start, curves[bypass.Curves[0]].Start) + 4.5f;
+            foreach (int index in bypass.Curves)
+            {
+                if (index == fork)
+                {
+                    Consider(new(index, 1, fork), onPath: true);
+                    break;
+                }
+                if (ForwardSectionParameter(curves[index], center, heading, 1) is not { } t) continue;
+                var delta = curves[index].Position(t) - center;
+                var tangent = curves[index].Tangent(t);
+                tangent.Y = 0;
+                if (delta.LengthSquared() <= width * width && tangent.LengthSquared() > .000001f
+                    && Vector3.Dot(Vector3.Normalize(tangent), heading) >= .8f)
+                {
+                    Consider(new(index, t, fork), onPath: false);
+                    break;
+                }
+            }
+        }
+        return best;
+
+        void Consider(Stop sample, bool onPath)
+        {
+            double distance = DistanceTo(bypass, sample);
+            if (onPath && !bestOnPath || onPath == bestOnPath && distance > station)
+            {
+                bestOnPath = onPath;
+                station = distance;
+                best = sample;
+            }
+        }
+    }
+
+    private static float? ForwardSectionParameter(NativeLaneCurve curve, Vector3 point, Vector3 direction, float limit)
+    {
+        // Project the Hermite polynomial onto the section normal. Split it into
+        // monotone intervals so even multiple crossings on one curve are ordered.
+        double from = Vector3.Dot(curve.Start - point, direction);
+        double to = Vector3.Dot(curve.End - point, direction);
+        double first = Vector3.Dot(curve.StartTangent, direction);
+        double last = Vector3.Dot(curve.EndTangent, direction);
+        double a = 2 * (from - to) + first + last;
+        double b = 3 * (to - from) - 2 * first - last;
+        var knots = new List<double> { 0, limit };
+        double discriminant = b * b - 3 * a * first;
+        if (Math.Abs(a) < 1e-9)
+        {
+            if (Math.Abs(b) > 1e-9) Add(-first / (2 * b));
+        }
+        else if (discriminant > 0)
+        {
+            double root = Math.Sqrt(discriminant);
+            Add((-b - root) / (3 * a));
+            Add((-b + root) / (3 * a));
+        }
+        knots.Sort();
+        const double mapPrecision = .001;
+        for (int i = 1; i < knots.Count; i++)
+        {
+            double lo = knots[i - 1], hi = knots[i];
+            double before = Value(lo), after = Value(hi);
+            if (after <= before || before > mapPrecision || after < -mapPrecision) continue;
+            for (int iteration = 0; iteration < 24; iteration++)
+            {
+                double middle = (lo + hi) / 2;
+                if (Value(middle) < 0) lo = middle;
+                else hi = middle;
+            }
+            float parameter = (float)((lo + hi) / 2);
+            if (Vector3.Dot(curve.Tangent(parameter), direction) > .001f) return parameter;
+        }
+        return null;
+
+        double Value(double t) => ((a * t + b) * t + first) * t + from;
+        void Add(double t) { if (t > 0 && t < limit) knots.Add(t); }
+    }
+
+    private Stop? ChannelBoundary(Movement movement, int approach, Vector3 direction)
     {
         // An uncontrolled movement can join cross traffic or turn away from the
         // incoming approach before it meets the common section.
@@ -232,9 +337,7 @@ internal sealed class JunctionLaneAnalyzer
                     return new(index, (float)Math.Max(0, i - 1) / count);
             }
         }
-        // A straight branch without a stop or conflict ends at its native outlet.
-        // Its last curve starts on the approach to that outlet.
-        return new(movement.Curves[^1], 0);
+        return null;
     }
 
     private bool SameLane(LaneSample a, LaneSample b)

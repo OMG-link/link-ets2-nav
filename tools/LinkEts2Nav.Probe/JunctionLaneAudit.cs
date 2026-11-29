@@ -14,7 +14,7 @@ internal static class JunctionLaneAudit
     {
         if (arguments.Contains("--help"))
         {
-            output.WriteLine("Usage: audit-junction-lanes --game-path <ETS2 directory> --output <report.json>");
+            output.WriteLine("Usage: audit-junction-lanes --game-path <ETS2 directory> --output <report.json> [--review-cases <cases.tsv>]");
             output.WriteLine("Scans the base map and all installed official DLC twice, with original and masked controls. Exit codes: 0 pass, 1 scan failure, 2 usage error.");
             return 0;
         }
@@ -22,7 +22,7 @@ internal static class JunctionLaneAudit
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
         for (int i = 0; i < arguments.Length; i += 2)
         {
-            if (i + 1 == arguments.Length || arguments[i] is not ("--game-path" or "--output")
+            if (i + 1 == arguments.Length || arguments[i] is not ("--game-path" or "--output" or "--review-cases")
                 || !options.TryAdd(arguments[i], arguments[i + 1]))
             {
                 error.WriteLine("Invalid options. Run audit-junction-lanes --help.");
@@ -36,7 +36,7 @@ internal static class JunctionLaneAudit
         }
         try
         {
-            return Scan(Path.GetFullPath(root), Path.GetFullPath(report), output);
+            return Scan(Path.GetFullPath(root), Path.GetFullPath(report), options.GetValueOrDefault("--review-cases"), output);
         }
         catch (Exception exception)
         {
@@ -45,7 +45,7 @@ internal static class JunctionLaneAudit
         }
     }
 
-    private static int Scan(string root, string report, TextWriter output)
+    private static int Scan(string root, string report, string? reviewCases, TextWriter output)
     {
         string version = GameDataManager.ReadGameVersion(root)
             ?? throw new InvalidDataException("The game executable has no file version.");
@@ -71,6 +71,19 @@ internal static class JunctionLaneAudit
             ? new[] { node.BackwardItem, node.ForwardItem }.OfType<MapItem>().Select(item => map.MapItems.GetValueOrDefault(item.Uid))
                 .OfType<MapItem>().DistinctBy(item => item.Uid).ToArray()
             : [];
+
+        var roadCache = new Dictionary<ulong, DirectedRoad[]>();
+        DirectedRoad[] Directed(Road road)
+        {
+            if (roadCache.TryGetValue(road.Uid, out var cached)) return cached;
+            var points = Enumerable.Range(0, 17).Select(i => road.InterpolateCurve(i / 16f).Position).ToArray();
+            var roads = new List<DirectedRoad>(2);
+            if (definitions.RoadPlayerAccess(road, true) != false)
+                roads.Add(new(road.Uid.ToString("X16"), road.Node.Uid, road.ForwardNode.Uid, points) { RoadType = road.RoadType.ToString() });
+            if (definitions.RoadPlayerAccess(road, false) != false)
+                roads.Add(new(road.Uid.ToString("X16") + ":reverse", road.ForwardNode.Uid, road.Node.Uid, points.Reverse().ToArray()) { RoadType = road.RoadType.ToString() });
+            return roadCache[road.Uid] = roads.ToArray();
+        }
 
         var prefabs = map.MapItems.Values.OfType<Prefab>().ToArray();
         var sources = new List<PrefabPermissionSource>(prefabs.Length);
@@ -174,6 +187,8 @@ internal static class JunctionLaneAudit
                 string? category = null;
                 string? basis = null;
                 DirectedRoad[]? passages = null;
+                DirectedRoad[]? planningGraph = null;
+                var detector = new NavigationManeuverDetector();
                 JunctionLaneLayout? layout = null;
                 if (approach.ControlCurves.Length > 0) signalCombinations += approach.Exits.Length;
                 if (approach.MarkedCurves.Length > 0) markedCombinations += approach.Exits.Length;
@@ -247,6 +262,10 @@ internal static class JunctionLaneAudit
                             geometry ??= PrefabPathGeometry.Build(prefab, descriptor);
                             passages = geometry.Where(path => path.StartNodeUid == approach.Entry)
                                 .Select(path => path with { Junction = planned.Junction, JunctionLanes = layout }).ToArray();
+                            if (layout is not null)
+                                planningGraph = [.. passages, .. geometry.Where(path => path.StartNodeUid != approach.Entry),
+                                    .. approach.Exits.Append(approach.Entry).SelectMany(Connected).OfType<Road>()
+                                        .DistinctBy(road => road.Uid).SelectMany(Directed)];
                         }
                     }
                     catch (Exception exception) when (exception is NavigationContractException or InvalidDataException or NotSupportedException)
@@ -260,6 +279,10 @@ internal static class JunctionLaneAudit
                     string? action = null;
                     string? instruction = null;
                     bool laneOnly = false;
+                    string? noAction = null;
+                    double? confirmed = null;
+                    double? length = null;
+                    bool? nativeContinuous = null;
                     if (failure is null && passages is not null)
                     {
                         try
@@ -274,9 +297,23 @@ internal static class JunctionLaneAudit
                             }
                             if (layout is not null)
                             {
+                                VerifyNativePassage(descriptor, approach, instance, passage);
+                                nativeContinuous = true;
                                 instruction = layout.Instruction(exit);
-                                var maneuver = new NavigationManeuverDetector().FindNext([passage], 0, passages);
+                                var sequence = detector.FindSequence([passage], 0, planningGraph!, out double reached, out bool unresolved);
+                                var maneuver = sequence.SingleOrDefault();
+                                length = RouteGeometry.Length(passage);
+                                confirmed = reached;
+                                if (unresolved || Math.Abs(reached - length.Value) > .001)
+                                    throw new NavigationContractException($"Continuous passage planning reached {reached:F3} of {length:F3} m (unresolved join: {unresolved}).");
                                 action = maneuver?.Kind.ToString();
+                                if (maneuver is null)
+                                {
+                                    noAction = detector.JunctionNoActions.TryGetValue(0, out var explanation)
+                                        ? explanation.ToString()
+                                        : null;
+                                    if (noAction is null) throw new NavigationContractException("No action or reason for the complete native passage.");
+                                }
                                 laneOnly = maneuver?.JunctionLaneInstruction == "请" + instruction && instruction is not null;
                                 if (ActionFailure(instruction, maneuver) is { } suppressed)
                                     throw new NavigationContractException(suppressed);
@@ -289,18 +326,22 @@ internal static class JunctionLaneAudit
                     }
                     results.Add(new($"{prefab.Uid:X16}", resource, $"{approach.Entry:X16}", $"{exit:X16}",
                         approach.Inputs, approach.ControlCurves, approach.CrossingCurves, approach.MarkedCurves, category,
-                        basis, action, instruction, layout?.Lanes.Count, failure) { LaneOnly = laneOnly });
+                        basis, action, instruction, layout?.Lanes.Count, failure) { LaneOnly = laneOnly, NoActionReason = noAction, ConfirmedMeters = confirmed, PassageMeters = length, NativeContinuous = nativeContinuous });
                     if (failure is not null)
                         failures.Add(new($"{prefab.Uid:X16}", resource, $"{approach.Entry:X16}", $"{exit:X16}", failure));
                 }
             }
         }
+        int distinctCombinations = results.Select(row => (row.PrefabUid, row.Approach, row.Exit)).Distinct().Count();
+        if (distinctCombinations != results.Count)
+            failures.Add(new(null, null, null, null, $"The report contains {results.Count - distinctCombinations} duplicate approach/outlet rows."));
+        var review = VerifyReviewCases(reviewCases, version, results, failures);
         var result = new
         {
             GameVersion = version, Archives = archives.Select(Path.GetFileName), ExpectedSectors = sectors.Length,
             ReadSectors = map.Sectors.Count, PlacedPrefabs = prefabs.Length, ReadDescriptors = sources.Count,
             Roundabouts = ringIndex.Structures.Count, RoundaboutPrefabs = ringMembers.Count,
-            ExpectedCombinations = expected, ResultCount = results.Count,
+            ExpectedCombinations = expected, ResultCount = results.Count, DistinctCombinations = distinctCombinations,
             ResultsByClassification = results.GroupBy(row => row.Classification ?? "Unclassified").ToDictionary(group => group.Key, group => group.Count()),
             NativeControlCombinations = results.Count(row => row.ControlCurves.Length > 0),
             LaneSelections = results.Count(row => row.Selection is not null), PointEvidenceCounts = boundaryCounts,
@@ -311,7 +352,7 @@ internal static class JunctionLaneAudit
                 MarkingModelCombinations = markedModelCombinations, Failures = independenceFailures
             },
             LaneOnlyActions = results.Count(row => row.Action == nameof(ManeuverKind.ChooseLanes) && row.LaneOnly),
-            Failures = failures, Results = results, LaneEvidence = laneEvidence
+            ReviewCases = review, Failures = failures, Results = results, LaneEvidence = laneEvidence
         };
         Directory.CreateDirectory(Path.GetDirectoryName(report)!);
         using var outputFile = File.Create(report);
@@ -320,6 +361,61 @@ internal static class JunctionLaneAudit
         JsonSerializer.Serialize(outputFile, result, json);
         output.WriteLine($"{results.Count}/{expected} native approach/outlet combinations, {failures.Count} failures.");
         return failures.Count == 0 && results.Count == expected && comparedCombinations == expected ? 0 : 1;
+    }
+
+    private static void VerifyNativePassage(PrefabDescriptor descriptor, ApproachEvidence approach,
+        InstanceEvidence instance, DirectedRoad passage)
+    {
+        var prefab = instance.Prefab;
+        int target = Enumerable.Range(0, prefab.Nodes.Count).Single(index => prefab.Nodes[index].Uid == passage.EndNodeUid);
+        var outlets = descriptor.Nodes[(target + prefab.Origin) % descriptor.Nodes.Count].OutputLines;
+        if (passage.LanePaths.Count == 0 || passage.LanePaths.Any(lane =>
+            lane.EntryNodeUid != approach.Entry || lane.ExitNodeUid != passage.EndNodeUid
+            || lane.CurveIndices.Count == 0 || !approach.Inputs.Contains(lane.CurveIndices[0])
+            || !outlets.Contains(lane.CurveIndices[^1])
+            || lane.CurveIndices.Zip(lane.CurveIndices.Skip(1)).Any(pair => !descriptor.NavCurves[pair.First].NextLines.Contains(pair.Second))))
+            throw new NavigationContractException("The confirmed passage does not follow a continuous native lane from approach to outlet.");
+    }
+
+    private static IReadOnlyList<object> VerifyReviewCases(string? path, string gameVersion,
+        IReadOnlyList<PassageResult> results, List<Failure> failures)
+    {
+        if (path is null) return [];
+        var lines = File.ReadAllLines(path);
+        if (lines.Length < 2) throw new InvalidDataException("The review manifest has no regression cases.");
+        if (gameVersion.Split(' ')[0] != lines[0]) return [];
+        var inventory = results.ToLookup(row => (row.PrefabUid, row.Approach, row.Exit));
+        var review = new List<object>();
+        var seen = new HashSet<(string, string, string, string)>();
+        foreach (var line in lines.Skip(1))
+        {
+            var columns = line.Split('\t');
+            if (columns.Length != 5 || columns[0] is not ("bypass" or "bend")
+                || !seen.Add((columns[0], columns[1], columns[2], columns[3])))
+                throw new InvalidDataException($"Invalid or duplicate review manifest row: {line}");
+            var (type, prefab, approach, exit, selection) = (columns[0], columns[1], columns[2], columns[3], columns[4]);
+            var matches = inventory[(prefab, approach, exit)].ToArray();
+            var row = matches.Length == 1 ? matches[0] : null;
+            string? reason = row switch
+            {
+                null => "The recorded review passage is missing from the independent map inventory.",
+                { Failure: not null } => row.Failure,
+                _ when type == "bypass" && (row.Selection != selection || row.Action is null)
+                    => $"The bypass must announce '{selection}', got '{row.Selection ?? "<none>"}'.",
+                _ when type == "bend" && (row.NativeContinuous != true || row.ConfirmedMeters is not { } confirmed || row.PassageMeters is not { } length
+                    || Math.Abs(confirmed - length) > .001 || row.Action is null && row.NoActionReason is null)
+                    => "The winding passage has no complete plan and action conclusion.",
+                _ when prefab == "4A12BCD46386710C" && approach == "4A12BCE0CE866450"
+                    && exit == "4A12BCE8F186813D" && row.LaneCount != 3 => "The representative approach must have three physical lanes.",
+                _ when prefab == "2F99E81891875042" && approach == "2F99E8180247DA78" && exit == "2F99E8188847DA79"
+                    && row.ConfirmedMeters is not (>= 39.6 and <= 39.8) => "The representative winding passage must confirm about 39.7 m.",
+                _ => null
+            };
+            if (reason is not null) failures.Add(new(prefab, row?.Resource, approach, exit, reason));
+            review.Add(new { Type = type, PrefabUid = prefab, Approach = approach, Exit = exit,
+                ExpectedSelection = type == "bypass" ? selection : null, Actual = row, Failure = reason });
+        }
+        return review;
     }
 
     private static TResult WithoutInstanceControls<TResult>(Prefab prefab, Func<TResult> run)
@@ -501,12 +597,25 @@ internal static class JunctionLaneAudit
                 }
                 if (point.Kind == JunctionLanePointKind.ConflictStart && Math.Abs(sampleDistance - firstConflict) > .02)
                     throw new NavigationContractException($"Lane sample curve {point.Curve} does not match its first native crossing entrance.");
-                if (point.Kind is JunctionLanePointKind.ChannelBoundary or JunctionLanePointKind.Section
+                if (point.Kind is JunctionLanePointKind.ChannelBoundary or JunctionLanePointKind.Section or JunctionLanePointKind.NativeDivergence
                     && !double.IsFinite(firstConflict))
                 {
                     var verifiedLimit = ChannelLimit(descriptor, instance, approach.Index, path, layout.SectionDirection);
-                    if (!IsInboundPoint(path, point.Curve, point.Parameter, verifiedLimit.Curve, verifiedLimit.Parameter))
-                        throw new NavigationContractException($"Lane sample curve {point.Curve} is downstream of the verified channel boundary.");
+                    var crossing = FirstForwardSection(descriptor, path, layout.SectionPoint, layout.SectionDirection, verifiedLimit);
+                    if (crossing is { } expected)
+                    {
+                        if (point.Kind != JunctionLanePointKind.Section
+                            || Math.Abs(sampleDistance - DistanceAlong(path, expected.Curve, expected.Parameter)) > .03)
+                            throw new NavigationContractException($"Bypass sample curve {point.Curve} did not use the first forward section at {expected.Curve}@{expected.Parameter:F4}.");
+                    }
+                    else if (verifiedLimit is null && point.Kind == JunctionLanePointKind.NativeDivergence)
+                    {
+                        VerifyForkDeparture(descriptor, layout, point, path);
+                    }
+                    else if (point.Kind != JunctionLanePointKind.ChannelBoundary || verifiedLimit is not { } boundary
+                        || !IsInboundPoint(path, point.Curve, point.Parameter, boundary.Curve, boundary.Parameter)
+                        || Math.Abs(sampleDistance - DistanceAlong(path, boundary.Curve, boundary.Parameter)) > .03)
+                        throw new NavigationContractException($"Bypass sample curve {point.Curve} has neither a forward section nor a verified departure.");
                 }
                 var curve = descriptor.NavCurves[point.Curve];
                 var t = point.Parameter;
@@ -539,6 +648,40 @@ internal static class JunctionLaneAudit
                 + descriptor.NavCurves[curve].Length * parameter;
     }
 
+    private static void VerifyForkDeparture(PrefabDescriptor descriptor, JunctionLaneLayout layout, JunctionLanePoint point, int[] path)
+    {
+        if (point.ForkCurve is not { } fork || fork < 0 || fork >= descriptor.NavCurves.Count)
+            throw new NavigationContractException("Native divergence has no source fork curve.");
+        var witnesses = layout.Lanes.SelectMany(lane => lane.Points).ToArray();
+        var peers = witnesses.Where(witness => witness.Exit == point.Exit && witness.Kind != JunctionLanePointKind.ConflictStart);
+        var conflicts = witnesses.Where(witness => witness.Exit != point.Exit && witness.Kind == JunctionLanePointKind.ConflictStart);
+        var forkCurve = NativeCurve(descriptor, fork);
+        var heading = forkCurve.EndTangent;
+        heading.Y = 0;
+        if (heading.LengthSquared() <= .000001f)
+            throw new NavigationContractException($"Native divergence {fork} has no directed inlet.");
+        heading = Vector3.Normalize(heading);
+        var intersection = FirstForwardSection(descriptor, path, forkCurve.End, heading, null);
+        if (intersection is not { } section || section.Curve != point.Curve && !(point.Curve == fork && point.Parameter == 1)
+            || Vector3.DistanceSquared(NativeCurve(descriptor, section.Curve).Position(section.Parameter),
+                NativeCurve(descriptor, point.Curve).Position(point.Parameter)) > .03f * .03f)
+            throw new NavigationContractException($"Native divergence {fork} does not intersect the bypass entrance at its reported position.");
+        foreach (var peer in peers)
+        foreach (var conflict in conflicts)
+        {
+            var shared = peer.Path.Zip(conflict.Path).TakeWhile(pair => pair.First == pair.Second).Select(pair => pair.First).ToArray();
+            int next = shared.Length;
+            if (next > 0 && shared[^1] == fork && next < peer.Path.Count && next < conflict.Path.Count
+                && !shared.Contains(conflict.BoundaryCurve)
+                && descriptor.NavCurves[fork].NextLines.Contains(peer.Path[next])
+                && descriptor.NavCurves[fork].NextLines.Contains(conflict.Path[next])
+                && Vector3.DistanceSquared(descriptor.NavCurves[peer.Path[^1]].EndPosition,
+                    descriptor.NavCurves[conflict.Path[^1]].EndPosition) >= .35f * .35f)
+                return;
+        }
+        throw new NavigationContractException($"Native divergence {fork} does not separate the bypass outlet from a conflicting route.");
+    }
+
     private static HashSet<(ulong Exit, string Path)> NativeMovements(Prefab prefab, PrefabDescriptor descriptor,
         PrefabPlacement placement, ApproachEvidence approach, InstanceEvidence instance)
     {
@@ -564,7 +707,7 @@ internal static class JunctionLaneAudit
         }
     }
 
-    private static (int Curve, float Parameter) ChannelLimit(PrefabDescriptor descriptor, InstanceEvidence instance,
+    private static (int Curve, float Parameter)? ChannelLimit(PrefabDescriptor descriptor, InstanceEvidence instance,
         int approach, int[] path, Vector3 direction)
     {
         var root = Vector3.Transform(-Vector3.UnitZ, descriptor.NavCurves[path[0]].StartRotation);
@@ -585,7 +728,41 @@ internal static class JunctionLaneAudit
                     return (index, (float)Math.Max(0, sample - 1) / samples);
             }
         }
-        return (path[^1], 0);
+        return null;
+    }
+
+    private static (int Curve, float Parameter)? FirstForwardSection(PrefabDescriptor descriptor, int[] path,
+        Vector3 point, Vector3 direction, (int Curve, float Parameter)? departure)
+    {
+        foreach (int index in path)
+        {
+            var curve = NativeCurve(descriptor, index);
+            float limit = departure is { } bound && bound.Curve == index ? bound.Parameter : 1;
+            float Distance(float t) => Vector3.Dot(curve.Position(t) - point, direction);
+            int count = Math.Clamp((int)Math.Ceiling(descriptor.NavCurves[index].Length * 12), 32, 8192);
+            float before = Distance(0);
+            if (Math.Abs(before) <= .001f && Vector3.Dot(curve.Tangent(0), direction) > .001f) return (index, 0);
+            for (int step = 1; step <= count && limit > 0; step++)
+            {
+                float high = limit * step / count;
+                float after = Distance(high);
+                if (before <= 0 && after >= -.001f && after > before)
+                {
+                    float low = limit * (step - 1) / count;
+                    for (int iteration = 0; iteration < 20; iteration++)
+                    {
+                        float middle = (high + low) / 2;
+                        if (Distance(middle) < 0) low = middle;
+                        else high = middle;
+                    }
+                    float t = (high + low) / 2;
+                    if (Vector3.Dot(curve.Tangent(t), direction) > .001f) return (index, t);
+                }
+                before = after;
+            }
+            if (departure?.Curve == index) break;
+        }
+        return null;
     }
 
     private static NativeLaneCurve NativeCurve(PrefabDescriptor descriptor, int index)
@@ -607,6 +784,10 @@ internal static class JunctionLaneAudit
         string? Action, string? Selection, int? LaneCount, string? Failure)
     {
         public bool LaneOnly { get; init; }
+        public string? NoActionReason { get; init; }
+        public double? ConfirmedMeters { get; init; }
+        public double? PassageMeters { get; init; }
+        public bool? NativeContinuous { get; init; }
     }
 
     private sealed record Failure(string? PrefabUid, string? Resource, string? Approach, string? Exit, string Reason);

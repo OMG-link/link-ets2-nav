@@ -145,9 +145,10 @@ public sealed class PlayerSettingsServer : IAsyncDisposable
         catch (IOException ex) when (OperatingSystem.IsWindows() && (ex.HResult & 0xffff) is 32 or 33)
         { return Message(409, "语音包或配置文件正被其他程序占用，请稍后再试。"); }
         catch (Exception ex) when (ex is InvalidDataException or JsonException)
-        { return Message(400, "语音包清单、WAV 音频或配置文件的格式无效，请检查后重试。"); }
+        { return Message(400, $"语音包或配置文件的格式或内容校验失败。{ex.Message}"); }
         catch (Exception ex) when (ex is IOException or ArgumentException)
-        { return Message(400, "语音包无法应用，请检查清单、音频文件和配置目录。"); }
+        { return Message(400, $"语音包无法应用。{ex.Message}"); }
+        catch (OperationCanceledException ex) { return Message(409, $"语音包切换已取消。{ex.Message}"); }
     }
 
     private sealed record ReplayInput(string? Comment);

@@ -86,16 +86,16 @@ public sealed class SpeechPackFormatTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task StartupKeepsTheOtherDirectoryAndItsLocalFallback(bool badRoot)
+    public async Task StartupRejectsAnIncompletePackAndKeepsLocalFallback(bool badRoot)
     {
         string dir = MakePack("pack", Text, badRoot ? "wrong-riff-size" : "valid");
         string names = MakePack(Path.Combine("pack", "CityNames"), "Húsavík", badRoot ? "valid" : "wrong-riff-size");
         var messages = new List<string>();
         var settings = new SpeechPackSettings(root);
         await using var speech = new ReloadableSpeech(new SpeechOptions { PackDirectory = dir }, settings, messages.Add, _ => new Dummy());
-        Assert.Equal(!badRoot, speech.Fixed.ContainsKey(Text));
-        Assert.Equal(badRoot, speech.Names.Contains("Húsavík"));
-        Assert.Contains(messages, m => m.Contains("未加载") && m.Contains(badRoot ? dir : names));
+        Assert.Empty(speech.Fixed);
+        Assert.Empty(speech.Names);
+        Assert.Contains(messages, m => m.Contains("无法从源目录恢复") && m.Contains(badRoot ? dir : names));
         Assert.Equal("local", await speech.SynthesizeAsync("未录制。", TestContext.Current.CancellationToken));
         await Assert.ThrowsAsync<InvalidDataException>(() => settings.SaveAsync(dir, TestContext.Current.CancellationToken));
         Assert.Null(settings.Pending);

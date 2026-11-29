@@ -15,6 +15,8 @@ public sealed class SpeechOptions
     public string WorkerPath { get; init; } = DefaultWorker;
     public string CacheDirectory { get; init; } = "Cache/LinkEts2Nav/Speech";
     public string PackDirectory { get; init; } = "Assets/LinkEts2Nav/SpeechPack";
+    [JsonInclude, JsonPropertyName("appliedPack")]
+    internal JsonElement AppliedPack { get; init; }
     public string Voice { get; init; } = "zf_067";
     public int Threads { get; init; } = 2;
 
@@ -52,7 +54,8 @@ public sealed class SpeechOptions
         string packDirectory = Path.GetFullPath(value.PackDirectory, hostDirectory);
         if (!forGeneration && !explicitEnabled)
         {
-            bool hasSpeech = value.PreparedSpeechOnly || File.Exists(Path.Combine(modelDirectory, "model.onnx"))
+            bool hasSpeech = value.PreparedSpeechOnly || value.AppliedPack.ValueKind == JsonValueKind.Object
+                || File.Exists(Path.Combine(modelDirectory, "model.onnx"))
                 || File.Exists(Path.Combine(packDirectory, "manifest.json"))
                 || File.Exists(Path.Combine(packDirectory, "CityNames", "manifest.json"))
                 || File.Exists(Path.Combine(packDirectory, "Navigation", "manifest.json"))

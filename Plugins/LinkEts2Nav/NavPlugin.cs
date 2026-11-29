@@ -207,7 +207,7 @@ public sealed class NavPlugin : Plugin
                 playback.ThrowIfFaulted();
                 motionTrace?.ThrowIfFaulted();
                 speechUsage.ThrowIfFaulted();
-                if(speechResources is not null&&await speechResources.ApplyPendingAsync(speech!.Queue))
+                if(speechResources is not null&&await speechResources.ApplyPendingAsync(speech!.Queue, token))
                 {
                     logOutput.Event("预生成语音包已切换："+SpeechPackSettings.Current.Read().ActiveDirectory,DateTimeOffset.UtcNow);
                 }

@@ -13,6 +13,8 @@ if (args.FirstOrDefault() == "audit-prefab-lane-seams")
     return PrefabLaneSeamAudit.Run(args[1..]);
 
 if (args.FirstOrDefault() == "audit-junction-lanes")
+    return JunctionV3Audit.Run(args.Skip(1).ToArray(), Console.Out, Console.Error);
+if (args.FirstOrDefault() == "audit-junction-lanes-v21")
     return JunctionLaneAudit.Run(args[1..], Console.Out, Console.Error);
 
 if (args.Length == 0 || args.Contains("--help"))

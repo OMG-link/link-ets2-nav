@@ -151,6 +151,15 @@ public sealed class NearbyCameraScanner
                 if (geometry.Geometry is { } nativeGeometry) nativeGeometries.Add(nativeGeometry);
             }
 
+            foreach(var road in nextMap.MapItems.Values.OfType<Road>()) roundaboutIndex.AddRoad(road,speedReader);
+            roundaboutIndex.BuildNewSectors(sectors,cancellationToken,need,seams);
+            typedIssues.AddRange(roundaboutIndex.MapIssues);
+            var builtRoundabouts = roundaboutIndex.Structures;
+            var roundaboutMembers = builtRoundabouts.SelectMany(ring => ring.PrefabUids).ToHashSet();
+            var v3=new JunctionV3Planner(prefabSources.Select(source=>source with{Descriptor=permissions[source.Prefab.Uid].Descriptor}),
+                data.Map.ConnectedItems,node=>GameDataManager.DescribeMissingNativeObjects(nextMap,node),
+                roundaboutMembers,uid=>prefabResources[uid],data.MapVersion);
+
             IEnumerable<DirectedRoad> WithJunctionLanes(Prefab prefab, TruckLib.Models.Ppd.PrefabDescriptor descriptor,
                 string resource, IReadOnlyList<DirectedRoad> paths)
             {
@@ -175,17 +184,31 @@ public sealed class NearbyCameraScanner
                     analysis ??= paths[0].Junction is { CrossingCount: 0 } native
                         ? (native, null)
                         : JunctionLanePlanning.Analyze(prefab, descriptor, $"map {data.MapVersion}, {resource}");
-                    var (decision, lanes) = JunctionLanePlanning.PlanApproach(analysis.Value.Junction, analysis.Value.Analyzer, index,
-                        approach.First().ForkInfo is { Branches.Count: >= 2 });
-                    result.AddRange(approach.Select(path => path with { Junction = decision, JunctionLanes = lanes }));
+                    bool crossing=analysis.Value.Analyzer?.ApproachCrosses(index)==true;
+                    var decision=analysis.Value.Junction with
+                    {
+                        IsCrossingApproach=crossing,
+                        IsForkApproach=!crossing&&approach.First().ForkInfo is { Branches.Count: >= 2 }
+                    };
+                    if(!crossing)
+                    {
+                        result.AddRange(approach.Select(path=>path with{Junction=decision}));
+                        continue;
+                    }
+                    var plan=v3.Plan(prefab.Uid,approach.Key);
+                    if(plan.Missing is {} componentDependency)
+                    {
+                        typedIssues.Add(componentDependency);
+                        result.AddRange(approach.Select(path=>path with{Junction=decision,JunctionLaneDependency=componentDependency}));
+                        continue;
+                    }
+                    if(plan.Crosses&&plan.InternalNodes is { Count:>0 })
+                        result.AddRange(approach.Select(path=>path with{Junction=decision,JunctionLaneComponent=plan}));
+                    else
+                        result.AddRange(approach.Select(path=>path with{Junction=decision,JunctionLanes=plan.Layouts.Values.SingleOrDefault()}));
                 }
                 return result;
             }
-            foreach(var road in nextMap.MapItems.Values.OfType<Road>()) roundaboutIndex.AddRoad(road,speedReader);
-            roundaboutIndex.BuildNewSectors(sectors,cancellationToken,need,seams);
-            typedIssues.AddRange(roundaboutIndex.MapIssues);
-            var builtRoundabouts = roundaboutIndex.Structures;
-            var roundaboutMembers = builtRoundabouts.SelectMany(ring => ring.PrefabUids).ToHashSet();
             foreach (var source in prefabSources)
             {
                 cancellationToken.ThrowIfCancellationRequested();

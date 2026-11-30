@@ -45,6 +45,8 @@ public sealed record DirectedRoad(
     public double? ReferenceHalfWidthMeters { get; init; }
     public PrefabJunctionInfo? Junction { get; init; }
     internal LinkEts2Nav.Map.JunctionLaneLayout? JunctionLanes { get; init; }
+    internal LinkEts2Nav.Map.JunctionV3Plan? JunctionLaneComponent { get; init; }
+    internal ulong? JunctionLaneExit { get; init; }
     internal LinkEts2Nav.Map.MissingMapObjects? JunctionLaneDependency { get; init; }
     /// <summary>Only the chosen entrance and exit are interfaces at least three meters wide.</summary>
     public bool IsMinorStraight { get; init; }

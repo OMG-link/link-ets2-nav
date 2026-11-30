@@ -20,8 +20,7 @@ public sealed class SpeechTriggerScheduler
 
     /// <summary>Only pending, active plans are prepared. Trigger-time speed never removes audio preparation.</summary>
     public IReadOnlyList<string> Prepare(GuidanceTimeline timeline,DateTimeOffset now)
-        => PreparationPoints(timeline,now).SelectMany(p=>p.Trigger.MainUtterance is {} main
-            ?new[]{p.Trigger.Text,main.Text}:new[]{p.Trigger.Text}).Distinct(StringComparer.Ordinal).ToArray();
+        => PreparationPoints(timeline,now).Select(p=>p.Trigger.Text).Distinct(StringComparer.Ordinal).ToArray();
 
     internal IReadOnlyList<(string Source,SpeechTrigger Trigger,double Distance)> PreparationPoints(GuidanceTimeline timeline,DateTimeOffset now)
     {

@@ -31,14 +31,16 @@ public sealed class SpeechFollowOnTests
         var first=Assert.Single(plan.Triggers,t=>t.EventId.StartsWith("first@")&&t.Kind==SpeechTriggerKind.Execution);
         Assert.Equal("向右前方行驶，然后八十米直行通过当前路口。",first.Text);
         var follow=Assert.IsType<SpeechFollowOn>(first.FollowOn);
+        Assert.Equal("，然后八十米直行通过当前路口。",follow.Clause);
         var passage=Assert.Single(plan.Sequences,s=>s.Id==follow.SequenceId);
         Assert.Equal(232.665,passage.EndAlongMeters);
         Assert.Equal(143.925,Assert.Single(plan.Sequences,s=>s.Events.Any(e=>e.Id==first.EventId)).EndAlongMeters);
         Assert.Equal(follow.TriggerId,Assert.Single(passage.Triggers).Id);
         Assert.False(scheduler.IsConsumed("navigation",follow.TriggerId));
         var timeline=new GuidanceTimeline();timeline.Publish(plan);
-        Assert.Contains("向右前方行驶。",scheduler.Prepare(timeline,now));
         Assert.Contains(first.Text,scheduler.Prepare(timeline,now));
+        Assert.Equal(scheduler.PreparationPoints(timeline,now).Select(point=>point.Trigger.Text).Distinct(),
+            scheduler.Prepare(timeline,now));
     }
 
     private static SpeechSequence Sequence(string id,string text,double at,double end,SpeechFollowOn? follow=null)
@@ -52,7 +54,7 @@ public sealed class SpeechFollowOnTests
     }
     private static IReadOnlyList<GuidanceTriggerResult> End(string id)
         =>Due(new SpeechSequence(id,new RouteSpeechEnd(-1),[new(id,-1,"")],[],ended:true));
-    private static readonly SpeechFollowOn Follow=new("helper","helper","helper:execute","turn");
+    private static readonly SpeechFollowOn Follow=new("helper","helper:execute"," then straight");
     private static SpeechSequence First()=>Sequence("first","turn then straight",0,100,Follow);
     private static SpeechSequence Helper()=>Sequence("helper","straight",0,200);
 
@@ -83,20 +85,20 @@ public sealed class SpeechFollowOnTests
     }
 
     [Fact]
-    public async Task HelperPlayedFirstRemovesOnlyTheOptionalClause()
+    public async Task HelperPlayedFirstDoesNotChangeThePublishedWording()
     {
         await using var harness=new Harness();harness.Manager.ApplyBatch(Due(Helper()),true);
         var helper=await harness.Next();harness.Manager.ApplyBatch(Due(First()),true);
         helper.Done.SetResult();await harness.Played("straight");
-        var first=await harness.Next();Assert.Equal("turn",first.Text);first.Done.SetResult();await harness.Played("turn");
+        var first=await harness.Next();Assert.Equal("turn then straight",first.Text);first.Done.SetResult();await harness.Played("turn then straight");
     }
 
     [Fact]
-    public async Task ExpiredHelperIsNotReintroducedByTheCompositeOrByRequeueing()
+    public async Task ExpiredHelperStaysOutOfTheQueueWhileThePublishedWordingPlays()
     {
         await using var harness=new Harness();harness.Manager.ApplyBatch(End("helper"),false);
         harness.Manager.ApplyBatch(Due(First(),Helper()),true);
-        var first=await harness.Next();Assert.Equal("turn",first.Text);first.Done.SetResult();await harness.Played("turn");
+        var first=await harness.Next();Assert.Equal("turn then straight",first.Text);first.Done.SetResult();await harness.Played("turn then straight");
         Assert.Empty(harness.Manager.Pending);
     }
 
@@ -139,11 +141,23 @@ public sealed class SpeechFollowOnTests
     }
 
     [Fact]
-    public async Task RemovingTheHelperFromTheRouteRemovesTheOptionalClause()
+    public async Task RemovingTheIndependentHelperDoesNotRewriteTheOtherTrigger()
     {
         await using var harness=new Harness();harness.Manager.ApplyBatch(Due(First()),false);
         harness.Manager.Withdraw("route",["helper"]);harness.Manager.SetActive(true);
-        var first=await harness.Next();Assert.Equal("turn",first.Text);first.Done.SetResult();
+        var first=await harness.Next();Assert.Equal("turn then straight",first.Text);first.Done.SetResult();
+    }
+
+    [Theory]
+    [InlineData("generic action", false)]
+    [InlineData("generic action then straight", true)]
+    public void CoverageChecksTheClauseInActualAudioWording(string spokenText,bool coversHelper)
+    {
+        var coverage=new SpeechPlaybackCoverage();
+        var speech=QueuedGuidanceSpeech.From(Assert.Single(Due(First())));
+        Assert.Equal(coversHelper,coverage.Confirm(speech,spokenText));
+        Assert.True(coverage.IsSpoken("route",speech.TriggerId));
+        Assert.Equal(coversHelper,coverage.IsSpoken("route",Follow.TriggerId));
     }
 
     private sealed class Player:IGuidanceAudioPlayer

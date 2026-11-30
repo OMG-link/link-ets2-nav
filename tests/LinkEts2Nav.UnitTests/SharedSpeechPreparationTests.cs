@@ -95,19 +95,121 @@ public sealed class SharedSpeechPreparationTests : IDisposable
         Assert.False(player.Heard.Reader.TryRead(out _));
     }
 
-    [Fact]
-    public async Task ReadyMainClauseCanPlayWhileJoinedAudioIsBeingPreparedAndHelperRemainsIndependent()
+    private const string Turn = "左转。";
+    private const string TurnThenDestination = "左转，然后到达目的地。";
+    private static readonly DateTimeOffset SampleTime = DateTimeOffset.UnixEpoch;
+    private static readonly GameDataSnapshot Frame = new(new(0,0,0,0,12,1000,true,false,1,SampleTime),
+        RouteSnapshot.Parse([], SampleTime), RouteAvailability.None, "session", true);
+    private static SpeechTrigger TurnTrigger(bool combined)
+    {
+        NavigationManeuver[] actions=[new("turn",ManeuverKind.TurnLeft,100,"a","b")
+            {JunctionId="turn",EndDistanceMeters=108}];
+        if(combined)actions=[..actions,new("destination",ManeuverKind.Destination,116,"b","c")
+            {JunctionId="destination",EndDistanceMeters=146}];
+        var plan=new NavigationEventPlanner().Build("session","route",SampleTime,0,actions,true,false,false,new());
+        var cue=Assert.Single(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Execution&&t.Id.StartsWith("turn@",StringComparison.Ordinal));
+        Assert.Equal(combined?TurnThenDestination:Turn,cue.Text);
+        return cue with{Id="execute",EventId="turn",AlongMeters=10,Window=null,Priority=0};
+    }
+    private static GuidanceSourcePlan TurnPlan(SpeechTrigger trigger,double along) => new("navigation","session","route",along,true,SampleTime,
+        [new("turn",new RouteSpeechEnd(30),[new("turn",15,"turn")],[trigger])]);
+
+    [Theory]
+    [InlineData(false,"ready")]
+    [InlineData(true,"ready")]
+    [InlineData(false,"expired")]
+    [InlineData(true,"expired")]
+    [InlineData(false,"withdrawn")]
+    [InlineData(true,"withdrawn")]
+    [InlineData(false,"reworded")]
+    [InlineData(true,"reworded")]
+    [InlineData(false,"unavailable")]
+    [InlineData(true,"unavailable")]
+    public async Task OrdinaryAndCombinedActionsUseTheSameWaitingAndPlaybackRules(bool combined,string outcome)
     {
         var worker=new Worker();var player=new Player();
-        await using var queue=new SpeechAnnouncementQueue(worker,_=>{},preGenerated:new Dictionary<string,string>
-            {["main"]=Clip("main"),["helper"]=Clip("helper")});
-        await using var playback=new GuidancePlaybackManager(queue,player,()=>null);
-        var follow=new SpeechFollowOn("aux","aux","aux-trigger","main");
-        playback.ApplyBatch(GuidanceTestSeries.Due(new("route","turn","turn-trigger",0,0,"main then helper"){FollowOn=follow}),true);
-        Assert.Equal("main",await player.Next());
-        playback.ApplyBatch(GuidanceTestSeries.Due(new("route","aux","aux-trigger",0,1,"helper")),true);
-        Assert.Equal("helper",await player.Next());
+        var recordings=new Dictionary<string,string>{["waiting marker"]=Clip("waiting-marker")};
+        if(combined)recordings[Turn]=Clip("cached-first-clause");
+        await using var queue=new SpeechAnnouncementQueue(worker,_=>{},preGenerated:recordings);
+        await using var playback=new GuidancePlaybackManager(queue,player,()=>"tone.wav");
+        var guidance=new GuidanceCoordinator(queue,playback);
+        var trigger=TurnTrigger(combined);
+        string text=trigger.Text;
+        void Tick(double along)
+        {
+            guidance.Publish(TurnPlan(trigger,along));
+            guidance.Tick(Frame,SampleTime);
+        }
+        Tick(0);
+        var request=await worker.Next();
+        Assert.Equal(text,request.Utterance.Text);
+        Tick(10);
+        playback.Notify("test",new("waiting","waiting marker"){Priority=10});
+        Assert.Equal("waiting-marker",await player.Next());
+        Assert.Equal(text,Assert.Single(playback.Pending).Text);
+
+        const string revisedText="请在路口左转。";
+        if(outcome=="expired")Tick(31);
+        else if(outcome=="withdrawn")playback.Withdraw("navigation",["turn"]);
+        else if(outcome=="reworded")
+        {
+            guidance.Publish(TurnPlan(trigger with{Text=revisedText},10));
+            guidance.Tick(Frame,SampleTime);
+        }
+        if(outcome=="unavailable")request.Completion.SetException(
+            new SpeechUnavailableException(SpeechUnavailableReason.MissingRecording,"test recording unavailable"));
+        else Complete(request,"current-action");
+
+        if(outcome=="reworded")
+        {
+            var revised=await worker.Next();
+            Assert.Equal(revisedText,revised.Utterance.Text);
+            Complete(revised,"revised-action");
+        }
+
+        // The worker can only start this request after the action's result was published.
+        playback.Notify("test",new("finished","finished marker"){Priority=10});
+        var marker=await worker.Next();
+        Assert.Equal("finished marker",marker.Utterance.Text);
+        Complete(marker,"finished-marker");
+        if(outcome=="ready")Assert.Equal("current-action",await player.Next());
+        else if(outcome=="reworded")Assert.Equal("revised-action",await player.Next());
+        else if(outcome=="unavailable")Assert.Equal("tone",await player.Next());
+        Assert.Equal("finished-marker",await player.Next());
+        var receipts=playback.RecentPlayback.Where(receipt=>receipt.TriggerId=="execute").ToArray();
+        if(outcome=="ready")
+        {
+            var receipt=Assert.Single(receipts);
+            Assert.Equal(new SpeechUtterance(text,trigger.Content),receipt.Original);
+            Assert.Equal(text,receipt.SpokenText);
+        }
+        else if(outcome=="reworded")Assert.Equal(revisedText,Assert.Single(receipts).SpokenText);
+        else if(outcome=="unavailable")Assert.Equal(SpeechUnavailableReason.MissingRecording,Assert.Single(receipts).UnavailableReason);
+        else Assert.Empty(receipts);
         Assert.False(player.Heard.Reader.TryRead(out _));
+    }
+
+    [Fact]
+    public async Task AnalysisOnlyReportsTheCombinationOnceTheFullWordingIsReady()
+    {
+        var worker=new Worker();
+        await using var queue=new SpeechAnnouncementQueue(worker,_=>{},preGenerated:new Dictionary<string,string>
+            {[Turn]=Clip("cached-first-clause")});
+        var guidance=GuidanceCoordinator.ForAnalysis(queue);
+        var queued=new List<string>();
+        guidance.Queued+=speech=>queued.Add(speech.Text);
+        guidance.Publish(TurnPlan(TurnTrigger(true),10));
+        guidance.Tick(Frame,SampleTime);
+        var request=await worker.Next();
+        Assert.Equal(TurnThenDestination,request.Utterance.Text);
+        Assert.Empty(queued);
+
+        Complete(request,"full-action");
+        queue.UpdatePlan("test-marker",["after full action"],10);
+        Assert.Equal("after full action",(await worker.Next()).Utterance.Text);
+        guidance.Tick(Frame,SampleTime);
+        guidance.Tick(Frame,SampleTime);
+        Assert.Equal(TurnThenDestination,Assert.Single(queued));
     }
 
     [Fact]

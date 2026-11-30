@@ -15,8 +15,6 @@ public sealed record QueuedGuidanceSpeech(string Source,string EventId,string Tr
 {
     public string? SpeechSequenceId { get; init; }
     public SpeechContent? Content { get; init; }
-    public SpeechUtterance? Standalone { get; init; }
-    internal SpeechUtterance? MainUtterance => FollowOn is {} follow?new(follow.StandaloneText,follow.StandaloneContent):Standalone;
     internal SpeechUtterance Utterance => new(Text,Content);
     public SpeechFollowOn? FollowOn {get;init;}
     public bool IsNotification { get; init; }
@@ -27,7 +25,7 @@ public sealed record QueuedGuidanceSpeech(string Source,string EventId,string Tr
     public static QueuedGuidanceSpeech From(GuidanceTriggerResult result)
         =>new(result.Source,result.Event.Id,result.Trigger.Id,result.Trigger.SequenceOrder,result.Trigger.Priority,result.Trigger.Text)
             {SpeechSequenceId=result.Event.SequenceId,Stage=result.Trigger.Kind.ToString(),EventDescription=result.Event.Description.StartsWith("uncalibrated-proximity:",StringComparison.Ordinal)
-                ?"uncalibrated-proximity":result.Event.Description,FollowOn=result.Trigger.FollowOn,Content=result.Trigger.Content,Standalone=result.Trigger.Standalone};
+                ?"uncalibrated-proximity":result.Event.Description,FollowOn=result.Trigger.FollowOn,Content=result.Trigger.Content};
 }
 
 public sealed record GuidancePlaybackReceipt(long Sequence, DateTimeOffset At, string Source, string EventId,
@@ -42,7 +40,7 @@ public sealed record GuidancePlaybackReceipt(long Sequence, DateTimeOffset At, s
 /// <summary>Owns pending playback, priority and same-event replacement. Preparation never plays.</summary>
 public sealed class GuidancePlaybackManager:IAsyncDisposable
 {
-    private sealed record PlaybackJob(QueuedGuidanceSpeech Speech, string RequestedText, long Generation,
+    private sealed record PlaybackJob(QueuedGuidanceSpeech Speech, long Generation,
         SpeechPreparationResult Result, SpeechPlaybackOrigin Origin, Task Playing);
     private const string PreparationChannel="guidance-playback";
     private static string RequestId(QueuedGuidanceSpeech speech)=>speech.Source+"\u001f"+speech.TriggerId;
@@ -154,7 +152,7 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
             {
                 var previous=latest[key];
                 if(!texts.TryGetValue(previous.TriggerId,out var point)||point.Text.Length==0)continue;
-                var revised=previous with{Text=point.Text,FollowOn=point.FollowOn,Content=point.Content,Standalone=point.Standalone};
+                var revised=previous with{Text=point.Text,FollowOn=point.FollowOn,Content=point.Content};
                 latest[key]=revised;
                 if(pending.TryGetValue(key,out var item))
                 {
@@ -171,7 +169,6 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
         var ids=eventIds.ToHashSet(StringComparer.Ordinal);
         lock(gate)
         {
-            coverage.Withdraw(source,ids);
             foreach(var key in pending.Where(p=>p.Key.Item1==source&&ids.Contains(p.Value.Speech.EventId)).Select(p=>p.Key).ToArray())
             {usage?.Withdrawn(pending[key].Speech.Text);pending.Remove(key);}
             foreach(var key in latest.Where(p=>p.Key.Item1==source&&ids.Contains(p.Value.EventId)).Select(p=>p.Key).ToArray())latest.Remove(key);
@@ -212,11 +209,8 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
             var requests=new List<SpeechPreparationRequest>();
             foreach(var item in pending.Values)
             {
-                var speech=coverage.Resolve(item.Speech);
-                string id=RequestId(speech);
-                requests.Add(new(id,speech.Utterance,true,speech.Priority,null,item.Order));
-                if(speech.MainUtterance is {} main)
-                    requests.Add(new(id+"\u001fmain",main,true,speech.Priority,null,item.Order));
+                var speech=item.Speech;
+                requests.Add(new(RequestId(speech),speech.Utterance,true,speech.Priority,null,item.Order));
             }
             cache.UpdateRequests(PreparationChannel,requests,
                 planned is null?null:GuidanceCoordinator.PreparationChannel,planned);
@@ -230,19 +224,9 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
         foreach(var item in pending.Values.Where(p=>(active||positionIndependentPlayback&&p.Speech.IsNotification&&p.Speech.AllowsStalePosition)
             &&(!updateHeld||p.Speech.IsNotification)).OrderBy(p=>p.Speech.Priority).ThenBy(p=>p.Order))
         {
-            var speech=coverage.Resolve(item.Speech);
-            string id=RequestId(speech);
-            var result=cache?.GetResult(PreparationChannel,id,speech.Utterance)??new(null,SpeechUnavailableReason.Disabled,0);
+            var speech=item.Speech;
+            var result=cache?.GetResult(PreparationChannel,RequestId(speech),speech.Utterance)??new(null,SpeechUnavailableReason.Disabled,0);
             if(!result.Current)continue;
-            if(result.Audio is null&&speech.MainUtterance is {} standalone)
-            {
-                var main=cache?.GetResult(PreparationChannel,id+"\u001fmain",standalone)??result;
-                if(main.Audio is not null||result.Unavailable.HasValue)
-                {
-                    speech=speech with{Text=standalone.Text,Content=standalone.Content,FollowOn=null,Standalone=null};
-                    result=main;
-                }
-            }
             var audio=result.Audio;
             string? file=audio?.File;
             var origin=SpeechPlaybackOrigin.Fallback;
@@ -258,7 +242,7 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
             if(playing is null){Wake();return null;}
             pending.Remove((speech.Source,speech.SequenceId));
             usage?.Waited(audio?.SpokenText??speech.Text,waited);
-            return new(speech,item.Speech.Text,generation,result,origin,playing);
+            return new(speech,generation,result,origin,playing);
         }
         return null;
     }
@@ -267,7 +251,7 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
     {
         if (recentPlayback.Count == 16) recentPlayback.Dequeue();
         var receipt = new GuidancePlaybackReceipt(++playbackSequence, DateTimeOffset.UtcNow, job.Speech.Source, job.Speech.EventId,
-            job.Speech.TriggerId, job.RequestedText, completed ? job.Result.Audio?.SpokenText : null, job.Origin, completed)
+            job.Speech.TriggerId, job.Speech.Text, completed ? job.Result.Audio?.SpokenText : null, job.Origin, completed)
             {Original=job.Speech.Utterance,Stage=job.Speech.Stage,AudioSource=job.Result.Audio?.Source,UnavailableReason=job.Result.Unavailable};
         recentPlayback.Enqueue(receipt);
         return receipt;
@@ -314,11 +298,10 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
                     lock(gate)
                     {
                         if (job.Generation==generation) receipt = RecordPlayback(job, completed: true);
-                        if(receipt is not null&&job.Origin!=SpeechPlaybackOrigin.Fallback)
+                        if(receipt is not null&&job.Result.Audio is {} spokenAudio)
                         {
                             // Confirm and remove under the selection gate, before the worker can start another cue.
-                            coverage.Confirm(job.Speech);
-                            if(job.Speech.FollowOn is {} follow)
+                            if(coverage.Confirm(job.Speech,spokenAudio.SpokenText)&&job.Speech.FollowOn is {} follow)
                             {
                                 var key=(job.Speech.Source,follow.SequenceId);
                                 if(pending.TryGetValue(key,out var covered)&&covered.Speech.TriggerId==follow.TriggerId)

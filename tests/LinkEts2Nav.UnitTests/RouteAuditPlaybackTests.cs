@@ -27,7 +27,7 @@ public sealed class RouteAuditPlaybackTests
         using var audit = new AuditSpeechPlayback(played.Add);
         audit.Guidance.Queued += cue => offered.Add(cue.Text);
         var first = Sequence("first", "turn then straight", 0, helperFirst ? 10 : 0,
-            new("helper", "helper", "helper:execute", "turn"));
+            new("helper", "helper:execute", " then straight"));
         var helper = Sequence("helper", "straight", 0, helperFirst ? 0 : 10);
         var future = Sequence("future", "later", 800, 5);
         audit.Guidance.Publish(new("route","session","revision",0,true,Now,[first,helper,future]));
@@ -36,7 +36,7 @@ public sealed class RouteAuditPlaybackTests
 
         Assert.Contains(first.Triggers[0].Text, offered);
         Assert.Contains(helper.Triggers[0].Text, offered);
-        Assert.Equal(helperFirst ? ["straight", "turn"] : new[] {"turn then straight"}, played.Select(p => p.Text));
+        Assert.Equal(helperFirst ? ["straight", "turn then straight"] : new[] {"turn then straight"}, played.Select(p => p.Text));
         Assert.All(played, p => Assert.Equal("Execution", p.Stage));
         Assert.DoesNotContain(played, p => p.EventId == "future");
     }

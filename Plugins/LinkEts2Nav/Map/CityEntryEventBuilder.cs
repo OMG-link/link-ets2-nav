@@ -108,7 +108,8 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null)
                 result.Add(new(id,Kind,sign.Along,sign.Along,meters=>Text(meters,sign.CityName))
                 {
                     Speech=sign.CityName is {} name
-                        ? meters=>NamedSpeechWording.Bind(Text(meters,name),"进入",name,"城区，请注意减速慢行","进入城区，请注意减速慢行")
+                        ? meters=>NamedSpeechWording.Bind(Text(meters,name),"进入",name,"城区，请注意减速慢行","进入城区，请注意减速慢行",
+                            allowRecordedFallback: meters < 50)
                         : null
                 });
         }

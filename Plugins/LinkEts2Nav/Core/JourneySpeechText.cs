@@ -1,7 +1,11 @@
 using System.Globalization;
 using System.Text;
 
+#if SPEECH_PACK_TOOL
+namespace LinkEts2Nav.SpeechProtocol;
+#else
 namespace LinkEts2Nav.Core;
+#endif
 
 // The journey formatter and the speech worker share these words and number spellings.
 internal sealed record JourneySpeechText(string Heading, string DistanceNumber, bool Kilometers, string Minutes)

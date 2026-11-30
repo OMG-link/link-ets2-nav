@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Plugins/LinkEts2Nav/LinkEts2Nav.csproj" />
+    <ProjectReference Include="../LinkEts2Nav.Speech/LinkEts2Nav.Speech.csproj" />
     <InternalsVisibleTo Include="LinkEts2Nav.UnitTests" />
   </ItemGroup>
 </Project>

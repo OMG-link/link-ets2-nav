@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
-using LinkEts2Nav.Core;
+using LinkEts2Nav.SpeechProtocol;
 
 namespace LinkEts2Nav.Speech;
 
@@ -56,6 +56,7 @@ internal sealed class NavigationSpeechPack
     {
         foreach (var e in manifest.Entries)
         {
+            if (e.Text.StartsWith(SpeechFragment.KeyPrefix, StringComparison.Ordinal)) continue;
             if (e is null || string.IsNullOrEmpty(e.Text) || e.Text.Length > 2048 || e.Text.Any(char.IsControl) || !InVoice(e, manifest)) continue;
             if (numbersOnly && !e.Text.All(JourneySpeechText.NumberSounds.Contains)) continue;
             string word = Pronunciation(e.Text).Trim('，','。','；','、','！','？');

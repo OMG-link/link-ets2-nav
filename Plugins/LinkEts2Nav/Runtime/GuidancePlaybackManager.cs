@@ -33,6 +33,8 @@ public sealed record QueuedGuidanceSpeech(string Source,string EventId,string Tr
 public sealed record GuidancePlaybackReceipt(long Sequence, DateTimeOffset At, string Source, string EventId,
     string TriggerId, string RequestedText, string? SpokenText, SpeechPlaybackOrigin Origin, bool Completed)
 {
+    public required SpeechUtterance Original { get; init; }
+    public string? Stage { get; init; }
     public SpeechAudioSource? AudioSource { get; init; }
     public SpeechUnavailableReason? UnavailableReason { get; init; }
 }
@@ -62,6 +64,7 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
     private bool positionIndependentPlayback;
     private readonly SpeechUsageCollector? usage;
     public event Action<QueuedGuidanceSpeech>? Played;
+    internal event Action<QueuedGuidanceSpeech, GuidancePlaybackReceipt>? PlaybackCompleted;
     internal IReadOnlyList<GuidancePlaybackReceipt> RecentPlayback
     {
         get { lock(gate) return recentPlayback.ToArray(); }
@@ -260,12 +263,14 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
         return null;
     }
 
-    private void RecordPlayback(PlaybackJob job, bool completed)
+    private GuidancePlaybackReceipt RecordPlayback(PlaybackJob job, bool completed)
     {
         if (recentPlayback.Count == 16) recentPlayback.Dequeue();
-        recentPlayback.Enqueue(new(++playbackSequence, DateTimeOffset.UtcNow, job.Speech.Source, job.Speech.EventId,
+        var receipt = new GuidancePlaybackReceipt(++playbackSequence, DateTimeOffset.UtcNow, job.Speech.Source, job.Speech.EventId,
             job.Speech.TriggerId, job.RequestedText, completed ? job.Result.Audio?.SpokenText : null, job.Origin, completed)
-            {AudioSource=job.Result.Audio?.Source,UnavailableReason=job.Result.Unavailable});
+            {Original=job.Speech.Utterance,Stage=job.Speech.Stage,AudioSource=job.Result.Audio?.Source,UnavailableReason=job.Result.Unavailable};
+        recentPlayback.Enqueue(receipt);
+        return receipt;
     }
 
     private async Task RunAsync()
@@ -305,12 +310,11 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
                     }
                     usage?.Played(job.Result.Audio?.SpokenText??job.Speech.Text,job.Origin,job.Result.Audio?.Source,
                         genericFallback:job.Result.Audio is {} recorded&&recorded.SpokenText!=job.Speech.Text);
-                    bool current;
+                    GuidancePlaybackReceipt? receipt = null;
                     lock(gate)
                     {
-                        current=job.Generation==generation;
-                        if (current) RecordPlayback(job, completed: true);
-                        if(current&&job.Origin!=SpeechPlaybackOrigin.Fallback)
+                        if (job.Generation==generation) receipt = RecordPlayback(job, completed: true);
+                        if(receipt is not null&&job.Origin!=SpeechPlaybackOrigin.Fallback)
                         {
                             // Confirm and remove under the selection gate, before the worker can start another cue.
                             coverage.Confirm(job.Speech);
@@ -323,8 +327,9 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
                         }
                     }
                     PreparePending();
-                    if(current)
+                    if(receipt is not null)
                     {
+                        PlaybackCompleted?.Invoke(job.Speech, receipt);
                         log("语音播放完成："+(job.Result.Audio?.SpokenText??"提示音")+" 事件="+job.Speech.EventId);
                         Played?.Invoke(job.Result.Audio is {} audio
                             ?job.Speech with{Text=audio.SpokenText,Content=null}:job.Speech);

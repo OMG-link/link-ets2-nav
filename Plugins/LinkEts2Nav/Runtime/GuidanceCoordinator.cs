@@ -91,7 +91,8 @@ public sealed class GuidanceCoordinator
         string id="notification:"+notification.Id;
         log("即时语音入队："+notification.Text+" 事件="+id);
         playback?.Notify(source,notification);
-        Queued?.Invoke(new(source,id,id,0,notification.Priority,notification.Text){IsNotification=true});
+        Queued?.Invoke(new(source,id,id,0,notification.Priority,notification.Text)
+            {IsNotification=true,Content=notification.Content});
     }
     public void WithdrawNotifications(string source)
         =>playback?.Withdraw(source,playback.Pending.Where(p=>p.Source==source&&p.IsNotification).Select(p=>p.EventId));

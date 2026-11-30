@@ -2,7 +2,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using LinkEts2Nav.Core;
 using LinkEts2Nav.SpeechProtocol;
 
 namespace LinkEts2Nav.Speech;
@@ -35,14 +34,14 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
     public (string Path, bool CacheHit) Generate(string text, Func<string, (string Path, bool CacheHit)> local,
         bool preparedOnly = false)
     {
-        var result = Render(new(text, LegacyContent(text)), local, preparedOnly);
+        var result = Render(new(text, LegacyContent(text)), local, preparedOnly, legacy: true);
         return (result.Path,result.CacheHit);
     }
 
     internal sealed record Rendered(string Path,bool CacheHit,string SpokenText,SpeechAudioSource Source);
 
     internal Rendered Render(SpeechUtterance utterance, Func<string,(string Path,bool CacheHit)> local,
-        bool preparedOnly, bool asFragment = false)
+        bool preparedOnly, bool asFragment = false, bool legacy = false)
     {
         string text = utterance.Text;
         if(preparedOnly)local = _ => throw new PreparedSpeechUnavailableException();
@@ -79,6 +78,8 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
         }
 
         var content=utterance.Content;
+        if (directory is not null && RenderV1Fragments(utterance) is {} v1)
+            return Audio(v1, SpeechAudioSource.RecordedFragments);
         var printed=content?.Journey is {} estimate
             ?new JourneySpeechText(estimate.Heading,estimate.DistanceNumber,estimate.Kilometers,estimate.Minutes):null;
         if(printed is not null&&text!=printed.Heading+printed.DistanceClause+printed.TimeClause)
@@ -94,8 +95,9 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
         if((!preparedOnly||content?.Names is null)&&navigation?.Render(text) is {} recorded)
             return Audio(NavigationSpeechPack.Save(cacheDirectory,"navigation",recorded),SpeechAudioSource.RecordedFragments);
 
-        if(content?.Names is {} names)return RenderNames(utterance,names,local,pack,preparedOnly);
+        if(content?.Names is {} names)return RenderNames(utterance,names,local,pack,preparedOnly,legacy);
         if(preparedOnly)throw new PreparedSpeechUnavailableException();
+        if (!legacy) return Audio(local(text),SpeechAudioSource.LocalSynthesis);
         if(brief is not null&&printed is not null&&(brief.Distance is null)!=(brief.Time is null))
         {
             var hybrid=brief.Distance is null
@@ -135,14 +137,34 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
             ? JourneySpeechText.SpokenNumber(number) : text;
 
     private Rendered RenderNames(SpeechUtterance utterance,NamedSpeech names,
-        Func<string,(string Path,bool CacheHit)> local,PackManifest? fixedPack,bool preparedOnly)
+        Func<string,(string Path,bool CacheHit)> local,PackManifest? fixedPack,bool preparedOnly,bool legacy)
     {
         var parts=names.Parts().Where(part=>part.Text.Length>0).ToArray();
         var nameKeys=parts.Where(part=>part.IsName).Select(part=>part.Text).Distinct(StringComparer.Ordinal).ToArray();
         if(string.Concat(parts.Select(part=>part.Text))!=utterance.Text
             ||nameKeys.Length==0||nameKeys.Any(string.IsNullOrWhiteSpace)||string.IsNullOrWhiteSpace(names.GenericText))
             throw new InvalidDataException("Place-name wording does not match its preparation parts.");
-        Rendered Generic()=>Render(new(names.GenericText),local,preparedOnly);
+        Rendered Generic()
+        {
+            if (legacy) return Render(new(names.GenericText),local,preparedOnly,legacy:true);
+            if (names.AllowRecordedFallback && SpeechFallbackCatalog.Texts.Contains(names.GenericText, StringComparer.Ordinal)
+                && !parts.Any(part => !part.IsName && part.Text.Any(c => char.IsDigit(c) || JourneySpeechText.NumberSounds.Contains(c)))
+                && fixedPack?.Entries.SingleOrDefault(e => e.Text == names.GenericText && !e.Composed) is {} entry)
+            {
+                byte[]? samples = null;
+                try { samples = ReadVerified(entry, directory!); }
+                catch (Exception error) when (SpeechPackFormat.IsReadFailure(error))
+                { Console.Error.WriteLine("Fallback recording unavailable: " + error.GetType().Name); }
+                if (samples is not null)
+                {
+                    var (path, hit) = NavigationSpeechPack.Save(cacheDirectory, "fallback", samples);
+                    return new(path, hit, names.GenericText, SpeechAudioSource.RecordedFallback);
+                }
+            }
+            if (preparedOnly) throw new PreparedSpeechUnavailableException();
+            var generated = local(utterance.Text);
+            return new(generated.Path, generated.CacheHit, utterance.Text, SpeechAudioSource.LocalSynthesis);
+        }
         if(directory is null)return Generic();
         var nameDirectory=Path.Combine(directory,"CityNames");
         var manifest=Path.Combine(nameDirectory,"manifest.json");
@@ -175,7 +197,7 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
                 &&NavigationSpeechPack.Append(joined,pcm));
             if(complete)return Audio(joined.ToArray(),SpeechAudioSource.RecordedFragments);
         }
-        if(preparedOnly)return Generic();
+        if(preparedOnly||!legacy)return Generic();
         var samples=parts.Select(part=>part.IsName?recordings[part.Text]
             :PcmAudio.Read(Render(new(part.Text),local,false,asFragment:true).Path));
         return Audio(samples.SelectMany(sample=>sample).ToArray(),SpeechAudioSource.Hybrid);
@@ -185,6 +207,27 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
             var (path,hit)=NavigationSpeechPack.Save(cacheDirectory,"names-"+source,samples);
             return new(path,hit,utterance.Text,source);
         }
+    }
+
+    private (string Path, bool CacheHit)? RenderV1Fragments(SpeechUtterance utterance)
+    {
+        var parts = SpeechFragmentPlan.Resolve(utterance);
+        if (parts.Count == 0) return null;
+        string fragmentDirectory = Path.Combine(directory!, NavigationSpeechPack.DirectoryName);
+        var pack = NavigationSpeechPack.Read(fragmentDirectory);
+        if (pack is null) return null;
+        using var joined = new MemoryStream();
+        foreach (var part in parts)
+        {
+            if (pack.Entries.SingleOrDefault(entry => entry.Text == part.Key && NavigationSpeechPack.InVoice(entry, pack)) is not {} entry)
+                return null;
+            try
+            {
+                if (!NavigationSpeechPack.Append(joined, ReadVerified(entry, fragmentDirectory))) return null;
+            }
+            catch (Exception error) when (SpeechPackFormat.IsReadFailure(error)) { return null; }
+        }
+        return NavigationSpeechPack.Save(cacheDirectory, "fragments-v1", joined.ToArray());
     }
 
     // Text-only offline callers still use the legacy pack interface. The runtime

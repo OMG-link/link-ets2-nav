@@ -13,10 +13,24 @@ public sealed class SpecialRoundaboutCatalogTests
     [Fact]
     public void EmbeddedCatalogContainsReviewedHelsinkiDefinition()
     {
-        var d=Assert.Single(SpecialRoundaboutCatalog.Default.Definitions);
-        Assert.Equal("helsinki-port-tram-roundabout",d.Id);
+        var d=Assert.Single(SpecialRoundaboutCatalog.Default.Definitions,d=>d.Id=="helsinki-port-tram-roundabout");
         Assert.Equal(41,Assert.Single(d.Members).CurveCount);
         Assert.Equal(new[]{30,31,26,32,12,34,36},d.ReferenceCircuit.Select(a=>a.Curve));
+    }
+    [Fact]
+    public void EmbeddedCatalogContainsTheReviewedGreeceCircuit()
+    {
+        var definition = Assert.Single(SpecialRoundaboutCatalog.Default.Definitions,
+            definition => definition.Id == "greece-three-arm-roundabout");
+        var member = Assert.Single(definition.Members);
+        Assert.Equal("5322C90BB5150001", member.InstanceUid);
+        Assert.Equal(30, member.CurveCount);
+        Assert.Equal(3, member.ControlNodeCount);
+
+        var circuit = definition.ReferenceCircuit;
+        Assert.Equal(new[] { 27, 23, 17, 13, 19, 14, 21, 16, 22 }, circuit.Select(arc => arc.Curve));
+        for (int i = 0; i < circuit.Count; i++)
+            Assert.Contains(circuit[(i + 1) % circuit.Count].Curve, circuit[i].ExpectedNext!);
     }
     [Fact]
     public void ExplicitReferenceRecognizesNonNativeCircuitWithoutChangingDrivingGraph()

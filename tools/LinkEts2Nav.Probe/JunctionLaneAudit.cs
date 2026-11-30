@@ -792,7 +792,7 @@ internal static class JunctionLaneAudit
 
     private sealed record Failure(string? PrefabUid, string? Resource, string? Approach, string? Exit, string Reason);
 
-    private sealed class AuditMap(SectorReadEvidence evidence) : TruckLib.ScsMap.Map
+    internal sealed class AuditMap(SectorReadEvidence evidence) : TruckLib.ScsMap.Map
     {
         public HashSet<ulong> Filtered { get; } = [];
 

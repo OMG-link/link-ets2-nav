@@ -20,18 +20,24 @@ internal sealed record JunctionLane(int Curve, Vector3 Position, double Lateral,
 
 internal sealed record JunctionLaneLayout(JunctionLaneBoundary Boundary, IReadOnlyList<JunctionLane> Lanes)
 {
+    internal JunctionV3Evidence? V3 { get; init; }
     internal string? MapContext { get; init; }
     internal ulong Approach { get; init; }
     internal LanePolyline? Reference { get; init; }
     internal Vector3 SectionPoint { get; init; }
     internal Vector3 SectionDirection { get; init; }
 
-    internal string BoundaryEvidence => string.Join(", ", Lanes.SelectMany(lane => lane.Points)
+    internal string BoundaryEvidence => V3 is {} v3
+        ? $"conflict {v3.Conflict}, section {v3.Section}, verified reverse distance {v3.ReverseMeters:F3} m"
+        : string.Join(", ", Lanes.SelectMany(lane => lane.Points)
         .Select(point => $"{point.Kind} {point.BoundaryCurve}@{point.BoundaryParameter:F3}").Distinct());
 
     internal string? Instruction(ulong exit)
     {
         int[] selected = Enumerable.Range(0, Lanes.Count).Where(index => Lanes[index].Exits.Contains(exit)).ToArray();
+        if(selected.Length==0&&V3 is {} evidence)
+            throw new JunctionOfflineContractException("native-outlet-coverage",MapContext??$"approach {Approach:X16}",
+                $"Exit {exit:X16}, {BoundaryEvidence}, components [{string.Join(',',evidence.Objects.Select(uid=>$"{uid:X16}"))}].");
         if (selected.Length == 0)
             throw new NavigationContractException($"{MapContext}, approach {Approach:X16}, exit {exit:X16}, "
                 + $"curves [{string.Join(',', Lanes.Select(lane => lane.Curve))}], boundaries [{BoundaryEvidence}]: "

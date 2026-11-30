@@ -161,6 +161,7 @@ public sealed class NavigationManeuverDetector
         for (int i = 0; i < route.Count; i++)
         {
             var current = route[i];
+            if(current.JunctionLaneComponent is not null)current=ResolveJunctionLaneComponent(route,i);
             double end = offset + Length(current);
             if (ranges.FirstOrDefault(r=>r.StartVisitIndex==i) is {} ring)
             {
@@ -202,7 +203,7 @@ public sealed class NavigationManeuverDetector
             if (PrefabKey(current) is { } prefab && end >= vehicleAlong)
             {
                 var connections = prefabStarts.GetValueOrDefault((prefab, current.StartNodeUid)) ?? [];
-                string? laneSelection = current.JunctionLanes?.Instruction(current.EndNodeUid);
+                string? laneSelection = current.JunctionLanes?.Instruction(current.JunctionLaneExit??current.EndNodeUid);
                 var previous = i > 0 ? route[i - 1] : null;
                 var following = i + 1 < route.Count ? route[i + 1] : null;
                 bool rampJunction=current.Junction?.IsRampPassage(connections.Length)==true;
@@ -438,8 +439,40 @@ public sealed class NavigationManeuverDetector
         indexedGraph = graph;
     }
 
+    internal static DirectedRoad ResolveJunctionLaneComponent(IReadOnlyList<DirectedRoad> route,int index)
+    {
+        var edge=route[index];
+        var component=edge.JunctionLaneComponent;
+        if(component?.InternalNodes is not {} internalNodes)return edge;
+        var objects=component.Layouts.Values.First().V3!.Objects;
+        int first=index;
+        while(first>0&&internalNodes.Contains(route[first].StartNodeUid)&&Member(route[first-1]))first--;
+        int last=index;
+        while(last+1<route.Count&&internalNodes.Contains(route[last].EndNodeUid)&&Member(route[last+1]))last++;
+        ulong exit=route[last].EndNodeUid;
+        if(internalNodes.Contains(exit))return edge; // the SDK prefix ends inside the component
+        var entry=route[first];
+        if(ulong.TryParse(PrefabKey(entry),System.Globalization.NumberStyles.HexNumber,null,out ulong owner)
+            &&component.Layouts.TryGetValue(new(owner,entry.StartNodeUid),out var layout))
+        {
+            _=layout.Instruction(exit); // a proven approach and outlet must be represented
+            return edge with{JunctionLanes=layout,JunctionLaneExit=exit};
+        }
+        // SDK clipping may remove the entry. Only a concordant instruction is
+        // determined from that partial route.
+        var eligible=component.Layouts.Values.Where(candidate=>candidate.Lanes.Any(lane=>lane.Exits.Contains(exit))).ToArray();
+        if(internalNodes.Contains(entry.StartNodeUid)&&eligible.Length>0
+            &&!component.Diagnostics.Any(diagnostic=>diagnostic.Contract=="first-legal-cross-section")
+            &&eligible.Select(candidate=>candidate.Instruction(exit)).Distinct().Count()==1)
+            return edge with{JunctionLanes=eligible[0],JunctionLaneExit=exit};
+        return edge;
+
+        bool Member(DirectedRoad candidate)
+            =>ulong.TryParse(PrefabKey(candidate),System.Globalization.NumberStyles.HexNumber,null,out ulong id)&&objects.Contains(id);
+    }
+
     private static string? JunctionInstruction(DirectedRoad passage, ManeuverKind direction)
-        => passage.JunctionLanes?.Instruction(passage.EndNodeUid) is { } lanes
+        => passage.JunctionLanes?.Instruction(passage.JunctionLaneExit??passage.EndNodeUid) is { } lanes
             ? NavigationPrompts.Action(direction) + "，" + lanes
             : null;
 

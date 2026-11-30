@@ -16,6 +16,24 @@
         { "member": "body", "curve": 34, "expectedNext": [35,36] },
         { "member": "body", "curve": 36, "expectedNext": [23] }
       ]
+    },
+    {
+      "id": "greece-three-arm-roundabout",
+      "description": "Reviewed native closed circuit. Automatic branch selection leaves at curve 19 via curve 15.",
+      "members": [
+        { "key": "body", "resource": "/prefab2/cross_temp/greece/blkw_r1_x_r1_r2_t_round.ppd", "instanceUid": "5322C90BB5150001", "curveCount": 30, "controlNodeCount": 3 }
+      ],
+      "referenceCircuit": [
+        { "member": "body", "curve": 27, "expectedNext": [23] },
+        { "member": "body", "curve": 23, "expectedNext": [17,18] },
+        { "member": "body", "curve": 17, "expectedNext": [13] },
+        { "member": "body", "curve": 13, "expectedNext": [19,20] },
+        { "member": "body", "curve": 19, "expectedNext": [14,15] },
+        { "member": "body", "curve": 14, "expectedNext": [21] },
+        { "member": "body", "curve": 21, "expectedNext": [16] },
+        { "member": "body", "curve": 16, "expectedNext": [22] },
+        { "member": "body", "curve": 22, "expectedNext": [27] }
+      ]
     }
   ]
 }

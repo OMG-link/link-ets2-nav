@@ -17,6 +17,63 @@ public sealed class RouteAuditPlaybackTests
         => new(id, new RouteSpeechEnd(at + 150), [new(id, at, text)],
             [new(id + ":execute", id, SpeechTriggerKind.Execution, at, text) { Priority = priority, FollowOn = follow }]);
 
+    [Fact]
+    public async Task ExactMatchesKeepWholeAndComposedProvenanceInTheHostAndReplay()
+    {
+        string root = Directory.CreateTempSubdirectory("speech-composed-replay-").FullName;
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            const string whole = "左转。", composed = "五百米后，右转。";
+            string pack = Path.Combine(root, "pack");
+            var manifest = await SpeechPackBuilder.BuildAsync(pack, "model", "voice", [whole, composed],
+                (_, _) => Task.FromResult(new byte[] { 1, 0 }), cancellationToken: token);
+            File.WriteAllText(Path.Combine(pack, "manifest.json"), JsonSerializer.Serialize(manifest with
+            {
+                Entries = manifest.Entries.Select(entry => entry with { Composed = entry.Text == composed }).ToArray()
+            }));
+            var options = new SpeechOptions
+            {
+                PackDirectory = pack, WorkerPath = typeof(SpeechPack).Assembly.Location,
+                CacheDirectory = Path.Combine(root, "audio"), PreparedSpeechOnly = true, Enabled = true
+            };
+            var resources = new ReloadableSpeech(options, new SpeechPackSettings(root));
+            var stats = new SpeechUsageCollector();
+            await using var queue = new SpeechAnnouncementQueue(resources, _ => {}, preGenerated: resources.Fixed, usage: stats);
+            await using var playback = new GuidancePlaybackManager(queue, new SilentPlayer(), () => null, usage: stats);
+            var results = System.Threading.Channels.Channel.CreateUnbounded<GuidancePlaybackReceipt>();
+            playback.PlaybackCompleted += (_, receipt) => results.Writer.TryWrite(receipt);
+            foreach (string text in new[] { whole, composed })
+            {
+                playback.Notify("test", new(text, text));
+                var result = await results.Reader.ReadAsync(token).AsTask().WaitAsync(TimeSpan.FromSeconds(5), token);
+                Assert.Equal(text == whole ? SpeechAudioSource.Recording : SpeechAudioSource.RecordedFragments, result.AudioSource);
+            }
+            Assert.Equal(1, Assert.Single(stats.Capture().Entries, entry => entry.Text == whole).ExactPackPlayedCount);
+            var scored = Assert.Single(stats.Capture().Entries, entry => entry.Text == composed);
+            Assert.Equal(1, scored.RecordedFragmentPlayedCount);
+            Assert.Equal(0, scored.ExactPackPlayedCount);
+
+            await using var worker = new KokoroSpeechProcess(options);
+            Assert.Equal(SpeechAudioSource.RecordedFragments, (await worker.PrepareAsync(new(composed), token)).Source);
+            string routes = Path.Combine(root, "routes.json"), output = Path.Combine(root, "report.json");
+            var cues = Enumerable.Repeat(composed, 38).Prepend(whole).Select(text => new { text, content = (SpeechContent?)null, triggerId = text });
+            File.WriteAllText(routes, JsonSerializer.Serialize(new { seed = 0, speechRoutes = new[] { new { attempt = 1, played = cues } } }));
+            Assert.Equal(0, V1SpeechReplay.Run(["--replay-speech-v1", "--routes", routes, "--output", output,
+                "--pack-dir", pack, "--cache-dir", options.CacheDirectory, "--prepared-only"]));
+            using var replay = JsonDocument.Parse(File.ReadAllText(output));
+            var counts = replay.RootElement.GetProperty("counts");
+            Assert.Equal(1, counts.GetProperty("whole").GetInt32());
+            Assert.Equal(38, counts.GetProperty("fragments").GetInt32());
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    private sealed class SilentPlayer : IGuidanceAudioPlayer
+    {
+        public Task PlayAsync(string file, CancellationToken token) => Task.CompletedTask;
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

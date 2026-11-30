@@ -293,7 +293,8 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
                         continue;
                     }
                     usage?.Played(job.Result.Audio?.SpokenText??job.Speech.Text,job.Origin,job.Result.Audio?.Source,
-                        genericFallback:job.Result.Audio is {} recorded&&recorded.SpokenText!=job.Speech.Text);
+                        genericFallback:job.Result.Audio is {} recorded&&recorded.SpokenText!=job.Speech.Text,
+                        content: job.Result.Audio?.SpokenText == job.Speech.Text ? job.Speech.Content : null);
                     GuidancePlaybackReceipt? receipt = null;
                     lock(gate)
                     {

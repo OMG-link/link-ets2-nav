@@ -2,10 +2,12 @@ using System.Net;
 using System.Text.Json;
 using LinkEts2Nav.Runtime;
 using LinkEts2Nav.Speech;
+using LinkEts2Nav.Ui;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace LinkEts2Nav.UnitTests;
 
@@ -47,7 +49,7 @@ public sealed class PopularSpeechPackTests : IDisposable
 
     private async Task<SpeechPackGenerationStatus> Run(long budget, SpeechPackGenerationPhase expected = SpeechPackGenerationPhase.Succeeded)
     {
-        Assert.True(generation.TryStart(request with { TokenBudget = budget }));
+        Assert.True(generation.TryStart(request with { Budget = budget, ExistingMode = "reuse" }));
         var result = await Finished();
         Assert.True(result.Phase == expected, result.ToString());
         Assert.Equal(budget, result.Budget);
@@ -56,9 +58,96 @@ public sealed class PopularSpeechPackTests : IDisposable
             Assert.Equal(Output, result.OutputDirectory);
             Assert.Equal(result.Total, result.Completed);
             Assert.Equal(result.Completed, result.WholeCount + result.ComposedCount);
-            Assert.InRange(result.SpentTokens, 0L, budget);
+            Assert.InRange(result.IssuedUnits, 0L, budget);
         }
         return result;
+    }
+
+    private async Task SubmitFromSettings(object requestBody)
+    {
+        using var services = new ServiceCollection().AddOptions().BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.ContentType = "application/json";
+        using var body = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(requestBody));
+        context.Request.Body = body;
+        context.Request.ContentLength = body.Length;
+        var result = await PlayerSettingsServer.Generate(context.Request, generation, TestContext.Current.CancellationToken);
+        Assert.Equal(202, ((IStatusCodeHttpResult)result).StatusCode);
+    }
+
+    [Fact]
+    public async Task PreviewNormalizesPathsAndHashesAudioConfigurationWithoutTheApiKey()
+    {
+        SaveConfig("https://example.invalid/speech");
+        async Task<JsonElement> Preview(SpeechPackGenerationRequest form) => JsonSerializer.SerializeToElement(
+            await generation.PreviewAsync(form with { Budget = 12 }, TestContext.Current.CancellationToken));
+        var preview = await Preview(request);
+        string path = preview.GetProperty("Directory").GetString()!;
+        Assert.Equal(Path.Combine(root, "SpeechPacks", "LinkEts2Nav"), Path.GetDirectoryName(path));
+        Assert.Matches("^[A-F0-9]{64}$", Path.GetFileName(path));
+        Assert.Equal(path, (await Preview(request with { ApiKey = "another-key" })).GetProperty("Directory").GetString());
+        File.WriteAllText(Path.Combine(Directory.CreateDirectory(path).FullName, "manifest.json"), "{}");
+        string relative = Path.GetRelativePath(root, path) + Path.DirectorySeparatorChar;
+        var existing = await Preview(request with { OutputDirectory = relative });
+        Assert.Equal(path, existing.GetProperty("Directory").GetString());
+        Assert.True(existing.GetProperty("HasPack").GetBoolean());
+        Assert.True(existing.GetProperty("HasUnknown").GetBoolean());
+        SaveConfig("https://example.invalid/speech", speed: 2);
+        Assert.NotEqual(path, (await Preview(request)).GetProperty("Directory").GetString());
+    }
+
+    [Theory]
+    [InlineData("api")]
+    [InlineData("local")]
+    public async Task SettingsUseTheSameSixUnitsForTheApiAndKokoro(string source)
+    {
+        const string cue = "五百米后，左转";
+        string modelDirectory = Environment.GetEnvironmentVariable("ETS2NAV_TEST_KOKORO_MODEL") ?? "";
+        Assert.SkipWhen(source == "local" && !File.Exists(Path.Combine(modelDirectory, "model.onnx")),
+            "Set ETS2NAV_TEST_KOKORO_MODEL to a local Kokoro model directory.");
+        var heard = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        byte[] wave = Wave();
+        await using var api = await StartApi(async context =>
+        {
+            using var json = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted);
+            heard.Enqueue(json.RootElement.GetProperty("input").GetString()!);
+            await context.Response.Body.WriteAsync(wave, context.RequestAborted);
+        });
+        string settingsDirectory = Directory.CreateDirectory(Path.Combine(root, "Settings")).FullName;
+        if (source == "local")
+            File.WriteAllText(Path.Combine(settingsDirectory, "LinkEts2Nav.Speech.json"),
+                JsonSerializer.Serialize(new { modelDirectory, cacheDirectory = "kokoro-cache" }));
+        string localCache = Path.Combine(root, "kokoro-cache");
+        int LocalRecordings() => Directory.Exists(localCache) ? Directory.GetFiles(localCache, "*.wav").Length : 0;
+        Task Submit(string budget) => SubmitFromSettings(new { source, budget, endpoint = api.Urls.Single() + "/speak",
+            model = "model", voice = "voice", existingMode = "reuse" });
+        SaveUsage((cue, 10, 0));
+
+        await Submit("5");
+        var limited = await Finished();
+        Assert.Equal(SpeechPackGenerationPhase.Failed, limited.Phase);
+        Assert.Contains("字／单词", limited.Message);
+        Assert.Equal(0, limited.IssuedUnits);
+        Assert.Empty(heard);
+        Assert.Equal(0, LocalRecordings());
+
+        await Submit("6");
+        var full = await Finished();
+        Assert.True(full.Phase == SpeechPackGenerationPhase.Succeeded, full.Message);
+        var page = JsonSerializer.SerializeToElement(PlayerSettingsServer.GenerationStatus(full));
+        Assert.Equal("6", page.GetProperty("budget").GetString());
+        Assert.Equal("6", page.GetProperty("issuedUnits").GetString());
+        Assert.Equal(cue, Assert.Single(PreGeneratedSpeech.Load(Output)).Key);
+        Assert.Equal(0, LocalRecordings());
+        Assert.Equal(source == "api" ? [cue] : Array.Empty<string>(), heard.ToArray());
+
+        await Submit("5");
+        var cached = await Finished();
+        Assert.True(cached.Phase == SpeechPackGenerationPhase.Succeeded, cached.Message);
+        Assert.Equal(0, cached.IssuedUnits);
+        Assert.Equal(cue, Assert.Single(PreGeneratedSpeech.Load(Output)).Key);
+        Assert.Equal(0, LocalRecordings());
+        Assert.Equal(source == "api" ? [cue] : Array.Empty<string>(), heard.ToArray());
     }
 
     private void SaveUsage(params (string Text, int Plays, double Preparation)[] entries)
@@ -79,8 +168,7 @@ public sealed class PopularSpeechPackTests : IDisposable
     {
         var body = JsonSerializer.Serialize(new { model = "{{model}}", voice = "{{voice}}", parameters = new { speed },
             input = new[] { new { text = "{{text}}" } } });
-        request = new(endpoint, "my-model", "my-voice", Secret, RequestTemplate: body, AuthHeader: "X-Test-Key", AuthPrefix: "",
-            TokenCountEndpoint: new Uri(new Uri(endpoint), "/count").AbsoluteUri);
+        request = new(endpoint, "my-model", "my-voice", Secret, RequestTemplate: body, AuthHeader: "X-Test-Key", AuthPrefix: "");
     }
 
     private static async Task<WebApplication> StartApi(RequestDelegate serve)
@@ -90,7 +178,6 @@ public sealed class PopularSpeechPackTests : IDisposable
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
         var app = builder.Build();
         app.MapPost("/speak", serve);
-        app.MapPost("/count", () => Results.Json(new { tokens = 1L }));
         await app.StartAsync(TestContext.Current.CancellationToken);
         return app;
     }
@@ -102,7 +189,7 @@ public sealed class PopularSpeechPackTests : IDisposable
         return File.ReadAllBytes(path);
     }
 
-    [Fact] public async Task UsesActualPlaybackRankingAndReusesOnlyTheSameConfiguredApiVoice()
+    [Fact] public async Task UsesActualPlaybackRankingAndKeepsVerifiedWholeRecordings()
     {
         const string first = "右转。", second = "含有换引号 \" 和 {{voice}} 的原文。";
         var received = new List<string>();
@@ -121,7 +208,8 @@ public sealed class PopularSpeechPackTests : IDisposable
         string endpoint = api.Urls.Single() + "/speak";
         SaveConfig(endpoint);
         SaveUsage(("B", 3, 2), (second, 3, 20), ("A", 3, 2), (first, 7, 0), ("prepared only", 0, 999));
-        Assert.Equal(3, (await Run(3)).SpentTokens);
+        long firstBudget = 3 + SpeechBudgetUnits.Count(second);
+        Assert.Equal(firstBudget, (await Run(firstBudget)).IssuedUnits);
         Assert.Equal(new[] { first, second, "A" }, received);
         var pack = JsonSerializer.Deserialize<PackManifest>(File.ReadAllText(Manifest))!;
         Assert.Equal(received.Order(), pack.Entries.Select(e => e.Text).Order());
@@ -131,12 +219,16 @@ public sealed class PopularSpeechPackTests : IDisposable
         foreach (string chosen in received) Assert.Equal(new byte[] { 2, 0, 3, 0 }, PcmAudio.Read(preloaded[chosen]));
         Assert.DoesNotContain(Secret, File.ReadAllText(Manifest));
         var expanded = await Run(long.MaxValue); // Only four phrases have actually played, and three are already paid for.
-        Assert.Equal(1, expanded.SpentTokens);
+        Assert.Equal(1, expanded.IssuedUnits);
         Assert.Equal(4, expanded.WholeCount);
         Assert.Equal(new[] { first, second, "A", "B" }, received);
+        var sameTarget = Output;
         SaveConfig(endpoint, 2);
-        await Run(1);
-        Assert.Equal(new[] { first, second, "A", "B", first }, received);
+        Assert.Equal(0, (await Run(1, SpeechPackGenerationPhase.Failed)).IssuedUnits);
+        Assert.Equal(sameTarget, Output);
+        request = request with { OutputDirectory = sameTarget };
+        Assert.Equal(0, (await Run(1)).IssuedUnits);
+        Assert.Equal(new[] { first, second, "A", "B" }, received);
         Assert.Contains(first, PreGeneratedSpeech.Load(Output).Keys);
     }
 
@@ -169,7 +261,7 @@ public sealed class PopularSpeechPackTests : IDisposable
         var original = File.ReadAllBytes(Manifest);
         SaveUsage(("new", 9, 0), ("fail", 8, 0));
         var error = await Run(2, SpeechPackGenerationPhase.Failed);
-        Assert.Equal(2, error.SpentTokens);
+        Assert.Equal(2, error.IssuedUnits);
         Assert.Contains(statusError ? "429" : "WAV", error.Message);
         Assert.DoesNotContain(Secret, error.ToString());
         Assert.Equal(initialOutput, Output);
@@ -181,10 +273,10 @@ public sealed class PopularSpeechPackTests : IDisposable
         SaveUsage(("later", 2, 0));
         await Run(1);
         Assert.Contains("Oslo", settings.Pending!.Names.Keys);
-        Assert.NotEqual(initialOutput, Output);
+        Assert.Equal(initialOutput, Output);
     }
 
-    [Fact] public async Task ValidatesBudgetCounterOriginAndIndividualUsageRecordsBeforeSynthesis()
+    [Fact] public async Task ValidatesBudgetAndIndividualUsageRecordsBeforeSynthesis()
     {
         int calls = 0;
         await using var api = await StartApi(_ => { calls++; return Task.CompletedTask; });
@@ -194,10 +286,7 @@ public sealed class PopularSpeechPackTests : IDisposable
         Assert.Contains("预算", (await Run(0, SpeechPackGenerationPhase.Failed)).Message);
         SaveUsage((new string('词', 2049), 1, 0));
         await Run(33000, SpeechPackGenerationPhase.Failed);
-        request = request with { TokenCountEndpoint = "https://example.invalid/count" };
         SaveUsage(("spoken", 1, 0));
-        Assert.Contains("主机", (await Run(50, SpeechPackGenerationPhase.Failed)).Message);
-        request = request with { TokenCountEndpoint = null };
         File.WriteAllText(Usage, """{"Schema":1,"MetricVersion":2,"Entries":[]}""");
         await Run(1, SpeechPackGenerationPhase.Failed);
         Assert.Equal(0, calls);
@@ -227,15 +316,16 @@ public sealed class PopularSpeechPackTests : IDisposable
             await context.Response.Body.WriteAsync(wave);
         });
         SaveConfig(api.Urls.Single() + "/speak");
+        request = request with { OutputDirectory = source };
         SaveUsage(recorded.Select(text => (text, 2, 0d)).Append(("last uncached", 1, 0d)).ToArray());
-        var result = await Run(1);
+        var result = await Run(2);
         Assert.Equal(258, result.WholeCount);
-        Assert.Equal(1, result.SpentTokens);
+        Assert.Equal(2, result.IssuedUnits);
         Assert.Equal(new[] { "last uncached" }, requested);
         Assert.Equal(258, PreGeneratedSpeech.Load(Output).Count);
     }
 
-    [Fact] public async Task CancellingThePrivateWorkerPreservesTheActivePackAndResumesVerifiedClipsWithoutRebilling()
+    [Fact] public async Task CancellingThePrivateWorkerPreservesTheActivePackAndRetriesUnpublishedRecordings()
     {
         var inFlight = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var aborted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -269,21 +359,25 @@ public sealed class PopularSpeechPackTests : IDisposable
             }
             await context.Response.Body.WriteAsync(wave);
         });
-        request = new(api.Urls.Single() + "/speak", "model", "voice", Secret, 3, TokenCountEndpoint: api.Urls.Single() + "/count");
+        request = new(api.Urls.Single() + "/speak", "model", "voice", Secret, 3);
         SaveUsage(("old disk text", 5, 0));
-        await Run(1);
+        await Run(3);
         string old = Output;
+        string reserved = Path.Combine(root, "next");
+        await SpeechPackBuilder.BuildAsync(reserved, "recorded", "voice", ["existing target"],
+            (_, _) => Task.FromResult(new byte[] { 2, 0 }), cancellationToken: TestContext.Current.CancellationToken);
+        var originalTarget = File.ReadAllBytes(Path.Combine(reserved, "manifest.json"));
+        request = request with { OutputDirectory = reserved };
         var collector = new SpeechUsageCollector();
         foreach (string text in new[] { "one", "two", "one", "three", "two", "one" }) collector.Played(text, SpeechPlaybackOrigin.Prepared);
         liveUsage = collector.Capture();
-        Assert.True(generation.TryStart(request));
+        Assert.True(generation.TryStart(request with { ExistingMode = "reuse" }));
         await inFlight.Task.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
         Assert.False(generation.TryStart(request));
         using var progressTimeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         progressTimeout.CancelAfter(TimeSpan.FromSeconds(5));
         while (generation.Status.Completed == 0) await Task.Delay(10, progressTimeout.Token);
         Assert.Equal(1, generation.Status.Completed);
-        string reserved = Path.Combine(root, "SpeechPacks", "LinkEts2Nav", "Popular-2");
         var busy = await Assert.ThrowsAsync<SpeechPackDirectoryReservedException>(() =>
             generation.SelectPackAsync(reserved, TestContext.Current.CancellationToken));
         Assert.Contains("正在生成", busy.Message);
@@ -293,13 +387,14 @@ public sealed class PopularSpeechPackTests : IDisposable
         Assert.Equal(old, (await generation.SelectPackAsync(old, TestContext.Current.CancellationToken)).Directory);
         await generation.CancelAndWaitAsync().WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         Assert.Equal(SpeechPackGenerationPhase.Cancelled, (await Finished()).Phase);
-        Assert.Equal(2, generation.Status.SpentTokens);
+        Assert.Equal(2, generation.Status.IssuedUnits);
         await aborted.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         Assert.Equal(old, Output);
         Assert.False(generation.TryCancel());
+        Assert.Equal(originalTarget, File.ReadAllBytes(Path.Combine(reserved, "manifest.json")));
         Volatile.Write(ref hang, false);
         await Run(3);
-        Assert.Equal(new[] { "old disk text", "one", "two", "two", "three" }, received);
+        Assert.Equal(new[] { "old disk text", "one", "two", "one", "two", "three" }, received);
         foreach (var file in Directory.EnumerateFiles(root, "*.json", SearchOption.AllDirectories))
             Assert.DoesNotContain(Secret, File.ReadAllText(file));
         Assert.DoesNotContain(Secret, request.ToString());

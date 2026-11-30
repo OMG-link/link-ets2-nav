@@ -44,15 +44,14 @@ internal sealed class KokoroSynthesis : IDisposable
             schema = 1, engine = "sherpa-onnx-2.0.1", preset = "kokoro-multi-lang-v1_1",
             options.Voice, speakerId = 36, speed = 1.0f, options.Threads, files
         }));
-        Directory.CreateDirectory(options.CacheDirectory);
     }
 
-    public (string Path, bool CacheHit) Generate(string text)
+    public (string Path, bool CacheHit) Generate(string text, Action? charge = null, bool reuse = true)
     {
         string key = CacheKey(text);
         string path = Path.Combine(options.CacheDirectory, key + ".wav");
         string metadataPath = Path.Combine(options.CacheDirectory, key + ".json");
-        if (IsCached(path, metadataPath, key)) return (path, true);
+        if (reuse && IsCached(path, metadataPath, key)) return (path, true);
         if (model is null)
         {
             var config = new OfflineTtsConfig();
@@ -64,6 +63,8 @@ internal sealed class KokoroSynthesis : IDisposable
             config.Model.Provider = "cpu";
             model = new OfflineTts(config);
         }
+        Directory.CreateDirectory(options.CacheDirectory);
+        charge?.Invoke();
         var audio = model.Generate(text, 1.0f, 36);
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp.wav";
         string temporaryMetadata = metadataPath + "." + Guid.NewGuid().ToString("N") + ".tmp";

@@ -104,8 +104,11 @@ internal sealed record SpeechPackResources(string Directory, string? Id,
         return id[..64];
     }
 
-    private static FrozenDictionary<string,string> Rebase(IReadOnlyDictionary<string,string> files, string directory)
-        => files.ToFrozenDictionary(pair => pair.Key, pair => Path.Combine(directory, Path.GetFileName(pair.Value)), StringComparer.Ordinal);
+    private static IReadOnlyDictionary<string,string> Rebase(IReadOnlyDictionary<string,string> files, string directory)
+    {
+        var paths = files.ToFrozenDictionary(pair => pair.Key, pair => Path.Combine(directory, Path.GetFileName(pair.Value)), StringComparer.Ordinal);
+        return files is SpeechRecordingFiles recordings ? new SpeechRecordingFiles(paths, recordings.Composed) : paths;
+    }
 
     private static (SpeechPackResources Resources, List<(string Part, byte[] Data, PackManifest Manifest)> Manifests)
         Read(string directory, string? expected, CancellationToken token)
@@ -147,7 +150,7 @@ internal sealed record SpeechPackResources(string Directory, string? Id,
         if (!manifests.Any(m => m.Manifest.Entries.Length > 0))
             throw new InvalidDataException($"该目录没有可用的语音包清单。{directory}");
 
-        var fixedFiles = FrozenDictionary<string,string>.Empty;
+        IReadOnlyDictionary<string,string> fixedFiles = FrozenDictionary<string,string>.Empty;
         var namesFiles = FrozenDictionary<string,string>.Empty;
         foreach (var (part, _, manifest) in manifests)
         {
@@ -159,7 +162,9 @@ internal sealed record SpeechPackResources(string Directory, string? Id,
                 catch (Exception error) when (SpeechPackFormat.IsReadFailure(error))
                 { throw new InvalidDataException($"{location} / {entry.File}。{error.Message}", error); }
             }
-            if (part == "") fixedFiles = manifest.Entries.ToFrozenDictionary(e => e.Text, e => Path.Combine(location, e.File), StringComparer.Ordinal);
+            if (part == "") fixedFiles = new SpeechRecordingFiles(
+                manifest.Entries.ToFrozenDictionary(e => e.Text, e => Path.Combine(location, e.File), StringComparer.Ordinal),
+                manifest.Entries.Where(e => e.Composed).Select(e => e.Text).ToFrozenSet(StringComparer.Ordinal));
             if (part == "CityNames") namesFiles = manifest.Entries.ToFrozenDictionary(e => e.Text, e => Path.Combine(location, e.File), StringComparer.Ordinal);
         }
         return (new(directory, digest, fixedFiles, namesFiles), manifests);

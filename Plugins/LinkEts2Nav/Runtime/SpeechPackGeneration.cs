@@ -8,32 +8,30 @@ using LinkEts2Nav.SpeechProtocol;
 namespace LinkEts2Nav.Runtime;
 
 public sealed record SpeechPackGenerationRequest(string Endpoint = "", string Model = "", string Voice = "", string? ApiKey = null,
-    [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] long TokenBudget = 0,
+    [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] long Budget = 0,
     string? RequestTemplate = null, string AuthHeader = "Authorization", string AuthPrefix = "Bearer ",
-    string? TokenCountEndpoint = null, string Source = "api")
+    string Source = "api", string? OutputDirectory = null, string? ExistingMode = null, bool AllowUnknown = false)
 {
     public override string ToString() => nameof(SpeechPackGenerationRequest);
 
     internal string? ValidationError()
     {
-        if (TokenBudget <= 0) return "输入 token 预算须为正整数。";
+        if (ExistingMode is not (null or "reuse" or "replace")) return "请选择语音包复用方式。";
+        if (Budget <= 0) return "字／单词预算须为正整数。";
         if (Source == "local") return null;
-        if (Source != "api") return "请选择内置 Kokoro 或语音 API。";
-        if (!HttpAddress(Endpoint, out var speech) || string.IsNullOrWhiteSpace(Model) || string.IsNullOrWhiteSpace(Voice))
+        if (Source == "qwen") return ApiKey?.Any(char.IsControl) == true ? "请填写有效的 Qwen API 密钥。" : null;
+        if (Source != "api") return "请选择合成来源。";
+        if (!HttpAddress(Endpoint) || string.IsNullOrWhiteSpace(Model) || string.IsNullOrWhiteSpace(Voice))
             return "请填写有效的 HTTP 或 HTTPS API 地址、模型和音色。";
-        if (!string.IsNullOrWhiteSpace(TokenCountEndpoint)
-            && (!HttpAddress(TokenCountEndpoint, out var counter) || speech!.Scheme != counter!.Scheme
-                || speech.IdnHost != counter.IdnHost || speech.Port != counter.Port))
-            return "Token 计数地址须与合成 API 使用相同的协议、主机和端口。";
         return null;
     }
 
-    private static bool HttpAddress(string? value, out Uri? uri) =>
-        Uri.TryCreate(value, UriKind.Absolute, out uri) && uri.Scheme is "http" or "https" && uri.UserInfo.Length == 0;
+    private static bool HttpAddress(string? value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.UserInfo.Length == 0;
 }
 public enum SpeechPackGenerationPhase { Idle, Running, Succeeded, Failed, Cancelled }
 public sealed record SpeechPackGenerationStatus(SpeechPackGenerationPhase Phase, int Completed, int Total, string Message,
-    string? OutputDirectory, long Budget = 0, long SpentTokens = 0, int WholeCount = 0, int ComposedCount = 0);
+    string? OutputDirectory, long Budget = 0, long IssuedUnits = 0, int WholeCount = 0, int ComposedCount = 0, long PlannedUnits = 0);
 
 internal sealed class SpeechPackDirectoryReservedException() : InvalidOperationException("该语音包目录正在生成，请在完成后再选择。");
 
@@ -71,7 +69,7 @@ public sealed class SpeechPackGeneration
             if (active is not null) return false;
             var stop = active = new();
             applying = false;
-            status = new(SpeechPackGenerationPhase.Running, 0, 0, "正在读取语音播放统计。", null, request.TokenBudget);
+            status = new(SpeechPackGenerationPhase.Running, 0, 0, "正在读取语音播放统计。", null, request.Budget);
             jobTask = Task.Run(() => GenerateAsync(request, stop));
             return true;
         }
@@ -118,7 +116,7 @@ public sealed class SpeechPackGeneration
         return selected.Equals(candidate, comparison) || selected.StartsWith(candidate + Path.DirectorySeparatorChar, comparison);
     }
 
-    private sealed class Failure(string message) : Exception(message);
+    internal sealed class Failure(string message) : Exception(message);
 
     private async Task GenerateAsync(SpeechPackGenerationRequest request, CancellationTokenSource stop)
     {
@@ -130,41 +128,20 @@ public sealed class SpeechPackGeneration
         {
             if (request.ValidationError() is { } invalid) throw new Failure(invalid);
             var candidates = await ReadCandidatesAsync(token);
-            SpeechPackSettingView selection;
-            string output;
+            var job = CreateJob(request, candidates);
+            var preview = await RunWorkerAsync(job with { Preview = true }, token);
+            string output = preview.Directory ?? throw new Failure("生成工具未返回保存目录。");
+            job = job with { OutputDirectory = output };
             await selectionWriter.WaitAsync(token);
-            try
-            {
-                selection = settings.Read();
-                // A committed settings change can precede audio playback switching. Keep both directories intact.
-                var used = new[] { selection.ResolvedDirectory, selection.ActiveDirectory }.Where(p => !string.IsNullOrWhiteSpace(p))
-                    .Select(p => Path.TrimEndingDirectorySeparator(Path.GetFullPath(p!, host))).ToArray();
-                output = Enumerable.Range(1, 3).Select(i => Path.Combine(host, "SpeechPacks", "LinkEts2Nav", "Popular-" + i))
-                    .First(p => !used.Any(selected => UsesDirectory(selected, p)));
-                lock (gate) reservedDirectory = output;
-            }
+            try { lock (gate) reservedDirectory = output; }
             finally { selectionWriter.Release(); }
-            string template = string.IsNullOrWhiteSpace(request.RequestTemplate) ? DefaultRequestTemplate : request.RequestTemplate;
-            string cache = Path.Combine(host, "Cache", "LinkEts2Nav", "PopularSpeech");
-            GenerationJob job;
-            if (request.Source == "local")
-            {
-                var options = SpeechOptions.LoadForGeneration(host);
-                job = new("", "kokoro", options.Voice, null, DefaultRequestTemplate, "", "", candidates,
-                    output, cache, selection.ResolvedDirectory, request.TokenBudget, LocalModelDirectory: options.ModelDirectory,
-                    LocalThreads: options.Threads, LocalCacheDirectory: options.CacheDirectory);
-            }
-            else
-                job = new(request.Endpoint, request.Model, request.Voice, request.ApiKey, template, request.AuthHeader,
-                    request.AuthPrefix, candidates, output, cache, selection.ResolvedDirectory, request.TokenBudget, request.TokenCountEndpoint);
-            lock (gate) status = status with { Message = "正在生成语音包。" };
+            lock (gate) status = status with { Message = "正在生成语音包。", OutputDirectory = output };
             await RunWorkerAsync(job, token);
-            await selectionWriter.WaitAsync(token);
+            await selectionWriter.WaitAsync();
             try
             {
                 lock (gate)
                 {
-                    token.ThrowIfCancellationRequested();
                     applying = true;
                     status = status with { Message = "正在校验并应用语音包。" };
                 }
@@ -193,6 +170,22 @@ public sealed class SpeechPackGeneration
         stop.Dispose();
     }
 
+    internal async Task<object> PreviewAsync(SpeechPackGenerationRequest request, CancellationToken token)
+    {
+        var reply = await RunWorkerAsync(CreateJob(request, []) with { Preview = true }, token);
+        return new { reply.Directory, reply.HasPack, reply.HasUnknown };
+    }
+
+    private GenerationJob CreateJob(SpeechPackGenerationRequest request, GenerationCandidate[] candidates)
+    {
+        string template = string.IsNullOrWhiteSpace(request.RequestTemplate) ? DefaultRequestTemplate : request.RequestTemplate;
+        var options = request.Source == "local" ? SpeechOptions.LoadForGeneration(host) : null;
+        var job = new GenerationJob(request.Endpoint, request.Model, request.Voice, request.ApiKey, template,
+            request.AuthHeader, request.AuthPrefix, candidates, request.OutputDirectory ?? "", host, request.Budget,
+            ExistingMode: request.ExistingMode, AllowUnknown: request.AllowUnknown);
+        return job.ConfigureSource(request.Source, options?.ModelDirectory, options?.Voice, options?.Threads ?? 2);
+    }
+
     private async Task<GenerationCandidate[]> ReadCandidatesAsync(CancellationToken token)
     {
         var usage = liveUsage();
@@ -214,12 +207,12 @@ public sealed class SpeechPackGeneration
                 throw new Failure("语音播放统计包含无效或重复的记录。");
         }
         var candidates = usage.Entries.Where(e => e.PlayedCount > 0)
-            .Select(e => new GenerationCandidate(e.Text, e.PlayedCount, e.PreparationMilliseconds)).ToArray();
+            .Select(e => new GenerationCandidate(e.Text, e.PlayedCount, e.PreparationMilliseconds, e.Content)).ToArray();
         if (candidates.Length == 0) throw new Failure("尚无实际播放的短语。行驶并播放导航提示后可生成。");
         return candidates;
     }
 
-    private async Task RunWorkerAsync(GenerationJob job, CancellationToken token)
+    private async Task<GenerationReply> RunWorkerAsync(GenerationJob job, CancellationToken token)
     {
         if (!File.Exists(worker)) throw new Failure("未找到随导航安装的语音生成工具。");
         bool dll = string.Equals(Path.GetExtension(worker), ".dll", StringComparison.OrdinalIgnoreCase);
@@ -232,7 +225,7 @@ public sealed class SpeechPackGeneration
         try { if (!child.Start()) throw new Failure("语音生成工具未能启动。"); }
         catch (Win32Exception) { throw new Failure("语音生成工具未能启动。"); }
         var errors = child.StandardError.BaseStream.CopyToAsync(Stream.Null);
-        Task<bool>? progress = null;
+        Task<GenerationReply>? progress = null;
         try
         {
             var input = child.StandardInput.BaseStream;
@@ -241,9 +234,10 @@ public sealed class SpeechPackGeneration
             await input.FlushAsync(token);
             using var cancelInput = token.Register(() => { try { child.StandardInput.Close(); } catch (IOException) { } });
             progress = ReadProgressAsync(child.StandardOutput, job);
-            bool done = await progress.WaitAsync(token);
-            await child.WaitForExitAsync(token);
-            if (!done || child.ExitCode != 0) throw new Failure("语音生成工具意外退出。");
+            var result = await progress;
+            await child.WaitForExitAsync();
+            if (child.ExitCode != 0) throw new Failure("语音生成工具意外退出。");
+            return result;
         }
         finally
         {
@@ -264,38 +258,48 @@ public sealed class SpeechPackGeneration
         }
     }
 
-    private async Task<bool> ReadProgressAsync(StreamReader output, GenerationJob job)
+    private async Task<GenerationReply> ReadProgressAsync(StreamReader output, GenerationJob job)
     {
-        bool done = false;
+        GenerationReply? done = null;
+        long maximumItems = job.Candidates.Sum(candidate =>
+            1L + LinkEts2Nav.Core.SpeechFragmentPlan.Resolve(new(candidate.Text, candidate.Content)).Count);
         while (await output.ReadLineAsync() is { } line)
         {
             var reply = JsonSerializer.Deserialize<GenerationReply>(line);
             if (reply?.Kind == "error") throw new Failure(Describe(reply));
             var prior = Status;
-            if (done || reply is null || reply.Kind is not ("progress" or "done") || reply.Budget != job.TokenBudget
-                || reply.SpentTokens < prior.SpentTokens || reply.SpentTokens > job.TokenBudget || reply.WholeCount < prior.WholeCount
+            if (job.Preview && reply is { Kind: "preview", Directory: not null } && done is null)
+            {
+                done = reply;
+                continue;
+            }
+            if (done is not null || reply is null || reply.Kind is not ("progress" or "done") || reply.Budget != job.Budget
+                || reply.PlannedUnits < reply.IssuedUnits || reply.PlannedUnits > job.Budget
+                || reply.IssuedUnits < prior.IssuedUnits || reply.IssuedUnits > job.Budget || reply.WholeCount < prior.WholeCount
                 || reply.ComposedCount < prior.ComposedCount || (long)reply.WholeCount + reply.ComposedCount != reply.Completed
-                || reply.Completed > reply.Total || reply.Total > job.Candidates.Length || reply.Kind == "done" && (reply.Total == 0 || reply.Completed != reply.Total))
+                || reply.Completed > reply.Total || reply.Total > maximumItems || reply.Kind == "done" && (reply.Total == 0 || reply.Completed != reply.Total))
                 throw new Failure("语音生成工具返回了无效的进度。");
-            done = reply.Kind == "done";
-            lock (gate) status = status with { Completed = reply.Completed, Total = reply.Total, SpentTokens = reply.SpentTokens,
-                WholeCount = reply.WholeCount, ComposedCount = reply.ComposedCount };
+            if (reply.Kind == "done") done = reply;
+            lock (gate) status = status with { Completed = reply.Completed, Total = reply.Total, IssuedUnits = reply.IssuedUnits,
+                WholeCount = reply.WholeCount, ComposedCount = reply.ComposedCount, PlannedUnits = reply.PlannedUnits };
         }
-        return done;
+        return done ?? throw new Failure("语音生成工具意外退出。");
     }
 
     private static string Describe(GenerationReply reply) => reply.Code switch
     {
         "api" => "请检查 API 地址、模型和音色。",
-        "budget" => "当前输入 token 预算不足以生成任何可用语句，请提高预算后重试。",
-        "token-count" => "Token 计数失败，请检查同源地址、认证和返回的 tokens 整数。",
+        "budget" => "当前字／单词预算不足以生成下一项，请提高预算后重试。",
         "local-model" => "内置 Kokoro 模型无法使用，请检查语音模型目录及其文件。",
         "template" => "请求模板须为 JSON 对象，并包含值为 {{text}} 的字符串。",
         "auth" => "请检查 API 密钥、认证请求头和前缀。",
         "wav" => "API 返回的音频须为 24 kHz、单声道、16 位 PCM WAV。",
+        "fragment" => $"无法验证片段的切点：{reply.Fragment}。",
         "http" when reply.HttpStatus is >= 100 and <= 599 => $"语音 API 返回 HTTP {reply.HttpStatus}。",
         "http" => "无法连接语音 API，或响应超过音频大小上限。",
         "timeout" => "语音 API 请求超时。",
+        "confirm" or "mode" => "请选择复用已有音频或重新生成并替换。",
+        "unknown" => "目标目录中存在无法识别的旧数据，是否覆盖？",
         "storage" or "link" or "occupied" => "生成目录无法使用，请检查目录权限、文件冲突和可用空间。",
         "pack" or "source" => "语音包条目、格式或大小不符合要求。",
         _ => "语音生成工具未能完成任务。"

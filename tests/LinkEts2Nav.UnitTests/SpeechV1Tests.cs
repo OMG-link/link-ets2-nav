@@ -40,6 +40,27 @@ public sealed class SpeechV1Tests : IDisposable
     }
 
     [Fact]
+    public void UnsupportedFixedCutsDoNotStopSamplingOfWholeCues()
+    {
+        const string whole = "dynamic prompt";
+        var fixedPart = Fragment("prefix", "some", "some text");
+        var planner = new V1SpeechGeneration(47, 2, root, "model", "voice", false, [fixedPart],
+            target: PackGenerationTarget.Empty());
+        for (int i = 1; i <= 700; i++)
+        {
+            if (i is 1 or 101 or 301) planner.AddCue(whole, [Fragment("first-word", "dynamic", whole)]);
+            int target = planner.CompleteRoute(Token);
+            if (i == 100) Assert.Equal(300, target);
+            if (i == 300 || i == 700) Assert.Equal(700, target);
+        }
+
+        var report = planner.Report();
+        Assert.Equal(new[] { 100, 200, 400 }, report.Batches.Select(batch => batch.Routes));
+        Assert.Equal(new long?[] { 1, 2, 3 }, report.Batches.Select(batch => batch.MinimumHeat));
+        Assert.Equal(whole, Assert.Single(report.Selection).Job.Input);
+    }
+
+    [Fact]
     public void InsufficientBudgetAtHeadAbandonsTheRemainingBudget()
     {
         const string large = "热度更高。", small = "便宜。", carrier = "真正的完整载体。";

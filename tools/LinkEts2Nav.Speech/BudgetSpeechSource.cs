@@ -1,26 +1,36 @@
-using System.Security.Cryptography;
-using System.Text;
 using LinkEts2Nav.SpeechProtocol;
 
 namespace LinkEts2Nav.Speech;
 
-// The verified paths belong to one acoustic profile. A generated full recording can also serve as
-// a natural clause in another phrase. Precomposed recordings never enter this set.
 internal sealed class BudgetSpeechSource : IDisposable
 {
+    private readonly GenerationJob job;
     private readonly KokoroSynthesis? local;
     private readonly SpeechApi? api;
     private readonly HttpClient? client;
-    private readonly string cache;
-    private readonly Dictionary<string, string> clips = new(StringComparer.Ordinal);
+    private readonly Func<Task<string>>? getQwenKey;
+    private string? qwenKey;
+    private readonly string? scratch;
     internal string Profile { get; }
+    internal bool SupportsCuts => job.UseQwen;
 
-    internal BudgetSpeechSource(GenerationJob job)
+    internal BudgetSpeechSource(GenerationJob job, Func<Task<string>>? getQwenKey = null)
     {
-        if (job.LocalModelDirectory is { } model)
+        this.job = job;
+        this.getQwenKey = getQwenKey;
+        if (job.UseQwen)
+        {
+            if (job.Model != QwenPackGenerator.Model || job.Voice != QwenPackGenerator.Voice ||
+                job.ApiKey is {} key && (string.IsNullOrWhiteSpace(key) || key.Any(char.IsControl)))
+                throw new PackGenerationException("auth");
+            qwenKey = job.ApiKey;
+            Profile = QwenPackGenerator.Profile;
+        }
+        else if (job.LocalModelDirectory is { } model)
         {
             if (job.Voice != "zf_067" || job.LocalThreads is < 1 or > 8) throw new PackGenerationException("local-model");
-            local = new(new(model, job.LocalCacheDirectory ?? Path.Combine(job.CacheDirectory, "Kokoro"), job.Voice, job.LocalThreads, null));
+            scratch = Path.Combine(job.HostDirectory, "Cache", "LinkEts2Nav", "SpeechPackGeneration", Guid.NewGuid().ToString("N"));
+            local = new(new(model, scratch, job.Voice, job.LocalThreads, null));
             Profile = local.Fingerprint;
         }
         else
@@ -29,60 +39,30 @@ internal sealed class BudgetSpeechSource : IDisposable
             client = new(new HttpClientHandler { AllowAutoRedirect = false }) { MaxResponseContentBufferSize = PcmAudio.MaximumWaveBytes };
             Profile = api.Profile;
         }
-        cache = Path.Combine(job.CacheDirectory, Profile);
     }
 
-    internal void AddVerified(string text, string path) => clips[text] = path;
-    internal bool HasClip(string text) => clips.ContainsKey(text);
-
-    internal async Task<long> CostAsync(string text, CancellationToken token)
+    public async Task<V1SpeechGeneration.Carrier> SynthesizeAsync(string text, bool cut, Action charge, CancellationToken token)
     {
-        if (HasClip(text)) return 0;
-        if (local is not null)
+        if (job.UseQwen)
         {
-            if (local.FindCached(text) is { } path) { AddVerified(text, path); return 0; }
-            return Encoding.UTF8.GetByteCount(text);
+            qwenKey ??= getQwenKey is null ? throw new PackGenerationException("auth") : await getQwenKey();
+            token.ThrowIfCancellationRequested();
+            return await QwenPackGenerator.RecordAsync(qwenKey, text, cut, charge, token);
         }
-        string candidate = Path.Combine(cache, SpeechPack.FileName(text)), checksum = candidate + ".sha256";
-        if (File.Exists(checksum) && new FileInfo(checksum).Length == 64 &&
-            Verified(candidate, await File.ReadAllTextAsync(checksum, token)))
-        {
-            AddVerified(text, candidate);
-            return 0;
-        }
-        return await api!.CountAsync(client!, text, token);
-    }
-
-    internal async Task<string> AcquireAsync(string text, CancellationToken token)
-    {
-        if (clips.TryGetValue(text, out var existing)) return existing;
+        if (cut) throw new InvalidOperationException("The selected settings source cannot return verified cut points.");
         token.ThrowIfCancellationRequested();
-        string path;
-        if (local is not null) path = local.Generate(text).Path;
-        else
-        {
-            path = Path.Combine(cache, SpeechPack.FileName(text));
-            byte[] pcm = await api!.GenerateAsync(client!, text, token);
-            PcmAudio.Write(path, pcm);
-            string checksum = path + ".sha256", temp = checksum + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                await File.WriteAllTextAsync(temp, HashFile(path));
-                File.Move(temp, checksum, true);
-            }
-            finally { if (File.Exists(temp)) File.Delete(temp); }
-        }
-        AddVerified(text, path);
-        return path;
+        if (local is not null) return new(PcmAudio.Read(local.Generate(text, charge, reuse: false).Path), null);
+        charge();
+        return new(await api!.GenerateAsync(client!, text, token), null);
     }
 
-    internal static string HashFile(string path) => SpeechPackFormat.HashFile(path);
-
-    internal static bool Verified(string path, string sha)
+    public void Dispose()
     {
-        if (!File.Exists(path)) return false;
-        try { SpeechPackFormat.VerifyWave(path, sha); return true; } catch (InvalidDataException) { return false; }
+        client?.Dispose();
+        local?.Dispose();
+        if (scratch is null || !Directory.Exists(scratch)) return;
+        try { Directory.Delete(scratch, recursive: true); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        { Console.Error.WriteLine("Temporary synthesis directory could not be removed."); }
     }
-
-    public void Dispose() { client?.Dispose(); local?.Dispose(); }
 }

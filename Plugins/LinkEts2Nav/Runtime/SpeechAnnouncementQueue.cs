@@ -39,6 +39,7 @@ public sealed class SpeechAnnouncementQueue : IAsyncDisposable
     private readonly Dictionary<SpeechUtterance, SpeechUnavailableReason> unavailable = [];
     private readonly Dictionary<string, SpeechPreparationRequest[]> plans = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> recordings = new(StringComparer.Ordinal);
+    private IReadOnlySet<string>? composedRecordings;
     private readonly Task worker;
     private long audioVersion;
     private readonly SpeechUsageCollector? usage;
@@ -55,6 +56,7 @@ public sealed class SpeechAnnouncementQueue : IAsyncDisposable
         this.log = log ?? (_ => { });
         if (preGenerated is not null)
             foreach (var entry in preGenerated) recordings.Add(entry.Key,entry.Value);
+        composedRecordings = (preGenerated as SpeechRecordingFiles)?.Composed;
         usage?.SetExactPack(recordings.Keys);
         stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         worker = Task.Run(PrepareAsync);
@@ -122,6 +124,7 @@ public sealed class SpeechAnnouncementQueue : IAsyncDisposable
             recordings.Clear();
             unavailable.Clear();
             foreach (var entry in files) recordings.Add(entry.Key,entry.Value);
+            composedRecordings = (files as SpeechRecordingFiles)?.Composed;
             usage?.SetExactPack(recordings.Keys);
         }
         changed.Writer.TryWrite(true);
@@ -156,7 +159,8 @@ public sealed class SpeechAnnouncementQueue : IAsyncDisposable
     private PreparedSpeechAudio? FindAudio(SpeechUtterance utterance)
     {
         if (recordings.TryGetValue(utterance.Text,out var recording) && File.Exists(recording))
-            return new(recording,utterance.Text,SpeechAudioSource.Recording);
+            return new(recording,utterance.Text,composedRecordings?.Contains(utterance.Text) == true
+                ? SpeechAudioSource.RecordedFragments : SpeechAudioSource.Recording);
         if (!ready.TryGetValue(utterance.AudioKey,out var audio)) return null;
         if (File.Exists(audio.File)) return audio;
         ready.Remove(utterance.AudioKey);

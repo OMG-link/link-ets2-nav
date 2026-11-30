@@ -1,8 +1,12 @@
+extern alias SpeechTool;
+
 using System.Globalization;
 using System.Text.Json;
 using LinkEts2Nav.Core;
 using LinkEts2Nav.Map;
 using LinkEts2Nav.Speech;
+using LinkEts2Nav.Runtime;
+using GenerationJob = SpeechTool::LinkEts2Nav.SpeechProtocol.GenerationJob;
 
 namespace LinkEts2Nav.Probe;
 
@@ -14,35 +18,95 @@ internal static class SpeechV1Audit
         string output, IReadOnlyDictionary<string, string> options)
     {
         long budget = long.Parse(options["--speech-v1-budget"], CultureInfo.InvariantCulture);
-        string cache = options.GetValueOrDefault("--speech-v1-cache") ??
-            Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, "speech-v1-carriers");
-        var generation = new V1SpeechGeneration(seed, budget, cache);
+        V1SpeechGeneration? generation = null;
         using var cancellation = new CancellationTokenSource();
         string? failure = null;
         void Cancel(object? sender, ConsoleCancelEventArgs args) { args.Cancel = true; cancellation.Cancel(); }
+        bool Confirm(string option, string prompt)
+        {
+            if (options.TryGetValue(option, out var value))
+                return value switch { "yes" => true, "no" => false, _ => throw new ArgumentException($"{option} 须为 yes 或 no。") };
+            if (Console.IsInputRedirected) throw new ArgumentException($"{prompt} 非交互运行请明确指定 {option} yes。");
+            Console.WriteLine(prompt + " [y/N]");
+            return string.Equals(Console.ReadLine(), "y", StringComparison.OrdinalIgnoreCase);
+        }
         Console.CancelKeyPress += Cancel;
         try
         {
-            int result = RandomRouteAudit.Run(scanner, center, radius, 100, seed, output, cues =>
+            int result = 0;
+            bool Sample(V1SpeechGeneration planner)
             {
-                foreach (var cue in cues)
+                generation = planner;
+                result = RandomRouteAudit.Run(scanner, center, radius, 100, seed, output, cues =>
                 {
-                    var parts = SpeechFragmentPlan.Resolve(cue);
-                    generation.AddCue(cue.Text, parts.Select(part => new V1SpeechJob(part.Key, part.Text,
-                        new(part.Text, cue.Text, parts.Where(other => !other.Fixed).Select(other => other.Text).ToArray(),
-                            part.Start, part.Start + part.Text.Length))));
-                }
-                try { return generation.CompleteRoute(cancellation.Token); }
-                catch (Exception error) when (error is not OperationCanceledException)
+                    foreach (var cue in cues)
+                    {
+                        var parts = SpeechFragmentPlan.Resolve(cue);
+                        planner.AddCue(cue.Text, parts.Select(part => new V1SpeechJob(part.Key, part.Text,
+                            new(part.Text, cue.Text, parts.Where(other => !other.Fixed).Select(other => other.Text).ToArray(),
+                                part.Start, part.Start + part.Text.Length))));
+                    }
+                    try { return planner.CompleteRoute(cancellation.Token); }
+                    catch (Exception error) when (error is not OperationCanceledException)
+                    {
+                        failure = error.Message;
+                        Console.Error.WriteLine(failure);
+                        throw;
+                    }
+                }, cancellation.Token);
+                return result == 0;
+            }
+
+            var token = cancellation.Token;
+            if (options.TryGetValue("--speech-v1-pack", out var pack))
+            {
+                string host = Path.GetFullPath(options.GetValueOrDefault("--speech-v1-host") ?? Environment.CurrentDirectory);
+                var config = options.TryGetValue("--speech-v1-config", out var file)
+                    ? JsonSerializer.Deserialize<SpeechPackGenerationRequest>(File.ReadAllText(file),
+                        new JsonSerializerOptions(JsonSerializerDefaults.Web)) ?? throw new InvalidDataException("Empty speech configuration.")
+                    : new(Source: "qwen");
+                config = config with { Budget = budget };
+                if (config.Source != "qwen" && config.ValidationError() is {} invalid) throw new ArgumentException(invalid);
+                var local = config.Source == "local" ? SpeechOptions.LoadForGeneration(host) : null;
+                var job = new GenerationJob(config.Endpoint, config.Model, config.Voice, config.ApiKey,
+                    string.IsNullOrWhiteSpace(config.RequestTemplate) ? SpeechPackGeneration.DefaultRequestTemplate : config.RequestTemplate,
+                    config.AuthHeader, config.AuthPrefix, [], pack == "default" ? "" : pack, host, budget);
+                job = job.ConfigureSource(config.Source, local?.ModelDirectory, local?.Voice, local?.Threads ?? 2);
+
+                using var source = new BudgetSpeechSource(job, () =>
+                    QwenPackGenerator.ReadKeyAsync(options.GetValueOrDefault("--speech-v1-keys") ?? ".api-keys"));
+                var preview = SpeechPackPublication.Preview(job, source.Profile, token);
+                Console.WriteLine("保存目录 " + preview.Directory);
+                string target = preview.Directory!;
+                var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                string routeReport = Path.GetFullPath(output);
+                if (routeReport.Equals(target, comparison) || routeReport.StartsWith(target + Path.DirectorySeparatorChar, comparison))
+                    throw new ArgumentException("请将路线报告保存在语音包目录之外。");
+                if (!Confirm("--speech-v1-confirm", "确认保存到此目录？")) return 1;
+                string? mode = options.GetValueOrDefault("--speech-v1-existing");
+                if (preview.HasPack && mode is null)
                 {
-                    failure = error.Message;
-                    Console.Error.WriteLine(failure);
-                    throw;
+                    if (Console.IsInputRedirected) throw new ArgumentException("请用 --speech-v1-existing reuse|replace 确认复用方式。");
+                    Console.WriteLine("1 复用已有音频    2 重新生成并替换    其他输入取消");
+                    mode = Console.ReadLine() switch { "1" => "reuse", "2" => "replace", _ => null };
+                    if (mode is null) return 1;
                 }
-            }, cancellation.Token);
-            if (result == 0 && options.TryGetValue("--speech-v1-pack", out string? pack))
-                generation.GenerateAsync(pack, options.GetValueOrDefault("--speech-v1-keys") ?? ".api-keys", cancellation.Token)
-                    .GetAwaiter().GetResult();
+                bool allowUnknown = options.GetValueOrDefault("--speech-v1-overwrite-unknown") == "yes";
+                if (preview.HasUnknown && mode == "reuse")
+                {
+                    allowUnknown = Confirm("--speech-v1-overwrite-unknown", PackGenerationTarget.UnknownPrompt);
+                    if (!allowUnknown) return 1;
+                }
+                job = job with { OutputDirectory = target, ExistingMode = mode, AllowUnknown = allowUnknown };
+                SpeechPackPublication.RunAsync(job, source.Profile, source.SupportsCuts, source.SynthesizeAsync, Sample, seed,
+                    fixedJobs: null, progress: null, token).GetAwaiter().GetResult();
+            }
+            else
+            {
+                Sample(new V1SpeechGeneration(seed, budget, "", GenerationJob.QwenModel,
+                    GenerationJob.QwenVoice, true, V1SpeechGeneration.DefaultFixedJobs(), target:
+                    PackGenerationTarget.Empty()));
+            }
             return result;
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -50,6 +114,19 @@ internal static class SpeechV1Audit
             failure = "Speech generation canceled.";
             Console.Error.WriteLine("Speech V1 generation canceled.");
             return 130;
+        }
+        catch (PackGenerationException error)
+        {
+            failure = error.Code switch
+            {
+                "budget" => "当前字／单词预算不足以生成下一项。",
+                "confirm" or "mode" => "请选择复用已有音频或重新生成并替换。",
+                "unknown" => PackGenerationTarget.UnknownPrompt,
+                "link" or "occupied" => "保存目录无法使用，请检查路径及文件冲突。",
+                _ => "语音包生成失败（" + error.Code + "）。"
+            };
+            Console.Error.WriteLine(failure);
+            return 2;
         }
         catch (Exception error)
         {
@@ -60,8 +137,11 @@ internal static class SpeechV1Audit
         {
             Console.CancelKeyPress -= Cancel;
             string report = Path.ChangeExtension(Path.GetFullPath(output), ".speech-v1.json");
-            Directory.CreateDirectory(Path.GetDirectoryName(report)!);
-            File.WriteAllText(report, JsonSerializer.Serialize(generation.Report() with { Failure = failure }, Json));
+            if (generation is not null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(report)!);
+                File.WriteAllText(report, JsonSerializer.Serialize(generation.Report() with { Failure = failure }, Json));
+            }
         }
     }
 }

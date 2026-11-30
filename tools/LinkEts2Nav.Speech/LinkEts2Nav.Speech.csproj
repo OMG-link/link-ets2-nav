@@ -18,5 +18,6 @@
     <EmbeddedResource Include="Texts/contextual-fragments.json" LogicalName="LinkEts2Nav.Speech.contextual-fragments.json" />
     <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.1" />
     <InternalsVisibleTo Include="LinkEts2Nav.UnitTests" />
+    <InternalsVisibleTo Include="LinkEts2Nav.Probe" />
   </ItemGroup>
 </Project>

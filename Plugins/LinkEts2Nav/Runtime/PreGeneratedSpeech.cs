@@ -1,8 +1,15 @@
 using LinkEts2Nav.Runtime.SpeechFiles;
+using System.Collections.ObjectModel;
 
 namespace LinkEts2Nav.Runtime;
 
-/// <summary>Verify pre-generated audio and retain only file paths for playback.</summary>
+internal sealed class SpeechRecordingFiles(IDictionary<string, string> files, IReadOnlySet<string> composed)
+    : ReadOnlyDictionary<string, string>(files)
+{
+    internal IReadOnlySet<string> Composed { get; } = composed;
+}
+
+/// <summary>Verify pre-generated audio and retain its playback provenance.</summary>
 public static class PreGeneratedSpeech
 {
     public static IReadOnlyDictionary<string, string> Load(string directory, Action<string>? log = null, int? maximumEntries = null,
@@ -30,6 +37,7 @@ public static class PreGeneratedSpeech
             result.Add(entry.Text, Path.Combine(directory, entry.File));
         }
         log?.Invoke("预生成语音已预载：" + result.Count + " 条，首次触发可直接播放。");
-        return result;
+        return new SpeechRecordingFiles(result, pack.Entries.Where(entry => entry.Composed)
+            .Select(entry => entry.Text).ToHashSet(StringComparer.Ordinal));
     }
 }

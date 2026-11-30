@@ -8,6 +8,7 @@ namespace LinkEts2Nav.Runtime;
 public sealed record SpeechUsageContext(string Source,string Stage,string EventDescription);
 public sealed record SpeechUsageEntry(string Text,DateTimeOffset FirstSeenAt,DateTimeOffset LastSeenAt)
 {
+    public SpeechContent? Content {get;init;}
     public long EnqueuedCount {get;init;}
     public long PlayedCount {get;init;}
     public long FallbackCount {get;init;}
@@ -75,9 +76,11 @@ public sealed class SpeechUsageCollector
         Contexts=e.Contexts.Append(new(speech.Source,speech.Stage??(speech.IsNotification?"Notification":"Unknown"),speech.EventDescription??""))
             .Distinct().OrderBy(c=>c.Source,StringComparer.Ordinal).ThenBy(c=>c.Stage,StringComparer.Ordinal).ThenBy(c=>c.EventDescription,StringComparer.Ordinal).ToArray()
     });
-    public void Played(string text,SpeechPlaybackOrigin origin,SpeechAudioSource? source=null,bool genericFallback=false)=>Change(text,e=>origin==SpeechPlaybackOrigin.Fallback
+    public void Played(string text,SpeechPlaybackOrigin origin,SpeechAudioSource? source=null,bool genericFallback=false,
+        SpeechContent? content=null)=>Change(text,e=>origin==SpeechPlaybackOrigin.Fallback
         ?e with{FallbackCount=e.FallbackCount+1}
-        :e with{PlayedCount=e.PlayedCount+1,ExactPackPlayedCount=e.ExactPackPlayedCount+(source==SpeechAudioSource.Recording||origin==SpeechPlaybackOrigin.ExactPack?1:0),
+        :e with{Content=content??e.Content,PlayedCount=e.PlayedCount+1,
+            ExactPackPlayedCount=e.ExactPackPlayedCount+((source==SpeechAudioSource.Recording||source is null&&origin==SpeechPlaybackOrigin.ExactPack)?1:0),
             GenericFallbackPlayedCount=e.GenericFallbackPlayedCount+(genericFallback?1:0),
             RecordedFragmentPlayedCount=e.RecordedFragmentPlayedCount+(source==SpeechAudioSource.RecordedFragments?1:0),
             HybridPlayedCount=e.HybridPlayedCount+(source==SpeechAudioSource.Hybrid?1:0),

@@ -61,8 +61,7 @@ internal static class QwenPackGenerator
     }
 
     internal static async Task<byte[]> GenerateAsync(string key, string text, CancellationToken token,string? instruction=null,
-        bool timestamps=false, Action<JsonElement,long>? observeOutput=null, Action? inputSent=null,
-        Action<JsonElement>? observeUsage=null)
+        bool timestamps=false, Action<JsonElement,long>? observeOutput=null, Action? inputSent=null)
     {
         using var socket = new ClientWebSocket();
         socket.Options.SetRequestHeader("Authorization", "bearer " + key);
@@ -101,12 +100,8 @@ internal static class QwenPackGenerator
             var header = json.RootElement.GetProperty("header");
             if (header.GetProperty("task_id").GetString() != id) throw new InvalidDataException("Qwen task ID mismatch.");
             string? kind = header.GetProperty("event").GetString();
-            if (json.RootElement.TryGetProperty("payload",out var payload))
-            {
-                if (payload.TryGetProperty("output",out var output)) observeOutput?.Invoke(output.Clone(),audio.Length/2);
-                if (kind is "task-finished" or "task-failed" && payload.TryGetProperty("usage", out var usage))
-                    observeUsage?.Invoke(usage.Clone());
-            }
+            if (json.RootElement.TryGetProperty("payload",out var payload) && payload.TryGetProperty("output",out var output))
+                observeOutput?.Invoke(output.Clone(),audio.Length/2);
             if (kind == "task-failed")
             {
                 // Never echo provider messages: a service error could contain request credentials.

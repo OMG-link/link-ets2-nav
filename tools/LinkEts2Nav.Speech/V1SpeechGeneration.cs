@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using LinkEts2Nav.SpeechProtocol;
 
@@ -9,7 +8,7 @@ public sealed record V1SpeechJob(string Key, string Text, ContextFragment? Fragm
     public string Input => Fragment?.CarrierText ?? Text;
 }
 public sealed record V1SpeechBatch(int Routes, int TotalRoutes, long? MinimumHeat, int DynamicCount);
-public sealed record V1SpeechSelection(V1SpeechJob Job, long Heat, long Tokens)
+public sealed record V1SpeechSelection(V1SpeechJob Job, long Heat, long Units)
 {
     public V1RecordingPlan? RecordingPlan { get; init; }
 }
@@ -17,15 +16,14 @@ public sealed record V1RecordingPlan(string Source, V1SpeechJob[] Targets)
 {
     internal string Id => SpeechPack.Hash(JsonSerializer.SerializeToUtf8Bytes(this));
 }
-public sealed record V1SpeechReport(int Seed, long Budget, string CostBasis, IReadOnlyList<V1SpeechBatch> Batches,
-    IReadOnlyList<V1SpeechSelection> Selection, long SpentTokens, long? EstimatedIssuedCost, long? IssuedInputTokens,
-    long PlannedCost, IReadOnlyList<V1ServerUsage> ServerUsage)
+public sealed record V1SpeechReport(int Seed, long Budget, IReadOnlyList<V1SpeechBatch> Batches,
+    IReadOnlyList<V1SpeechSelection> Selection, long PlannedUnits, long IssuedUnits)
 {
+    public string Unit => "字／单词";
     public string? Failure { get; init; }
     public IReadOnlyList<V1IssuedRequest> IssuedRequests { get; init; } = [];
 }
-public sealed record V1IssuedRequest(string Input, string? RecordingPlanId, long? InputTokens, long? EstimatedCost);
-public sealed record V1ServerUsage(string Input, string? RecordingPlanId, JsonElement Usage);
+public sealed record V1IssuedRequest(string Input, string? RecordingPlanId, long Units);
 
 // A carrier request is the unit of cost, even when it yields several clips.
 public sealed class V1SpeechGeneration
@@ -35,47 +33,29 @@ public sealed class V1SpeechGeneration
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     private readonly string cache;
     private readonly ContextClipCache clipCache;
-    private readonly Func<string, CancellationToken, long> tokenCost;
-    private readonly Dictionary<string, long> counts = new(StringComparer.Ordinal);
     private readonly List<V1IssuedRequest> issued = [];
-    private readonly List<V1ServerUsage> serverUsage = [];
-    private readonly bool estimates;
     private readonly Dictionary<string, Candidate> heat = new(StringComparer.Ordinal);
     private readonly HashSet<string> fixedKeys;
     private readonly V1SpeechJob[] fixedJobs;
     private readonly List<V1SpeechBatch> batches = [];
     private readonly int seed;
     private readonly long budget;
-    private readonly string costBasis;
     private V1SpeechSelection[] selection = [];
     private int batchSize = 100;
     private int routes;
     private bool finished;
     private long spent;
 
-    public V1SpeechGeneration(int seed, long budget, string cache, IReadOnlyDictionary<string, long>? tokenCosts = null)
-        : this(seed, budget, cache, tokenCosts, DefaultFixedJobs()) { }
+    public V1SpeechGeneration(int seed, long budget, string cache)
+        : this(seed, budget, cache, DefaultFixedJobs()) { }
 
-    public static V1SpeechGeneration WithTokenCounter(int seed, long budget, string cache, Func<string, CancellationToken, long> count)
-        => new(seed, budget, cache, count, "on-demand-input-token-counts", DefaultFixedJobs());
-
-    internal V1SpeechGeneration(int seed, long budget, string cache, IReadOnlyDictionary<string, long>? tokenCosts,
-        IEnumerable<V1SpeechJob> fixedJobs)
-        : this(seed, budget, cache, tokenCosts is null ? (value, _) => Encoding.UTF8.GetByteCount(value) : (value, _) =>
-            tokenCosts.TryGetValue(value, out long count) ? count : throw new InvalidDataException("Missing input token count for " + value),
-            tokenCosts is null ? "utf-8-byte-estimate" : "provided-input-token-counts", fixedJobs) { }
-
-    internal V1SpeechGeneration(int seed, long budget, string cache, Func<string, CancellationToken, long> count, string basis,
-        IEnumerable<V1SpeechJob> fixedJobs)
+    internal V1SpeechGeneration(int seed, long budget, string cache, IEnumerable<V1SpeechJob> fixedJobs)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(budget);
         this.seed = seed;
         this.budget = budget;
         this.cache = Path.Combine(cache, QwenPackGenerator.Model, QwenPackGenerator.Voice);
         clipCache = new(Path.Combine(this.cache, "fragments"), QwenPackGenerator.Model, QwenPackGenerator.Voice);
-        tokenCost = count;
-        costBasis = basis;
-        estimates = basis == "utf-8-byte-estimate";
         this.fixedJobs = fixedJobs.DistinctBy(Key).ToArray();
         fixedKeys = this.fixedJobs.Select(Key).ToHashSet(StringComparer.Ordinal);
     }
@@ -116,16 +96,6 @@ public sealed class V1SpeechGeneration
         return finished ? routes : checked((batches.Count == 0 ? 0 : batches[^1].TotalRoutes) + batchSize);
     }
 
-    private long CountInput(string input, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        if (counts.TryGetValue(input, out long count)) return count;
-        count = tokenCost(input, token);
-        if (count < 0) throw new InvalidDataException("Negative input token count for " + input);
-        counts.Add(input, count);
-        return count;
-    }
-
     private V1SpeechSelection[] Select(IReadOnlyList<Candidate> candidates, CancellationToken token)
     {
         // Freeze every known target of a dedicated request before any synthesis. A newly
@@ -145,7 +115,7 @@ public sealed class V1SpeechGeneration
             string request = RequestKey(job.Input, plan);
             bool cached = available.Contains(request) || (job.Fragment is {} fragment
                 ? clipCache.Read(job.Key, fragment) is not null : ReadWhole(job.Input) is not null);
-            long cost = cached ? 0 : CountInput(job.Input, token);
+            long cost = cached ? 0 : SpeechBudgetUnits.Count(job.Input);
             if (cost > left) break;
             left -= cost;
             if (!cached) available.Add(request);
@@ -171,8 +141,7 @@ public sealed class V1SpeechGeneration
         catch (Exception error) when (SpeechPackFormat.IsReadFailure(error)) { return null; }
     }
 
-    public V1SpeechReport Report() => new(seed, budget, costBasis, batches.ToArray(), selection, spent,
-        estimates ? spent : null, estimates ? null : spent, selection.Sum(row => row.Tokens), serverUsage.ToArray())
+    public V1SpeechReport Report() => new(seed, budget, batches.ToArray(), selection, selection.Sum(row => row.Units), spent)
         { IssuedRequests = issued.ToArray() };
 
     public Task GenerateAsync(string output, string keys, CancellationToken token)
@@ -188,7 +157,7 @@ public sealed class V1SpeechGeneration
             bool timing = plan is not null;
             byte[] pcm = await QwenPackGenerator.GenerateAsync(key, input, timeout.Token, timestamps: timing,
                 observeOutput: timing ? (item, samples) => events.Add(new(item, samples)) : null,
-                inputSent: charged, observeUsage: usage => serverUsage.Add(new(input, plan?.Id, usage)));
+                inputSent: charged);
             return new(pcm, timing ? new(1, input, SpeechPack.Hash(pcm), events.ToArray()) : null);
         }, token);
     }
@@ -210,38 +179,43 @@ public sealed class V1SpeechGeneration
         var fragments = new Dictionary<string, ContextClip>(StringComparer.Ordinal);
         var targets = selection.Where(row => row.RecordingPlan is not null).ToLookup(row => row.RecordingPlan!.Id);
 
-        Task<Carrier> Acquire(string input, V1RecordingPlan? plan)
+        Task<Carrier>? Acquire(string input, V1RecordingPlan? plan)
         {
-            long cost = CountInput(input, token);
-            if (cost > budget - spent) throw new InvalidDataException("The selected input would exceed the remaining budget.");
+            token.ThrowIfCancellationRequested();
+            long cost = SpeechBudgetUnits.Count(input);
+            if (cost > budget - spent) return null;
             return synthesize(input, plan, () =>
             {
+                token.ThrowIfCancellationRequested();
                 spent += cost;
-                issued.Add(new(input, plan?.Id, estimates ? null : cost, estimates ? cost : null));
+                issued.Add(new(input, plan?.Id, cost));
             }, token);
         }
 
-        async Task FillMissing(V1RecordingPlan plan)
+        var prepared = new Dictionary<string, ContextClip>(StringComparer.Ordinal);
+        async Task<bool> FillMissing(V1RecordingPlan plan)
         {
             var missing = new List<V1SpeechJob>();
             foreach (var row in targets[plan.Id])
             {
                 token.ThrowIfCancellationRequested();
                 var job = row.Job;
-                if (fragments.ContainsKey(job.Key)) continue;
-                if (clipCache.Read(job.Key, job.Fragment!) is {} cached) fragments.Add(job.Key, cached);
+                if (fragments.ContainsKey(job.Key) || prepared.ContainsKey(job.Key)) continue;
+                if (clipCache.Read(job.Key, job.Fragment!) is {} cached) prepared.Add(job.Key, cached);
                 else missing.Add(job);
             }
-            if (missing.Count == 0) return;
-            var carrier = await Acquire(plan.Source, plan);
+            if (missing.Count == 0) return true;
+            if (Acquire(plan.Source, plan) is not {} request) return false;
+            var carrier = await request;
             foreach (var job in missing)
             {
                 token.ThrowIfCancellationRequested();
                 var clip = clipCache.Cut(job.Key, job.Fragment!, plan.Id, carrier.Samples, carrier.Timestamps);
                 token.ThrowIfCancellationRequested();
                 clipCache.Save(clip);
-                fragments.Add(job.Key, clip);
+                prepared.Add(job.Key, clip);
             }
+            return true;
         }
 
         try
@@ -252,16 +226,25 @@ public sealed class V1SpeechGeneration
                 var job = row.Job;
                 if (row.RecordingPlan is {} plan)
                 {
-                    if (fragments.ContainsKey(job.Key)) continue;
-                    if (clipCache.Read(job.Key, job.Fragment!) is {} cached) fragments.Add(job.Key, cached);
-                    else await FillMissing(plan);
+                    if (!prepared.Remove(job.Key, out var clip))
+                    {
+                        clip = clipCache.Read(job.Key, job.Fragment!);
+                        if (clip is null)
+                        {
+                            if (!await FillMissing(plan)) break;
+                            clip = prepared[job.Key];
+                            prepared.Remove(job.Key);
+                        }
+                    }
+                    fragments.Add(job.Key, clip);
                 }
                 else
                 {
                     var samples = ReadWhole(job.Input);
                     if (samples is null)
                     {
-                        samples = (await Acquire(job.Input, null)).Samples;
+                        if (Acquire(job.Input, null) is not {} request) break;
+                        samples = (await request).Samples;
                         token.ThrowIfCancellationRequested();
                         string path = WholePath(job.Input);
                         PcmAudio.Write(path, samples);
@@ -270,6 +253,8 @@ public sealed class V1SpeechGeneration
                     whole.Add(job.Key, samples);
                 }
             }
+
+            if (whole.Count + fragments.Count == 0) return;
 
             async Task Build(string directory, Dictionary<string, byte[]> clips)
             {

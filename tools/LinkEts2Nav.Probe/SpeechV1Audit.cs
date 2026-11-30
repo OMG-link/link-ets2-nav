@@ -16,15 +16,7 @@ internal static class SpeechV1Audit
         long budget = long.Parse(options["--speech-v1-budget"], CultureInfo.InvariantCulture);
         string cache = options.GetValueOrDefault("--speech-v1-cache") ??
             Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, "speech-v1-carriers");
-        IReadOnlyDictionary<string,long>? costs = null;
-        if (options.TryGetValue("--speech-v1-token-costs", out string? costFile))
-            costs = JsonSerializer.Deserialize<Dictionary<string,long>>(File.ReadAllText(costFile))
-                ?? throw new InvalidDataException("Empty token cost file.");
-        using var counter = options.TryGetValue("--speech-v1-token-endpoint", out string? endpoint)
-            ? new V1SpeechTokenCounter(endpoint) : null;
-        if (counter is not null && costs is not null) throw new ArgumentException("Choose one input token counter.");
-        var generation = counter is null ? new V1SpeechGeneration(seed, budget, cache, costs)
-            : V1SpeechGeneration.WithTokenCounter(seed, budget, cache, counter.Count);
+        var generation = new V1SpeechGeneration(seed, budget, cache);
         using var cancellation = new CancellationTokenSource();
         string? failure = null;
         void Cancel(object? sender, ConsoleCancelEventArgs args) { args.Cancel = true; cancellation.Cancel(); }

@@ -18,8 +18,7 @@ public sealed class SpeechV1Tests : IDisposable
         var fixedPart = Fragment("fixed", "大约", text);
         var first = Fragment("distance", "全程三百米，", text);
         var second = Fragment("time", "需要一分钟。", text);
-        var costs = new Dictionary<string, long> { [fixedWhole.Text] = 1, [text] = 3 };
-        var planner = new V1SpeechGeneration(47, 7, root, costs, [fixedWhole, fixedPart]);
+        var planner = new V1SpeechGeneration(47, 28, root, [fixedWhole, fixedPart]);
 
         for (int i = 1; i <= 700; i++)
         {
@@ -37,7 +36,7 @@ public sealed class SpeechV1Tests : IDisposable
         Assert.Equal(new long?[] { 1, 2, 3 }, report.Batches.Select(batch => batch.MinimumHeat));
         Assert.Equal(new[] { fixedWhole.Key, fixedPart.Key, first.Key, second.Key, text }, report.Selection.Select(row => row.Job.Key));
         Assert.Equal(new long[] { 0, 0, 3, 3, 3 }, report.Selection.Select(row => row.Heat));
-        Assert.Equal(new long[] { 1, 3, 0, 0, 3 }, report.Selection.Select(row => row.Tokens));
+        Assert.Equal(new long[] { 4, 12, 0, 0, 12 }, report.Selection.Select(row => row.Units));
     }
 
     [Fact]
@@ -46,8 +45,7 @@ public sealed class SpeechV1Tests : IDisposable
         const string large = "热度更高。", small = "便宜。", carrier = "真正的完整载体。";
         var fixedWhole = new V1SpeechJob("固定。", "固定。", null);
         var fixedPart = Fragment("prefix", "真正", carrier);
-        var planner = new V1SpeechGeneration(2, 5, root,
-            new Dictionary<string, long> { [fixedWhole.Text] = 1, [carrier] = 2, [large] = 3, [small] = 1 }, [fixedWhole, fixedPart]);
+        var planner = new V1SpeechGeneration(2, 11, root, [fixedWhole, fixedPart]);
         planner.AddCue(large, []);
         planner.AddCue(large, []);
         planner.AddCue(small, []);
@@ -98,13 +96,12 @@ public sealed class SpeechV1Tests : IDisposable
         var second = Fragment("v1/test-end/乙", "乙", carrier);
         V1SpeechGeneration PlanWithBudget(long budget, params V1SpeechJob[] targets)
         {
-            var planner = new V1SpeechGeneration(5, budget, root,
-                new Dictionary<string, long> { [carrier] = 4, ["预算以外。"] = 5 }, targets);
+            var planner = new V1SpeechGeneration(5, budget, root, targets);
             planner.AddCue("预算以外。", []);
             for (int i = 0; i < 100; i++) planner.CompleteRoute();
             return planner;
         }
-        V1SpeechGeneration Plan(params V1SpeechJob[] targets) => PlanWithBudget(4, targets);
+        V1SpeechGeneration Plan(params V1SpeechJob[] targets) => PlanWithBudget(2, targets);
         int requests = 0;
         var pcm = new byte[96];
         pcm[0] = 1;
@@ -132,11 +129,11 @@ public sealed class SpeechV1Tests : IDisposable
 
         string output = Path.Combine(root, "pack");
         var firstPlan = Plan(first, second);
-        Assert.Equal(4, firstPlan.Report().PlannedCost);
+        Assert.Equal(2, firstPlan.Report().PlannedUnits);
         await firstPlan.GenerateAsync(output, Synthesize, Token);
         Assert.Equal(1, requests);
-        Assert.Equal(4, firstPlan.Report().SpentTokens);
-        Assert.Equal(4, Assert.Single(firstPlan.Report().IssuedRequests).InputTokens);
+        Assert.Equal(2, firstPlan.Report().IssuedUnits);
+        Assert.Equal(2, Assert.Single(firstPlan.Report().IssuedRequests).Units);
         Assert.Equal(pcm[..48], PcmAudio.Read(Path.Combine(output, "Navigation", SpeechPack.FileName(first.Key))));
         Assert.Equal(pcm[48..], PcmAudio.Read(Path.Combine(output, "Navigation", SpeechPack.FileName(second.Key))));
         Assert.True(File.Exists(Path.Combine(output, "context-provenance.json")));
@@ -151,9 +148,9 @@ public sealed class SpeechV1Tests : IDisposable
         var reuse = Plan(first, second);
         await reuse.GenerateAsync(Path.Combine(root, "reused"), Synthesize, Token);
         Assert.Equal(1, requests);
-        Assert.Equal(0, reuse.Report().SpentTokens);
+        Assert.Equal(0, reuse.Report().IssuedUnits);
         var tightPlan = PlanWithBudget(1, first, second);
-        Assert.Equal(0, tightPlan.Report().PlannedCost);
+        Assert.Equal(0, tightPlan.Report().PlannedUnits);
 
         var records = Directory.GetFiles(fragmentCache, "*.wav.json").Select(file =>
             (File: file, Data: JsonNode.Parse(File.ReadAllText(file))!)).ToArray();
@@ -164,22 +161,24 @@ public sealed class SpeechV1Tests : IDisposable
         metadata["Proof"]!["Provenance"]!["Slice"]!["StartSample"] = 23;
         File.WriteAllText(metadataFile, metadata.ToJsonString());
         string overBudget = Path.Combine(root, "over-budget");
-        await Assert.ThrowsAsync<InvalidDataException>(() => tightPlan.GenerateAsync(overBudget, Synthesize, Token));
-        Assert.False(Directory.Exists(overBudget));
+        await tightPlan.GenerateAsync(overBudget, Synthesize, Token);
+        Assert.Equal(pcm[..48], PcmAudio.Read(Path.Combine(overBudget, "Navigation", SpeechPack.FileName(first.Key))));
+        Assert.False(File.Exists(Path.Combine(overBudget, "Navigation", SpeechPack.FileName(second.Key))));
+        Assert.Equal(0, tightPlan.Report().IssuedUnits);
         Assert.Equal(1, requests);
         var repaired = Plan(first, second);
-        Assert.Equal(4, repaired.Report().PlannedCost);
+        Assert.Equal(2, repaired.Report().PlannedUnits);
         await repaired.GenerateAsync(Path.Combine(root, "repaired"), Synthesize, Token);
         Assert.Equal(2, requests);
         Assert.Equal(firstProof, File.ReadAllBytes(firstClip.File));
 
         var extra = Fragment("v1/test-extra/乙", "乙", carrier);
         var changed = Plan(first, second, extra);
-        Assert.Equal(4, changed.Report().PlannedCost);
-        Assert.Equal(new long[] { 0, 0, 4 }, changed.Report().Selection.Select(row => row.Tokens));
+        Assert.Equal(2, changed.Report().PlannedUnits);
+        Assert.Equal(new long[] { 0, 0, 2 }, changed.Report().Selection.Select(row => row.Units));
         await changed.GenerateAsync(Path.Combine(root, "new-plan"), Synthesize, Token);
         Assert.Equal(3, requests);
-        Assert.Equal(4, changed.Report().IssuedInputTokens);
+        Assert.Equal(2, changed.Report().IssuedUnits);
         Assert.Equal(3, Directory.GetFiles(fragmentCache, "*.wav").Length);
 
         var invalid = Fragment("v1/test-invalid/甲", "甲", carrier);
@@ -211,50 +210,46 @@ public sealed class SpeechV1Tests : IDisposable
         Assert.Equal(pcm, PcmAudio.Read(ordinary));
     }
 
+    [Theory]
+    [InlineData("五百米后，左转", 6)]
+    [InlineData("进入 New York 城区", 6)]
+    [InlineData("进入New York城区", 6)]
+    [InlineData("500 米，1.5 公里", 5)]
+    [InlineData("１．５, 1,500.25, ٣٫٥", 3)]
+    [InlineData("1,2", 2)]
+    [InlineData("500，600", 2)]
+    [InlineData("  Cafe\u0301, Straße, l’été, Москва. 𠮷〇！", 6)]
+    [InlineData("……！？ 🛑", 0)]
+    public void BudgetCountsHanWordsAndCompleteNumbers(string text, int expected)
+        => Assert.Equal(expected, SpeechBudgetUnits.Count(text));
+
     [Fact]
-    public void TokenCounterReceivesNewCarrierInputsAndTheBudgetStopsAtTheFirstUnaffordableEntry()
+    public async Task TheSameMixedTextUnitsDriveThePlanAndTheIssuedRequest()
     {
-        const string text = "第一次在路线上发现的完整句子。";
+        const string text = "进入 New York 城区";
         const string expensive = "下一句放不下。";
-        const string cheap = "余量可放。";
-        using var endpoint = new CounterHandler(new Dictionary<string,int>
-            { [text] = 3, [expensive] = 4, [cheap] = 1 });
-        using var counter = new V1SpeechTokenCounter("https://counter.example/count", endpoint);
-        var planner = new V1SpeechGeneration(8, 7, root, counter.Count, "on-demand-input-token-counts", []);
-        Assert.Empty(endpoint.Inputs);
-        for (int i = 0; i < 3; i++)
-            planner.AddCue(text, [Fragment("v1/test-first/第一次", "第一次", text), Fragment("v1/test-end/完整句子。", "完整句子。", text)]);
-        planner.AddCue(expensive, []);
+        const string cheap = "右转。";
+        var planner = new V1SpeechGeneration(8, 8, root, []);
+        for (int i = 0; i < 3; i++) planner.AddCue(text, []);
+        for (int i = 0; i < 2; i++) planner.AddCue(expensive, []);
         planner.AddCue(cheap, []);
         for (int i = 0; i < 100; i++) planner.CompleteRoute(Token);
-        Assert.Equal(new[] { text, expensive }, endpoint.Inputs);
-        Assert.Equal(6, planner.Report().PlannedCost);
-        Assert.Equal(3, planner.Report().Selection.Count);
-        Assert.Null(planner.Report().EstimatedIssuedCost);
-
-        var failing = new V1SpeechGeneration(8, 5, root, counter.Count, "on-demand-input-token-counts", []);
-        const string unknown = "计数服务没有返回计数。";
-        failing.AddCue(unknown, []);
-        for (int i = 0; i < 99; i++) failing.CompleteRoute(Token);
-        var error = Assert.Throws<InvalidDataException>(() => failing.CompleteRoute(Token));
-        Assert.Contains(unknown, error.Message);
-        Assert.Contains("reliable input token count", error.Message);
-    }
-
-    private sealed class CounterHandler(IReadOnlyDictionary<string,int> counts) : HttpMessageHandler
-    {
-        public List<string> Inputs { get; } = [];
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        Assert.Equal(text, Assert.Single(planner.Report().Selection).Job.Input);
+        Assert.Equal(6, planner.Report().PlannedUnits);
+        Assert.Equal(0, planner.Report().IssuedUnits);
+        await planner.GenerateAsync(Path.Combine(root, "mixed"), (input, timed, charge, _) =>
         {
-            using var input = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
-            var value = input.RootElement.GetProperty("text").GetString()!;
-            Assert.Equal(QwenPackGenerator.Model, input.RootElement.GetProperty("model").GetString());
-            Inputs.Add(value);
-            return new(System.Net.HttpStatusCode.OK)
-            {
-                Content = new StringContent(counts.TryGetValue(value, out int count) ? JsonSerializer.Serialize(new { tokens = count }) : "{}")
-            };
-        }
+            Assert.Equal(text, input);
+            Assert.False(timed);
+            charge();
+            return Task.FromResult(new V1SpeechGeneration.Carrier([1, 0], null));
+        }, Token);
+        var report = planner.Report();
+        Assert.Equal("字／单词", report.Unit);
+        Assert.Equal(8, report.Budget);
+        Assert.Equal(6, report.PlannedUnits);
+        Assert.Equal(6, report.IssuedUnits);
+        Assert.Equal(new V1IssuedRequest(text, null, 6), Assert.Single(report.IssuedRequests));
     }
 
     private static async Task Build(string directory, IEnumerable<string> texts, byte sample)

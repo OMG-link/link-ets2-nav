@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using LinkEts2Nav.SpeechProtocol;
 
 namespace LinkEts2Nav.Speech;
@@ -41,7 +39,7 @@ internal sealed class BudgetSpeechSource : IDisposable
         if (local is not null)
         {
             if (local.FindCached(text) is { } path) { AddVerified(text, path); return 0; }
-            return Encoding.UTF8.GetByteCount(text);
+            return SpeechBudgetUnits.Count(text);
         }
         string candidate = Path.Combine(cache, SpeechPack.FileName(text)), checksum = candidate + ".sha256";
         if (File.Exists(checksum) && new FileInfo(checksum).Length == 64 &&
@@ -50,18 +48,19 @@ internal sealed class BudgetSpeechSource : IDisposable
             AddVerified(text, candidate);
             return 0;
         }
-        return await api!.CountAsync(client!, text, token);
+        return SpeechBudgetUnits.Count(text);
     }
 
-    internal async Task<string> AcquireAsync(string text, CancellationToken token)
+    internal async Task<string> AcquireAsync(string text, Action charge, CancellationToken token)
     {
         if (clips.TryGetValue(text, out var existing)) return existing;
         token.ThrowIfCancellationRequested();
         string path;
-        if (local is not null) path = local.Generate(text).Path;
+        if (local is not null) path = local.Generate(text, charge).Path;
         else
         {
             path = Path.Combine(cache, SpeechPack.FileName(text));
+            charge();
             byte[] pcm = await api!.GenerateAsync(client!, text, token);
             PcmAudio.Write(path, pcm);
             string checksum = path + ".sha256", temp = checksum + "." + Guid.NewGuid().ToString("N") + ".tmp";

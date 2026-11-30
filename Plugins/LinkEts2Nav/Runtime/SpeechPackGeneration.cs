@@ -8,32 +8,28 @@ using LinkEts2Nav.SpeechProtocol;
 namespace LinkEts2Nav.Runtime;
 
 public sealed record SpeechPackGenerationRequest(string Endpoint = "", string Model = "", string Voice = "", string? ApiKey = null,
-    [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] long TokenBudget = 0,
+    [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] long Budget = 0,
     string? RequestTemplate = null, string AuthHeader = "Authorization", string AuthPrefix = "Bearer ",
-    string? TokenCountEndpoint = null, string Source = "api")
+    string Source = "api")
 {
     public override string ToString() => nameof(SpeechPackGenerationRequest);
 
     internal string? ValidationError()
     {
-        if (TokenBudget <= 0) return "输入 token 预算须为正整数。";
+        if (Budget <= 0) return "字／单词预算须为正整数。";
         if (Source == "local") return null;
         if (Source != "api") return "请选择内置 Kokoro 或语音 API。";
-        if (!HttpAddress(Endpoint, out var speech) || string.IsNullOrWhiteSpace(Model) || string.IsNullOrWhiteSpace(Voice))
+        if (!HttpAddress(Endpoint) || string.IsNullOrWhiteSpace(Model) || string.IsNullOrWhiteSpace(Voice))
             return "请填写有效的 HTTP 或 HTTPS API 地址、模型和音色。";
-        if (!string.IsNullOrWhiteSpace(TokenCountEndpoint)
-            && (!HttpAddress(TokenCountEndpoint, out var counter) || speech!.Scheme != counter!.Scheme
-                || speech.IdnHost != counter.IdnHost || speech.Port != counter.Port))
-            return "Token 计数地址须与合成 API 使用相同的协议、主机和端口。";
         return null;
     }
 
-    private static bool HttpAddress(string? value, out Uri? uri) =>
-        Uri.TryCreate(value, UriKind.Absolute, out uri) && uri.Scheme is "http" or "https" && uri.UserInfo.Length == 0;
+    private static bool HttpAddress(string? value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.UserInfo.Length == 0;
 }
 public enum SpeechPackGenerationPhase { Idle, Running, Succeeded, Failed, Cancelled }
 public sealed record SpeechPackGenerationStatus(SpeechPackGenerationPhase Phase, int Completed, int Total, string Message,
-    string? OutputDirectory, long Budget = 0, long SpentTokens = 0, int WholeCount = 0, int ComposedCount = 0);
+    string? OutputDirectory, long Budget = 0, long IssuedUnits = 0, int WholeCount = 0, int ComposedCount = 0);
 
 internal sealed class SpeechPackDirectoryReservedException() : InvalidOperationException("该语音包目录正在生成，请在完成后再选择。");
 
@@ -71,7 +67,7 @@ public sealed class SpeechPackGeneration
             if (active is not null) return false;
             var stop = active = new();
             applying = false;
-            status = new(SpeechPackGenerationPhase.Running, 0, 0, "正在读取语音播放统计。", null, request.TokenBudget);
+            status = new(SpeechPackGenerationPhase.Running, 0, 0, "正在读取语音播放统计。", null, request.Budget);
             jobTask = Task.Run(() => GenerateAsync(request, stop));
             return true;
         }
@@ -151,12 +147,12 @@ public sealed class SpeechPackGeneration
             {
                 var options = SpeechOptions.LoadForGeneration(host);
                 job = new("", "kokoro", options.Voice, null, DefaultRequestTemplate, "", "", candidates,
-                    output, cache, selection.ResolvedDirectory, request.TokenBudget, LocalModelDirectory: options.ModelDirectory,
+                    output, cache, selection.ResolvedDirectory, request.Budget, LocalModelDirectory: options.ModelDirectory,
                     LocalThreads: options.Threads, LocalCacheDirectory: options.CacheDirectory);
             }
             else
                 job = new(request.Endpoint, request.Model, request.Voice, request.ApiKey, template, request.AuthHeader,
-                    request.AuthPrefix, candidates, output, cache, selection.ResolvedDirectory, request.TokenBudget, request.TokenCountEndpoint);
+                    request.AuthPrefix, candidates, output, cache, selection.ResolvedDirectory, request.Budget);
             lock (gate) status = status with { Message = "正在生成语音包。" };
             await RunWorkerAsync(job, token);
             await selectionWriter.WaitAsync(token);
@@ -272,13 +268,13 @@ public sealed class SpeechPackGeneration
             var reply = JsonSerializer.Deserialize<GenerationReply>(line);
             if (reply?.Kind == "error") throw new Failure(Describe(reply));
             var prior = Status;
-            if (done || reply is null || reply.Kind is not ("progress" or "done") || reply.Budget != job.TokenBudget
-                || reply.SpentTokens < prior.SpentTokens || reply.SpentTokens > job.TokenBudget || reply.WholeCount < prior.WholeCount
+            if (done || reply is null || reply.Kind is not ("progress" or "done") || reply.Budget != job.Budget
+                || reply.IssuedUnits < prior.IssuedUnits || reply.IssuedUnits > job.Budget || reply.WholeCount < prior.WholeCount
                 || reply.ComposedCount < prior.ComposedCount || (long)reply.WholeCount + reply.ComposedCount != reply.Completed
                 || reply.Completed > reply.Total || reply.Total > job.Candidates.Length || reply.Kind == "done" && (reply.Total == 0 || reply.Completed != reply.Total))
                 throw new Failure("语音生成工具返回了无效的进度。");
             done = reply.Kind == "done";
-            lock (gate) status = status with { Completed = reply.Completed, Total = reply.Total, SpentTokens = reply.SpentTokens,
+            lock (gate) status = status with { Completed = reply.Completed, Total = reply.Total, IssuedUnits = reply.IssuedUnits,
                 WholeCount = reply.WholeCount, ComposedCount = reply.ComposedCount };
         }
         return done;
@@ -287,8 +283,7 @@ public sealed class SpeechPackGeneration
     private static string Describe(GenerationReply reply) => reply.Code switch
     {
         "api" => "请检查 API 地址、模型和音色。",
-        "budget" => "当前输入 token 预算不足以生成任何可用语句，请提高预算后重试。",
-        "token-count" => "Token 计数失败，请检查同源地址、认证和返回的 tokens 整数。",
+        "budget" => "当前字／单词预算不足以生成下一项，请提高预算后重试。",
         "local-model" => "内置 Kokoro 模型无法使用，请检查语音模型目录及其文件。",
         "template" => "请求模板须为 JSON 对象，并包含值为 {{text}} 的字符串。",
         "auth" => "请检查 API 密钥、认证请求头和前缀。",

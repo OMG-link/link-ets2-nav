@@ -15,11 +15,11 @@ namespace LinkEts2Nav.UnitTests;
 public sealed class BudgetSpeechPackTests : IDisposable
 {
     private readonly string root = Directory.CreateTempSubdirectory("nav-budget-").FullName;
-    private readonly ConcurrentQueue<string> counted = new(), spoken = new();
+    private readonly ConcurrentQueue<string> spoken = new();
     private sealed record Candidate(string Text, long PlayedCount, double PreparationMilliseconds = 0);
     private const string Template = """{"input":"{{text}}","model":"{{model}}","voice":"{{voice}}"}""";
 
-    private async Task<WebApplication> Api(Func<string, long> price, Func<string, byte> sample)
+    private async Task<WebApplication> Api(Func<string, byte> sample)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
@@ -33,12 +33,6 @@ public sealed class BudgetSpeechPackTests : IDisposable
             Assert.Equal("voice", body.RootElement.GetProperty("voice").GetString());
             return body.RootElement.GetProperty("input").GetString()!;
         }
-        app.MapPost("/count", async ctx =>
-        {
-            string text = await Input(ctx);
-            counted.Enqueue(text);
-            await ctx.Response.WriteAsJsonAsync(new { tokens = price(text) });
-        });
         app.MapPost("/speak", async ctx =>
         {
             string text = await Input(ctx);
@@ -57,7 +51,7 @@ public sealed class BudgetSpeechPackTests : IDisposable
         var job = new { Endpoint = endpoint + "/speak", Model = "model", Voice = "voice", ApiKey = "fake-only",
             RequestTemplate = Template, AuthHeader = "X-Test", AuthPrefix = "", Candidates = candidates,
             OutputDirectory = Path.Combine(root, output), CacheDirectory = Path.Combine(root, "cache"),
-            SourcePack = Path.Combine(root, source), TokenBudget = budget, TokenCountEndpoint = endpoint + "/count" };
+            SourcePack = Path.Combine(root, source), Budget = budget };
         var start = new ProcessStartInfo("dotnet") { RedirectStandardInput = true, RedirectStandardOutput = true,
             RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true, StandardInputEncoding = new UTF8Encoding(false) };
         start.Environment["NO_PROXY"] = "127.0.0.1";
@@ -76,7 +70,7 @@ public sealed class BudgetSpeechPackTests : IDisposable
             {
                 using var doc = JsonDocument.Parse(line);
                 final = doc.RootElement.Clone();
-                Assert.InRange(final.GetProperty("SpentTokens").GetInt64(), 0, budget);
+                Assert.InRange(final.GetProperty("IssuedUnits").GetInt64(), 0, budget);
                 if (final.GetProperty("Kind").GetString() is not "progress") break;
             }
             worker.StandardInput.Close();
@@ -91,15 +85,14 @@ public sealed class BudgetSpeechPackTests : IDisposable
         File.ReadAllText(Path.Combine(root, pack, "manifest.json")))!;
 
     [Fact]
-    public async Task SharesNaturalClausesAndKeepsWholeRecordingsAndImportedResourcesAcrossUpgrades()
+    public async Task SharesNaturalClausesAndKeepsVerifiedRecordingsAndImportedResources()
     {
         string[] prefixes = ["五百米后，", "两百米后，", "一公里后，"];
         string[] tails = ["向左转。", "向右转。", "靠右行驶。"];
         const string hot = "红灯即将变绿。", original = "现有录音。";
         string[] clauses = prefixes.Concat(tails).ToArray();
         byte Sample(string t) => (byte)(Array.IndexOf(clauses, t) + 2);
-        long Cost(string t) => t == hot ? 3 : clauses.Contains(t) ? 1 : 7;
-        await using var api = await Api(Cost, Sample);
+        await using var api = await Api(Sample);
         var candidates = (from p in prefixes from t in tails select new Candidate(p + t, 10))
             .Prepend(new(hot, 40)).Append(new(original, 7)).ToArray();
         string source = Path.Combine(root, "original");
@@ -113,14 +106,12 @@ public sealed class BudgetSpeechPackTests : IDisposable
         File.WriteAllText(Path.Combine(navigation, "manifest.json"), "{}");
         File.WriteAllText(Path.Combine(source, "context-provenance.json"), "{}");
 
-        var first = await Run(api, "original", "first", candidates, 9);
+        var first = await Run(api, "original", "first", candidates, 28);
         Assert.Equal("done", first.GetProperty("Kind").GetString());
-        Assert.Equal(9, first.GetProperty("SpentTokens").GetInt64());
+        Assert.Equal(28, first.GetProperty("IssuedUnits").GetInt64());
         Assert.Equal(2, first.GetProperty("WholeCount").GetInt32());
         Assert.Equal(9, first.GetProperty("ComposedCount").GetInt32());
         Assert.Equal(clauses.Append(hot).Order(), spoken.Order());
-        Assert.Equal(counted.Count, counted.Distinct().Count());
-        Assert.DoesNotContain(original, counted);
         var firstPack = ReadPack("first");
         Assert.Equal(12, firstPack.Entries.Length);
         foreach (string p in prefixes)
@@ -134,13 +125,12 @@ public sealed class BudgetSpeechPackTests : IDisposable
         string next = prefixes[0] + tails[0];
         var second = await Run(api, "first", "second", [new(next, 100), new(original, 10)], 7);
         Assert.Equal("done", second.GetProperty("Kind").GetString());
-        Assert.Equal(2, second.GetProperty("WholeCount").GetInt32());
-        Assert.Equal(7, second.GetProperty("SpentTokens").GetInt64());
-        Assert.Equal(next, spoken.Last());
-        Assert.Equal(8, spoken.Count);
+        Assert.Equal(1, second.GetProperty("WholeCount").GetInt32());
+        Assert.Equal(0, second.GetProperty("IssuedUnits").GetInt64());
+        Assert.Equal(7, spoken.Count);
         var after = ReadPack("second");
         Assert.Equal(12, after.Entries.Length);
-        Assert.False(Assert.Single(after.Entries, e => e.Text == next).Composed);
+        Assert.True(Assert.Single(after.Entries, e => e.Text == next).Composed);
         Assert.Equal("", Assert.Single(after.Entries, e => e.Text == original).VoiceProfile);
         Assert.Equal(new byte[] { 91, 0 }, PcmAudio.Read(Path.Combine(root, "second", SpeechPack.FileName(original))));
         Assert.True(File.Exists(Path.Combine(root, "second", "CityNames", "extra.txt")));
@@ -157,25 +147,24 @@ public sealed class BudgetSpeechPackTests : IDisposable
     public async Task PrefersTheMuchMoreFrequentlyHeardWholeOverAnExtraRareComposedPhrase()
     {
         const string prefix = "前方，", hot = "左转。", rare = "右转。";
-        long Price(string t) => t switch { prefix + hot => 2, prefix + rare => 3, rare => 0, _ => 1 };
-        await using var api = await Api(Price, _ => 2);
-        var reply = await Run(api, "empty", "ranked", [new(prefix + hot, 100), new(prefix + rare, 1)], 2);
+        await using var api = await Api(_ => 2);
+        var reply = await Run(api, "empty", "ranked", [new(prefix + hot, 100), new(prefix + rare, 1)], 4);
         Assert.Equal("done", reply.GetProperty("Kind").GetString());
         Assert.Equal(new[] { prefix + hot }, spoken);
         Assert.False(Assert.Single(ReadPack("ranked").Entries).Composed);
     }
 
     [Fact]
-    public async Task RejectsAnInvalidCounterBeforeTheFirstSynthesisAndKeepsTheActivePackage()
+    public async Task StopsAtTheFirstUnaffordableCueInsteadOfChoosingACheaperOne()
     {
-        await using var api = await Api(t => t == "bad" ? -1 : 1, _ => 2);
+        await using var api = await Api(_ => 2);
         var good = await Run(api, "empty", "old", [new("good", 1)], 10);
         Assert.Equal("done", good.GetProperty("Kind").GetString());
         var original = File.ReadAllBytes(Path.Combine(root, "old", "manifest.json"));
-        var bad = await Run(api, "old", "failed", [new("new", 2), new("bad", 1)], 10);
+        var bad = await Run(api, "old", "failed", [new("五百米后，左转", 2), new("右转", 1)], 5);
         Assert.Equal("error", bad.GetProperty("Kind").GetString());
-        Assert.Equal("token-count", bad.GetProperty("Code").GetString());
-        Assert.Equal(0, bad.GetProperty("SpentTokens").GetInt64());
+        Assert.Equal("budget", bad.GetProperty("Code").GetString());
+        Assert.Equal(0, bad.GetProperty("IssuedUnits").GetInt64());
         Assert.Equal(new[] { "good" }, spoken);
         Assert.Equal(original, File.ReadAllBytes(Path.Combine(root, "old", "manifest.json")));
         Assert.False(Directory.Exists(Path.Combine(root, "failed")));
@@ -185,10 +174,9 @@ public sealed class BudgetSpeechPackTests : IDisposable
     public async Task KeepsForeignPlaceNamesAndGroupedNumbersIntactAtNaturalBreaks()
     {
         const string name = "在 St. Louis 的 1,000 至 2，000 号出口，", turn = "向右转。";
-        await using var api = await Api(_ => 1, _ => 1);
-        var reply = await Run(api, "empty", "names", [new(name + turn, 2)], 1);
+        await using var api = await Api(_ => 1);
+        var reply = await Run(api, "empty", "names", [new(name + turn, 2)], 50);
         Assert.Equal("done", reply.GetProperty("Kind").GetString());
-        Assert.Equal(new[] { name + turn, name, turn }.Order(), counted.Order());
         Assert.Equal(new[] { name + turn }, spoken);
     }
 

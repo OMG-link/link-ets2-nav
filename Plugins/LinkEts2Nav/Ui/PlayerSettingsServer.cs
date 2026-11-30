@@ -70,7 +70,8 @@ public sealed class PlayerSettingsServer : IAsyncDisposable
             Asset(app, "/settings.css", "settings.css", "text/css; charset=utf-8");
             Asset(app, "/settings.js", "settings.js", "text/javascript; charset=utf-8");
             app.MapGet("/api/status", Status);
-            app.MapPost("/api/speech/generate", Generate);
+            app.MapPost("/api/speech/generate", (HttpRequest request, CancellationToken token) =>
+                Generate(request, SpeechPackGeneration.Current, token));
             app.MapPost("/api/speech/cancel", () => SpeechPackGeneration.Current.TryCancel()
                 ? Results.Ok() : Message(409, "当前没有正在生成的语音包。"));
             app.MapPost("/api/speech/import", (HttpRequest request, CancellationToken token) =>
@@ -114,19 +115,22 @@ public sealed class PlayerSettingsServer : IAsyncDisposable
             activeDirectory = SpeechPackSettings.Current.ActiveDirectory,
             pack,
             packError,
-            job = new { phase = job.Phase.ToString(), job.Completed, job.Total, job.Message,
-                budget = job.Budget.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                spentTokens = job.SpentTokens.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                job.WholeCount, job.ComposedCount }
+            job = GenerationStatus(job)
         });
     }
 
-    private static async Task<IResult> Generate(HttpRequest request, CancellationToken token)
+    internal static object GenerationStatus(SpeechPackGenerationStatus job) =>
+        new { phase = job.Phase.ToString(), job.Completed, job.Total, job.Message,
+            budget = job.Budget.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            issuedUnits = job.IssuedUnits.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            job.WholeCount, job.ComposedCount };
+
+    internal static async Task<IResult> Generate(HttpRequest request, SpeechPackGeneration generation, CancellationToken token)
     {
         var input = await request.ReadFromJsonAsync<SpeechPackGenerationRequest>(token);
         if (input is null) return Message(400, "请填写生成设置。");
         if (input.ValidationError() is { } invalid) return Message(400, invalid);
-        return SpeechPackGeneration.Current.TryStart(input) ? Results.Accepted() : Message(409, "已有语音包正在生成。");
+        return generation.TryStart(input) ? Results.Accepted() : Message(409, "已有语音包正在生成。");
     }
 
     private sealed record ImportInput(string? Directory);

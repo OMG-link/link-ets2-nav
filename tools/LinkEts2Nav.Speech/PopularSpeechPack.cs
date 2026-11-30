@@ -18,7 +18,7 @@ internal static class PopularSpeechPack
             var job = JsonSerializer.Deserialize<GenerationJob>(line ?? "") ?? throw new PackGenerationException("request");
             // The parent holds stdin open for this job. EOF also stops requests if the host exits.
             _ = Task.Run(() => { try { Console.In.ReadLine(); } finally { try { stop.Cancel(); } catch (ObjectDisposedException) { } } });
-            status = status with { Budget = job.TokenBudget };
+            status = status with { Budget = job.Budget };
             await GenerateAsync(job, update => { status = update; Send(update); }, stop.Token);
             Send(status with { Kind = "done" });
             return 0;
@@ -43,7 +43,7 @@ internal static class PopularSpeechPack
 
     private static async Task GenerateAsync(GenerationJob job, Action<GenerationReply> progress, CancellationToken token)
     {
-        if (job.TokenBudget < 1) throw new PackGenerationException("budget");
+        if (job.Budget < 1) throw new PackGenerationException("budget");
         if (job.Candidates is null || job.Candidates.Any(c => c is null || c.PlayedCount < 1 ||
             !double.IsFinite(c.PreparationMilliseconds) || c.PreparationMilliseconds < 0 || string.IsNullOrWhiteSpace(c.Text)))
             throw new PackGenerationException("request");
@@ -118,48 +118,50 @@ internal static class PopularSpeechPack
     {
         var rows = job.Candidates.Select(BudgetPhrase.From).ToArray();
         var retained = entries.ToDictionary(pair => pair.Key, pair => !pair.Value.ExactOnly && pair.Value.Composed, StringComparer.Ordinal);
-        // Imported recordings have an explicitly unknown origin. An earlier generated voice may
-        // be upgraded after covering new texts, while a hand-picked original is always retained.
-        var replaceVoice = entries.Values.Where(e => e.VoiceProfile is { Length: > 0 }).Select(e => e.Text).ToHashSet(StringComparer.Ordinal);
         var costs = new Dictionary<string, long>(StringComparer.Ordinal);
         for (int i = 0; i < rows.Length; i++)
         {
             var row = rows[i];
-            bool exists = retained.TryGetValue(row.Text, out bool composed);
-            if (exists && !composed && !replaceVoice.Contains(row.Text)) continue;
+            if (retained.ContainsKey(row.Text)) continue;
             token.ThrowIfCancellationRequested();
             if (!costs.ContainsKey(row.Text)) costs.Add(row.Text, await audio.CostAsync(row.Text, token));
             // A free exact recording dominates every alternative for this phrase. Its clauses
             // will still be checked if a different, uncovered phrase actually needs them.
-            if (exists || costs[row.Text] == 0) { rows[i] = row with { Parts = [] }; continue; }
+            if (costs[row.Text] == 0) { rows[i] = row with { Parts = [] }; continue; }
             foreach (string input in row.Parts)
             {
                 token.ThrowIfCancellationRequested();
                 if (!costs.ContainsKey(input)) costs[input] = await audio.CostAsync(input, token);
             }
         }
-        var recordings = SpeechBudgetPlanner.Select(rows, retained, replaceVoice, costs, job.TokenBudget, token);
+        var recordings = SpeechBudgetPlanner.Select(rows, retained, costs, job.Budget, token);
         if (recordings.Length == 0) throw new PackGenerationException("budget");
-        var status = new GenerationReply("progress", Total: recordings.Length, Budget: job.TokenBudget);
+        var status = new GenerationReply("progress", Total: recordings.Length, Budget: job.Budget);
         progress(status);
         foreach (var recording in recordings)
         {
             token.ThrowIfCancellationRequested();
             if (recording.Inputs.Length > 0)
             {
+                long required = recording.Inputs.Distinct(StringComparer.Ordinal).Where(input => !audio.HasClip(input))
+                    .Sum(input => (long)SpeechBudgetUnits.Count(input));
+                if (required > job.Budget - status.IssuedUnits)
+                {
+                    if (status.Completed == 0) throw new PackGenerationException("budget");
+                    progress(status with { Total = status.Completed });
+                    break;
+                }
                 string filename = SpeechPack.FileName(recording.Text), target = Path.Combine(stage.FullName, filename);
                 using var joined = new MemoryStream();
                 foreach (string input in recording.Inputs)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (!audio.HasClip(input))
+                    string path = await audio.AcquireAsync(input, () =>
                     {
-                        long cost = costs[input];
-                        if (cost > job.TokenBudget - status.SpentTokens) throw new PackGenerationException("budget");
-                        status = status with { SpentTokens = status.SpentTokens + cost };
+                        token.ThrowIfCancellationRequested();
+                        status = status with { IssuedUnits = status.IssuedUnits + SpeechBudgetUnits.Count(input) };
                         progress(status);
-                    }
-                    string path = await audio.AcquireAsync(input, token);
+                    }, token);
                     if (!recording.Composed) File.Copy(path, target, true);
                     else
                     {

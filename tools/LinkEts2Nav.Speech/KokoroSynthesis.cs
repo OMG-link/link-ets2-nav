@@ -47,7 +47,7 @@ internal sealed class KokoroSynthesis : IDisposable
         Directory.CreateDirectory(options.CacheDirectory);
     }
 
-    public (string Path, bool CacheHit) Generate(string text)
+    public (string Path, bool CacheHit) Generate(string text, Action? charge = null)
     {
         string key = CacheKey(text);
         string path = Path.Combine(options.CacheDirectory, key + ".wav");
@@ -64,6 +64,7 @@ internal sealed class KokoroSynthesis : IDisposable
             config.Model.Provider = "cpu";
             model = new OfflineTts(config);
         }
+        charge?.Invoke();
         var audio = model.Generate(text, 1.0f, 36);
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp.wav";
         string temporaryMetadata = metadataPath + "." + Guid.NewGuid().ToString("N") + ".tmp";

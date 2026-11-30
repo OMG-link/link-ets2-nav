@@ -18,6 +18,7 @@ public sealed record NamedSpeech(string Prefix, string First, string Suffix, str
     string? Bridge = null, string? Second = null)
 {
     public NamedSpeech? Following { get; init; }
+    public bool AllowRecordedFallback { get; init; }
 
     internal IEnumerable<(string Text,bool IsName)> Parts()
     {
@@ -39,7 +40,18 @@ public sealed record JourneySpeech(string Heading, string DistanceNumber, bool K
 
 public sealed record CameraSpeech(string Carrier, string? DistanceNumber, string? SpeedNumber, int? SpeedLimitKph);
 
-public enum SpeechAudioSource { Recording, RecordedFragments, Hybrid, LocalSynthesis }
+public enum SpeechAudioSource { Recording, RecordedFragments, Hybrid, LocalSynthesis, RecordedFallback }
+
+public static class SpeechFallbackCatalog
+{
+    public static IReadOnlyList<string> Texts { get; } = Array.AsReadOnly(new[]
+    {
+        "即将进入城区，请注意减速慢行。",
+        "进入码头，按导航方向乘坐轮渡。",
+        "到达目的地。",
+        "到达目的地附近，导航结束。"
+    });
+}
 
 #if !SPEECH_PACK_TOOL
 internal static class NamedSpeechWording
@@ -47,13 +59,14 @@ internal static class NamedSpeechWording
     // The producer supplies the exact phrase it rendered and the independent
     // generic wording. Prefixes retain distance, turns and adjacent actions.
     internal static SpeechContent? Bind(string text, string before, string name,
-        string after, string generic, string? bridge = null, string? second = null)
+        string after, string generic, string? bridge = null, string? second = null, bool allowRecordedFallback = false)
     {
         string phrase=before+name+bridge+second+after;
         int at=text.IndexOf(phrase,StringComparison.Ordinal);
         if(at<0)return null;
         string prefix=text[..at], suffix=text[(at+phrase.Length)..];
-        return new(Names:new(prefix+before,name,after+suffix,prefix+generic+suffix,bridge,second));
+        return new(Names:new(prefix+before,name,after+suffix,prefix+generic+suffix,bridge,second)
+            { AllowRecordedFallback = allowRecordedFallback });
     }
 }
 #endif

@@ -1,4 +1,4 @@
-using LinkEts2Nav.Core;
+using LinkEts2Nav.SpeechProtocol;
 
 namespace LinkEts2Nav.Speech;
 

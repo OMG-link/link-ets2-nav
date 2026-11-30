@@ -53,13 +53,15 @@ internal static class NavigationSpeechStages
         }
     }
 
-    internal static SpeechContent? Content(NavigationManeuver maneuver,string text)
+    internal static SpeechContent? Content(NavigationManeuver maneuver,string text,bool allowRecordedFallback=false)
     {
         if(maneuver.PlaceSpeech is {} place)
-            return NamedSpeechWording.Bind(text,place.Prefix,place.First,place.Suffix,place.GenericText,place.Bridge,place.Second);
+            return NamedSpeechWording.Bind(text,place.Prefix,place.First,place.Suffix,place.GenericText,place.Bridge,place.Second,
+                allowRecordedFallback);
         if(maneuver.DestinationCompanyName is not {} company)return null;
-        return NamedSpeechWording.Bind(text,"到达",company,"货场附近，本次导航结束","到达目的地附近，导航结束")
-            ??NamedSpeechWording.Bind(text,"到达",company,"货场","到达目的地");
+        return NamedSpeechWording.Bind(text,"到达",company,"货场附近，本次导航结束","到达目的地附近，导航结束",
+                allowRecordedFallback:allowRecordedFallback)
+            ??NamedSpeechWording.Bind(text,"到达",company,"货场","到达目的地",allowRecordedFallback:allowRecordedFallback);
     }
 
     internal static string? Instruction(NavigationManeuver m,int stage)=>stage<=JunctionLaneDistance&&m.JunctionLaneInstruction is {} lanes

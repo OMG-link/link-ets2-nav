@@ -1,6 +1,6 @@
 using System.Text;
 using System.Text.Json;
-using LinkEts2Nav.Core;
+using LinkEts2Nav.SpeechProtocol;
 
 namespace LinkEts2Nav.Speech;
 

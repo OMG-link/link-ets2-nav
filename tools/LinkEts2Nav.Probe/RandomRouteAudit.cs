@@ -14,7 +14,8 @@ internal static class RandomRouteAudit
     private sealed record Step(ulong Owner, ulong From, ulong To, int Entry, int Exit, int Inputs, int Outputs,
         double Meters, Road? Road, PrefabLanePath? Lane);
 
-    public static int Run(NearbyCameraScanner scanner, Vector3 center, float radius, int count, int seed, string output)
+    public static int Run(NearbyCameraScanner scanner, Vector3 center, float radius, int count, int seed, string output,
+        Func<IReadOnlyList<SpeechUtterance>, int>? sampleSpeech = null, CancellationToken token = default)
     {
         var random = new Random(seed);
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -41,6 +42,7 @@ internal static class RandomRouteAudit
             var starts = steps.Where(s => s.Lane is not null || s.Entry == s.Exit).ToArray();
             while (starts.Length > 0 && seen.Count < count && attempts < (long)count * 100)
             {
+                token.ThrowIfCancellationRequested();
                 attempts++;
                 var walk = new List<Step> { starts[random.Next(starts.Length)] };
                 int limit = random.Next(1, 49);
@@ -63,9 +65,11 @@ internal static class RandomRouteAudit
                 bool planned = false;
                 string? lastState = null;
                 var played = new List<object>();
+                var cues = new List<SpeechUtterance>();
                 try
                 {
-                    foreach (var (nav, hasStructure) in Replay(walk, nodes, map, estimator, sdkScale, played))
+                    foreach (var (nav, hasStructure) in Replay(walk, nodes, map, estimator, sdkScale, played, cues,
+                        sampleSpeech is not null, seen.Count, token))
                     {
                         int frame = samples++;
                         frames++;
@@ -91,8 +95,9 @@ internal static class RandomRouteAudit
                         steps = walk.Select(s => new { owner = s.Owner.ToString("X16"), from = s.From.ToString("X16"), to = s.To.ToString("X16"),
                             type = s.Road is null ? "prefab" : "road", entry = s.Entry, exit = s.Exit, inputs = s.Inputs, outputs = s.Outputs }).ToArray(), played });
                     finished++;
+                    if (sampleSpeech is not null) count = sampleSpeech(cues);
                 }
-                catch (Exception error)
+                catch (Exception error) when (error is not OperationCanceledException)
                 {
                     int visit = samples / VisitFractions.Length;
                     failures.Add(new { stage = "navigation", attempt = attempts, visit, sample = samples % VisitFractions.Length,
@@ -105,7 +110,7 @@ internal static class RandomRouteAudit
                     }).ToArray() });
             }
         }
-        catch (Exception error)
+        catch (Exception error) when (error is not OperationCanceledException)
         {
             failures.Add(new { stage, error = error.ToString() });
         }
@@ -122,27 +127,45 @@ internal static class RandomRouteAudit
     }
 
     private static IEnumerable<(NavigationDiagnostic Navigation, bool HasStructure)> Replay(IReadOnlyList<Step> walk, RouteNode[] nodes,
-        NearbyMapSnapshot map, RouteJourneyEstimator estimator, double sdkScale, List<object> played)
+        NearbyMapSnapshot map, RouteJourneyEstimator estimator, double sdkScale, List<object> played,
+        List<SpeechUtterance> cues, bool sampleStates, int routeNumber, CancellationToken token)
     {
         var state = NavigationRouteState.Empty;
         int currentVisit = 0;
         double currentFraction = 0, currentX = 0, currentZ = 0;
-        using var speech = new AuditSpeechPlayback(cue => played.Add(new { visit = currentVisit, fraction = currentFraction,
-            x = currentX, z = currentZ, source = cue.Source, stage = cue.Stage, eventId = cue.EventId, triggerId = cue.TriggerId, text = cue.Text }));
+        using var speech = new AuditSpeechPlayback(cue =>
+        {
+            cues.Add(cue.Utterance);
+            played.Add(new { visit = currentVisit, fraction = currentFraction,
+                x = currentX, z = currentZ, source = cue.Source, stage = cue.Stage, eventId = cue.EventId,
+                triggerId = cue.TriggerId, text = cue.Text, content = cue.Content });
+        });
         var guidance = speech.Guidance;
         guidance.JourneyEstimateProvider = data => estimator.Estimate(data.Route);
         var runtime = new NavigationRuntime(guidance: guidance);
         var warnings = new WarningPipeline(guidance: guidance);
         var signals = new TrafficLightReminderRuntime(guidance, new());
+        var binder = new TrafficSignalBinder();
+        var stoppedAt = new HashSet<string>(StringComparer.Ordinal);
+        TrafficSignalObservation[] lamps = sampleStates
+            ? walk.Where(step => step.Lane is not null).SelectMany(step =>
+                step.Lane!.CurveIndices.Select(curve => map.TrafficSignals.Find(step.Owner, curve)))
+                .OfType<TrafficSignalControl>().Where(control => (control.Kind & TrafficSignalKind.TrafficLight) != 0)
+                .SelectMany(control => control.Lamps).Distinct()
+                .Select((lamp, index) => new TrafficSignalObservation(index, lamp.Position, lamp.Rotation, SignalPhase.Red, 2)).ToArray()
+            : [];
+        if (lamps.Length != 0) speech.PrepareText(TrafficLightReminderRuntime.Text);
+        double dwell = 0;
         try
         {
             for (int visit = 0; visit < walk.Count; visit++)
             {
                 foreach (double fraction in VisitFractions)
                 {
+                    token.ThrowIfCancellationRequested();
                     double remaining = nodes[visit].DistanceToEndMeters - walk[visit].Meters * fraction * sdkScale;
                     double seconds = (nodes[0].DistanceToEndMeters - remaining) / (sdkScale * SpeedMetersPerSecond);
-                    var now = DateTimeOffset.UnixEpoch.AddSeconds(seconds);
+                    var now = DateTimeOffset.UnixEpoch.AddSeconds(seconds + dwell);
                     var route = RouteSnapshot.Parse(nodes.Skip(visit), now);
                     state = state.Accept(route);
                     var vehicle = Pose(walk[visit], fraction, remaining, now);
@@ -155,6 +178,36 @@ internal static class RandomRouteAudit
                     signals.Process(data, map, nav, now);
                     guidance.Tick(data, now);
                     speech.FinishBatch();
+                    if (lamps.Length != 0 && binder.Match(data with { TrafficSignals = new(now, lamps) }, map, nav, out _) is {} stop
+                        && stoppedAt.Add(stop.Control.Id))
+                    {
+                        // Supply a stable physical pose and a real-time red countdown to the same binder and timing policy.
+                        for (int tenth = 1; tenth <= 15; tenth++)
+                        {
+                            var waiting = now.AddSeconds(tenth / 10d);
+                            var stopped = data with
+                            {
+                                Vehicle = vehicle with { ReceivedAt = waiting, SpeedMetersPerSecond = 0 },
+                                TrafficSignals = new(waiting, lamps.Select(lamp => lamp with { PhaseRemaining = 2 - tenth / 10f }).ToArray())
+                            };
+                            guidance.Observe(stopped, waiting);
+                            signals.Process(stopped, map, nav, waiting);
+                            guidance.Tick(stopped, waiting);
+                            speech.FinishBatch();
+                        }
+                        dwell += 1.5;
+                    }
+                    if (sampleStates && routeNumber % 20 == 1 && visit == 0 && fraction == VisitFractions[0])
+                    {
+                        var tracker = new PositionSignalTracker();
+                        tracker.Update(null, vehicle);
+                        dwell += 5.1;
+                        var stale = DateTimeOffset.UnixEpoch.AddSeconds(seconds + dwell);
+                        var weak = data with { IsVehicleUsable = false, PositionSignal = tracker.Capture(stale) };
+                        guidance.Observe(weak, stale);
+                        guidance.Tick(weak, stale);
+                        speech.FinishBatch();
+                    }
                     yield return (nav, runtime.StructureBuildCount > 0);
                 }
             }
@@ -163,6 +216,8 @@ internal static class RandomRouteAudit
         {
             runtime.Reset();
             warnings.Reset();
+            signals.Reset();
+            binder.Reset();
         }
     }
 

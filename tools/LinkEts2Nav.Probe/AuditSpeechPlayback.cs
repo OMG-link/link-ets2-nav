@@ -52,6 +52,12 @@ internal sealed class AuditSpeechPlayback : IDisposable
         WaitUntil(() => texts.All(cache.IsReady));
     }
 
+    internal void PrepareText(string text)
+    {
+        cache.UpdatePlan("audit-fixed", [text], -20);
+        WaitUntil(() => cache.IsReady(text));
+    }
+
     public void FinishBatch()
     {
         if (!hasRequests) return;

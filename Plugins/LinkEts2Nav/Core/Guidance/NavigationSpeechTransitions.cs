@@ -39,7 +39,7 @@ internal static class NavigationSpeechTransitions
                 following.Event.AlongMeters-state.Along,following.Trigger.Text.TrimEnd('\u3002'));
             return t with{Text=text,Content=NavigationSpeechStages.Content(state.Maneuver,text),Standalone=null,
                 FollowOn=new(following.Event.Id,following.Sequence.Id,following.Trigger.Id,alone)
-                    {StandaloneContent=NavigationSpeechStages.Content(state.Maneuver,alone)}};
+                    {StandaloneContent=NavigationSpeechStages.Content(state.Maneuver,alone,allowRecordedFallback:true)}};
         })).ToArray();
     }
 
@@ -48,7 +48,7 @@ internal static class NavigationSpeechTransitions
     private static (SpeechUtterance Joined,SpeechUtterance? Main) Execution(IReadOnlyList<NavigationActionVisit> list,int i,double playerAlong)
     {
         var m=list[i].Maneuver;string text=NavigationPrompts.Execute(m.Kind,m.ExecutionInstruction??NavigationSpeechStages.Instruction(m,0));
-        var main=new SpeechUtterance(text,NavigationSpeechStages.Content(m,text));
+        var main=new SpeechUtterance(text,NavigationSpeechStages.Content(m,text,allowRecordedFallback:true));
         if(m.ExecutionOnly||m.Kind is ManeuverKind.EnterRoundabout or ManeuverKind.ApproachTollGate||m.AnnouncementMode!=NavigationAnnouncementMode.Normal)return (main,null);
         int next=ActionIndex(list,i+1);if(next<0||list[next].Maneuver.ExecutionOnly||list[next].Maneuver.JunctionId==m.JunctionId)return (main,null);
         var current = list[i];

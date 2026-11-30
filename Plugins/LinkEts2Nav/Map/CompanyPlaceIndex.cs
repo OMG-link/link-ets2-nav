@@ -50,7 +50,7 @@ public sealed class CompanyPlaceReader(GameDataManager data)
                 if(!unit.Attributes.TryGetValue("name",out var v)||v is null)continue;
                 object value=v;string name=(Convert.ToString(value.GetType().GetProperty("Value")?.GetValue(value)??value,CultureInfo.InvariantCulture)??"").Trim('"').Trim().Normalize();
                 result[unit.Name.Split('.').Last()]=name.Length is >0 and <=128&&!name.Contains("@@",StringComparison.Ordinal)&&!name.Any(char.IsControl)?name:null;
-                if(result[unit.Name.Split('.').Last()] is null)Diagnostics.Add("货场显示名未解析："+unit.Name+"，定义="+path+"，原值="+name);
+                if(result[unit.Name.Split('.').Last()] is null)Diagnostics.Add("Company yard display name unresolved: "+unit.Name+", definition="+path+", source value="+name);
             }
         }
         return result;

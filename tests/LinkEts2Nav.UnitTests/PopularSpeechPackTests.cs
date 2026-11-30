@@ -380,7 +380,7 @@ public sealed class PopularSpeechPackTests : IDisposable
         Assert.Equal(1, generation.Status.Completed);
         var busy = await Assert.ThrowsAsync<SpeechPackDirectoryReservedException>(() =>
             generation.SelectPackAsync(reserved, TestContext.Current.CancellationToken));
-        Assert.Contains("正在生成", busy.Message);
+        Assert.Contains("reserved by an active generation job", busy.Message);
         var response = await SpeechManifestMetadataTests.Import(reserved, generation, TestContext.Current.CancellationToken);
         Assert.Equal(409, response.Status);
         Assert.Contains("正在写入", response.Message);

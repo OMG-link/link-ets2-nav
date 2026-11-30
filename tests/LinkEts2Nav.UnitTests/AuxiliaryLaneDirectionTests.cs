@@ -49,7 +49,7 @@ public sealed class AuxiliaryLaneDirectionTests
         var required=new MapObjectKey(MapObjectKind.Item,83);
         var partial=AuxiliaryLaneIndex.Build(new NativeLaneGraph(scene.Graph.Where(e=>!e.Id.StartsWith("prefab:2:")).ToArray()),TestContext.Current.CancellationToken,
             _=>new MissingMapObjects([required],"native owner") with{QueryAnchor=new(50000,0,0)});
-        Assert.Empty(partial.Corridors);Assert.Contains(partial.Diagnostics,d=>d.Contains("尚未加载"));
+        Assert.Empty(partial.Corridors);Assert.Contains(partial.Diagnostics,d=>d.Contains("has not loaded"));
         var missing=Assert.Single(partial.MapIssues.OfType<MissingMapObjects>());
         Assert.Equal([required],missing.Keys);
         Assert.Equal(scene.Graph.Single(e=>e.StartNodeUid==99).Points[0],missing.QueryAnchor);
@@ -82,7 +82,7 @@ public sealed class AuxiliaryLaneDirectionTests
         var graph=scene.Graph.Select(e=>e with{JoinPriority=null}).ToArray();
         var index=AuxiliaryLaneIndex.Build(new NativeLaneGraph(graph),TestContext.Current.CancellationToken);
         Assert.NotEmpty(index.Corridors);Assert.All(index.Corridors,c=>Assert.Null(c.MainEntrance));
-        Assert.Contains(index.Diagnostics,d=>d.Contains("主路身份尚未确定"));
+        Assert.Contains(index.Diagnostics,d=>d.Contains("the main road is unresolved"));
         Assert.Equal(ManeuverKind.ChooseLanes,Assert.Single(Guidance([scene.Action],scene.Route,new([],[],true,null),index)).Kind);
     }
 
@@ -186,7 +186,7 @@ public sealed class AuxiliaryLaneDirectionTests
         var detector=new LaneExitApproach();
         var updated=Assert.Single(detector.Apply([scene.Action],scene.Route,scene.Graph,0));
         Assert.Equal(ManeuverKind.ChooseLanes,updated.Kind);
-        Assert.Contains(detector.Diagnostics,d=>d.Reason.Contains("无法得到唯一横向方向"));
+        Assert.Contains(detector.Diagnostics,d=>d.Reason.Contains("no unique lateral direction"));
         detector.Reset();Assert.Empty(detector.Diagnostics);
     }
 

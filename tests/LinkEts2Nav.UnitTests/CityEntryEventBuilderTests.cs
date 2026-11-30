@@ -194,7 +194,7 @@ public sealed class CityEntryEventBuilderTests
         var lines=new List<string>();var builder=new CityEntryEventBuilder(lines.Add);
         var data=ProjectedSignBuilder.Build(Data(Sign("uncertain",600) with{TemplateOverride=template,OwnershipAmbiguous=ownership}),[],TestContext.Current.CancellationToken);
         Assert.Empty(builder.Build([Road],0,data));Assert.Empty(builder.Build([Road],0,data));
-        Assert.Single(lines);Assert.Contains("未确认",lines[0]);
+        Assert.Single(lines);Assert.Contains("could not be verified",lines[0]);
     }
     [Fact] public void UncertainExitDoesNotSuppressAnotherSignedEntrance()
     {

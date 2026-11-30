@@ -183,12 +183,12 @@ public sealed class SpeechAnnouncementQueue : IAsyncDisposable
         return audio is not null;
     }
 
-    public bool TryAnnounce(string text, string context = "预警")
+    public bool TryAnnounce(string text, string context = "warning")
     {
         var audio = GetResult(new(text)).Audio;
         if (audio is null || IsStopped) return false;
         play(audio.File);
-        log("TTS " + context + "已提交播放：" + audio.SpokenText + " 文件=" + audio.File);
+        log("TTS " + context + " submitted for playback: " + audio.SpokenText + " file=" + audio.File);
         return true;
     }
 
@@ -218,7 +218,7 @@ public sealed class SpeechAnnouncementQueue : IAsyncDisposable
                     lock (gate) { version = audioVersion; utterance = NextUtterance(); }
                     if (utterance is null) break;
                     var preparation = Stopwatch.StartNew();
-                    log("开始准备语音：" + utterance.Text);
+                    log("Preparing speech: " + utterance.Text);
                     PreparedSpeechAudio audio;
                     try
                     {
@@ -263,7 +263,7 @@ public sealed class SpeechAnnouncementQueue : IAsyncDisposable
                     }
                     usage?.Prepared(audio.SpokenText,preparation.Elapsed.TotalMilliseconds,audio.CacheHit,cancelled:stale);
                     if (stale) continue;
-                    log("语音已就绪：" + audio.SpokenText + " 文件=" + audio.File);
+                    log("Speech ready: " + audio.SpokenText + " file=" + audio.File);
                     CacheChanged?.Invoke();
                 }
             }

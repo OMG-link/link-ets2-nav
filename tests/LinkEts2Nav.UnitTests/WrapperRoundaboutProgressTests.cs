@@ -45,8 +45,8 @@ public sealed class WrapperRoundaboutProgressTests
             Assert.Equal(first.Upcoming.Select(a=>a.Id),same.Upcoming.Select(a=>a.Id));
         }
         runtime.Process(Data(160),nearby,now);
-        Assert.Single(logs.Where(l=>l.StartsWith("\u5bfc\u822a\u6307\u4ee4")&&l.Contains("\u8fdb\u5165\u73af\u5c9b")));
-        Assert.Single(logs.Where(l=>l.StartsWith("\u5bfc\u822a\u6307\u4ee4")&&l.Contains("\u9a76\u51fa\u73af\u5c9b")));
+        Assert.Single(logs.Where(l=>l.StartsWith("Navigation instruction")&&l.Contains("\u8fdb\u5165\u73af\u5c9b")));
+        Assert.Single(logs.Where(l=>l.StartsWith("Navigation instruction")&&l.Contains("\u9a76\u51fa\u73af\u5c9b")));
     }
     [Fact]
     public void UnloadedMapPrefixKeepsTheSameSeriesInTheProductionRuntime()
@@ -71,8 +71,8 @@ public sealed class WrapperRoundaboutProgressTests
         var smaller=new NearbyMapSnapshot(window,[],[],[]){PrefabPaths=[passage],RoadStructures=annotations,
             MissingConnection=_=>new MissingMapObjects([new(MapObjectKind.Item,999)],"test unloaded old prefix")};
         runtime.Process(Data(100),smaller,now);runtime.Process(Data(160),smaller,now);
-        Assert.Single(logs,l=>l.StartsWith("\u5bfc\u822a\u6307\u4ee4")&&l.Contains("\u8fdb\u5165\u73af\u5c9b"));
-        Assert.Single(logs,l=>l.StartsWith("\u5bfc\u822a\u6307\u4ee4")&&l.Contains("\u9a76\u51fa\u73af\u5c9b"));
+        Assert.Single(logs,l=>l.StartsWith("Navigation instruction")&&l.Contains("\u8fdb\u5165\u73af\u5c9b"));
+        Assert.Single(logs,l=>l.StartsWith("Navigation instruction")&&l.Contains("\u9a76\u51fa\u73af\u5c9b"));
         Assert.Same(full,stable.FullRoute);Assert.Equal(0,stable.CurrentNodeIndex);
     }
     [Fact]
@@ -149,8 +149,8 @@ public sealed class WrapperRoundaboutProgressTests
         Assert.Equal(2,stable.CurrentNodeIndex);
         Assert.NotNull(runtime.Process(Data(0),nearby,now).LaneRoute);
         runtime.Process(Data(60),nearby,now);
-        Assert.Equal(2,logs.Count(l=>l.StartsWith("\u5bfc\u822a\u6307\u4ee4")&&l.Contains("\u8fdb\u5165\u73af\u5c9b")));
-        Assert.Equal(2,logs.Count(l=>l.StartsWith("\u5bfc\u822a\u6307\u4ee4")&&l.Contains("\u9a76\u51fa\u73af\u5c9b")));
+        Assert.Equal(2,logs.Count(l=>l.StartsWith("Navigation instruction")&&l.Contains("\u8fdb\u5165\u73af\u5c9b")));
+        Assert.Equal(2,logs.Count(l=>l.StartsWith("Navigation instruction")&&l.Contains("\u9a76\u51fa\u73af\u5c9b")));
     }
 
     [Fact]

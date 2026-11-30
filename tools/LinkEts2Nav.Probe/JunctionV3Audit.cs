@@ -337,7 +337,7 @@ internal static class JunctionV3Audit
                 last = offset;
             }
             if (directions.Any(a => directions.Any(b => Angle(a, b) > 10.000001)))
-                throw Failure("audit-heading-spread", $"Section {section.Section} exceeds 10°.");
+                throw Failure("audit-heading-spread", $"Section {section.Section} exceeds 10 degrees.");
         }
 
         HashSet<ulong> ReachOutlets(IEnumerable<JunctionNativeCurve> starts)

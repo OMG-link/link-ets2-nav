@@ -32,7 +32,7 @@ public enum SpeechPackGenerationPhase { Idle, Running, Succeeded, Failed, Cancel
 public sealed record SpeechPackGenerationStatus(SpeechPackGenerationPhase Phase, int Completed, int Total, string Message,
     string? OutputDirectory, long Budget = 0, long IssuedUnits = 0, int WholeCount = 0, int ComposedCount = 0, long PlannedUnits = 0);
 
-internal sealed class SpeechPackDirectoryReservedException() : InvalidOperationException("该语音包目录正在生成，请在完成后再选择。");
+internal sealed class SpeechPackDirectoryReservedException() : InvalidOperationException("The speech pack directory is reserved by an active generation job.");
 
 /// <summary>One private generation job per host. Pages can reconnect and observe its state without resubmitting a request.</summary>
 public sealed class SpeechPackGeneration
@@ -114,7 +114,10 @@ public sealed class SpeechPackGeneration
         return selected.Equals(candidate, comparison) || selected.StartsWith(candidate + Path.DirectorySeparatorChar, comparison);
     }
 
-    internal sealed class Failure(string message) : Exception(message);
+    internal sealed class Failure(string diagnostic, string playerMessage) : Exception(diagnostic)
+    {
+        internal string PlayerMessage { get; } = playerMessage;
+    }
 
     private async Task GenerateAsync(SpeechPackGenerationRequest request, CancellationTokenSource stop)
     {
@@ -124,12 +127,12 @@ public sealed class SpeechPackGeneration
         string? applied = null;
         try
         {
-            if (request.ValidationError() is { } invalid) throw new Failure(invalid);
+            if (request.ValidationError() is { } invalid) throw new Failure("Invalid speech pack generation request.", invalid);
             RequireWorker();
             var candidates = await ReadCandidatesAsync(token);
             var job = CreateJob(request, candidates);
             var preview = await RunWorkerAsync(job with { Preview = true }, token);
-            string output = preview.Directory ?? throw new Failure("生成工具未返回保存目录。");
+            string output = preview.Directory ?? throw new Failure("The generation worker did not return an output directory.", "生成工具未返回保存目录。");
             job = job with { OutputDirectory = output };
             await selectionWriter.WaitAsync(token);
             try { lock (gate) reservedDirectory = output; }
@@ -153,9 +156,10 @@ public sealed class SpeechPackGeneration
         catch (Exception e) when (e is not OutOfMemoryException)
         {
             phase = stop.IsCancellationRequested ? SpeechPackGenerationPhase.Cancelled : SpeechPackGenerationPhase.Failed;
+            if (phase == SpeechPackGenerationPhase.Failed) NavigationLogReporter.ReportFailure("Speech pack generation failed", e);
             message = phase == SpeechPackGenerationPhase.Cancelled ? "已取消，完成的录音可在下次生成时复用。" : e switch
             {
-                Failure known => known.Message,
+                Failure known => known.PlayerMessage,
                 UnauthorizedAccessException or IOException => "读取或保存语音文件失败，请检查目录权限和可用空间。",
                 JsonException or InvalidDataException => "语音统计、设置或语音包格式无效。",
                 _ => "生成工具未能完成任务，请检查语音设置和工具安装。"
@@ -192,11 +196,11 @@ public sealed class SpeechPackGeneration
         if (usage is null)
         {
             string path = Path.Combine(host, "Cache", "LinkEts2Nav", "SpeechUsage", "summary.json");
-            if (!File.Exists(path)) throw new Failure("尚无实际播放统计。行驶并播放导航提示后可生成。");
+            if (!File.Exists(path)) throw new Failure("No speech playback statistics are available.", "尚无实际播放统计。行驶并播放导航提示后可生成。");
             await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             usage = await JsonSerializer.DeserializeAsync<SpeechUsageSnapshot>(file, cancellationToken: token);
         }
-        if (usage is not { Schema: 1, MetricVersion: 1, Entries: not null }) throw new Failure("不支持此语音统计版本。");
+        if (usage is not { Schema: 1, MetricVersion: 1, Entries: not null }) throw new Failure("Unsupported speech usage statistics version.", "不支持此语音统计版本。");
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in usage.Entries)
         {
@@ -204,17 +208,17 @@ public sealed class SpeechPackGeneration
             if (entry is null || string.IsNullOrWhiteSpace(entry.Text) || (entry.PlayedCount > 0 && entry.Text.Length > 2048)
                 || !seen.Add(entry.Text) || entry.PlayedCount < 0
                 || !double.IsFinite(entry.PreparationMilliseconds) || entry.PreparationMilliseconds < 0)
-                throw new Failure("语音播放统计包含无效或重复的记录。");
+                throw new Failure("Speech usage statistics contain invalid or duplicate entries.", "语音播放统计包含无效或重复的记录。");
         }
         var candidates = usage.Entries.Where(e => e.PlayedCount > 0)
             .Select(e => new GenerationCandidate(e.Text, e.PlayedCount, e.PreparationMilliseconds, e.Content)).ToArray();
-        if (candidates.Length == 0) throw new Failure("尚无实际播放的短语。行驶并播放导航提示后可生成。");
+        if (candidates.Length == 0) throw new Failure("Speech usage statistics contain no played cues.", "尚无实际播放的短语。行驶并播放导航提示后可生成。");
         return candidates;
     }
 
     private void RequireWorker()
     {
-        if (!File.Exists(worker)) throw new Failure(SpeechWorker.MissingMessage(worker));
+        if (!File.Exists(worker)) throw new Failure(SpeechWorker.MissingMessage(worker), SpeechWorker.MissingPlayerMessage(worker));
     }
 
     private async Task<GenerationReply> RunWorkerAsync(GenerationJob job, CancellationToken token)
@@ -223,10 +227,10 @@ public sealed class SpeechPackGeneration
         var start = SpeechWorker.CreateStartInfo(worker);
         start.ArgumentList.Add(GenerationJob.Mode);
         using var child = new Process { StartInfo = start };
-        try { if (!child.Start()) throw new IOException("系统未创建进程。"); }
+        try { if (!child.Start()) throw new IOException("The operating system did not create a process."); }
         catch (Exception error) when (error is Win32Exception or IOException or UnauthorizedAccessException)
         {
-            throw new Failure(SpeechWorker.StartFailureMessage(worker, error.Message));
+            throw new Failure(SpeechWorker.StartFailureMessage(worker, error.Message), SpeechWorker.StartFailurePlayerMessage(worker));
         }
         var errors = child.StandardError.BaseStream.CopyToAsync(Stream.Null);
         Task<GenerationReply?>? progress = null;
@@ -241,14 +245,15 @@ public sealed class SpeechPackGeneration
             }
             catch (IOException error)
             {
-                throw new Failure(SpeechWorker.StartFailureMessage(worker, error.Message));
+                throw new Failure(SpeechWorker.StartFailureMessage(worker, error.Message), SpeechWorker.StartFailurePlayerMessage(worker));
             }
             using var cancelInput = token.Register(() => { try { child.StandardInput.Close(); } catch (IOException) { } });
             progress = ReadProgressAsync(child.StandardOutput, job);
             var result = await progress;
             await child.WaitForExitAsync();
             if (child.ExitCode != 0 || result is null)
-                throw new Failure($"语音生成工具意外退出（{worker}，退出代码 {child.ExitCode}）。");
+                throw new Failure($"Speech generation worker exited unexpectedly ({worker}, exit code {child.ExitCode}).",
+                    $"语音生成工具意外退出（{worker}，退出代码 {child.ExitCode}）。");
             return result;
         }
         finally
@@ -278,7 +283,11 @@ public sealed class SpeechPackGeneration
         while (await output.ReadLineAsync() is { } line)
         {
             var reply = JsonSerializer.Deserialize<GenerationReply>(line);
-            if (reply?.Kind == "error") throw new Failure(Describe(reply));
+            if (reply?.Kind == "error")
+            {
+                string http = reply.HttpStatus is { } code ? $" (HTTP {code})" : "";
+                throw new Failure($"Speech generation worker reported {reply.Code ?? "an unknown error"}{http}.", Describe(reply));
+            }
             var prior = Status;
             if (job.Preview && reply is { Kind: "preview", Directory: not null } && done is null)
             {
@@ -290,7 +299,7 @@ public sealed class SpeechPackGeneration
                 || reply.IssuedUnits < prior.IssuedUnits || reply.IssuedUnits > job.Budget || reply.WholeCount < prior.WholeCount
                 || reply.ComposedCount < prior.ComposedCount || (long)reply.WholeCount + reply.ComposedCount != reply.Completed
                 || reply.Completed > reply.Total || reply.Total > maximumItems || reply.Kind == "done" && (reply.Total == 0 || reply.Completed != reply.Total))
-                throw new Failure("语音生成工具返回了无效的进度。");
+                throw new Failure("The speech generation worker reported invalid progress.", "语音生成工具返回了无效的进度。");
             if (reply.Kind == "done") done = reply;
             lock (gate) status = status with { Completed = reply.Completed, Total = reply.Total, IssuedUnits = reply.IssuedUnits,
                 WholeCount = reply.WholeCount, ComposedCount = reply.ComposedCount, PlannedUnits = reply.PlannedUnits };

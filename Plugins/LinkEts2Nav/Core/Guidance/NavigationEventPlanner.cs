@@ -100,7 +100,7 @@ public sealed class NavigationEventPlanner(string source = "navigation")
             if(anchor is {} start&&confirmedContinuationEndAlong is {} finish&&finish>start)
             {
                 sequences[id]=(finish,false);
-                events.Add(new(id,start,"沿当前道路行驶"));
+                events.Add(new(id,start,"Continue on the current road"));
                 triggers.Add(new(id+":overview",id,SpeechTriggerKind.Overview,start,NavigationPrompts.Continue()){Enabled=active});
             }
         }
@@ -121,7 +121,7 @@ public sealed class NavigationEventPlanner(string source = "navigation")
             }
             else if(state.DenseSummary is {} oldSummary)
             {
-                auxiliaries.Add(new(id,oldSummary.End,[new(id,state.Along,"密集直行提示已被动作计数替代")],[],ended:true));
+                auxiliaries.Add(new(id,oldSummary.End,[new(id,state.Along,"Dense straight guidance was superseded by a junction count")],[],ended:true));
                 state.DenseSummary=null;
             }
         }

@@ -110,9 +110,9 @@ public sealed class LaneMergeOriginClassifier
             mapIssue=(issue??new MapQueryFailure(MapQueryFailureKind.Ambiguous,reason)) with{QueryAnchor=queryAnchor};
             return Decision(LaneMergeKind.Uncertain,reason);
         }
-        LaneMergeOriginDecision Window()=>Decision(LaneMergeKind.LaneReduction,"原生来源累计已覆盖500米，窗口内未发现两线分属不同入口");
+        LaneMergeOriginDecision Window()=>Decision(LaneMergeKind.LaneReduction,"The native origin search covered 500 m and found no distinct entrances for the two lanes");
         LaneMergeOriginDecision? Budget()=>Math.Max(a,b)<=500?null:Math.Max(aMin,bMin)<=500
-            ?Missing("原生曲线候选的累计里程跨越500米边界，来源未唯一确认"):Window();
+            ?Missing("Native curve candidates cross the 500 m search boundary, leaving the origin ambiguous"):Window();
         if(ending.EntryNodeUid==main.EntryNodeUid
             &&(!orders.Values.Contains(ending.EntryOrder)||!orders.Values.Contains(main.EntryOrder)))
             return Missing("Queried native lane mapping is unavailable; no earlier source is assumed.");
@@ -123,12 +123,12 @@ public sealed class LaneMergeOriginClassifier
             a=LaneTraceDistance.Advance(a,prefixA);b=LaneTraceDistance.Advance(b,prefixB);
             aMin=LaneTraceDistance.Advance(aMin,prefixMinA);bMin=LaneTraceDistance.Advance(bMin,prefixMinB);
             if(Budget() is {} exhausted)return exhausted;
-            if(ending.PrefabUid!=main.PrefabUid)return Missing("两线未对应同一原生来源结构");
+            if(ending.PrefabUid!=main.PrefabUid)return Missing("The two lanes do not share a native origin structure");
             if(ending.EntryNodeUid!=main.EntryNodeUid)
             {
                 steps.Add(new(ending.PrefabUid,ending.EntryNodeUid,ending.EntryLane,main.EntryNodeUid,main.EntryLane,
                     Math.Max(a,b),applicable??Array.AsReadOnly(orders.Keys.Order().ToArray())));
-                return Decision(LaneMergeKind.Ramp,$"500米内两线来源入口不同：{ending.EntryNodeUid:X16}/{main.EntryNodeUid:X16}",
+                return Decision(LaneMergeKind.Ramp,$"Distinct lane entrances within 500 m: {ending.EntryNodeUid:X16}/{main.EntryNodeUid:X16}",
                     ending.PrefabUid,ending.EntryNodeUid,main.EntryNodeUid);
             }
 
@@ -154,7 +154,7 @@ public sealed class LaneMergeOriginClassifier
             {
                 var previous=(roads.GetValueOrDefault(boundary)??[]).Where(e=>e.Id!=lastRoad).ToArray();
                 if(previous.Length==0)break;
-                if(previous.Length!=1)return Missing("上游普通道路来源不唯一");
+                if(previous.Length!=1)return Missing("The upstream ordinary road is ambiguous");
                 var road=previous[0];double length=LaneTraceDistance.Positive(RouteGeometry.Length(road),$"Road {road.Id}");
                 a=LaneTraceDistance.Advance(a,length);b=LaneTraceDistance.Advance(b,length);
                 aMin=LaneTraceDistance.Advance(aMin,length);bMin=LaneTraceDistance.Advance(bMin,length);
@@ -173,8 +173,8 @@ public sealed class LaneMergeOriginClassifier
             bool Main(PrefabLanePath from) => Matches(from,main.EntryOrder);
             if(!source.Any(Side) || !source.Any(Main))
             {
-                if (seam is not null) return Decision(LaneMergeKind.Uncertain,$"接口{boundary:X16}没有配对的上游车道");
-                string reason=$"接口{boundary:X16}上游地图或原生车道继承未确认";
+                if (seam is not null) return Decision(LaneMergeKind.Uncertain,$"Interface {boundary:X16} has no paired upstream lane");
+                string reason=$"Upstream map or native lane inheritance is unverified at interface {boundary:X16}";
                 return Missing(reason,missingConnection?.Invoke(boundary)
                     ??new MapQueryFailure(MapQueryFailureKind.UnresolvedReference,reason));
             }
@@ -200,12 +200,12 @@ public sealed class LaneMergeOriginClassifier
                 if(nextMin<=500)return Missing("Native path candidates span the cumulative 500m source boundary.");
                 a=b=500;return Window();
             }
-            if(side.Concat(kept).Select(p=>p.PrefabUid).Distinct().Count()!=1)return Missing("两线的上游预制件来源不唯一");
+            if(side.Concat(kept).Select(p=>p.PrefabUid).Distinct().Count()!=1)return Missing("The upstream prefab for the two lanes is ambiguous");
             var fromA=side.Select(p=>p.EntryNodeUid).Distinct().ToArray();var fromB=kept.Select(p=>p.EntryNodeUid).Distinct().ToArray();
-            if(fromA.Length!=1||fromB.Length!=1)return Missing("至少一条车道的上游来源入口尚未唯一确认");
+            if(fromA.Length!=1||fromB.Length!=1)return Missing("At least one lane has an ambiguous upstream entrance");
             // Different entrances are decisive after the known native prefixes fit the total budget.
             if(fromA[0]==fromB[0]&&(side.Select(p=>p.EntryLane).Distinct().Count()!=1||kept.Select(p=>p.EntryLane).Distinct().Count()!=1))
-                return Missing("同一来源入口内的上游车道槽尚未唯一确认");
+                return Missing("Upstream lane slots at the shared entrance are ambiguous");
             projection=orders.ToDictionary(p=>p.Key,p=>source.Where(v=>Matches(v,p.Value)).ToArray());
             ending=side[0];main=kept[0];
             prefixA=sideLengths.Max();prefixB=keptLengths.Max();

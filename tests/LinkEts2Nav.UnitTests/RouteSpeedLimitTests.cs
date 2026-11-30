@@ -30,7 +30,7 @@ public sealed class RouteSpeedLimitTests
         Assert.Equal(50,resolver.ResolveOnPath(P(0),Vector3.UnitX,50,camera,[a,c]).Kph);
         Assert.Equal(80,resolver.ResolveOnPath(P(0,30),Vector3.UnitX,50,camera,[b,c]).Kph);
         Assert.Equal(50,resolver.ResolveOnPath(P(0),Vector3.UnitX,50,camera,[a,c]).Kph);
-        Assert.DoesNotContain(data.Diagnostics,d=>d.StartsWith("限速汇合"));
+        Assert.DoesNotContain(data.Diagnostics,d=>d.StartsWith("Speed limit merge conflict:"));
     }
     [Fact]
     public void OnlyLastSignAppliesAndOneCancellationClearsEveryEarlierLimit()
@@ -215,8 +215,8 @@ public sealed class RouteSpeedLimitTests
             Regions=[new("urban",[P(650,-20),P(1000,-20),P(1000,20),P(650,20)],0,true)]};
         var result=Sim(Build(data),[Road],seed:80);
         Assert.Equal(50,result.Kph);
-        Assert.Contains("SDK 当前限速初始化",result.Reason);
-        Assert.Contains("城区默认限速",result.Reason);
+        Assert.Contains("Initialized from the current SDK speed limit",result.Reason);
+        Assert.Contains("default urban limit",result.Reason);
     }
     [Theory]
     [InlineData(40,80,60,120,40)]

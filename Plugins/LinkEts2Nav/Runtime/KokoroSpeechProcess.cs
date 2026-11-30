@@ -63,10 +63,10 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparat
             }
             catch (OperationCanceledException) when (!hasResponded && !cancellationToken.IsCancellationRequested)
             {
-                throw await StartupFailureAsync("等待首条响应超时。").ConfigureAwait(false);
+                throw await StartupFailureAsync("Timed out waiting for the first response.").ConfigureAwait(false);
             }
             if (line is null && !hasResponded)
-                throw await StartupFailureAsync("语音工具未返回首条响应。").ConfigureAwait(false);
+                throw await StartupFailureAsync("The speech worker did not return its first response.").ConfigureAwait(false);
             if (line is null || line.Length > 32768)
                 throw new IOException("Speech worker closed its output. " + RecentErrors());
             using var response = JsonDocument.Parse(line);
@@ -79,7 +79,7 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparat
                     && recording.ValueKind == JsonValueKind.True)
                 {
                     completed = true;
-                    throw new SpeechUnavailableException(SpeechUnavailableReason.MissingRecording, "仅使用预录语音，当前语音包缺少所需录音。");
+                    throw new SpeechUnavailableException(SpeechUnavailableReason.MissingRecording, "Prepared speech is required and the pack lacks the recording.");
                 }
                 if (root.TryGetProperty("missingModelResource", out var missing) && missing.ValueKind == JsonValueKind.String
                     && !string.IsNullOrWhiteSpace(missing.GetString()))
@@ -87,8 +87,8 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparat
                     completed = true;
                     bool unreadable = root.TryGetProperty("modelResourceUnreadable", out var flag) && flag.GetBoolean();
                     throw unreadable
-                        ? new SpeechUnavailableException(SpeechUnavailableReason.UnreadableModel, $"本地语音模型文件无法读取（{missing.GetString()}）。系统原因：{error.GetString()}")
-                        : new SpeechUnavailableException(SpeechUnavailableReason.MissingModel, $"本地语音模型文件缺失或为空（{missing.GetString()}）。");
+                        ? new SpeechUnavailableException(SpeechUnavailableReason.UnreadableModel, $"Could not read local speech model file ({missing.GetString()}): {error.GetString()}")
+                        : new SpeechUnavailableException(SpeechUnavailableReason.MissingModel, $"Local speech model file is missing or empty ({missing.GetString()}).");
                 }
                 throw new IOException(error.GetString());
             }
@@ -130,7 +130,7 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparat
         foreach (string argument in new[] { "--cache-dir", options.CacheDirectory, "--pack-dir", options.PackDirectory, "--voice", options.Voice, "--threads",
             options.Threads.ToString(System.Globalization.CultureInfo.InvariantCulture) }) start.ArgumentList.Add(argument);
         await DisposeAsync().ConfigureAwait(false);
-        try { process = Process.Start(start) ?? throw new IOException("系统未创建进程。"); }
+        try { process = Process.Start(start) ?? throw new IOException("The operating system did not create a process."); }
         catch (Exception error) when (error is Win32Exception or IOException or UnauthorizedAccessException)
         {
             throw new SpeechUnavailableException(SpeechUnavailableReason.WorkerUnavailable,
@@ -164,7 +164,7 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparat
             try { await errorPump.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); }
             catch (TimeoutException) { }
         }
-        if (process is { HasExited: true }) message += $" 退出代码 {process.ExitCode}。";
+        if (process is { HasExited: true }) message += $" Exit code {process.ExitCode}.";
         string errors = RecentErrors();
         if (errors.Length > 0) message += " " + errors;
         return new(SpeechUnavailableReason.WorkerUnavailable, SpeechWorker.StartFailureMessage(options.WorkerPath, message));

@@ -9,15 +9,15 @@ internal sealed record NativeMergeContinuity(bool? FirstEnds,bool? MoveLeft,bool
         LaneContinuityResult? analysis,IReadOnlyList<PrefabLanePath> all)
     {
         if(analysis is null||analysis.MapIssue is not null)
-            return new(null,null,false,[],analysis?.MapIssue?.Reason??"缺少原生车道几何，无法判断合流生死");
+            return new(null,null,false,[],analysis?.MapIssue?.Reason??"Native lane geometry is missing, so lane termination and continuation are unresolved");
         int shared=first.CurveIndices[^common];
         var point=analysis.Points.SingleOrDefault(p=>p.Kind==LaneContinuityPointKind.Merge&&p.SharedCurveIndex==shared);
         if(point is null||point.MapIssue is not null)
-            return new(null,null,false,[],point?.MapIssue?.Reason??"局部合流点未形成完整原生判定");
+            return new(null,null,false,[],point?.MapIssue?.Reason??"Native geometry does not fully resolve the local merge");
         var a=point.Branches.SingleOrDefault(p=>p.CurveIndex==first.CurveIndices[first.CurveIndices.Count-common-1]);
         var b=point.Branches.SingleOrDefault(p=>p.CurveIndex==second.CurveIndices[second.CurveIndices.Count-common-1]);
         if(a is null||b is null||a.Role==LaneContinuityRole.Unknown||b.Role==LaneContinuityRole.Unknown)
-            return new(null,null,false,[],"局部合流支路资格不完整");
+            return new(null,null,false,[],"Local merge branch eligibility is incomplete");
         bool allDead=point.Branches.All(p=>p.Role==LaneContinuityRole.Dead);
         if(!allDead&&a.Role!=LaneContinuityRole.Survivor&&b.Role!=LaneContinuityRole.Survivor)return null;
         bool? firstEnds=allDead?null:a.Role==LaneContinuityRole.Dead;
@@ -54,7 +54,7 @@ internal sealed record NativeMergeContinuity(bool? FirstEnds,bool? MoveLeft,bool
         var kept=groups.Where(g=>g.Any(p=>p.Evidence.Survives)).Select(g=>g.Key).Order().ToArray();
         bool everyLaneDies=first.EntryLaneCount>0&&groups.Select(g=>g.Key).ToHashSet().SetEquals(Enumerable.Range(0,first.EntryLaneCount))
             &&groups.All(g=>g.All(p=>p.Evidence.Dies));
-        return new(firstEnds,left,allDead,kept,allDead?"原生车道工具判定局部合流无唯一存活主线，参与支路均需并线":"原生车道工具确认死亡支及存活车道")
+        return new(firstEnds,left,allDead,kept,allDead?"Native lane analysis found no unique surviving mainline at the local merge; all participating branches must merge":"Native lane analysis confirmed the terminating branch and surviving lanes")
             {AllIncomingLanesDie=everyLaneDies};
     }
 }

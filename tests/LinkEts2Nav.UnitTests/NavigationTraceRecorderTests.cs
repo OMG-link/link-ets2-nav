@@ -16,11 +16,17 @@ public sealed class NavigationTraceRecorderTests : IDisposable
     public async Task CapturesSignalInputsAndTheReasonForAnExperimentalReminder()
     {
         var data=Data() with{TrafficSignals=new(Now,[new(7,new(1,2,3),System.Numerics.Quaternion.Identity,SignalPhase.Red,2.5f)])};
-        var diagnostic=Diagnostic() with{TrafficLight=new("已绑定", "prefab:0",SignalPhase.Red,2.5f,10,true)};
+        var diagnostic = Diagnostic() with
+        {
+            TrafficLight = new("Bound", "prefab:0", SignalPhase.Red, 2.5f, 10, true),
+            Navigation = new("正在通过当前路口。") { DiagnosticState = "Passing through the current junction." }
+        };
         await using(var writer=new NavigationTraceRecorder(root))Assert.True(writer.Record(data,Map(),diagnostic,"resource","game"));
         using var frame=JsonDocument.Parse(Assert.Single(File.ReadAllLines(Path.Combine(root,"motion.jsonl"))));
         Assert.Equal(2.5f,frame.RootElement.GetProperty("TrafficSignals").GetProperty("Signals")[0].GetProperty("PhaseRemaining").GetSingle());
         Assert.True(frame.RootElement.GetProperty("TrafficLight").GetProperty("ClockVerified").GetBoolean());
+        Assert.Equal("Passing through the current junction.", frame.RootElement.GetProperty("Navigation").GetProperty("State").GetString());
+        Assert.Equal("正在通过当前路口。", diagnostic.Navigation.State);
     }
     [Fact]
     public async Task CapturesExactInputsAndReusesUnchangedRouteNodes()
@@ -120,7 +126,7 @@ public sealed class NavigationTraceRecorderTests : IDisposable
         await writer.DisposeAsync(); // known output IO failure is handled by the recorder
         var error=await Assert.ThrowsAsync<IOException>(()=>writer.SaveSnapshotAsync(Path.Combine(root,"save"))
             .WaitAsync(TimeSpan.FromSeconds(5),TestContext.Current.CancellationToken));
-        Assert.Contains("运动记录已停止",error.Message);
+        Assert.Contains("Motion recording has stopped",error.Message);
     }
 
     [Fact]

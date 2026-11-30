@@ -46,7 +46,7 @@ public sealed class ReloadableSpeech:ISpeechPreparationSynthesizer,ISpeechSynthe
                 if (!restored)
                     try { settings.RecordStartup(source, startup); }
                     catch (Exception error) when (SpeechPackFormat.IsReadFailure(error))
-                    { log?.Invoke($"无法保存恢复后的语音包应用记录。{error.Message}"); }
+                    { log?.Invoke($"Could not save the restored speech pack selection: {error.Message}"); }
                 settings.MarkActive(source);
             }
         }
@@ -146,7 +146,7 @@ public sealed class ReloadableSpeech:ISpeechPreparationSynthesizer,ISpeechSynthe
                 lock (gate)
                 {
                     preparing = true;
-                    if (closed) throw new OperationCanceledException("导航已停止，语音包切换已取消。");
+                    if (closed) throw new OperationCanceledException("Navigation stopped; speech pack selection was cancelled.");
                     settings.Commit(selection, resources, cancellation.Token, () =>
                     {
                         previous.Replaced = true;
@@ -163,7 +163,7 @@ public sealed class ReloadableSpeech:ISpeechPreparationSynthesizer,ISpeechSynthe
             selection.Completion.TrySetResult(error);
             if (installed || !preparing ||
                 (!SpeechPackFormat.IsReadFailure(error) && error is not OperationCanceledException)) throw;
-            log?.Invoke($"语音包切换未完成 {selection.Directory}。{error.Message}");
+            log?.Invoke($"Could not switch to speech pack {selection.Directory}: {error.Message}");
             return false;
         }
         finally

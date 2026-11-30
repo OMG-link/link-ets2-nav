@@ -27,7 +27,7 @@ public sealed class NavigationRuntimeTests
         route,availability,"session",!paused){NavigationRoute=NavigationRouteState.Empty.Accept(route)};
     private static NavigationRuntime ObserveDiagnostics(Action cue,Action<string>? log=null)=>new(log:line=>
     {
-        if(line.StartsWith("\u5bfc\u822a\u6307\u4ee4\uff1a",StringComparison.Ordinal))cue();
+        if(line.StartsWith("Navigation instruction:",StringComparison.Ordinal))cue();
         log?.Invoke(line);
     });
 
@@ -108,10 +108,10 @@ public sealed class NavigationRuntimeTests
         var first = runtime.Process(Data(route, 0), nearby, Now);
         Assert.Equal(speaks ? NavigationPrompts.Continue() : null, first.LastSpoken);
         Assert.Equal(distance, first.ConfirmedAheadMeters!.Value, 1);
-        Assert.Single(lines,l=>l.StartsWith("导航连接解析错误："));
+        Assert.Single(lines,l=>l.StartsWith("Route connection resolution failed"));
         runtime.Process(Data(route, 1), nearby, Now);
-        Assert.Equal(speaks ? 1 : 0, lines.Count(l => l.StartsWith("导航指令：")));
-        Assert.Single(lines,l=>l.StartsWith("导航连接解析错误："));
+        Assert.Equal(speaks ? 1 : 0, lines.Count(l => l.StartsWith("Navigation instruction: ")));
+        Assert.Single(lines,l=>l.StartsWith("Route connection resolution failed"));
     }
 
     private sealed class DelayedSynth : ISpeechSynthesizer
@@ -420,8 +420,8 @@ public sealed class NavigationRuntimeTests
         runtime.Process(Data(scene.Route,651,speed:speed),scene.Map,Now);
         runtime.Process(Data(scene.Route,680,speed:speed),scene.Map,Now);
         Assert.Equal(expected,calls);
-        Assert.Contains(logs,l=>l.Contains("导航指令：右转。"));
-        Assert.Equal(speed<60/3.6,logs.Any(l=>l.Contains("导航指令：五十米后，右转。")));
+        Assert.Contains(logs,l=>l.Contains("Navigation instruction: 右转。"));
+        Assert.Equal(speed<60/3.6,logs.Any(l=>l.Contains("Navigation instruction: 五十米后，右转。")));
     }
     [Fact]
     public void OfficialRouteSkipsHundredAtHighSpeedAndKeepsExecution()
@@ -438,8 +438,8 @@ public sealed class NavigationRuntimeTests
         runtime.Process(Data(scene.Route,680),scene.Map,Now);
         runtime.Process(Data(scene.Route,690),scene.Map,Now);
         Assert.Equal(3,calls);
-        Assert.Contains(logs,l=>l.Contains("导航指令：六百米后，右转。"));
-        Assert.Contains(logs,l=>l.Contains("导航指令：右转。"));
+        Assert.Contains(logs,l=>l.Contains("Navigation instruction: 六百米后，右转。"));
+        Assert.Contains(logs,l=>l.Contains("Navigation instruction: 右转。"));
     }
     [Fact]
     public void MissingNavigationPauseAndStalePoseNeverAnnounce()

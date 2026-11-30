@@ -102,7 +102,7 @@ public sealed class PlayerSettingsServer : IAsyncDisposable
         if (request.Query.ContainsKey("pack"))
             try { pack = SpeechPackSettings.Current.Read(); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException)
-            { packError = "现有语音配置无法读取。"; }
+            { NavigationLogReporter.ReportFailure("Could not read the speech configuration", ex); packError = "现有语音配置无法读取。"; }
         var maneuver = nav.Navigation?.Next;
         string? next = maneuver is null ? null : maneuver.Instruction ?? NavigationPrompts.Action(maneuver.Kind);
         int? nextMeters = maneuver is not null && double.IsFinite(maneuver.DistanceMeters)
@@ -134,9 +134,10 @@ public sealed class PlayerSettingsServer : IAsyncDisposable
         if (input is null) return Message(400, "请填写生成设置。");
         if (input.ValidationError() is { } invalid) return Message(400, invalid);
         try { return Results.Json(await generation.PreviewAsync(input, token)); }
-        catch (SpeechPackGeneration.Failure error) { return Message(400, error.Message); }
+        catch (SpeechPackGeneration.Failure error)
+        { NavigationLogReporter.ReportFailure("Speech pack preview failed", error); return Message(400, error.PlayerMessage); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or JsonException)
-        { return Message(400, "无法读取合成配置或保存目录。"); }
+        { NavigationLogReporter.ReportFailure("Speech pack preview could not read its settings or output directory", error); return Message(400, "无法读取合成配置或保存目录。"); }
     }
 
     internal static async Task<IResult> Generate(HttpRequest request, SpeechPackGeneration generation, CancellationToken token)
@@ -157,16 +158,22 @@ public sealed class PlayerSettingsServer : IAsyncDisposable
             var pack = await generation.SelectPackAsync(input.Directory, token);
             return Results.Json(new { message = $"已应用语音包，包含 {pack.Fixed.Count} 条语句和 {pack.Names.Count} 个名称。" });
         }
-        catch (DirectoryNotFoundException) { return Message(400, "找不到这个目录，请检查路径。"); }
-        catch (UnauthorizedAccessException) { return Message(400, "无法读取语音包或写入配置，请检查目录权限。"); }
-        catch (SpeechPackDirectoryReservedException) { return Message(409, "这个目录的语音包正在写入，请等待生成结束。"); }
+        catch (DirectoryNotFoundException ex) { return ImportError(400, "找不到这个目录，请检查路径。", ex); }
+        catch (UnauthorizedAccessException ex) { return ImportError(400, "无法读取语音包或写入配置，请检查目录权限。", ex); }
+        catch (SpeechPackDirectoryReservedException ex) { return ImportError(409, "这个目录的语音包正在写入，请等待生成结束。", ex); }
         catch (IOException ex) when (OperatingSystem.IsWindows() && (ex.HResult & 0xffff) is 32 or 33)
-        { return Message(409, "语音包或配置文件正被其他程序占用，请稍后再试。"); }
+        { return ImportError(409, "语音包或配置文件正被其他程序占用，请稍后再试。", ex); }
         catch (Exception ex) when (ex is InvalidDataException or JsonException)
-        { return Message(400, $"语音包或配置文件的格式或内容校验失败。{ex.Message}"); }
+        { return ImportError(400, "语音包或配置文件的格式或内容校验失败。", ex); }
         catch (Exception ex) when (ex is IOException or ArgumentException)
-        { return Message(400, $"语音包无法应用。{ex.Message}"); }
-        catch (OperationCanceledException ex) { return Message(409, $"语音包切换已取消。{ex.Message}"); }
+        { return ImportError(400, "语音包无法应用。", ex); }
+        catch (OperationCanceledException ex) { return ImportError(409, "语音包切换已取消。", ex); }
+    }
+
+    private static IResult ImportError(int status, string prompt, Exception error)
+    {
+        NavigationLogReporter.ReportFailure("Could not apply the speech pack", error);
+        return Message(status, prompt);
     }
 
     private sealed record ReplayInput(string? Comment);
@@ -177,7 +184,8 @@ public sealed class PlayerSettingsServer : IAsyncDisposable
         if (!ReplayCapture.IsAvailable) return Message(409, "当前没有可保存的驾驶回放。");
         try { return Results.Json(new { message = "回放已保存到 " + await ReplayCapture.SaveAsync(input?.Comment) }); }
         catch (InvalidOperationException) { return Message(409, "尚无可保存的驾驶轨迹，或另一份回放正在保存。"); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Message(500, "无法保存回放，请检查磁盘空间和目录权限。"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { NavigationLogReporter.ReportFailure("Could not save the replay", ex); return Message(500, "无法保存回放，请检查磁盘空间和目录权限。"); }
     }
 
     private static IResult Message(int status, string message) => Results.Json(new { message }, statusCode: status);

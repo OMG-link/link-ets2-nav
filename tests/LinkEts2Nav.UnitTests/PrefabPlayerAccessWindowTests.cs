@@ -72,7 +72,7 @@ public sealed class PrefabPlayerAccessWindowTests
         var source=Straight(1,0,10,20);var messages=new List<string>();
         var result=Build([source],RoadAt(10,0),[false,null,null],messages.Add)[1];
         Assert.Same(source.Descriptor,result.Descriptor);
-        Assert.Contains(messages,m=>m.Contains("方向车道数或横向顺序不唯一",StringComparison.Ordinal));
+        Assert.Contains(messages,m=>m.Contains("ambiguous directional lane count or lateral ordering",StringComparison.Ordinal));
     }
     [Fact]
     public void CoincidentEndpointsDoNotInventAnOrderForForbiddenLane()

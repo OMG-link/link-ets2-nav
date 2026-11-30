@@ -104,7 +104,7 @@ public sealed class RoadPathSourceTests
         var lines=new List<string>();var source=new RoadPathSource(s.Map,log:lines.Add);
         source.GetPath(Point(100),Vector3.UnitX,s.Route,s.Route.Availability);
         source.GetPath(Point(150),Vector3.UnitX,s.Route,s.Route.Availability);
-        Assert.Single(lines,l=>l.StartsWith("导航连接解析错误："));
+        Assert.Single(lines,l=>l.StartsWith("Route connection resolution failed"));
         Assert.Contains(s.Roads[7].Node.Uid.ToString("X16"),lines[0]);
         lines.Clear();var missing=new RoadPathSource(new GameMap(),log:lines.Add);
         missing.GetPath(Point(100),Vector3.UnitX,s.Route,s.Route.Availability);

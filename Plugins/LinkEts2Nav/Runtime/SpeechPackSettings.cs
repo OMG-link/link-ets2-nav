@@ -46,7 +46,7 @@ public sealed class SpeechPackSettings(string hostDirectory)
 
     private async Task<SpeechPackSelection> SaveAsync(string directory, bool waitForApplication, CancellationToken token)
     {
-        if(string.IsNullOrWhiteSpace(directory)||directory.Any(char.IsControl))throw new ArgumentException("请填写预生成语音包目录。");
+        if(string.IsNullOrWhiteSpace(directory)||directory.Any(char.IsControl))throw new ArgumentException("A prepared speech pack directory is required.");
         directory=directory.Trim();
         string resolved=ResolveDirectory(directory);
         // Full checks run away from the UI dispatcher, before touching the old settings.
@@ -69,7 +69,7 @@ public sealed class SpeechPackSettings(string hostDirectory)
                 WriteApplied(resolved, resources, directory, token);
                 selection.Completion.SetResult(null);
             }
-            pending?.Completion.TrySetResult(new IOException("语音包选择已被更新。"));
+            pending?.Completion.TrySetResult(new IOException("A newer speech pack selection superseded this one."));
             Volatile.Write(ref pending,selection);
         }
         if (waitForApplication && await selection.Completion.Task is {} error)
@@ -91,7 +91,7 @@ public sealed class SpeechPackSettings(string hostDirectory)
         lock (applicationGate)
         {
             runtimeAttached = false;
-            pending?.Completion.TrySetResult(new OperationCanceledException("导航已停止，语音包切换已取消。"));
+            pending?.Completion.TrySetResult(new OperationCanceledException("Navigation stopped; speech pack selection was cancelled."));
             MarkActive(null);
         }
     }
@@ -108,16 +108,16 @@ public sealed class SpeechPackSettings(string hostDirectory)
             {
                 try { return (source, SpeechPackResources.Load(ResourceCache, applied.SnapshotId), true); }
                 catch (Exception error) when (SpeechPackFormat.IsReadFailure(error))
-                { log?.Invoke($"无法恢复上次应用的语音快照 {applied.SnapshotId}。{error.Message}"); }
+                { log?.Invoke($"Could not restore the last applied speech snapshot {applied.SnapshotId}: {error.Message}"); }
             }
         }
         catch (Exception error) when (SpeechPackFormat.IsReadFailure(error) || error is ArgumentException)
-        { log?.Invoke($"无法读取语音包应用记录 {ConfigFile}。{error.Message}"); }
+        { log?.Invoke($"Could not read the applied speech pack record {ConfigFile}: {error.Message}"); }
 
         try { return (source, SpeechPackResources.Capture(source, ResourceCache).Snapshot, false); }
         catch (Exception error) when (SpeechPackFormat.IsReadFailure(error))
         {
-            log?.Invoke($"无法从源目录恢复语音包 {source}。{error.Message}");
+            log?.Invoke($"Could not restore the speech pack from its source directory {source}: {error.Message}");
             return (source, SpeechPackResources.Empty(ResourceCache), false);
         }
     }
@@ -129,7 +129,7 @@ public sealed class SpeechPackSettings(string hostDirectory)
         var record = applied?.Deserialize<AppliedSpeechPack>();
         if (record is not { SourceDirectory.Length: > 0, SnapshotId.Length: > 0 } ||
             string.IsNullOrWhiteSpace(record.SourceDirectory))
-            throw new InvalidDataException("语音包应用记录无效。");
+            throw new InvalidDataException("The applied speech pack record is invalid.");
         return record;
     }
 
@@ -142,7 +142,7 @@ public sealed class SpeechPackSettings(string hostDirectory)
     {
         lock (applicationGate)
         {
-            if (!ReferenceEquals(pending, selection)) throw new IOException("语音包选择已被更新。");
+            if (!ReferenceEquals(pending, selection)) throw new IOException("A newer speech pack selection superseded this one.");
             WriteApplied(selection.Directory, resources, selection.ConfiguredDirectory, token);
             install();
             MarkActive(selection.Directory);
@@ -171,11 +171,11 @@ public sealed class SpeechPackSettings(string hostDirectory)
             using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
             {
                 JsonSerializer.Serialize(file, original.Node, new JsonSerializerOptions { WriteIndented = true });
-                if (file.Length > 65536) throw new InvalidDataException("语音配置文件过大。");
+                if (file.Length > 65536) throw new InvalidDataException("The speech configuration file is too large.");
                 file.Flush(flushToDisk: true);
             }
             string? current = ReadConfigurationText();
-            if (current != original.Text) throw new IOException("语音配置已被其他操作修改，请重新保存。");
+            if (current != original.Text) throw new IOException("The speech configuration changed concurrently. Save again.");
             token.ThrowIfCancellationRequested();
             File.Move(temporary, ConfigFile, overwrite: true);
         }
@@ -185,7 +185,7 @@ public sealed class SpeechPackSettings(string hostDirectory)
     {
         string? text = ReadConfigurationText();
         if (text is null) return (new(), null);
-        return(JsonNode.Parse(text) as JsonObject??throw new InvalidDataException("语音配置格式无效。"),text);
+        return(JsonNode.Parse(text) as JsonObject??throw new InvalidDataException("The speech configuration format is invalid."),text);
     }
 
     private string? ReadConfigurationText()
@@ -196,7 +196,7 @@ public sealed class SpeechPackSettings(string hostDirectory)
         catch (DirectoryNotFoundException) { return null; }
         using (file)
         {
-            if (file.Length > 65536) throw new InvalidDataException("语音配置文件过大。");
+            if (file.Length > 65536) throw new InvalidDataException("The speech configuration file is too large.");
             using var reader = new StreamReader(file);
             return reader.ReadToEnd();
         }

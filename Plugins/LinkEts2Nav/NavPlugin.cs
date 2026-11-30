@@ -31,7 +31,7 @@ public sealed class NavPlugin : Plugin
     public override void Init()
     {
         PlayerSettingsSession.Initialize();
-        Logger.Info("[[LinkEts2Nav]] 插件已加载。请在插件管理中启用。导航页 /link-ets2-nav");
+        Logger.Info("[[LinkEts2Nav]] Plugin loaded. Enable it in the plugin manager. Navigation page: /link-ets2-nav");
     }
 
     // Own an async worker rather than restarting the host's non-joinable Tick thread.
@@ -41,7 +41,7 @@ public sealed class NavPlugin : Plugin
         {
             if (_IsRunning || shuttingDown) return;
             _IsRunning = true;
-            Logger.Info("[[LinkEts2Nav]] 插件已启用，准备启动后台扫描。");
+            Logger.Info("[[LinkEts2Nav]] Plugin enabled; starting the background scanner.");
             var previous = worker;
             var next = new CancellationTokenSource();
             stop = next;
@@ -56,10 +56,11 @@ public sealed class NavPlugin : Plugin
                 catch (OperationCanceledException) when (next.IsCancellationRequested) { }
                 catch (Exception ex)
                 {
-                    string failure="[LinkEts2Nav] FATAL 后台任务异常退出："+ex;
+                    string failure="[LinkEts2Nav] FATAL Background task terminated unexpectedly: "+ex;
                     Logger.Fatal(ex,failure.Replace("[","[[").Replace("]","]]"));
                     if (!next.IsCancellationRequested)
-                        NavDiagnostics.Publish(new(DateTimeOffset.UtcNow, "插件发生错误：" + ex.Message, "Unknown", 0, []));
+                        NavDiagnostics.Publish(new(DateTimeOffset.UtcNow, "插件发生错误：请查看开发诊断。", "Unknown", 0, [])
+                        { DiagnosticState = "Plugin failed: " + ex.Message });
                 }
                 finally
                 {
@@ -82,8 +83,8 @@ public sealed class NavPlugin : Plugin
             _IsRunning = false;
             stop?.Cancel();
         }
-        if (wasRunning) Logger.Info("[[LinkEts2Nav]] 插件已停用，已请求取消后台扫描。");
-        NavDiagnostics.Publish(new(DateTimeOffset.UtcNow, "插件已停用。", "Unknown", 0, []));
+        if (wasRunning) Logger.Info("[[LinkEts2Nav]] Plugin disabled; background scan cancellation requested.");
+        NavDiagnostics.Publish(new(DateTimeOffset.UtcNow, "插件已停用。", "Unknown", 0, []) { DiagnosticState = "Plugin disabled." });
     }
 
     public override void Shutdown()
@@ -110,8 +111,8 @@ public sealed class NavPlugin : Plugin
         if (!File.Exists(options.WorkerPath)) log.Event(SpeechWorker.MissingMessage(options.WorkerPath), DateTimeOffset.UtcNow);
         resources=new ReloadableSpeech(options,SpeechPackSettings.Current,message=>log.Event(message,DateTimeOffset.UtcNow));
         log.Event(options.PreparedSpeechOnly
-            ? "预录语音已启用，文件缓存=" + options.CacheDirectory
-            : "TTS 已启用：按预警触发顺序预生成，音色=" + options.Voice + "，文件缓存=" + options.CacheDirectory,
+            ? "Prepared speech enabled, cache=" + options.CacheDirectory
+            : "TTS enabled; preparing cues in trigger order, voice=" + options.Voice + ", cache=" + options.CacheDirectory,
             DateTimeOffset.UtcNow);
         return new(resources, path => AudioHandler.Current.Queue(path),
             message => log.Event(message, DateTimeOffset.UtcNow), token,
@@ -154,15 +155,18 @@ public sealed class NavPlugin : Plugin
             if (token.IsCancellationRequested) return;
             var fineState = source.Capture();
             if(snapshot.TrafficLight is null)
-                snapshot=snapshot with{TrafficLight=trafficLightReminder.Suspend(fineState,snapshot.UpdatedAt,"等待地图和受控车道数据")};
+                snapshot=snapshot with{TrafficLight=trafficLightReminder.Suspend(fineState,snapshot.UpdatedAt,"Waiting for map and controlled lane data")};
             snapshot = snapshot with { LatestFine = fineState.LatestFine, LatestCameraFine = fineState.LatestCameraFine,
                 FineHistory = fineState.FineHistory, DroppedFineCount = fineState.DroppedFineCount };
             if (snapshot.Navigation is null)
-                snapshot = snapshot with { Navigation = navigation.Suspend("等待地图和行驶数据。", snapshot.UpdatedAt) };
+                snapshot = snapshot with { Navigation = navigation.Suspend("等待地图和行驶数据。", snapshot.UpdatedAt, "Waiting for map and driving data.") };
             NavDiagnostics.Publish(snapshot);
-            if (isWarning) logOutput.Status(snapshot.State, snapshot.UpdatedAt, isWarning: true);
+            if (isWarning) logOutput.Status(snapshot.DiagnosticState, snapshot.UpdatedAt, isWarning: true);
             else logOutput.Report(snapshot);
         }
+        void PublishStatus(DateTimeOffset now, PlayerStatus status, GameDataSnapshot data, bool isWarning = false)
+            => Publish(new(now, status.Text, data.RouteAvailability.ToString(), 0, []) { DiagnosticState = status.Diagnostic }, isWarning);
+
         var calibrations = CameraCalibrationSet.Empty;
         var calibrationPath = Path.Combine(AppContext.BaseDirectory, "Settings", "LinkEts2Nav.CameraCalibrations.json");
         var calibrationCheck = DateTimeOffset.MinValue;
@@ -178,7 +182,7 @@ public sealed class NavPlugin : Plugin
         var hostSession = new NavigationHostSession(guidance, pipeline, navigation, trafficLightReminder, source.Store);
         var mountCheck = DateTimeOffset.MinValue;
         var scanBusySince = DateTimeOffset.MinValue;
-        const string sessionChangeNotice = "车辆会话变化：已重置目标和预警状态（首次连接、读档或传送等）。";
+        const string sessionChangeNotice = "Vehicle session changed; reset targets and warnings (first connection, save load, teleport, etc.).";
 
         async ValueTask<bool> ReleaseMapAsync(DateTimeOffset now)
         {
@@ -192,7 +196,7 @@ public sealed class NavPlugin : Plugin
             observedScanRevision = 0;
             scanBusySince = DateTimeOffset.MinValue;
             lastScanSample = null;
-            logOutput.ResetTargets("地图已卸载，已重置导航和预警状态。", now);
+            logOutput.ResetTargets("Map unloaded; navigation and warning state reset.", now);
             await previousScanner.DisposeAsync();
             return true;
         }
@@ -200,7 +204,7 @@ public sealed class NavPlugin : Plugin
         if (motionTrace is not null) ReplayCapture.Attach(motionTrace);
         try
         {
-            logOutput.Event("后台扫描已启动；状态无变化时每 30 秒汇总一次。", DateTimeOffset.UtcNow);
+            logOutput.Event("Background scanning started; reporting unchanged status every 30 seconds.", DateTimeOffset.UtcNow);
             do
             {
                 token.ThrowIfCancellationRequested();
@@ -210,7 +214,7 @@ public sealed class NavPlugin : Plugin
                 speechUsage.ThrowIfFaulted();
                 if(speechResources is not null&&await speechResources.ApplyPendingAsync(speech!.Queue, token))
                 {
-                    logOutput.Event("预生成语音包已切换："+SpeechPackSettings.Current.Read().ActiveDirectory,DateTimeOffset.UtcNow);
+                    logOutput.Event("Switched prepared speech pack: "+SpeechPackSettings.Current.Read().ActiveDirectory,DateTimeOffset.UtcNow);
                 }
                 var data = source.Capture();
                 var now = DateTimeOffset.UtcNow;
@@ -222,8 +226,8 @@ public sealed class NavPlugin : Plugin
                     calibrationCheck = now.AddSeconds(5);
                     calibrations = CameraCalibrationSet.Load(calibrationPath);
                     logOutput.Change("calibration", calibrations.Count == 0
-                        ? "校准配置为空或不存在：有效探头仅作500米未校准接近提醒。配置位置：" + calibrationPath
-                        : $"已加载 {calibrations.Count} 条模型校准配置。", now);
+                        ? "Calibration is empty or missing. Active cameras only provide uncalibrated 500 m approach alerts. Configuration: " + calibrationPath
+                        : $"Loaded {calibrations.Count} model calibration entries.", now);
                 }
                 var currentInstallation = currentGame();
                 if (currentInstallation is null || currentInstallation.Type != GameType.EuroTruckSimulator2 || (!standalone && !currentInstallation.IsParsed))
@@ -235,7 +239,8 @@ public sealed class NavPlugin : Plugin
                         now = DateTimeOffset.UtcNow;
                     }
                     hostSession.Observe(data, now, null, processJourney: false);
-                    Publish(new(now, standalone ? "等待 ETS2 进入游戏。" : "等待 ETS2 当前地图就绪。", data.RouteAvailability.ToString(), 0, []));
+                    PublishStatus(now, standalone ? new("等待 ETS2 进入游戏。", "Waiting for ETS2 to enter gameplay.")
+                        : new("等待 ETS2 当前地图就绪。", "Waiting for the current ETS2 map."), data);
                     continue;
                 }
                 {
@@ -268,7 +273,7 @@ public sealed class NavPlugin : Plugin
                                 lastScanSample = null;
                                 observedScanRevision = 0;
                                 scanBusySince = DateTimeOffset.MinValue;
-                                logOutput.ResetTargets((standalone ? "准备导航地图：" : "准备复用宿主地图并补充附近缺失对象：") + currentInstallation.Path, now);
+                                logOutput.ResetTargets((standalone ? "Preparing navigation map: " : "Preparing to reuse the host map and load missing nearby objects: ") + currentInstallation.Path, now);
                                 gameLog = log;
                                 resourceVersion++;
                                 installation = currentInstallation;
@@ -280,7 +285,7 @@ public sealed class NavPlugin : Plugin
                     bool sessionChanged = hostSession.Observe(data, now, mapScanner, processJourney: false);
                     if (mapScanner is null)
                     {
-                        Publish(new(now, "等待 ETS2 加载地图资源。", data.RouteAvailability.ToString(), 0, []));
+                        PublishStatus(now, new("等待 ETS2 加载地图资源。", "Waiting for ETS2 map resources."), data);
                         continue;
                     }
                     if (sessionChanged)
@@ -288,32 +293,31 @@ public sealed class NavPlugin : Plugin
                     mapScanner.ObserveRoute(data.NavigationRoute.GeometryGeneration);
                     var preparation = mapScanner.AdoptReady();
                     if (preparation.IsPrepared)
-                        logOutput.Change("map-preparation", standalone?"附近导航资料已准备好。":"全局地图准备已完成。", now);
+                        logOutput.Change("map-preparation", standalone?"Nearby navigation data is ready.":"Global map preparation completed.", now);
                     else if (preparation.Error is not null)
-                        logOutput.Change("map-preparation", "全局地图准备失败，将重试：" + preparation.Error, now, isWarning: true);
+                        logOutput.Change("map-preparation", "Global map preparation failed; will retry: " + preparation.Error, now, isWarning: true);
                     if (mapScanner.Prepare(new(resourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
                         "", currentInstallation.Path, gameLog, default) { HostMap = installationMap, UseNavigationIndex = standalone }, now))
-                        logOutput.Event(standalone?"开始准备附近导航资料。":"开始全局地图准备（不等待车辆位置）。", now);
+                        logOutput.Event(standalone?"Preparing nearby navigation data.":"Preparing the global map without waiting for the vehicle position.", now);
                     if (!data.CanPrepareMap(now) || data.Vehicle is not { } vehicle)
                     {
-                        string reason = data.Vehicle switch
+                        PlayerStatus reason = data.Vehicle switch
                         {
-                            null => "尚未收到遥测：请确认游戏已进入存档、SDK 可用，且本插件已经启用。",
-                            { SdkActive: false } => "SDK 未激活：等待游戏或玩家资料加载。",
-                            { Paused: true } => "游戏已暂停：预警暂挂。",
-                            { IsFinite: false } => "遥测位置或速度无效：预警暂挂。",
-                            _ => "遥测已过期或 SDK 模拟时间未推进：预警暂挂。"
+                            null => new("尚未收到遥测：请确认游戏已进入存档、SDK 可用，且本插件已经启用。", "No telemetry received. Waiting for an active save and SDK connection."),
+                            { SdkActive: false } => new("SDK 未激活：等待游戏或玩家资料加载。", "SDK inactive; waiting for the game or profile to load."),
+                            { Paused: true } => new("游戏已暂停：预警暂挂。", "Game paused; warnings suspended."),
+                            { IsFinite: false } => new("遥测位置或速度无效：预警暂挂。", "Invalid telemetry position or speed; warnings suspended."),
+                            _ => new("遥测已过期或 SDK 模拟时间未推进：预警暂挂。", "Telemetry is stale or SDK simulation time is not advancing; warnings suspended.")
                         };
                         if (!token.IsCancellationRequested)
-                            Publish(new(now, reason,
-                                data.RouteAvailability.ToString(), 0, []));
+                            PublishStatus(now, reason, data);
                         continue;
                     }
                     // Announce after startup/session resets, before waiting for the nearby map scan.
                     hostSession.Observe(data, now, mapScanner);
                     logOutput.Change("scan-coverage", data.RouteAvailability == RouteAvailability.Available
-                        ? "地图扫描范围：附近 1100 m，并沿游戏导航路线预读前方 "+(MapScanCoverage.LookaheadMeters/1000).ToString(System.Globalization.CultureInfo.InvariantCulture)+" km；后台优先准备附近地图。"
-                        : "地图扫描范围：附近 1100 m（无有效导航路线）。", now);
+                        ? "Map scan coverage: 1100 m nearby and "+(MapScanCoverage.LookaheadMeters/1000).ToString(System.Globalization.CultureInfo.InvariantCulture)+" km ahead on the game route; nearby map preparation has priority."
+                        : "Map scan coverage: 1100 m nearby; no valid route.", now);
                     var position = new Vector3((float)vehicle.X, (float)vehicle.Y, (float)vehicle.Z);
                     var scanSample=(resourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),data.SessionId,vehicle.ReceivedAt);
                     if(lastScanSample!=scanSample)
@@ -336,21 +340,21 @@ public sealed class NavPlugin : Plugin
                     {
                         observedScanRevision = scan.Revision;
                         if (scan.Error is not null)
-                            logOutput.Change("scan-error", "后台地图扫描失败：" + scan.Error
-                                + (nearby is null ? "；稍后重试。" : "；继续使用已准备地图，稍后重试。"), now, isWarning: true);
+                            logOutput.Change("scan-error", "Background map scan failed: " + scan.Error
+                                + (nearby is null ? "; will retry." : "; keeping the prepared map and retrying."), now, isWarning: true);
                         else if (nearby is not null)
                         {
-                            logOutput.Change("scan-error", "后台地图快照已就绪。", now);
+                            logOutput.Change("scan-error", "The background map snapshot is ready.", now);
                             logOutput.Scanned(nearby, scan.Position, scan.Elapsed, now);
                         }
                     }
                     if (nearby is null)
                     {
                         speech?.ClearPlan();
-                        string reason = scan.Error is not null ? "地图暂不可用：" + scan.Error
-                            : vehicle.Paused ? "游戏已暂停：正在后台预加载附近地图，预警暂挂。"
-                            : "正在后台准备附近地图，等待首次扫描完成。";
-                        Publish(new(now, reason, data.RouteAvailability.ToString(), 0, []), isWarning: scan.Error is not null);
+                        PlayerStatus reason = scan.Error is not null ? new("地图暂不可用：后台地图扫描失败。", "Map unavailable: " + scan.Error)
+                            : vehicle.Paused ? new("游戏已暂停：正在后台预加载附近地图，预警暂挂。", "Game paused; preloading nearby map, warnings suspended.")
+                            : new("正在后台准备附近地图，等待首次扫描完成。", "Preparing nearby map; waiting for the first scan.");
+                        PublishStatus(now, reason, data, isWarning: scan.Error is not null);
                         continue;
                     }
                     // Warning matching never awaits a scan. Capture current telemetry independently.
@@ -375,10 +379,11 @@ public sealed class NavPlugin : Plugin
                     diagnostic=diagnostic with{Guidance=guidance.Diagnostic};
                     motionTrace?.Record(latest, calibrated, diagnostic, signature, currentInstallation.Path);
                     if (latest.Vehicle is { Paused: true })
-                        diagnostic = diagnostic with { State = "附近地图已准备；游戏已暂停，预警暂挂。" };
+                        diagnostic = diagnostic with { State = "附近地图已准备；游戏已暂停，预警暂挂。", DiagnosticState = "Nearby map ready; game paused, warnings suspended." };
                     if (scan.IsScanning && now - scanBusySince >= TimeSpan.FromSeconds(1)
                         && latest.Vehicle is not { Paused: true })
-                        diagnostic = diagnostic with { State = diagnostic.State + "；地图正在后台刷新，使用已准备快照。" };
+                        diagnostic = diagnostic with { State = diagnostic.State + "；地图正在后台刷新，使用已准备快照。",
+                            DiagnosticState = diagnostic.DiagnosticState + " Background refresh in progress; using the prepared snapshot." };
                     Publish(diagnostic);
                 }
             } while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false));
@@ -395,7 +400,7 @@ public sealed class NavPlugin : Plugin
                 try
                 {
                     if (motionTrace is not null) ReplayCapture.Detach(motionTrace);
-                    logOutput.Event("后台扫描已停止。", DateTimeOffset.UtcNow);
+                    logOutput.Event("Background scanning stopped.", DateTimeOffset.UtcNow);
                 }
                 finally
                 {

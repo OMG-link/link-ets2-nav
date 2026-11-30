@@ -46,13 +46,13 @@ public sealed class Ets2LaWarningAnnouncer : IWarningAnnouncer
                 if (!File.Exists(file)) throw new FileNotFoundException("Configured warning audio file is missing.", file);
                 cancellationToken.ThrowIfCancellationRequested();
                 playFile(file);
-                info("自定义预警音频已提交播放：" + file);
+                info("Custom warning audio submitted for playback: " + file);
             }
             else
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 play();
-                info("内置预警提示音已提交播放。");
+                info("Built-in warning tone submitted for playback.");
             }
             return true;
         }

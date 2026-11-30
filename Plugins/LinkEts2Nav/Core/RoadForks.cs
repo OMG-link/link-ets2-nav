@@ -25,27 +25,27 @@ public static class RoadForkRules
         RoadForkInstruction Unknown(string reason)=>new(ManeuverKind.Straight,true,null,[],[],reason);
         if(info.Failure is {} failure)return Unknown(failure);
         var branch=info.Branches.SingleOrDefault(b=>b.ExitNode==exit);
-        if(branch is null)return Unknown("导航出口不在完整原生分流集合中");
+        if(branch is null)return Unknown("The route outlet is absent from the complete native fork");
         ForkSignal? EffectiveSignal(RoadForkBranch b)=>b.HasInheritedLane?ForkSignal.None:b.Signal;
-        if(EffectiveSignal(branch) is null)return Unknown(branch.Failure??"目标分支灯光不一致");
+        if(EffectiveSignal(branch) is null)return Unknown(branch.Failure??"The target branch has inconsistent signals");
         var otherOrders=info.Branches.Where(b=>b.ExitNode!=exit).SelectMany(b=>b.EntryOrders).ToHashSet();
         var dedicated=branch.EntryOrders.Where(o=>!otherOrders.Contains(o)).Order().ToArray();
         if(EffectiveSignal(branch) is ForkSignal.Left or ForkSignal.Right)
             return new(EffectiveSignal(branch)==ForkSignal.Left?ManeuverKind.KeepLeft:ManeuverKind.KeepRight,false,null,branch.EntryOrders,dedicated);
-        if(info.Branches.Any(b=>EffectiveSignal(b) is null))return Unknown("其他出口灯光不确定，无法完整统计无灯分支");
+        if(info.Branches.Any(b=>EffectiveSignal(b) is null))return Unknown("Other outlets have ambiguous signals, so the unsignaled branch set is incomplete");
         var unlit=info.Branches.Where(b=>EffectiveSignal(b)==ForkSignal.None).ToArray();
         if(unlit.Length==1)return new(ManeuverKind.Straight,true,null,branch.EntryOrders,dedicated);
         var selectedOrders=branch.EntryOrders.Distinct().Order().ToArray();
         var indistinguishable=unlit.Where(b=>b.EntryOrders.Distinct().Order().SequenceEqual(selectedOrders))
             .OrderBy(b=>b.ExitNode).ToArray();
         if(selectedOrders.Length>0&&indistinguishable.Length>1)
-            return Unknown("需要该场景的更多信息才能决定如何处理：多个无灯出口的可用入口车道集合相同；"
-                +$"入口总车道数={info.EntryLaneCount}；"
-                +string.Join("；",indistinguishable.Select(b=>$"出口={b.ExitNode:X16}，可用入口车道（左起1）=[{string.Join(",",b.EntryOrders.Distinct().Order().Select(o=>o+1))}]"))
-                +"；需结合原生线路与现场确认可达关系和继承关系");
-        if(unlit.Any(b=>!b.HasInheritedLane))return Unknown("无灯分支缺少可独立验证的继承入口车道");
+            return Unknown("Fork needs more evidence: multiple unsignaled outlets share the same available entrance lanes; "
+                +$"total entrance lanes={info.EntryLaneCount}; "
+                +string.Join("; ",indistinguishable.Select(b=>$"outlet={b.ExitNode:X16}, available entrance lanes (numbered from the left, starting at 1)=[{string.Join(",",b.EntryOrders.Distinct().Order().Select(o=>o+1))}]"))
+                +"; verify reachability and inheritance against native paths and the site");
+        if(unlit.Any(b=>!b.HasInheritedLane))return Unknown("The unsignaled branch has no independently verifiable inherited entrance lane");
         var text=LaneSelectionText(info.EntryLaneCount,branch.EntryOrders);
-        if(text is null)return Unknown("所有入口车道均可达目标无灯分支，无法用选道区别出口");
+        if(text is null)return Unknown("Every entrance lane reaches the target unsignaled branch, so lane choice does not distinguish the outlet");
         var selection=ForkSelectionText(info,branch,text);
         return new(ManeuverKind.ChooseLanes,false,selection.Text,branch.EntryOrders,dedicated){Side=selection.Side};
     }

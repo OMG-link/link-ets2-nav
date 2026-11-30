@@ -6,6 +6,8 @@ namespace LinkEts2Nav.Runtime;
 /// <summary>Local audio selection; custom media is never bundled with the plugin.</summary>
 public sealed class WarningAudioOptions
 {
+    internal const string UnsupportedFormat = "Custom warning audio must be WAV, OGG, MP3 or FLAC; decode FMOD banks first.";
+
     public string? FilePath { get; init; }
 
     public static string? LoadFilePath(string hostDirectory)
@@ -22,7 +24,7 @@ public sealed class WarningAudioOptions
         if (string.IsNullOrWhiteSpace(options.FilePath)) return null;
         string path = Path.GetFullPath(options.FilePath, hostDirectory);
         if (!new[] { ".wav", ".ogg", ".mp3", ".flac" }.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
-            throw new InvalidDataException("Custom warning audio must be WAV, OGG, MP3 or FLAC; decode FMOD banks first.");
+            throw new InvalidDataException(UnsupportedFormat);
         return path;
     }
 }

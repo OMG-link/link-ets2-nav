@@ -30,7 +30,7 @@ public static class TruckSpeedLimitRules
     {
         if(country is not null)return DefaultReason;
         var rule=UnknownCountryDefaults[speedClass];
-        return $"国家无法唯一确定，采用 {speedClass} 默认限速：非城区 {rule.Rural}、城区 {rule.Urban} km/h";
+        return $"The country is ambiguous; using default {speedClass} limits: rural {rule.Rural}, urban {rule.Urban} km/h";
     }
-    public const string DefaultReason="slow_road 未定义，采用默认 30 km/h";
+    public const string DefaultReason="slow_road is undefined; using the 30 km/h default";
 }

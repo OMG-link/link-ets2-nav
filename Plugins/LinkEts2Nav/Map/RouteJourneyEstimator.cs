@@ -26,12 +26,12 @@ public sealed class RouteJourneyEstimator(GameMapData map,Func<Road,bool,SpeedLi
 
     public RouteJourneyEstimate Estimate(RouteSnapshot route)
     {
-        if(!double.IsFinite(prefabDistanceFactor)||prefabDistanceFactor<=0)return Missing("预制件距离系数无效");
+        if(!double.IsFinite(prefabDistanceFactor)||prefabDistanceFactor<=0)return Missing("The prefab distance factor is invalid");
         if(route.Availability!=RouteAvailability.Available||route.MayBeTruncated||route.Nodes.Count<2)
-            return Missing("完整导航路线尚未就绪或已截断");
+            return Missing("The full route is unavailable or truncated");
         var nodes=route.Nodes;
         if(route.ConfirmedGoalUid is null)
-            return Missing("导航终端未确认");
+            return Missing("The route endpoint is unverified");
         var spans=new List<Span>();
         for(int i=0;i<nodes.Count-1;i++)
         {
@@ -46,17 +46,17 @@ public sealed class RouteJourneyEstimator(GameMapData map,Func<Road,bool,SpeedLi
             if(!TryNode(nodes[i].Uid,out var start))
             {
                 if(transfer){spans.Add(new(null,0,true,true));continue;}
-                return Missing($"导航物理节点未加载：{nodes[i].Uid:X16}");
+                return Missing($"Physical route node has not loaded: {nodes[i].Uid:X16}");
             }
             var owners=Owners(start).ToArray();Span? span=null;int stop=i+1;
             if(TryNode(nodes[stop].Uid,out var direct))
             {
                 var roads=owners.OfType<Road>().Where(r=>Joins(r,start.Uid,direct.Uid)).ToArray();
-                if(roads.Length>1)return Missing("导航道路连接不唯一");
+                if(roads.Length>1)return Missing("The route road connection is ambiguous");
                 if(roads.Length==1)
                 {
                     if(owners.OfType<Prefab>().Any(p=>p.Nodes.Any(n=>n.Uid==start.Uid)&&p.Nodes.Any(n=>n.Uid==direct.Uid)))
-                        return Missing("导航道路和预制件连接归属不唯一");
+                        return Missing("The route connection is claimed by both a road and a prefab");
                     var road=roads[0];span=new(road,road.Length,road.Node.Uid==start.Uid);
                 }
             }
@@ -64,11 +64,11 @@ public sealed class RouteJourneyEstimator(GameMapData map,Func<Road,bool,SpeedLi
             if(span is null&&nodes[i].Uid==nodes[stop].Uid)
             {
                 double sdkMeters=nodes[i].DistanceToEndMeters-nodes[stop].DistanceToEndMeters;
-                if(!double.IsFinite(sdkMeters)||sdkMeters<=0)return Missing($"同接口导航行程没有有效正距离：{start.Uid:X16}");
-                if(prefabLengths is null)return Missing($"同接口预制件行程缺少原生路线查询：{start.Uid:X16}");
+                if(!double.IsFinite(sdkMeters)||sdkMeters<=0)return Missing($"Same-interface route span has no valid positive distance: {start.Uid:X16}");
+                if(prefabLengths is null)return Missing($"Same-interface prefab span lacks a native path query: {start.Uid:X16}");
                 var loops=owners.OfType<Prefab>().Where(p=>p.Nodes.Any(n=>n.Uid==start.Uid))
                     .SelectMany(p=>prefabLengths(p,start.Uid,start.Uid).Select(d=>new Span(p,d,true))).ToArray();
-                if(loops.Length==0)return Missing($"同接口预制件没有有效闭环：{start.Uid:X16}");
+                if(loops.Length==0)return Missing($"Same-interface prefab has no valid loop: {start.Uid:X16}");
                 if(loops.Length==1)span=loops[0];
                 else
                 {
@@ -76,7 +76,7 @@ public sealed class RouteJourneyEstimator(GameMapData map,Func<Road,bool,SpeedLi
                     // Scale is only a lane-candidate hint; the chosen distance remains native PPD geometry.
                     var scales=new[]{map.Header?.NormalScale,map.Header?.CityScale}
                         .OfType<float>().Where(v=>float.IsFinite(v)&&v>0).Distinct().ToArray();
-                    if(scales.Length==0)return Missing("地图缩放未就绪，无法选择同接口原生路径");
+                    if(scales.Length==0)return Missing("Map scale is unavailable, so a same-interface native path cannot be selected");
                     span=loops.OrderBy(p=>scales.Min(scale=>Math.Abs(p.Length*scale-sdkMeters)))
                         .ThenBy(p=>p.Length).First();
                 }
@@ -98,17 +98,17 @@ public sealed class RouteJourneyEstimator(GameMapData map,Func<Road,bool,SpeedLi
                         }
                         if(Owners(end).Any(o=>o.Uid!=prefab.Uid))break;
                     }
-                if(candidates.Count!=1)return Missing($"导航连接缺失或归属不唯一：{start.Uid:X16}");
+                if(candidates.Count!=1)return Missing($"Route connection is missing or has ambiguous ownership: {start.Uid:X16}");
                 (span,stop)=candidates[0];
             }
-            if(!double.IsFinite(span.Length)||span.Length<0||span.Item is Road&&span.Length==0)return Missing("宿主道路长度无效");
+            if(!double.IsFinite(span.Length)||span.Length<0||span.Item is Road&&span.Length==0)return Missing("The host road length is invalid");
             spans.Add(span);i=stop-1;
         }
         var speeds=new double?[spans.Count];
         for(int i=0;i<spans.Count;i++)if(spans[i].Item is Road road)
         {
             var speed=categorySpeed(road,spans[i].Forward);
-            if(speed.Kph is not >0)return Missing($"道路类别限速未就绪：{road.Uid:X16}；{speed.Reason}");
+            if(speed.Kph is not >0)return Missing($"Road class speed limit is unavailable: {road.Uid:X16}; {speed.Reason}");
             speeds[i]=speed.Kph is >0?speed.Kph:null;
         }
         // Consecutive prefabs borrow the closest road category on either side.
@@ -121,7 +121,7 @@ public sealed class RouteJourneyEstimator(GameMapData map,Func<Road,bool,SpeedLi
             if(spans[i].IsTransfer){following=null;continue;}
             if(spans[i].Item is Road){following=speeds[i];continue;}
             speeds[i]=behind[i] is {} a&&following is {} b?Math.Min(a,b):behind[i]??following;
-            if(speeds[i] is null)return Missing("预制件没有可用的相邻道路类别限速");
+            if(speeds[i] is null)return Missing("The prefab has no usable speed limit from an adjacent road class");
         }
         double meters=0,seconds=0;
         for(int i=0;i<spans.Count;i++)

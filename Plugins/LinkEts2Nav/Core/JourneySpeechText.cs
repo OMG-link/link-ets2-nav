@@ -70,7 +70,7 @@ internal sealed record JourneySpeechText(string Heading, string DistanceNumber, 
     }
 
     // NavigationPrompts.Number keeps its 0..9999 contract. Larger numbers in a journey are
-    // displayed as ASCII; a recording reads that number in groups of 万 and 亿.
+    // displayed as ASCII; a recording reads that number in groups of ten thousand and one hundred million.
     internal static string BelowTenThousand(int value)
     {
         if (value is < 0 or > 9999) throw new ArgumentOutOfRangeException(nameof(value));

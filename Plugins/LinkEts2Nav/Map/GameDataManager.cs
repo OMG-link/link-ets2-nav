@@ -362,7 +362,7 @@ public sealed class GameDataManager:IDisposable
             // An unfiltered path can be absent from the player graph because of access rules.
             if(description is not null&&PrefabLaneTopology.Reaches(prefab,description,entry.Uid,exit.Uid))continue;
             var definition=resource is null?$"model {prefab.Model}":resource;
-            throw new InvalidDataException($"Prefab {uid:X16} ({definition}) has no native lane path for SDK passage {entry.Uid:X16} → {exit.Uid:X16}.");
+            throw new InvalidDataException($"Prefab {uid:X16} ({definition}) has no native lane path for SDK passage {entry.Uid:X16} to {exit.Uid:X16}.");
         }
     }
 

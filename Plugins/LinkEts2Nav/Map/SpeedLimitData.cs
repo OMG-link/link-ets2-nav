@@ -104,7 +104,7 @@ public sealed record SpeedLimitData(
     public LimitRegionIndex? RegionIndex { get; init; }
     public IReadOnlyList<string> Diagnostics { get; init; } = [];
     public static SpeedLimitData Empty { get; } = new(new Dictionary<ulong,LimitRoad>(),[],[],
-        new Dictionary<string,TruckSpeedLimit>(),null,"限速资源尚未加载");
+        new Dictionary<string,TruckSpeedLimit>(),null,"Speed limit resources have not loaded");
 }
 public sealed record SpeedLimitResult(int? Kph, string Reason)
 {

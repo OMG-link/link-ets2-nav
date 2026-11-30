@@ -280,7 +280,7 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
                         // completion callback. A missing callback times out in
                         // Ets2LaGuidanceAudioPlayer; device recovery can retry it.
                         usage?.PlaybackFailed(job.Speech.Text);
-                        log("语音播放超时，保留待播项："+ex.Message);
+                        log("Speech playback timed out; keeping the pending cue: "+ex.Message);
                         lock(gate)
                         {
                             if (job.Generation == generation) RecordPlayback(job, completed: false);
@@ -314,7 +314,7 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
                     if(receipt is not null)
                     {
                         PlaybackCompleted?.Invoke(job.Speech, receipt);
-                        log("语音播放完成："+(job.Result.Audio?.SpokenText??"提示音")+" 事件="+job.Speech.EventId);
+                        log("Speech playback completed: "+(job.Result.Audio?.SpokenText??"alert tone")+" event="+job.Speech.EventId);
                         Played?.Invoke(job.Result.Audio is {} audio
                             ?job.Speech with{Text=audio.SpokenText,Content=null}:job.Speech);
                     }

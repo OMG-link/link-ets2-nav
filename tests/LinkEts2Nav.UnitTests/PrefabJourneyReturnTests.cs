@@ -37,8 +37,8 @@ public sealed class PrefabJourneyReturnTests
     public void RepeatedInterfaceCannotBeDroppedOrEstimatedAsZeroWithoutNativeReturnGeometry()
     {
         var s=Return(439.6382);
-        Assert.Contains("缺少原生路线查询",new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category")).Estimate(s.Route).Failure);
-        Assert.Contains("没有有效闭环",new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),
+        Assert.Contains("lacks a native path query",new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category")).Estimate(s.Route).Failure);
+        Assert.Contains("has no valid loop",new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),
             prefabLengths:(_,_,_)=>[]).Estimate(s.Route).Failure);
     }
 

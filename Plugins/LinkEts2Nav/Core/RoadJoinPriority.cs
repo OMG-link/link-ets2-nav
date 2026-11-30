@@ -35,7 +35,7 @@ public static class RoadJoinPriorityScorer
         RoadJoinPriority Unknown(string reason)=>new(null,entries,[],null,reason);
         bool Finite(double? value)=>value is {} v&&double.IsFinite(v);
         var missing=entries.Where(e=>e.Failure is not null||!Finite(e.DirectionDifferenceDegrees)).ToArray();
-        if(missing.Length>0)return Unknown("竞争入口数据不足："+string.Join("；",missing.Select(e=>$"{e.Entry:X16} {e.Failure??"方向缺失"}")));
+        if(missing.Length>0)return Unknown("Incomplete data for competing entrances: "+string.Join("; ",missing.Select(e=>$"{e.Entry:X16} {e.Failure??"heading missing"}")));
         double SlopeWeight(RoadJoinEntryMeasurement e)
         {
             double? difference=e.SlopeDifferenceDegrees;
@@ -53,7 +53,7 @@ public static class RoadJoinPriorityScorer
         var scores=entries.Select((e,i)=>new RoadJoinEntryScore(e,slopes>0?10*slopeWeights[i]/slopes:0,10*DirectionWeight(e)/directions,10d*e.LaneCount/lanes))
             .OrderByDescending(s=>s.Total).ToArray();
         double margin=scores[0].Total-scores[1].Total;
-        if(margin<RequiredMargin)return new(null,entries,scores,margin,$"最高分优势 {margin:F3}，不足 {RequiredMargin:F0} 分");
-        return new(scores[0].Measurement.Entry,entries,scores,margin,$"主路领先全部其他入口至少 {margin:F3} 分");
+        if(margin<RequiredMargin)return new(null,entries,scores,margin,$"The leading score margin of {margin:F3} is below the required {RequiredMargin:F0} points");
+        return new(scores[0].Measurement.Entry,entries,scores,margin,$"The main entrance leads every other entrance by at least {margin:F3} points");
     }
 }

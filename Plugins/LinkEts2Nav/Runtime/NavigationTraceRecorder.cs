@@ -23,7 +23,7 @@ public sealed class NavigationTraceRecorder : IAsyncDisposable
             try { await WriteAsync(directory, maximumBytes).ConfigureAwait(false); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                onError?.Invoke("运动采样已停止：" + ex);
+                onError?.Invoke("Motion sampling stopped: " + ex);
             }
             finally { queue.Writer.TryComplete(); }
         });
@@ -62,7 +62,7 @@ public sealed class NavigationTraceRecorder : IAsyncDisposable
         // A failed worker must retain its original type and throw site. Only a
         // normally completed recorder has the known "recording stopped" outcome.
         await worker.ConfigureAwait(false);
-        throw new IOException("运动记录已停止，无法固定保存回放。");
+        throw new IOException("Motion recording has stopped; the replay cannot be saved.");
     }
 
     private async Task WriteAsync(string directory, long maximumBytes)
@@ -104,7 +104,9 @@ public sealed class NavigationTraceRecorder : IAsyncDisposable
                     data.SessionId, data.Vehicle, data.IsVehicleUsable, data.RouteAvailability,data.PositionSignal,data.FerryUse,data.FerryArrival,data.IsTransportPending,data.TrafficSignals,
                     Route = new { data.Route.Revision, data.Route.Availability, data.Route.ReceivedAt,
                         data.Route.MayBeTruncated, Nodes = includeNodes ? data.Route.Nodes : null },
-                    frame.Map.Sectors, frame.Map.Cameras, Decisions = frame.Diagnostic.Cameras, frame.Diagnostic.Navigation, frame.Diagnostic.CurrentSpeedLimit, frame.Diagnostic.Guidance,frame.Diagnostic.TrafficLight
+                    frame.Map.Sectors, frame.Map.Cameras, Decisions = frame.Diagnostic.Cameras,
+                    Navigation = frame.Diagnostic.Navigation is { } navigation ? navigation with { State = navigation.DiagnosticState } : null,
+                    frame.Diagnostic.CurrentSpeedLimit, frame.Diagnostic.Guidance, frame.Diagnostic.TrafficLight
                 }, Json);
                 string line = Serialize(nodes != lastNodes);
                 int size = System.Text.Encoding.UTF8.GetByteCount(line) + 1;

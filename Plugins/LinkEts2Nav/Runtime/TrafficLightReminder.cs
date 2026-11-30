@@ -44,11 +44,11 @@ public sealed class TrafficSignalBinder
 
     public TrafficSignalSelection? Match(GameDataSnapshot game,NearbyMapSnapshot nearby,NavigationDiagnostic navigation,out string reason)
     {
-        reason="等待停止线前的唯一受控车道";
+        reason="Waiting for a unique controlled lane before the stop line";
         if(game.Vehicle is not {} vehicle)return null;
         var position=new Vector3((float)vehicle.X,(float)vehicle.Y,(float)vehicle.Z);
         bool routed=game.RouteAvailability==RouteAvailability.Available;
-        if(!routed&&game.RouteAvailability!=RouteAvailability.None){reason="导航状态不确定";return null;}
+        if(!routed&&game.RouteAvailability!=RouteAvailability.None){reason="Route state is ambiguous";return null;}
         if(!routed)PrepareUnroutedApproach(nearby);
         var selected=routed?navigation.LaneRoute?.Sections.Select(s=>s.Path).ToArray()??[]:
             throughTraffic!.Edges.SelectMany(p=>p.LanePaths).ToArray();
@@ -63,22 +63,22 @@ public sealed class TrafficSignalBinder
         var closest=candidates[0];
         // Selected navigation curves may span several future intersections. Only the nearest stop applies.
         if(candidates.Any(c=>c.Control.Id!=closest.Control.Id&&Math.Abs(c.Distance!.Value-closest.Distance!.Value)<1))
-        {reason="停止线灯组归属不唯一";return null;}
+        {reason="The stop line has an ambiguous signal group";return null;}
         if(!routed)
         {
             var approach=paths!.GetPath(position,vehicle.ForwardDirection,game.Route,RouteAvailability.None);
             if(!approach.Any(e=>e.EndNodeUid==closest.Path.EntryNodeUid))
-            {reason="无导航时尚未证明必经该路口";return null;}
+            {reason="Without a route, the junction has not been established as unavoidable";return null;}
             var alternatives=throughTraffic!.From(closest.Path.EntryNodeUid).SelectMany(p=>p.LanePaths).ToArray();
             if(alternatives.Length==0||alternatives.Select(p=>First(p,nearby.TrafficSignals)?.Id).Any(id=>id!=closest.Control.Id))
-            {reason="无导航且前向延续不共享单一灯组";return null;}
+            {reason="Without a route, forward continuations do not share a single signal group";return null;}
         }
         var matches=game.TrafficSignals.Signals.Where(s=>closest.Control.Lamps.Any(l=>Vector3.Distance(l.Position,s.Position)<=1.5f
             &&Math.Abs(Quaternion.Dot(l.Rotation,s.Rotation))>=.985f)).ToArray();
-        if(matches.Length==0){reason="没有匹配的实时灯组位置及朝向";return null;}
+        if(matches.Length==0){reason="No live signal group matches the position and heading";return null;}
         if(matches.Select(s=>s.Phase).Distinct().Count()!=1||matches.Max(s=>s.PhaseRemaining)-matches.Min(s=>s.PhaseRemaining)>.25f)
-        {reason="同组实时灯色或倒计时不一致";return null;}
-        reason="已绑定必经受控灯组";
+        {reason="Live phase or countdown differs within the group";return null;}
+        reason="Bound the unavoidable signal group";
         return new(closest.Control,matches.MaxBy(s=>s.PhaseRemaining)!,game.TrafficSignals.ReceivedAt,closest.Distance!.Value);
     }
     private static IEnumerable<PrefabLanePath> ParallelApproaches(LaneNavigationPlan route,NearbyMapSnapshot nearby)
@@ -135,14 +135,14 @@ public sealed class TrafficLightReminderPolicy
     {
         if(session!=data.SessionId){Reset();session=data.SessionId;}
         if(!data.IsVehicleUsable||data.Vehicle is not {SdkActive:true,Paused:false} vehicle)
-        {ClearTiming();return new(new("暂停或定位失效，撤销准备提醒"));}
+        {ClearTiming();return new(new("Paused or position unavailable; reminder withdrawn"));}
         if(selection is null){ClearTiming();return new(new(missingReason));}
         var signal=selection.Signal;
         TrafficLightDiagnostic Diagnostic(string state,bool queued=false)=>new(state,selection.Control.Id,signal.Phase,
             signal.PhaseRemaining,selection.StopDistance,clockVerified,queued);
         if(now<selection.ReceivedAt||now-selection.ReceivedAt>TimeSpan.FromMilliseconds(500)
             ||now<vehicle.ReceivedAt||now-vehicle.ReceivedAt>TimeSpan.FromSeconds(1))
-        {ClearTiming();return new(Diagnostic("实时灯色或车辆样本已过期"));}
+        {ClearTiming();return new(Diagnostic("Live signal phase or vehicle sample is stale"));}
         string key=selection.Control.Id;
         bool changed=target!=key;
         bool newRed=signal.Phase==SignalPhase.Red&&(changed||phase!=SignalPhase.Red
@@ -162,17 +162,17 @@ public sealed class TrafficLightReminderPolicy
         if(previousAt==default||phase!=signal.Phase||(selection.ReceivedAt-previousAt).TotalSeconds>=.05)
         {previousAt=selection.ReceivedAt;remaining=signal.PhaseRemaining;phase=signal.Phase;}
         if(Math.Abs(vehicle.SpeedMetersPerSecond)>StoppedSpeedTolerance)
-        {stoppedAt=null;return new(Diagnostic("车辆仍在移动，不提醒"));}
+        {stoppedAt=null;return new(Diagnostic("Vehicle is still moving; reminder withheld"));}
         stoppedAt??=now;
-        if(signal.Phase!=SignalPhase.Red)return new(Diagnostic("当前不是红灯等待相位"));
-        if(!clockVerified||now-progressAt>TimeSpan.FromMilliseconds(500))return new(Diagnostic("等待验证倒计时按现实秒连续更新"));
-        if(now-stoppedAt<TimeSpan.FromMilliseconds(400))return new(Diagnostic("等待确认车辆完全停止"));
-        if(signal.PhaseRemaining<=0)return new(Diagnostic("红灯转换时间已到，撤销准备提醒"));
-        if(notified)return new(Diagnostic("本次红灯等待已提醒"));
-        if(signal.PhaseRemaining>1)return new(Diagnostic("红灯尚未进入一秒准备区间"));
-        if(!audioReady)return new(Diagnostic("固定提醒音频尚未预热就绪"));
+        if(signal.Phase!=SignalPhase.Red)return new(Diagnostic("Signal is outside the red waiting phase"));
+        if(!clockVerified||now-progressAt>TimeSpan.FromMilliseconds(500))return new(Diagnostic("Waiting to verify that the countdown advances in real seconds"));
+        if(now-stoppedAt<TimeSpan.FromMilliseconds(400))return new(Diagnostic("Waiting to confirm the vehicle has stopped"));
+        if(signal.PhaseRemaining<=0)return new(Diagnostic("Red phase expired; reminder withdrawn"));
+        if(notified)return new(Diagnostic("This red phase has already been announced"));
+        if(signal.PhaseRemaining>1)return new(Diagnostic("The red phase has not reached its final second"));
+        if(!audioReady)return new(Diagnostic("The recorded reminder audio is not ready"));
         notified=true;
-        return new(Diagnostic("已安排红灯即将变绿提醒",true),selection.Control.Id+":red:"+cycle);
+        return new(Diagnostic("Scheduled the upcoming green signal reminder",true),selection.Control.Id+":red:"+cycle);
     }
     internal void Reset()
     {
@@ -201,13 +201,13 @@ public sealed class TrafficLightReminderRuntime
     }
     public TrafficLightDiagnostic Process(GameDataSnapshot data,NearbyMapSnapshot map,NavigationDiagnostic navigation,DateTimeOffset now)
     {
-        if(!enabled){guidance.WithdrawNotifications(Source);return new("实验提醒已关闭");}
-        string reason="等待车辆及灯组数据";
+        if(!enabled){guidance.WithdrawNotifications(Source);return new("Experimental reminder disabled");}
+        string reason="Waiting for vehicle and signal group data";
         var selected=data.IsVehicleUsable?binder.Match(data,map,navigation,out reason):null;
         var decision=policy.Update(data,selected,now,reason,guidance.IsPrepared(Text));
         // A preparation notice expires when the binding, red phase or waiting condition no longer applies.
         if(decision.NoticeId is {} id)guidance.Notify(Source,data.SessionId,new(id,Text));
-        else if(decision.Diagnostic.State!="本次红灯等待已提醒")guidance.WithdrawNotifications(Source);
+        else if(decision.Diagnostic.State!="This red phase has already been announced")guidance.WithdrawNotifications(Source);
         return decision.Diagnostic;
     }
     public TrafficLightDiagnostic Suspend(GameDataSnapshot data,DateTimeOffset now,string reason)

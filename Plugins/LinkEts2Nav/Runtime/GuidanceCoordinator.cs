@@ -88,7 +88,7 @@ public sealed class GuidanceCoordinator
         if(!notifications.Add((source,notification.Id)))return;
         lastQueued[source]=notification.Text;
         string id="notification:"+notification.Id;
-        log("即时语音入队："+notification.Text+" 事件="+id);
+        log("Immediate speech queued: "+notification.Text+" event="+id);
         playback?.Notify(source,notification);
         Queued?.Invoke(new(source,id,id,0,notification.Priority,notification.Text)
             {IsNotification=true,Content=notification.Content});
@@ -221,7 +221,7 @@ public sealed class GuidanceCoordinator
         Reset(preserveJourney: true);
         session = arrival.CurrentSessionId;
         routes.ResumeAfterFerry(session);
-        log("已确认轮渡抵达："+arrival.SourceId+" → "+arrival.TargetId+"；空间状态已重置，继续原导航旅程。");
+        log("Confirmed ferry arrival: "+arrival.SourceId+" to "+arrival.TargetId+"; spatial state reset and the original journey continues.");
         return true;
     }
 
@@ -263,7 +263,7 @@ public sealed class GuidanceCoordinator
                 else
                 {
                     nextJourneyEstimate=now.AddSeconds(5);
-                    if(journeyEstimateFailure!=estimate.Failure)log("行程估算暂不可用："+estimate.Failure);
+                    if(journeyEstimateFailure!=estimate.Failure)log("Journey estimate is temporarily unavailable: "+estimate.Failure);
                     journeyEstimateFailure=estimate.Failure;
                 }
             }
@@ -286,12 +286,12 @@ public sealed class GuidanceCoordinator
         latest=Scheduler.Update(Timeline,now,data.Vehicle!.SpeedMetersPerSecond,null,false,AnalysisAudioReady);
         foreach(var result in latest)
         {
-            if(result.Disposition==TriggerDisposition.Ended){log("语音系列结束："+result.Event.SequenceId);continue;}
+            if(result.Disposition==TriggerDisposition.Ended){log("Speech sequence ended: "+result.Event.SequenceId);continue;}
             if(result.Disposition!=TriggerDisposition.Queued)continue;
             var t=result.Trigger;
             var item=QueuedGuidanceSpeech.From(result);
             lastQueued[result.Source]=t.Text;
-            log("语音触发入队："+t.Text+" 事件="+result.Event.Id+" 触发点="+t.Id);
+            log("Speech trigger queued: "+t.Text+" event="+result.Event.Id+" trigger="+t.Id);
             Queued?.Invoke(item);
         }
         }

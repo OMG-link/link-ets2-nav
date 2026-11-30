@@ -20,10 +20,10 @@ public sealed class NavigationLogIntegrationTests(LocalHostFixture fixture) : IC
         void Observe(Tuple<string, string> entry)
         {
             if (!entry.Item2.Contains("[LinkEts2Nav]")) return;
-            if (entry.Item2.Contains("后台扫描已启动")) started.TrySetResult();
-            if (entry.Item2.Contains("等待 ETS2 当前地图就绪")) waiting.TrySetResult();
-            if (entry.Item2.Contains("后台扫描已停止")) stopped.TrySetResult();
-            if (entry.Item2.Contains("缺少随导航安装的语音工具 DLL")) missing.TrySetResult();
+            if (entry.Item2.Contains("Background scanning started")) started.TrySetResult();
+            if (entry.Item2.Contains("Waiting for the current ETS2 map")) waiting.TrySetResult();
+            if (entry.Item2.Contains("Background scanning stopped")) stopped.TrySetResult();
+            if (entry.Item2.Contains("Bundled speech worker DLL is missing")) missing.TrySetResult();
         }
         const string mode = "LinkEts2Nav.NavigationOnly";
         AppContext.TryGetSwitch(mode, out bool previousMode);

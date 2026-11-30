@@ -76,6 +76,8 @@ internal static class Program
             }
             catch (Exception ex) when (ex is IOException or SocketException or Win32Exception or PlatformNotSupportedException)
             {
+                Logger.Warn(settings is null ? $"Could not start the settings server ({ex.GetType().Name})."
+                    : $"Could not launch the default browser ({ex.GetType().Name}).");
                 Console.Error.WriteLine(settings is null ? "本机设置页面未能启动，导航将继续运行。" : "未能打开默认浏览器，请使用上方的导航设置地址。");
             }
             Logger.Info("Standalone navigation is running. Open ETS2 with scs-telemetry and the matching ETS2LA SDK enabled. Press Ctrl+C to exit.");

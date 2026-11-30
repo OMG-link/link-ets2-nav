@@ -6,7 +6,7 @@ using TruckLib.ScsMap;
 namespace LinkEts2Nav.Map;
 
 public sealed class JunctionOfflineContractException(string contract, string context, string evidence)
-    : NavigationContractException($"离线契约异常 [{contract}] {context}. {evidence} Reproduce with scripts/audit-junction-lanes.ps1.")
+    : NavigationContractException($"Offline contract violation [{contract}] {context}. {evidence} Reproduce with scripts/audit-junction-lanes.ps1.")
 {
     public string Contract { get; } = contract;
     public string Evidence { get; } = evidence;
@@ -116,7 +116,7 @@ internal sealed class JunctionV3Planner(IEnumerable<PrefabPermissionSource> sour
                 continue;
             }
 
-            string details = $"object {port.Object:X16}, interface {port.Node:X16}, input curves [{string.Join(',', inputs)}], spread {spread:F6}°";
+            string details = $"object {port.Object:X16}, interface {port.Node:X16}, input curves [{string.Join(',', inputs)}], spread {spread:F6} deg";
             var adjacent = connected(port.Node).Where(item => item.Uid != port.Object).DistinctBy(item => item.Uid).ToArray();
             if (adjacent.Length == 0 && missing?.Invoke(port.Node) is MissingMapObjects dependency)
                 return new(empty, dependency);
@@ -346,7 +346,7 @@ internal sealed class JunctionV3Planner(IEnumerable<PrefabPermissionSource> sour
                 var positions = groups.Select(group => Vector3.Dot(current[group[0]].Position - section, lateralAxis)).ToArray();
                 double gap = positions.Zip(positions.Skip(1), (a, b) => (double)b - a).DefaultIfEmpty(double.PositiveInfinity).Min();
                 double spread = HeadingSpread(groups.SelectMany(group => group.Select(i => current[i].Heading)).ToArray());
-                diagnostic = $"section {keys[reference.Curves[where.Index]]}@{where.Parameter:F6}, minimum spacing {gap:F6} m, heading spread {spread:F6}°";
+                diagnostic = $"section {keys[reference.Curves[where.Index]]}@{where.Parameter:F6}, minimum spacing {gap:F6} m, heading spread {spread:F6} deg";
                 if (gap < MinimumSpacing || spread > MaximumHeadingDegrees + 1e-6) return null;
                 var lanes = groups.Select((group, n) =>
                 {

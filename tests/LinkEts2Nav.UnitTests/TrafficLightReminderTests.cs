@@ -22,7 +22,7 @@ public sealed class TrafficLightReminderTests
     {
         var policy=new TrafficLightReminderPolicy();
         Step(policy,0,1.4f);Step(policy,.2,1.2f);Assert.NotNull(Step(policy,.4,1).NoticeId);
-        Assert.NotEqual("本次红灯等待已提醒",Step(policy,1.4,0).Diagnostic.State);
+        Assert.NotEqual("This red phase has already been announced",Step(policy,1.4,0).Diagnostic.State);
     }
     private static readonly DateTimeOffset Start=DateTimeOffset.Parse("2026-11-15T00:00:00Z");
     private static readonly TrafficSignalControl Control=new(1,0,0,new(10,0,0),Vector3.UnitX,

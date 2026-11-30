@@ -44,7 +44,7 @@ public sealed class LaneMergeOriginTests
         var kept=Lane(43,200,30,0,0);
         var graph=SourceGeometryFixture.Graph([Edge("prefab:42:0:1",ending,main),Road(100),Edge("prefab:43:2:1",kept)]);
         var result=new LaneMergeOriginClassifier(graph).Classify(ending,20,main,20);
-        Assert.Equal(LaneMergeKind.Uncertain,result.Kind);Assert.Contains("未确认",result.Reason);
+        Assert.Equal(LaneMergeKind.Uncertain,result.Kind);Assert.Contains("unverified",result.Reason);
     }
 
     [Fact]

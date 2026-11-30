@@ -35,7 +35,7 @@ public static class JunctionExitSides
                 ComponentContinuityKind.Hard or ComponentContinuityKind.Soft
                     when other.Issue is null&&other.Turn is {Kind:not ComponentTurnKind.Unknown,
                         Side:NavigationSide.Left or NavigationSide.Right} turn=>turn.Side,
-                _=>throw new NotSupportedException($"Prefab {prefabUid:X16}, entrance {entryNodeUid:X16}, outlet {other.ExitNodeUid:X16}: 出口没有已确立的主侧关系或转向结果，无法依据现有用例及已确立规则类推处理方式。")
+                _=>throw new NotSupportedException($"Prefab {prefabUid:X16}, entrance {entryNodeUid:X16}, outlet {other.ExitNodeUid:X16}: The outlet has no established main or side role or turn classification. The existing cases and rules do not cover it.")
             };
         }
         return new(sides,issues);
@@ -59,6 +59,6 @@ public static class JunctionExitSides
             if(other.EntryOrders.Max()<selected.EntryOrders.Min())return NavigationSide.Left;
             if(other.EntryOrders.Min()>selected.EntryOrders.Max())return NavigationSide.Right;
         }
-        throw new NotSupportedException($"Prefab {selected.PrefabUid:X16}, entrance {selected.EntryNodeUid:X16}, outlets {selected.ExitNodeUid:X16}/{other.ExitNodeUid:X16}: 继承车道集合 [{string.Join(',',selected.EntryOrders)}]/[{string.Join(',',other.EntryOrders)}] 交错、重叠、相同或缺少比较基准，无法依据现有用例及已确立规则类推处理方式。");
+        throw new NotSupportedException($"Prefab {selected.PrefabUid:X16}, entrance {selected.EntryNodeUid:X16}, outlets {selected.ExitNodeUid:X16}/{other.ExitNodeUid:X16}: Inherited lane sets [{string.Join(',',selected.EntryOrders)}]/[{string.Join(',',other.EntryOrders)}] are interleaved, overlapping, identical or lack a common reference. The existing cases and rules do not cover them.");
     }
 }

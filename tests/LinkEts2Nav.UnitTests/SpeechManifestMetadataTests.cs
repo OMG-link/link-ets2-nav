@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
+using ETS2LA.Logging;
 using System.Text.Json.Nodes;
 using LinkEts2Nav.Runtime;
 using LinkEts2Nav.Speech;
@@ -89,8 +91,20 @@ public sealed class SpeechManifestMetadataTests : IDisposable
         var settings = new SpeechPackSettings(root);
         var generation = new SpeechPackGeneration(root, settings, () => null);
         var prior = await generation.SelectPackAsync(good, Token);
-        var response = await Import(bad, generation, Token);
-        Assert.Equal(400, response.Status); Assert.Contains("格式", response.Message);
+        var logged = new ConcurrentQueue<string>();
+        void Observe(Tuple<string, string> entry)
+        {
+            if (entry.Item2.Contains(bad, StringComparison.Ordinal)) logged.Enqueue(entry.Item2);
+        }
+        Logger.OnLog += Observe;
+        try
+        {
+            var response = await Import(bad, generation, Token);
+            Assert.Equal(400, response.Status);
+            Assert.Equal("语音包或配置文件的格式或内容校验失败。", response.Message);
+            Assert.Contains("Could not apply the speech pack", Assert.Single(logged));
+        }
+        finally { Logger.OnLog -= Observe; }
         Assert.Same(prior, settings.Pending);
         Assert.Throws<InvalidDataException>(() => PreGeneratedSpeech.Load(bad));
         Assert.Equal(("fallback", false), new SpeechPack(bad, Cache).Generate("右转。", _ => ("fallback", false)));

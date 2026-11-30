@@ -12,7 +12,7 @@
 <div style="padding:32px;max-width:1100px">
     <h1>Link ETS2 Nav</h1>
     <p>测速预警与基础导航 · 开发诊断</p>
-    <p>@snapshot.State</p>
+    <p>@snapshot.DiagnosticState</p>
     <button type="button" class="link-nav-action" disabled="@previewing" @onclick="PreviewAudio">@(previewing ? "试听中…" : "试听预警音")</button>
     <p>@audioMessage</p>
     <details style="margin:16px 0">
@@ -24,7 +24,7 @@
         <button type="button" class="link-nav-action" @onclick="RefreshSpeechUsage">刷新</button>
         <button type="button" class="link-nav-action" disabled="@(exportingSpeechUsage || SpeechUsageReports.Current is null)" @onclick="ExportSpeechUsage">@(exportingSpeechUsage?"导出中…":"导出 JSON / CSV")</button>
         <p role="status">@speechUsageMessage</p>
-        @if(SpeechUsageReports.Current?.LastError is {} usageError){<p>@usageError；播放不受影响，内存统计仍可导出。</p>}
+        @if(SpeechUsageReports.Current?.LastError is not null){<p>语音统计保存失败；播放不受影响，内存统计仍可导出。</p>}
         @if(speechUsage is {} usage)
         {
             <p>累计 @usage.Entries.Count 种文本 · @usage.CollectionSessions 次收集会话 · 当前视图显示前100条；导出包含全部文本。</p>
@@ -56,7 +56,7 @@
     @if (snapshot.Navigation is { } navigation)
     {
         <h2>基础导航</h2>
-        <p>@navigation.State</p>
+        <p>@navigation.DiagnosticState</p>
         @if (navigation.Next is { } next)
         {
             <p>下一操作：@NavigationPrompts.Action(next.Kind) · 沿路 @next.DistanceMeters.ToString("F0") 米</p>
@@ -151,7 +151,11 @@
         if(exportingSpeechUsage||SpeechUsageReports.Current is not {} store)return;
         exportingSpeechUsage=true;
         try{string directory=await store.ExportAsync();speechUsageMessage="已导出全部统计："+directory;RefreshSpeechUsage();}
-        catch(Exception ex){speechUsageMessage="导出失败："+ex.Message;}
+        catch(Exception ex)
+        {
+            NavigationLogReporter.ReportFailure("Speech usage export failed", ex);
+            speechUsageMessage="导出失败：请检查目录权限和可用空间。";
+        }
         finally{exportingSpeechUsage=false;}
     }
     private bool previewing;
@@ -163,7 +167,7 @@
         audioMessage = "正在提交试听请求……";
         try
         {
-            ETS2LA.Logging.Logger.Info("[[LinkEts2Nav]] 手动试听预警音（不计为探头预警）。");
+            ETS2LA.Logging.Logger.Info("[[LinkEts2Nav]] Manual warning tone preview (excluded from camera warning counts).");
             var announcer = new Ets2LaWarningAnnouncer(cancellationToken: stop.Token);
             bool queued = await Task.Run(() => announcer.TryPlay(), stop.Token);
             audioMessage = queued ? "试听请求已提交；若未听到声音，请检查宿主音频设置和日志。" : "试听未能提交，请查看音频错误日志。";
@@ -179,9 +183,15 @@
 
     private void ReportAudioPreviewFailure(Exception error)
     {
-        audioMessage = "试听失败：" + error.Message;
-        if(error is FileNotFoundException { FileName: { } file }) audioMessage += " 文件：" + file;
-        string detail = "[[LinkEts2Nav]] 预警音试听失败：" + error.ToString().Replace("[", "[[").Replace("]", "]]");
+        audioMessage = "试听失败：" + (error switch
+        {
+            FileNotFoundException { FileName: { } file } => "找不到音频文件：" + file,
+            InvalidDataException { Message: WarningAudioOptions.UnsupportedFormat } => "音频须为 WAV、OGG、MP3 或 FLAC 格式。请先解码 FMOD 音频库。",
+            InvalidDataException or System.Text.Json.JsonException => "音频设置格式无效，请检查 LinkEts2Nav.Audio.json。",
+            IOException or UnauthorizedAccessException => "无法读取音频设置或文件，请检查 LinkEts2Nav.Audio.json 和文件权限。",
+            _ => "请检查音频设置和文件。"
+        });
+        string detail = "[[LinkEts2Nav]] Warning tone preview failed: " + error.ToString().Replace("[", "[[").Replace("]", "]]");
         ETS2LA.Logging.Logger.Warn(detail);
     }
 

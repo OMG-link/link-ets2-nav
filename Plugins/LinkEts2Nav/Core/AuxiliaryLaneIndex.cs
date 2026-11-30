@@ -127,7 +127,7 @@ public sealed class AuxiliaryLaneIndex
             var pending=new Stack<WalkState>();pending.Push(new(origin,side,main,count,sections,length,[]));
             void Missing(string reason,MapQueryIssue? issue=null)
             {
-                if(length<=500)diagnostics.Add($"辅助车道结构未完成：{id}；{reason}");
+                if(length<=500)diagnostics.Add($"Incomplete auxiliary lane structure: {id}; {reason}");
                 mapIssues.Add((issue??new MapQueryFailure(MapQueryFailureKind.Ambiguous,reason)) with{QueryAnchor=queryAnchor});
             }
             while(pending.TryPop(out var state))
@@ -146,19 +146,19 @@ public sealed class AuxiliaryLaneIndex
                     if(next.Length==0)
                     {
                         if (seam is not null) break;
-                        const string reason="下游原生道路/预制件尚未加载";
+                        const string reason="Downstream native road or prefab has not loaded";
                         Missing(reason,missingConnection?.Invoke(previous.EndNodeUid)
                             ??new MapQueryFailure(MapQueryFailureKind.UnresolvedReference,reason));break;
                     }
                     var roads=next.Where(e=>NativeLaneGraph.Prefab(e) is null).ToArray();
                     if(roads.Length>0)
                     {
-                        if(roads.Length!=1||next.Length!=1){Missing("同方向普通道路连接不唯一");break;}
-                        var road=roads[0];if(!visited.Add(NativeRoadKey.Of(road))){Missing("原生连接闭环");break;}
+                        if(roads.Length!=1||next.Length!=1){Missing("Multiple ordinary road connections in the same direction");break;}
+                        var road=roads[0];if(!visited.Add(NativeRoadKey.Of(road))){Missing("Native connection forms a loop");break;}
                         double span=RouteGeometry.Length(road);
                         sections.Add(new(road,0,span,length,Read(side),Read(main)));length+=span;previous=road;continue;
                     }
-                    if(next.Select(NativeLaneGraph.Prefab).Distinct().Count()!=1){Missing("控制接口对应多个预制件");break;}
+                    if(next.Select(NativeLaneGraph.Prefab).Distinct().Count()!=1){Missing("Control interface is shared by multiple prefabs");break;}
                     // These are known, ordinary exclusions, not incomplete map data.
                     if(next.Any(e=>e.Junction?.IsJunction==true))break;
                     var previousPaths = seam is null ? [] : graph.InPrefab(previous).Where(e=>e.EndNodeUid==previous.EndNodeUid).SelectMany(e=>e.LanePaths).ToArray();
@@ -170,7 +170,7 @@ public sealed class AuxiliaryLaneIndex
                     if(sidePaths.Length==0||mainPaths.Length==0)
                     {
                         if (seam is not null) break;
-                        const string reason="车道继承缺少原生连接";
+                        const string reason="Lane inheritance is missing a native connection";
                         Missing(reason,missingConnection?.Invoke(previous.EndNodeUid)
                             ??new MapQueryFailure(MapQueryFailureKind.UnresolvedReference,reason));break;
                     }
@@ -197,7 +197,7 @@ public sealed class AuxiliaryLaneIndex
                             bool? sideLeft=side.Max()<main.Min()?true:side.Min()>main.Max()?false:null;
                             bool conflict=explicitCommands.Any(c=>c.FirstEnds==false)||directions.Length>1
                                 ||sideLeft is {} location&&directions.Any(d=>d==location);
-                            if(conflict)diagnostics.Add($"辅助车道合流方向冲突：{id}；原生合流转向灯与入口主路群/侧向不一致，保留区间但不按评分生成并入方向");
+                            if(conflict)diagnostics.Add($"Auxiliary lane merge direction conflict: {id}; the native blinker disagrees with the main lane group or side. Keeping the span without deriving a merge direction from the score.");
                             terminals.Add(new(edge,positions.Min(),false,false,true){SideOrders=Read(side),MainOrders=Read(main),
                                 NativeMoveLeft=!conflict&&directions.Length==1?directions[0]:null,DirectionConflict=conflict});
                         }
@@ -209,8 +209,8 @@ public sealed class AuxiliaryLaneIndex
                         double finish=length+(merged?terminals.Where(t=>t.Merges).Select(t=>t.EndMeters).DefaultIfEmpty().Min():0);
                         if(finish<=0)break;
                         bool? left=side.Max()<main.Min()?true:side.Min()>main.Max()?false:null;
-                        if(mainEntrance is null)diagnostics.Add($"辅助车道区间已确认：{id}；主路身份尚未确定");
-                        if(left is null)diagnostics.Add($"辅助车道区间已确认：{id}；辅助群与主路群序位交错，无法得到唯一横向方向");
+                        if(mainEntrance is null)diagnostics.Add($"Auxiliary lane span confirmed: {id}; the main road is unresolved");
+                        if(left is null)diagnostics.Add($"Auxiliary lane span confirmed: {id}; the auxiliary and main lanes interleave, so the merge has no unique lateral direction");
                         corridors.Add(new(id+":end:"+next[0].Id+":"+string.Join(',',sections.Select(s=>s.Edge.Id)),startKind,merged?AuxiliaryBoundaryKind.NativeMerge:AuxiliaryBoundaryKind.SeparateExit,
                             origin,mainEntrance,initial,Array.AsReadOnly(sections.ToArray()),Array.AsReadOnly(terminals.ToArray()),finish,left));
                     }
@@ -222,10 +222,10 @@ public sealed class AuxiliaryLaneIndex
                         var sp=sidePaths.Where(p=>p.ExitNodeUid==continuation.EndNodeUid).ToArray();
                         var mp=mainPaths.Where(p=>p.ExitNodeUid==continuation.EndNodeUid).ToArray();
                         if(sp.Length==0||mp.Length==0)continue;
-                        if(visited.Contains(NativeRoadKey.Of(continuation))){Missing("原生预制件连接闭环");continue;}
-                        if(spansMultipleGroups(sp)||spansMultipleGroups(mp)){Missing("同一车道群的输出车道数不一致");continue;}
+                        if(visited.Contains(NativeRoadKey.Of(continuation))){Missing("Native prefab connection forms a loop");continue;}
+                        if(spansMultipleGroups(sp)||spansMultipleGroups(mp)){Missing("Outgoing lane count varies within the same lane group");continue;}
                         var sideNext=sp.Select(p=>p.ExitOrder).ToHashSet();var mainNext=mp.Select(p=>p.ExitOrder).ToHashSet();
-                        if(sideNext.Overlaps(mainNext)){Missing("车道汇合缺少可定位的原生公共曲线");continue;}
+                        if(sideNext.Overlaps(mainNext)){Missing("Lane merge has no identifiable shared native curve");continue;}
                         double nativeLength=RouteGeometry.Length(continuation);
                         var extended=new List<AuxiliaryLaneSection>(sections){new(continuation,0,nativeLength,length,Read(side),Read(main))};
                         var seen=new HashSet<NativeRoadKey>(visited){NativeRoadKey.Of(continuation)};

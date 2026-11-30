@@ -76,19 +76,19 @@ public static class ComponentContinuity
             var entry=offered.Select(l=>l.EntryOrder).Distinct().Order().ToArray();
             var exit=offered.Select(l=>l.ExitOrder).Distinct().Order().ToArray();
             if((kind is ComponentContinuityKind.Hard or ComponentContinuityKind.Soft)&&sides.Length>1)
-            {turn=null;issue=new MapQueryFailure(MapQueryFailureKind.Ambiguous,"同一组件入口的车道动作方向冲突");}
+            {turn=null;issue=new MapQueryFailure(MapQueryFailureKind.Ambiguous,"Lanes at the same component entrance require conflicting maneuver directions");}
             return new(edge.Id,uid,edge.StartNodeUid,edge.EndNodeUid,isMain,kind,action,end,start,finish,
                 entry,exit,input,output,legalExitCount,
                 turn,
                 Array.AsReadOnly(lanes.ToArray()),issue??lanes.Select(l=>l.Issue).OfType<MapQueryIssue>().FirstOrDefault())
             {StructuralConstraintId=constraints.Length==0?null:string.Join('|',constraints)};
         }
-        if(lanes.Count==0)return Result(ComponentContinuityKind.Unknown,issue:new MapQueryFailure(MapQueryFailureKind.InvalidData,"组件没有原生车道结果"));
+        if(lanes.Count==0)return Result(ComponentContinuityKind.Unknown,issue:new MapQueryFailure(MapQueryFailureKind.InvalidData,"The component produced no native lane results"));
         if(lanes.All(l=>l.InComponent&&l.Fate==ComponentLaneFate.Separates))
-            return Result(ComponentContinuityKind.Singular,issue:new MapQueryFailure(MapQueryFailureKind.Ambiguous,"奇异入口：全部车道在汇入组件内分离"));
+            return Result(ComponentContinuityKind.Singular,issue:new MapQueryFailure(MapQueryFailureKind.Ambiguous,"Singular entrance: all lanes split within the merge component"));
         if(lanes.Any(l=>l.Fate==ComponentLaneFate.Unresolved))
             return Result(ComponentContinuityKind.Unknown,issue:lanes.Select(l=>l.Issue).OfType<MapQueryIssue>().FirstOrDefault()
-                ??new MapQueryFailure(MapQueryFailureKind.Ambiguous,"组件车道来源或主线资格未确认"));
+                ??new MapQueryFailure(MapQueryFailureKind.Ambiguous,"Component lane origin or mainline eligibility could not be verified"));
         bool hard=lanes.All(l=>l.InComponent&&l.Fate==ComponentLaneFate.Dies);
         bool soft=!hard&&lanes.All(l=>(l.Fate is ComponentLaneFate.Dies or ComponentLaneFate.Separates)
             &&l.TerminalDistanceFromExitMeters<=WindowMeters);

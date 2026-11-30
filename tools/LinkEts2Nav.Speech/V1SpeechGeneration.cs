@@ -33,6 +33,10 @@ public sealed class V1SpeechGeneration
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     private readonly string cache;
     private readonly ContextClipCache clipCache;
+    private readonly string model;
+    private readonly string voice;
+    private readonly bool supportsCuts;
+    private readonly Func<string, byte[]?>? readProviderCache;
     private readonly List<V1IssuedRequest> issued = [];
     private readonly Dictionary<string, Candidate> heat = new(StringComparer.Ordinal);
     private readonly HashSet<string> fixedKeys;
@@ -50,14 +54,29 @@ public sealed class V1SpeechGeneration
         : this(seed, budget, cache, DefaultFixedJobs()) { }
 
     internal V1SpeechGeneration(int seed, long budget, string cache, IEnumerable<V1SpeechJob> fixedJobs)
+        : this(seed, budget, Path.Combine(cache, QwenPackGenerator.Model, QwenPackGenerator.Voice),
+            QwenPackGenerator.Model, QwenPackGenerator.Voice, true, fixedJobs) { }
+
+    internal V1SpeechGeneration(int seed, long budget, string cache, string model, string voice, bool supportsCuts,
+        IEnumerable<V1SpeechJob> fixedJobs, Func<string, byte[]?>? readProviderCache = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(budget);
         this.seed = seed;
         this.budget = budget;
-        this.cache = Path.Combine(cache, QwenPackGenerator.Model, QwenPackGenerator.Voice);
-        clipCache = new(Path.Combine(this.cache, "fragments"), QwenPackGenerator.Model, QwenPackGenerator.Voice);
+        this.cache = cache;
+        this.model = model;
+        this.voice = voice;
+        this.supportsCuts = supportsCuts;
+        this.readProviderCache = readProviderCache;
+        clipCache = new(Path.Combine(cache, "fragments"), model, voice);
         this.fixedJobs = fixedJobs.DistinctBy(Key).ToArray();
         fixedKeys = this.fixedJobs.Select(Key).ToHashSet(StringComparer.Ordinal);
+    }
+
+    internal void PlanOrdered(IEnumerable<V1SpeechJob> jobs, CancellationToken token)
+    {
+        selection = Select(jobs.DistinctBy(Key).Select(job => new Candidate(job, 0)).ToArray(), token);
+        finished = true;
     }
 
     public void AddCue(string text, IEnumerable<V1SpeechJob> parts)
@@ -105,16 +124,32 @@ public sealed class V1SpeechGeneration
             .ToDictionary(group => group.Key, group => new V1RecordingPlan(group.Key,
                 group.OrderBy(job => job.Key, StringComparer.Ordinal).ToArray()), StringComparer.Ordinal);
         var available = new HashSet<string>(StringComparer.Ordinal);
+        var coveredByCache = new HashSet<string>(StringComparer.Ordinal);
+        if (!supportsCuts)
+            foreach (var plan in plans.Values)
+            {
+                int end = 0;
+                foreach (var part in plan.Targets.OrderBy(job => job.Fragment!.StartChar))
+                {
+                    token.ThrowIfCancellationRequested();
+                    var fragment = part.Fragment!;
+                    if (fragment.StartChar != end || clipCache.Read(part.Key, fragment) is null) break;
+                    end = fragment.EndChar;
+                }
+                if (end == plan.Source.Length) coveredByCache.Add(plan.Source);
+            }
         var chosen = new List<V1SpeechSelection>();
         long left = budget;
         foreach (var row in candidates)
         {
             var job = row.Job;
             token.ThrowIfCancellationRequested();
+            if (job.Fragment is null && coveredByCache.Contains(job.Input)) continue;
             var plan = job.Fragment is null ? null : plans[job.Input];
             string request = RequestKey(job.Input, plan);
             bool cached = available.Contains(request) || (job.Fragment is {} fragment
                 ? clipCache.Read(job.Key, fragment) is not null : ReadWhole(job.Input) is not null);
+            if (job.Fragment is not null && !supportsCuts && !cached) continue;
             long cost = cached ? 0 : SpeechBudgetUnits.Count(job.Input);
             if (cost > left) break;
             left -= cost;
@@ -138,7 +173,7 @@ public sealed class V1SpeechGeneration
             wav.Position = 0;
             return PcmAudio.Read(wav);
         }
-        catch (Exception error) when (SpeechPackFormat.IsReadFailure(error)) { return null; }
+        catch (Exception error) when (SpeechPackFormat.IsReadFailure(error)) { return readProviderCache?.Invoke(input); }
     }
 
     public V1SpeechReport Report() => new(seed, budget, batches.ToArray(), selection, selection.Sum(row => row.Units), spent)
@@ -151,23 +186,17 @@ public sealed class V1SpeechGeneration
         {
             key ??= await QwenPackGenerator.ReadKeyAsync(keys);
             cancel.ThrowIfCancellationRequested();
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-            timeout.CancelAfter(TimeSpan.FromSeconds(90));
-            var events = new List<TimestampOutput>();
-            bool timing = plan is not null;
-            byte[] pcm = await QwenPackGenerator.GenerateAsync(key, input, timeout.Token, timestamps: timing,
-                observeOutput: timing ? (item, samples) => events.Add(new(item, samples)) : null,
-                inputSent: charged);
-            return new(pcm, timing ? new(1, input, SpeechPack.Hash(pcm), events.ToArray()) : null);
+            return await QwenPackGenerator.RecordAsync(key, input, plan is not null, charged, cancel);
         }, token);
     }
 
     internal async Task GenerateAsync(string output, Func<string, bool, Action, CancellationToken, Task<Carrier>> synthesize,
-        CancellationToken token) => await GenerateAsync(output, (input, plan, charged, cancel) =>
-            synthesize(input, plan is not null, charged, cancel), token);
+        CancellationToken token, Action<long, int, int>? progress = null) =>
+        await GenerateAsync(output, (input, plan, charged, cancel) =>
+            synthesize(input, plan is not null, charged, cancel), token, progress);
 
     private async Task GenerateAsync(string output, Func<string, V1RecordingPlan?, Action, CancellationToken, Task<Carrier>> synthesize,
-        CancellationToken token)
+        CancellationToken token, Action<long, int, int>? progress = null)
     {
         if (!finished) throw new InvalidOperationException("Speech sampling has not reached its stopping condition.");
         if (selection.Length == 0) return;
@@ -189,6 +218,7 @@ public sealed class V1SpeechGeneration
                 token.ThrowIfCancellationRequested();
                 spent += cost;
                 issued.Add(new(input, plan?.Id, cost));
+                progress?.Invoke(spent, whole.Count, fragments.Count);
             }, token);
         }
 
@@ -231,6 +261,7 @@ public sealed class V1SpeechGeneration
                         clip = clipCache.Read(job.Key, job.Fragment!);
                         if (clip is null)
                         {
+                            if (!supportsCuts) continue;
                             if (!await FillMissing(plan)) break;
                             clip = prepared[job.Key];
                             prepared.Remove(job.Key);
@@ -252,6 +283,7 @@ public sealed class V1SpeechGeneration
                     }
                     whole.Add(job.Key, samples);
                 }
+                progress?.Invoke(spent, whole.Count, fragments.Count);
             }
 
             if (whole.Count + fragments.Count == 0) return;
@@ -259,7 +291,7 @@ public sealed class V1SpeechGeneration
             async Task Build(string directory, Dictionary<string, byte[]> clips)
             {
                 if (clips.Count == 0) return;
-                await SpeechPackBuilder.BuildAsync(directory, QwenPackGenerator.Model, QwenPackGenerator.Voice, clips.Keys,
+                await SpeechPackBuilder.BuildAsync(directory, model, voice, clips.Keys,
                     (text, _) => Task.FromResult(clips[text]), cancellationToken: token);
                 var manifest = SpeechPackFormat.ReadManifest(Path.Combine(directory, "manifest.json"), token: token);
                 foreach (var clip in manifest.Entries) SpeechPackFormat.ValidateEntry(directory, clip);

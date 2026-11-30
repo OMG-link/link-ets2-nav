@@ -31,12 +31,13 @@ internal static class PopularSpeechPack
                 PackGenerationException error => error.Code,
                 HttpRequestException => "http",
                 JsonException => "template",
+                InvalidDataException when e.Data["SpeechFragment"] is string => "fragment",
                 InvalidDataException => "pack",
                 UnauthorizedAccessException or IOException => "storage",
                 _ => "worker"
             };
             int? http = e is HttpRequestException { StatusCode: { } httpStatus } ? (int)httpStatus : null;
-            Send(status with { Kind = "error", Code = code, HttpStatus = http });
+            Send(status with { Kind = "error", Code = code, HttpStatus = http, Fragment = e.Data["SpeechFragment"] as string });
             return 2;
         }
     }
@@ -69,7 +70,8 @@ internal static class PopularSpeechPack
                 CopyDirectory(output, stage, token, owned);
             }
             var entries = CopySource(job.SourcePack, previous, stage, audio, token);
-            await BuildRecordings(job, audio, stage, entries, progress, token);
+            await BuildRecordings(job, audio.Profile, audio.ReadCached, audio.SynthesizeAsync, audio.SupportsCuts,
+                stage, entries, progress, token);
             var result = new PackManifest(1, job.Model, job.Voice, entries.Values.ToArray()) { ApiProfile = audio.Profile };
             await using (var file = File.Create(Path.Combine(stage.FullName, "manifest.json")))
                 await JsonSerializer.SerializeAsync(file, result, new JsonSerializerOptions { WriteIndented = true }, token);
@@ -102,81 +104,105 @@ internal static class PopularSpeechPack
         {
             token.ThrowIfCancellationRequested();
             string sourceFile = Path.Combine(source.FullName, entry.File);
-            if (!File.Exists(sourceFile) || File.GetAttributes(sourceFile).HasFlag(FileAttributes.ReparsePoint) ||
-                !BudgetSpeechSource.Verified(sourceFile, entry.Sha256)) throw new PackGenerationException("source");
+            if (!File.Exists(sourceFile) || File.GetAttributes(sourceFile).HasFlag(FileAttributes.ReparsePoint)) throw new PackGenerationException("source");
+            SpeechPackFormat.ValidateEntry(source.FullName, entry);
             string target = Path.Combine(stage.FullName, entry.File);
             File.Copy(sourceFile, target, true);
             string origin = entry.ExactOnly ? "" : entry.VoiceProfile ?? pack!.ApiProfile ?? "";
             entries.Add(entry.Text, entry with { VoiceProfile = origin == audio.Profile ? null : origin });
-            if (!entry.ExactOnly && !entry.Composed && origin == audio.Profile) audio.AddVerified(entry.Text, target);
         }
         return entries;
     }
 
-    private static async Task BuildRecordings(GenerationJob job, BudgetSpeechSource audio, DirectoryInfo stage,
-        Dictionary<string, PackEntry> entries, Action<GenerationReply> progress, CancellationToken token)
+    internal static async Task BuildRecordings(GenerationJob job, string profile, Func<string, byte[]?>? readCached,
+        Func<string, bool, Action, CancellationToken, Task<V1SpeechGeneration.Carrier>> synthesize,
+        bool supportsCuts, DirectoryInfo stage, Dictionary<string, PackEntry> entries,
+        Action<GenerationReply> progress, CancellationToken token)
     {
-        var rows = job.Candidates.Select(BudgetPhrase.From).ToArray();
-        var retained = entries.ToDictionary(pair => pair.Key, pair => !pair.Value.ExactOnly && pair.Value.Composed, StringComparer.Ordinal);
-        var costs = new Dictionary<string, long>(StringComparer.Ordinal);
-        for (int i = 0; i < rows.Length; i++)
+        var ordered = job.Candidates.OrderByDescending(c => c.PlayedCount).ThenByDescending(c => c.PreparationMilliseconds)
+            .ThenBy(c => c.Text, StringComparer.Ordinal).ToArray();
+        var retained = ordered.Where(c => entries.ContainsKey(c.Text)).Select(c => entries[c.Text]).ToArray();
+        int retainedComposed = retained.Count(entry => entry.Composed);
+        int retainedWhole = retained.Length - retainedComposed;
+        IEnumerable<V1SpeechJob> Jobs()
         {
-            var row = rows[i];
-            if (retained.ContainsKey(row.Text)) continue;
-            token.ThrowIfCancellationRequested();
-            if (!costs.ContainsKey(row.Text)) costs.Add(row.Text, await audio.CostAsync(row.Text, token));
-            // A free exact recording dominates every alternative for this phrase. Its clauses
-            // will still be checked if a different, uncovered phrase actually needs them.
-            if (costs[row.Text] == 0) { rows[i] = row with { Parts = [] }; continue; }
-            foreach (string input in row.Parts)
+            foreach (var candidate in ordered)
             {
-                token.ThrowIfCancellationRequested();
-                if (!costs.ContainsKey(input)) costs[input] = await audio.CostAsync(input, token);
+                if (entries.ContainsKey(candidate.Text)) continue;
+                var parts = SpeechFragmentPlan.Resolve(new(candidate.Text, candidate.Content));
+                var fills = parts.Where(part => !part.Fixed).Select(part => part.Text).ToArray();
+                foreach (var part in parts)
+                    yield return new(part.Key, part.Text,
+                        new(part.Text, candidate.Text, fills, part.Start, part.Start + part.Text.Length));
+                yield return new(candidate.Text, candidate.Text, null);
             }
         }
-        var recordings = SpeechBudgetPlanner.Select(rows, retained, costs, job.Budget, token);
-        if (recordings.Length == 0) throw new PackGenerationException("budget");
-        var status = new GenerationReply("progress", Total: recordings.Length, Budget: job.Budget);
-        progress(status);
-        foreach (var recording in recordings)
+
+        var generator = new V1SpeechGeneration(0, job.Budget, Path.Combine(job.CacheDirectory, profile),
+            job.Model, job.Voice, supportsCuts, [], readCached);
+        generator.PlanOrdered(Jobs(), token);
+        int total = retained.Length + generator.Report().Selection.Count;
+        if (total == 0) throw new PackGenerationException("budget");
+        string generated = Path.Combine(stage.FullName, ".generated-" + Guid.NewGuid().ToString("N"));
+        int completed = retained.Length, whole = retainedWhole, composed = retainedComposed;
+        long used = 0;
+        void Report(long units, int exact, int clips)
         {
-            token.ThrowIfCancellationRequested();
-            if (recording.Inputs.Length > 0)
-            {
-                long required = recording.Inputs.Distinct(StringComparer.Ordinal).Where(input => !audio.HasClip(input))
-                    .Sum(input => (long)SpeechBudgetUnits.Count(input));
-                if (required > job.Budget - status.IssuedUnits)
-                {
-                    if (status.Completed == 0) throw new PackGenerationException("budget");
-                    progress(status with { Total = status.Completed });
-                    break;
-                }
-                string filename = SpeechPack.FileName(recording.Text), target = Path.Combine(stage.FullName, filename);
-                using var joined = new MemoryStream();
-                foreach (string input in recording.Inputs)
+            used = units;
+            whole = retainedWhole + exact;
+            composed = retainedComposed + clips;
+            completed = whole + composed;
+            progress(new("progress", Completed: completed, Total: total, Budget: job.Budget, IssuedUnits: used,
+                WholeCount: whole, ComposedCount: composed));
+        }
+
+        Report(0, 0, 0);
+        await generator.GenerateAsync(generated, synthesize, token, Report);
+        if (completed == 0) throw new PackGenerationException("budget");
+        try
+        {
+            if (ReadManifest(generated) is {} generatedRoot)
+                foreach (var entry in generatedRoot.Entries)
                 {
                     token.ThrowIfCancellationRequested();
-                    string path = await audio.AcquireAsync(input, () =>
-                    {
-                        token.ThrowIfCancellationRequested();
-                        status = status with { IssuedUnits = status.IssuedUnits + SpeechBudgetUnits.Count(input) };
-                        progress(status);
-                    }, token);
-                    if (!recording.Composed) File.Copy(path, target, true);
-                    else
-                    {
-                        byte[] samples = PcmAudio.Read(path);
-                        if (samples.Length > PcmAudio.MaximumWaveBytes - 44 - joined.Length) throw new PackGenerationException("wav");
-                        joined.Write(samples);
-                    }
+                    File.Copy(Path.Combine(generated, entry.File), Path.Combine(stage.FullName, entry.File), overwrite: true);
+                    entries[entry.Text] = entry;
                 }
-                if (recording.Composed) PcmAudio.Write(target, joined.ToArray());
-                entries[recording.Text] = new(recording.Text, filename, BudgetSpeechSource.HashFile(target)) { Composed = recording.Composed };
+            string producedFragments = Path.Combine(generated, NavigationSpeechPack.DirectoryName);
+            if (ReadManifest(producedFragments) is {} produced)
+            {
+                string destination = stage.CreateSubdirectory(NavigationSpeechPack.DirectoryName).FullName;
+                var previous = ReadManifest(destination);
+                var compatible = previous is not null && previous.Model == produced.Model && previous.Voice == produced.Voice
+                    && previous.ApiProfile == profile;
+                var clips = (compatible ? previous!.Entries : []).ToDictionary(entry => entry.Text, StringComparer.Ordinal);
+                foreach (var entry in produced.Entries)
+                {
+                    token.ThrowIfCancellationRequested();
+                    File.Copy(Path.Combine(producedFragments, entry.File), Path.Combine(destination, entry.File), overwrite: true);
+                    clips[entry.Text] = entry;
+                }
+                await using var manifest = File.Create(Path.Combine(destination, "manifest.json"));
+                await JsonSerializer.SerializeAsync(manifest, produced with { ApiProfile = profile, Entries = clips.Values.ToArray() },
+                    cancellationToken: token);
+                string provenance = Path.Combine(stage.FullName, "context-provenance.json");
+                var records = new List<JsonElement>();
+                if (compatible && File.Exists(provenance))
+                {
+                    using var prior = JsonDocument.Parse(File.ReadAllText(provenance));
+                    if (prior.RootElement.ValueKind == JsonValueKind.Array)
+                        records.AddRange(prior.RootElement.EnumerateArray().Where(record =>
+                            !record.TryGetProperty("Key", out var key) || !produced.Entries.Any(e => e.Text == key.GetString()))
+                            .Select(record => record.Clone()));
+                }
+                using var current = JsonDocument.Parse(File.ReadAllText(Path.Combine(generated, "context-provenance.json")));
+                records.AddRange(current.RootElement.EnumerateArray().Select(record => record.Clone()));
+                await File.WriteAllTextAsync(provenance, JsonSerializer.Serialize(records), token);
             }
-            status = status with { Completed = status.Completed + 1, WholeCount = status.WholeCount + (recording.Composed ? 0 : 1),
-                ComposedCount = status.ComposedCount + (recording.Composed ? 1 : 0) };
-            progress(status);
         }
+        finally { CleanUp(generated); }
+        total = completed;
+        Report(used, whole - retainedWhole, composed - retainedComposed);
     }
 
     private static PackManifest? ReadManifest(string directory)

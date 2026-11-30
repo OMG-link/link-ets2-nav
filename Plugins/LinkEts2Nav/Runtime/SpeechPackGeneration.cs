@@ -18,7 +18,8 @@ public sealed record SpeechPackGenerationRequest(string Endpoint = "", string Mo
     {
         if (Budget <= 0) return "字／单词预算须为正整数。";
         if (Source == "local") return null;
-        if (Source != "api") return "请选择内置 Kokoro 或语音 API。";
+        if (Source == "qwen") return string.IsNullOrWhiteSpace(ApiKey) || ApiKey.Any(char.IsControl) ? "请填写有效的 Qwen API 密钥。" : null;
+        if (Source != "api") return "请选择合成来源。";
         if (!HttpAddress(Endpoint) || string.IsNullOrWhiteSpace(Model) || string.IsNullOrWhiteSpace(Voice))
             return "请填写有效的 HTTP 或 HTTPS API 地址、模型和音色。";
         return null;
@@ -150,6 +151,9 @@ public sealed class SpeechPackGeneration
                     output, cache, selection.ResolvedDirectory, request.Budget, LocalModelDirectory: options.ModelDirectory,
                     LocalThreads: options.Threads, LocalCacheDirectory: options.CacheDirectory);
             }
+            else if (request.Source == "qwen")
+                job = new("", GenerationJob.QwenModel, GenerationJob.QwenVoice, request.ApiKey, DefaultRequestTemplate,
+                    "", "", candidates, output, cache, selection.ResolvedDirectory, request.Budget, UseQwen: true);
             else
                 job = new(request.Endpoint, request.Model, request.Voice, request.ApiKey, template, request.AuthHeader,
                     request.AuthPrefix, candidates, output, cache, selection.ResolvedDirectory, request.Budget);
@@ -210,7 +214,7 @@ public sealed class SpeechPackGeneration
                 throw new Failure("语音播放统计包含无效或重复的记录。");
         }
         var candidates = usage.Entries.Where(e => e.PlayedCount > 0)
-            .Select(e => new GenerationCandidate(e.Text, e.PlayedCount, e.PreparationMilliseconds)).ToArray();
+            .Select(e => new GenerationCandidate(e.Text, e.PlayedCount, e.PreparationMilliseconds, e.Content)).ToArray();
         if (candidates.Length == 0) throw new Failure("尚无实际播放的短语。行驶并播放导航提示后可生成。");
         return candidates;
     }
@@ -263,6 +267,8 @@ public sealed class SpeechPackGeneration
     private async Task<bool> ReadProgressAsync(StreamReader output, GenerationJob job)
     {
         bool done = false;
+        long maximumItems = job.Candidates.Sum(candidate =>
+            1L + LinkEts2Nav.Core.SpeechFragmentPlan.Resolve(new(candidate.Text, candidate.Content)).Count);
         while (await output.ReadLineAsync() is { } line)
         {
             var reply = JsonSerializer.Deserialize<GenerationReply>(line);
@@ -271,7 +277,7 @@ public sealed class SpeechPackGeneration
             if (done || reply is null || reply.Kind is not ("progress" or "done") || reply.Budget != job.Budget
                 || reply.IssuedUnits < prior.IssuedUnits || reply.IssuedUnits > job.Budget || reply.WholeCount < prior.WholeCount
                 || reply.ComposedCount < prior.ComposedCount || (long)reply.WholeCount + reply.ComposedCount != reply.Completed
-                || reply.Completed > reply.Total || reply.Total > job.Candidates.Length || reply.Kind == "done" && (reply.Total == 0 || reply.Completed != reply.Total))
+                || reply.Completed > reply.Total || reply.Total > maximumItems || reply.Kind == "done" && (reply.Total == 0 || reply.Completed != reply.Total))
                 throw new Failure("语音生成工具返回了无效的进度。");
             done = reply.Kind == "done";
             lock (gate) status = status with { Completed = reply.Completed, Total = reply.Total, IssuedUnits = reply.IssuedUnits,
@@ -288,6 +294,7 @@ public sealed class SpeechPackGeneration
         "template" => "请求模板须为 JSON 对象，并包含值为 {{text}} 的字符串。",
         "auth" => "请检查 API 密钥、认证请求头和前缀。",
         "wav" => "API 返回的音频须为 24 kHz、单声道、16 位 PCM WAV。",
+        "fragment" => $"无法验证片段的切点：{reply.Fragment}。",
         "http" when reply.HttpStatus is >= 100 and <= 599 => $"语音 API 返回 HTTP {reply.HttpStatus}。",
         "http" => "无法连接语音 API，或响应超过音频大小上限。",
         "timeout" => "语音 API 请求超时。",

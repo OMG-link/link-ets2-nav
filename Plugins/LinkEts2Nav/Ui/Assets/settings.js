@@ -47,8 +47,13 @@
   }
   function sourceView() {
     const local = $("source").value === "local";
-    $("api-fields").hidden = local;
-    $("api-fields").disabled = local;
+    const custom = $("source").value === "api";
+    $("api-fields").hidden = !custom;
+    $("api-fields").disabled = !custom;
+    $("key-fields").hidden = local;
+    $("key-fields").disabled = local;
+    $("api-key").required = !local && !custom;
+    $("api-key-label").textContent = custom ? "API 密钥（可选）" : "Qwen API 密钥";
     $("local-help").hidden = !local;
   }
   $("source").addEventListener("change", sourceView);
@@ -91,6 +96,7 @@
     try {
       if (!/^\d+$/.test(budget) || BigInt(budget) <= 0n || BigInt(budget) > 9223372036854775807n)
         throw new Error("字／单词预算须为不超过 9223372036854775807 的正整数。");
+      if (input.source === "qwen") input.apiKey = $("api-key").value;
       if (input.source === "api") {
         const template = $("request-template").value.trim();
         if (template) {

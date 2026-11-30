@@ -48,6 +48,7 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
         PackManifest? pack = null;
         byte[]? exactSamples = null;
         string? exactHash = null;
+        var exactSource = SpeechAudioSource.Recording;
         try
         {
             if(directory is not null&&File.Exists(Path.Combine(directory,"manifest.json")))
@@ -61,6 +62,7 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
                     using var bytes=new MemoryStream();
                     source.CopyTo(bytes);
                     exactSamples=bytes.ToArray();exactHash=exact.Sha256;
+                    if (exact.Composed) exactSource = SpeechAudioSource.RecordedFragments;
                 }
             }
         }
@@ -71,10 +73,10 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
             string target=Path.Combine(cacheDirectory,"qwen-"+exactHash+".wav");
             if(File.Exists(target)&&new FileInfo(target).Length==exactSamples.Length
                 &&string.Equals(SpeechPackFormat.HashFile(target),exactHash,StringComparison.OrdinalIgnoreCase))
-                return new(target,true,text,SpeechAudioSource.Recording);
+                return new(target,true,text,exactSource);
             using var source=new MemoryStream(exactSamples,false);
             PcmAudio.Copy(target,source);
-            return new(target,false,text,SpeechAudioSource.Recording);
+            return new(target,false,text,exactSource);
         }
 
         var content=utterance.Content;

@@ -27,11 +27,16 @@
             <select id="source">
               <option value="local">内置 Kokoro（本机）</option>
               <option value="api">自定义语音 API</option>
+              <option value="qwen">Qwen（支持录音切分）</option>
             </select>
             <p class="help" id="local-help">使用本机语音设置中的模型、音色和线程数。</p>
             <label for="speech-budget">最多生成多少个字／单词</label>
             <input id="speech-budget" class="number" type="text" inputmode="numeric" pattern="[0-9]+" value="10000" required aria-describedby="budget-help">
             <p class="help" id="budget-help">每个汉字、单词和完整数字各计 1，空格和标点不计。复用有效录音不消耗预算。</p>
+            <fieldset id="key-fields" disabled hidden>
+              <label for="api-key" id="api-key-label">API 密钥</label>
+              <input id="api-key" type="password" autocomplete="off" maxlength="8192">
+            </fieldset>
             <fieldset id="api-fields" disabled hidden>
               <label for="endpoint">API 地址</label>
               <input id="endpoint" type="url" placeholder="https://api.example.com/v1/audio/speech" required maxlength="2048">
@@ -39,8 +44,6 @@
                 <div><label for="model">模型</label><input id="model" required maxlength="256" placeholder="服务提供的模型名"></div>
                 <div><label for="voice">音色</label><input id="voice" required maxlength="256" placeholder="音色名称或 ID"></div>
               </div>
-              <label for="api-key">API 密钥 <small>可选</small></label>
-              <input id="api-key" type="password" autocomplete="off" maxlength="8192">
               <details>
                 <summary>高级请求设置</summary>
                 <label for="request-template">请求 JSON</label>

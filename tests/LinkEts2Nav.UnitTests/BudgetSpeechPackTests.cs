@@ -85,19 +85,18 @@ public sealed class BudgetSpeechPackTests : IDisposable
         File.ReadAllText(Path.Combine(root, pack, "manifest.json")))!;
 
     [Fact]
-    public async Task SharesNaturalClausesAndKeepsVerifiedRecordingsAndImportedResources()
+    public async Task WholeOnlySourceKeepsVerifiedRecordingsAndImportedResources()
     {
-        string[] prefixes = ["五百米后，", "两百米后，", "一公里后，"];
-        string[] tails = ["向左转。", "向右转。", "靠右行驶。"];
-        const string hot = "红灯即将变绿。", original = "现有录音。";
-        string[] clauses = prefixes.Concat(tails).ToArray();
-        byte Sample(string t) => (byte)(Array.IndexOf(clauses, t) + 2);
-        await using var api = await Api(Sample);
-        var candidates = (from p in prefixes from t in tails select new Candidate(p + t, 10))
-            .Prepend(new(hot, 40)).Append(new(original, 7)).ToArray();
+        const string hot = "红灯即将变绿。", next = "五百米后，向左转。", original = "现有录音。", legacy = "旧的拼接。";
+        await using var api = await Api(_ => 2);
+        Candidate[] candidates = [new(hot, 40), new(next, 10), new(original, 7), new(legacy, 6)];
         string source = Path.Combine(root, "original");
-        await SpeechPackBuilder.BuildAsync(source, "import", "original", [original, "其他录音。"],
+        var manifest = await SpeechPackBuilder.BuildAsync(source, "import", "original", [original, "其他录音。", legacy],
             (_, _) => Task.FromResult<byte[]>([91, 0]), cancellationToken: TestContext.Current.CancellationToken);
+        File.WriteAllText(Path.Combine(source, "manifest.json"), JsonSerializer.Serialize(manifest with
+        {
+            Entries = manifest.Entries.Select(entry => entry with { Composed = entry.Text == legacy }).ToArray()
+        }));
         string names = Directory.CreateDirectory(Path.Combine(source, "CityNames")).FullName;
         await File.WriteAllTextAsync(Path.Combine(names, "extra.txt"), "original language", TestContext.Current.CancellationToken);
         string journey = Directory.CreateDirectory(Path.Combine(source, "Journey")).FullName;
@@ -106,32 +105,20 @@ public sealed class BudgetSpeechPackTests : IDisposable
         File.WriteAllText(Path.Combine(navigation, "manifest.json"), "{}");
         File.WriteAllText(Path.Combine(source, "context-provenance.json"), "{}");
 
-        var first = await Run(api, "original", "first", candidates, 28);
+        var first = await Run(api, "original", "first", candidates, 13);
         Assert.Equal("done", first.GetProperty("Kind").GetString());
-        Assert.Equal(28, first.GetProperty("IssuedUnits").GetInt64());
-        Assert.Equal(2, first.GetProperty("WholeCount").GetInt32());
-        Assert.Equal(9, first.GetProperty("ComposedCount").GetInt32());
-        Assert.Equal(clauses.Append(hot).Order(), spoken.Order());
-        var firstPack = ReadPack("first");
-        Assert.Equal(12, firstPack.Entries.Length);
-        foreach (string p in prefixes)
-            foreach (string t in tails)
-            {
-                var entry = Assert.Single(firstPack.Entries, e => e.Text == p + t);
-                Assert.True(entry.Composed);
-                Assert.Equal(new byte[] { Sample(p), 0, Sample(t), 0 }, PcmAudio.Read(Path.Combine(root, "first", entry.File)));
-            }
+        Assert.Equal(13, first.GetProperty("IssuedUnits").GetInt64());
+        Assert.Equal(3, first.GetProperty("WholeCount").GetInt32());
+        Assert.Equal(1, first.GetProperty("ComposedCount").GetInt32());
+        Assert.Equal(new[] { hot, next }, spoken);
 
-        string next = prefixes[0] + tails[0];
-        var second = await Run(api, "first", "second", [new(next, 100), new(original, 10)], 7);
+        var second = await Run(api, "first", "second", candidates, 1);
         Assert.Equal("done", second.GetProperty("Kind").GetString());
-        Assert.Equal(1, second.GetProperty("WholeCount").GetInt32());
         Assert.Equal(0, second.GetProperty("IssuedUnits").GetInt64());
-        Assert.Equal(7, spoken.Count);
+        Assert.Equal(2, spoken.Count);
         var after = ReadPack("second");
-        Assert.Equal(12, after.Entries.Length);
-        Assert.True(Assert.Single(after.Entries, e => e.Text == next).Composed);
-        Assert.Equal("", Assert.Single(after.Entries, e => e.Text == original).VoiceProfile);
+        Assert.Equal(5, after.Entries.Length);
+        Assert.True(Assert.Single(after.Entries, entry => entry.Text == legacy).Composed);
         Assert.Equal(new byte[] { 91, 0 }, PcmAudio.Read(Path.Combine(root, "second", SpeechPack.FileName(original))));
         Assert.True(File.Exists(Path.Combine(root, "second", "CityNames", "extra.txt")));
         Assert.True(File.Exists(Path.Combine(root, "second", "context-provenance.json")));

@@ -7,8 +7,19 @@ namespace LinkEts2Nav.Speech;
 internal static class QwenPackGenerator
 {
     private const string Endpoint = "wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference";
-    internal const string Model = "qwen-audio-3.1-tts-flash";
-    internal const string Voice = "longanhuan_v3.1";
+    internal const string Model = SpeechProtocol.GenerationJob.QwenModel;
+    internal const string Voice = SpeechProtocol.GenerationJob.QwenVoice;
+
+    internal static async Task<V1SpeechGeneration.Carrier> RecordAsync(string key, string text, bool timing,
+        Action charge, CancellationToken token)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        var events = new List<TimestampOutput>();
+        byte[] pcm = await GenerateAsync(key, text, timeout.Token, timestamps: timing,
+            observeOutput: timing ? (item, samples) => events.Add(new(item, samples)) : null, inputSent: charge);
+        return new(pcm, timing ? new(1, text, SpeechPack.Hash(pcm), events.ToArray()) : null);
+    }
 
     public static async Task<int> RunAsync(string[] args)
     {

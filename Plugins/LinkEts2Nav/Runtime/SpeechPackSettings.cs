@@ -163,6 +163,7 @@ public sealed class SpeechPackSettings(string hostDirectory)
     private void WriteDocument((JsonObject Node, string? Text) original, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        original.Node.Remove("workerPath");
         Directory.CreateDirectory(Path.GetDirectoryName(ConfigFile)!);
         string temporary = ConfigFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try

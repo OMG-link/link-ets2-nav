@@ -111,6 +111,13 @@ try {
     Invoke-Checked dotnet @('build', $speechProject, '-c', $Configuration, '-r', 'win-x64', '--no-restore')
     if ($Action -eq 'Build') { exit 0 }
 
+    $speechDeployment = Join-Path $hostOutput 'Tools\LinkEts2Nav.Speech'
+    foreach ($name in @('LinkEts2Nav.Speech.dll', 'LinkEts2Nav.Speech.exe', 'LinkEts2Nav.Speech.runtimeconfig.json', 'LinkEts2Nav.Speech.deps.json')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $speechOutput $name) -PathType Leaf)) { throw "Speech build output is missing $name." }
+    }
+    New-Item -ItemType Directory -Path $speechDeployment -Force | Out-Null
+    Get-ChildItem -LiteralPath $speechOutput -File | Copy-Item -Destination $speechDeployment -Force
+
     if ($NavigationOnly) {
         $settings = Join-Path $hostOutput 'Settings'
         $oldSettings = Join-Path $ets2laOutput 'Settings'
@@ -132,13 +139,12 @@ try {
         # Deploy only this plugin, not framework DLLs or unrelated installed plugins.
         foreach ($name in @('LinkEts2Nav.dll', 'LinkEts2Nav.pdb')) {
             $source = Join-Path $pluginOutput $name
-            if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $deployment -Force }
+            if ($name -eq 'LinkEts2Nav.dll' -or (Test-Path -LiteralPath $source)) {
+                Copy-Item -LiteralPath $source -Destination $deployment -Force
+            }
         }
         Write-Host "Plugin deployed to $deployment. Enable it in ETS2LA's plugin manager."
     }
-    $speechDeployment = Join-Path $hostOutput 'Tools\LinkEts2Nav.Speech'
-    New-Item -ItemType Directory -Path $speechDeployment -Force | Out-Null
-    Get-ChildItem -LiteralPath $speechOutput -File | Copy-Item -Destination $speechDeployment -Force
     if ((Test-Path -LiteralPath (Join-Path $speechPack 'manifest.json')) -or (Test-Path -LiteralPath (Join-Path $speechPack 'CityNames\manifest.json'))) {
         $packDeployment = Join-Path $hostOutput 'Assets\LinkEts2Nav\SpeechPack'
         New-Item -ItemType Directory -Path $packDeployment -Force | Out-Null

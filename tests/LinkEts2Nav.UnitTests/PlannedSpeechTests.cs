@@ -160,11 +160,14 @@ public sealed class PlannedSpeechTests : IDisposable
     }
 
     [Theory]
-    [InlineData(null, true, "SpeechPack", ".exe")]
-    [InlineData("""{"packDirectory":"recordings"}""", true, "recordings", ".exe")]
-    [InlineData("""{"enabled":false}""", false, "SpeechPack", ".exe")]
-    [InlineData("""{"workerPath":"Tools/LinkEts2Nav.Speech/LinkEts2Nav.Speech.dll"}""", true, "SpeechPack", ".dll")]
-    public void BundledSpeechWorksWithFreshAndExistingSettings(string? settings, bool enabled, string pack, string workerExtension)
+    [InlineData(null, true, "SpeechPack")]
+    [InlineData("""{"packDirectory":"recordings"}""", true, "recordings")]
+    [InlineData("""{"enabled":false}""", false, "SpeechPack")]
+    [InlineData("""{"workerPath":"Tools/LinkEts2Nav.Speech-008e84d089f3/LinkEts2Nav.Speech.dll"}""", true, "SpeechPack")]
+    [InlineData("""{"workerPath":{"ignored":true},"packDirectory":"recordings"}""", true, "recordings")]
+    [InlineData("""{"workerPath":null}""", true, "SpeechPack")]
+    [InlineData("""{"workerPath":""}""", true, "SpeechPack")]
+    public void BundledSpeechWorksWithFreshAndExistingSettings(string? settings, bool enabled, string pack)
     {
         string model = Directory.CreateDirectory(Path.Combine(directory, "Assets", "LinkEts2Nav", "SpeechModel")).FullName;
         System.IO.File.WriteAllBytes(Path.Combine(model, "model.onnx"), [1]);
@@ -182,7 +185,7 @@ public sealed class PlannedSpeechTests : IDisposable
         Assert.False(options.PreparedSpeechOnly);
         if (!enabled) return;
         Assert.Equal(model, options.ModelDirectory);
-        Assert.Equal(Path.Combine(worker, "LinkEts2Nav.Speech" + workerExtension), options.WorkerPath);
+        Assert.Equal(Path.Combine(worker, "LinkEts2Nav.Speech.dll"), options.WorkerPath);
         Assert.Equal(pack == "SpeechPack" ? Path.Combine(directory, "Assets", "LinkEts2Nav", pack) : Path.Combine(directory, pack),
             options.PackDirectory);
     }

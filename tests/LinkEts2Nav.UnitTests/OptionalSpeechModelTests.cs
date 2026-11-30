@@ -154,11 +154,12 @@ public sealed class OptionalSpeechModelTests
             const string first = "测试用已录音提示。", missing = "测试用尚未录音提示。";
             WritePack(Path.Combine(host, "pack"), (first, 7));
             var config = new Dictionary<string, object> {
-                ["packDirectory"] = "pack", ["workerPath"] = typeof(SpeechPack).Assembly.Location, ["modelDirectory"] = "absent-model"
+                ["packDirectory"] = "pack", ["modelDirectory"] = "absent-model"
             };
             if (preparedOnly) config["preparedSpeechOnly"] = true; // Old settings omit this property.
             string settingsDirectory = Directory.CreateDirectory(Path.Combine(host, "Settings")).FullName;
             File.WriteAllText(Path.Combine(settingsDirectory, "LinkEts2Nav.Speech.json"), JsonSerializer.Serialize(config));
+            SpeechWorkerFixture.Install(host);
             var options = SpeechOptions.Load(host);
             Assert.True(options.Enabled);
             Assert.Equal(preparedOnly, options.PreparedSpeechOnly);

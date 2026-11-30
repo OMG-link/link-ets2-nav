@@ -181,6 +181,8 @@ Get-Content .\ETS2LA\ETS2LA\bin\Debug\net10.0\ets2la.log -Tail 30 -Wait
 
 `tools/LinkEts2Nav.Speech/` 在独立进程中使用 sherpa-onnx 2.0.1 和 Kokoro multi-lang v1.1 INT8，以 CPU 合成语音。当前预设音色为 `zf_067`（该模型 Speaker 36），默认使用 2 个线程。安装包内的模型和合成程序分别位于 `Assets/LinkEts2Nav/SpeechModel/` 和 `Tools/LinkEts2Nav.Speech/`。首次合成动态文案时才加载模型。
 
+运行时播报和设置页生成语音包共用宿主目录里的 `Tools/LinkEts2Nav.Speech/LinkEts2Nav.Speech.dll`。开发部署和发行打包会同时更新插件和语音工具。Windows 自包含包使用同目录的启动器及随包 .NET 运行时。升级时会忽略旧设置里的 `workerPath`，下次保存语音设置会移除该字段。语音工具缺失或启动失败时，导航和地图扫描继续运行，设置页会报告语音包生成失败。
+
 源码部署和打包脚本首次需要模型时会自动下载、校验并解压，之后复用 `artifacts/speech/models/kokoro-int8-multi-lang-v1_1/`。模型与合成程序各自保留原有许可证。来源见 [官方 INT8 模型包](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2)、[Kokoro 模型说明](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)及 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)。
 
 正常安装会自动启用语音。要使用自选模型，可在宿主目录的 `Settings/LinkEts2Nav.Speech.json` 写入这些选项。

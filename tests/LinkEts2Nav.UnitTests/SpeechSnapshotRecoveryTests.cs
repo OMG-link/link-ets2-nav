@@ -234,10 +234,6 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         File.Delete(Path.Combine(updated, "manifest.json"));
         File.Delete(Path.Combine(original, "manifest.json"));
         // Test the same implicit enablement path used by the navigation plugin.
-        File.WriteAllText(Path.Combine(root, "worker.dll"), "");
-        var document = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Config))!;
-        document["workerPath"] = "worker.dll";
-        File.WriteAllText(Config, document.ToJsonString());
         var options = SpeechOptions.Load(root);
         Assert.True(options.Enabled);
         var restartedSettings = new SpeechPackSettings(root);
@@ -312,7 +308,6 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(Config)!);
         var document = File.Exists(Config) ? JsonNode.Parse(File.ReadAllText(Config))! : new JsonObject();
         document["packDirectory"] = value;
-        document["workerPath"] = typeof(SpeechPack).Assembly.Location;
         File.WriteAllText(Config, document.ToJsonString());
     }
 

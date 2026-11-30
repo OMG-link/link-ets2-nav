@@ -1,6 +1,6 @@
 using LinkEts2Nav.Core;
+using System.ComponentModel;
 using System.Diagnostics;
-using System.Text;
 using System.Text.Json;
 
 namespace LinkEts2Nav.Runtime;
@@ -15,7 +15,7 @@ public interface ISpeechSynthesisDiagnostics
     bool? LastCacheHit {get;}
 }
 
-public enum SpeechUnavailableReason { MissingRecording, MissingModel, UnreadableModel, Disabled }
+public enum SpeechUnavailableReason { MissingRecording, MissingModel, UnreadableModel, Disabled, WorkerUnavailable }
 
 internal sealed class SpeechUnavailableException(SpeechUnavailableReason reason, string message) : Exception(message)
 {
@@ -30,6 +30,7 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparat
     private Task? errorPump;
     private readonly Queue<string> errors = new();
     private long nextId;
+    private bool hasResponded;
 
     public async Task<string> SynthesizeAsync(string text,CancellationToken cancellationToken)
         => (await SendAsync(new(text),false,cancellationToken).ConfigureAwait(false)).File;
@@ -45,16 +46,33 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparat
         bool completed=false;
         try
         {
+            if (!File.Exists(options.WorkerPath))
+                throw new SpeechUnavailableException(SpeechUnavailableReason.WorkerUnavailable, SpeechWorker.MissingMessage(options.WorkerPath));
             if (process is null || process.HasExited) await StartAsync().ConfigureAwait(false);
             string id = Interlocked.Increment(ref nextId).ToString(System.Globalization.CultureInfo.InvariantCulture);
-            await process!.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { id, text=utterance.Text, structured, content=utterance.Content }, JsonSerializerOptions.Web).AsMemory(), deadline.Token);
-            await process.StandardInput.FlushAsync(deadline.Token);
-            string? line = await process.StandardOutput.ReadLineAsync(deadline.Token);
+            string? line;
+            try
+            {
+                await process!.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { id, text=utterance.Text, structured, content=utterance.Content }, JsonSerializerOptions.Web).AsMemory(), deadline.Token);
+                await process.StandardInput.FlushAsync(deadline.Token);
+                line = await process.StandardOutput.ReadLineAsync(deadline.Token);
+            }
+            catch (IOException pipeError) when (!hasResponded)
+            {
+                throw await StartupFailureAsync(pipeError.Message).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!hasResponded && !cancellationToken.IsCancellationRequested)
+            {
+                throw await StartupFailureAsync("等待首条响应超时。").ConfigureAwait(false);
+            }
+            if (line is null && !hasResponded)
+                throw await StartupFailureAsync("语音工具未返回首条响应。").ConfigureAwait(false);
             if (line is null || line.Length > 32768)
                 throw new IOException("Speech worker closed its output. " + RecentErrors());
             using var response = JsonDocument.Parse(line);
             var root = response.RootElement;
             if (root.GetProperty("id").GetString() != id) throw new IOException("Speech worker response ID mismatch.");
+            hasResponded = true;
             if (root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
             {
                 if (options.PreparedSpeechOnly && root.TryGetProperty("preparedSpeechUnavailable", out var recording)
@@ -102,16 +120,7 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparat
 
     private async Task StartAsync()
     {
-        if (!File.Exists(options.WorkerPath)) throw new FileNotFoundException("Speech worker is not deployed.", options.WorkerPath);
-        bool managedAssembly = string.Equals(Path.GetExtension(options.WorkerPath), ".dll", StringComparison.OrdinalIgnoreCase);
-        var start = new ProcessStartInfo(managedAssembly ? "dotnet" : options.WorkerPath)
-        {
-            UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8, WorkingDirectory = Path.GetDirectoryName(options.WorkerPath)!
-        };
-        if (managedAssembly) start.ArgumentList.Add(options.WorkerPath);
+        var start = SpeechWorker.CreateStartInfo(options.WorkerPath);
         if (options.PreparedSpeechOnly) start.ArgumentList.Add("--prepared-only");
         else
         {
@@ -121,7 +130,13 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparat
         foreach (string argument in new[] { "--cache-dir", options.CacheDirectory, "--pack-dir", options.PackDirectory, "--voice", options.Voice, "--threads",
             options.Threads.ToString(System.Globalization.CultureInfo.InvariantCulture) }) start.ArgumentList.Add(argument);
         await DisposeAsync().ConfigureAwait(false);
-        process = Process.Start(start) ?? throw new IOException("Could not start the speech worker.");
+        try { process = Process.Start(start) ?? throw new IOException("系统未创建进程。"); }
+        catch (Exception error) when (error is Win32Exception or IOException or UnauthorizedAccessException)
+        {
+            throw new SpeechUnavailableException(SpeechUnavailableReason.WorkerUnavailable,
+                SpeechWorker.StartFailureMessage(options.WorkerPath, error.Message));
+        }
+        hasResponded = false;
         lock (errors) errors.Clear();
         var started = process;
         errorPump = Task.Run(async () =>
@@ -140,6 +155,19 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparat
             catch (ObjectDisposedException) { }
             catch (IOException) { }
         });
+    }
+
+    private async Task<SpeechUnavailableException> StartupFailureAsync(string message)
+    {
+        if (errorPump is not null)
+        {
+            try { await errorPump.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); }
+            catch (TimeoutException) { }
+        }
+        if (process is { HasExited: true }) message += $" 退出代码 {process.ExitCode}。";
+        string errors = RecentErrors();
+        if (errors.Length > 0) message += " " + errors;
+        return new(SpeechUnavailableReason.WorkerUnavailable, SpeechWorker.StartFailureMessage(options.WorkerPath, message));
     }
 
     private string RecentErrors() { lock (errors) return string.Join(" | ", errors); }

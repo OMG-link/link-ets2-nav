@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using LinkEts2Nav.SpeechProtocol;
@@ -57,8 +56,7 @@ public sealed class SpeechPackGeneration
     internal SpeechPackGeneration(string host, SpeechPackSettings settings, Func<SpeechUsageSnapshot?> liveUsage, string? worker = null)
     {
         this.host = Path.GetFullPath(host); this.settings = settings; this.liveUsage = liveUsage;
-        string dll = Path.GetFullPath(SpeechOptions.DefaultWorker, this.host), exe = Path.ChangeExtension(dll, ".exe");
-        this.worker = worker ?? (File.Exists(exe) ? exe : dll);
+        this.worker = worker ?? SpeechWorker.AssemblyPath(this.host);
     }
 
     public bool TryStart(SpeechPackGenerationRequest request)
@@ -127,6 +125,7 @@ public sealed class SpeechPackGeneration
         try
         {
             if (request.ValidationError() is { } invalid) throw new Failure(invalid);
+            RequireWorker();
             var candidates = await ReadCandidatesAsync(token);
             var job = CreateJob(request, candidates);
             var preview = await RunWorkerAsync(job with { Preview = true }, token);
@@ -172,6 +171,7 @@ public sealed class SpeechPackGeneration
 
     internal async Task<object> PreviewAsync(SpeechPackGenerationRequest request, CancellationToken token)
     {
+        RequireWorker();
         var reply = await RunWorkerAsync(CreateJob(request, []) with { Preview = true }, token);
         return new { reply.Directory, reply.HasPack, reply.HasUnknown };
     }
@@ -212,31 +212,43 @@ public sealed class SpeechPackGeneration
         return candidates;
     }
 
+    private void RequireWorker()
+    {
+        if (!File.Exists(worker)) throw new Failure(SpeechWorker.MissingMessage(worker));
+    }
+
     private async Task<GenerationReply> RunWorkerAsync(GenerationJob job, CancellationToken token)
     {
-        if (!File.Exists(worker)) throw new Failure("未找到随导航安装的语音生成工具。");
-        bool dll = string.Equals(Path.GetExtension(worker), ".dll", StringComparison.OrdinalIgnoreCase);
-        var start = new ProcessStartInfo(dll ? "dotnet" : worker) { UseShellExecute = false, CreateNoWindow = true,
-            WindowStyle = ProcessWindowStyle.Hidden, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8, WorkingDirectory = Path.GetDirectoryName(worker)! };
-        if (dll) start.ArgumentList.Add(worker);
+        RequireWorker();
+        var start = SpeechWorker.CreateStartInfo(worker);
         start.ArgumentList.Add(GenerationJob.Mode);
         using var child = new Process { StartInfo = start };
-        try { if (!child.Start()) throw new Failure("语音生成工具未能启动。"); }
-        catch (Win32Exception) { throw new Failure("语音生成工具未能启动。"); }
+        try { if (!child.Start()) throw new IOException("系统未创建进程。"); }
+        catch (Exception error) when (error is Win32Exception or IOException or UnauthorizedAccessException)
+        {
+            throw new Failure(SpeechWorker.StartFailureMessage(worker, error.Message));
+        }
         var errors = child.StandardError.BaseStream.CopyToAsync(Stream.Null);
-        Task<GenerationReply>? progress = null;
+        Task<GenerationReply?>? progress = null;
         try
         {
             var input = child.StandardInput.BaseStream;
-            await JsonSerializer.SerializeAsync(input, job, cancellationToken: token);
-            await input.WriteAsync("\n"u8.ToArray(), token);
-            await input.FlushAsync(token);
+            try
+            {
+                await JsonSerializer.SerializeAsync(input, job, cancellationToken: token);
+                await input.WriteAsync("\n"u8.ToArray(), token);
+                await input.FlushAsync(token);
+            }
+            catch (IOException error)
+            {
+                throw new Failure(SpeechWorker.StartFailureMessage(worker, error.Message));
+            }
             using var cancelInput = token.Register(() => { try { child.StandardInput.Close(); } catch (IOException) { } });
             progress = ReadProgressAsync(child.StandardOutput, job);
             var result = await progress;
             await child.WaitForExitAsync();
-            if (child.ExitCode != 0) throw new Failure("语音生成工具意外退出。");
+            if (child.ExitCode != 0 || result is null)
+                throw new Failure($"语音生成工具意外退出（{worker}，退出代码 {child.ExitCode}）。");
             return result;
         }
         finally
@@ -258,7 +270,7 @@ public sealed class SpeechPackGeneration
         }
     }
 
-    private async Task<GenerationReply> ReadProgressAsync(StreamReader output, GenerationJob job)
+    private async Task<GenerationReply?> ReadProgressAsync(StreamReader output, GenerationJob job)
     {
         GenerationReply? done = null;
         long maximumItems = job.Candidates.Sum(candidate =>
@@ -283,7 +295,7 @@ public sealed class SpeechPackGeneration
             lock (gate) status = status with { Completed = reply.Completed, Total = reply.Total, IssuedUnits = reply.IssuedUnits,
                 WholeCount = reply.WholeCount, ComposedCount = reply.ComposedCount, PlannedUnits = reply.PlannedUnits };
         }
-        return done ?? throw new Failure("语音生成工具意外退出。");
+        return done;
     }
 
     private static string Describe(GenerationReply reply) => reply.Code switch

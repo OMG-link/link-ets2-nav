@@ -27,6 +27,7 @@ public sealed class SpeechPackSettingsTests:IDisposable
         using var document=JsonDocument.Parse(File.ReadAllText(SettingsFile));
         Assert.Equal("new-pack",document.RootElement.GetProperty("packDirectory").GetString());
         Assert.Equal(4,document.RootElement.GetProperty("threads").GetInt32());
+        Assert.False(document.RootElement.TryGetProperty("workerPath", out _));
         Assert.Equal(3,document.RootElement.GetProperty("extraFutureSetting").GetProperty("value").GetInt32());
         Assert.Equal(Path.Combine(root,"new-pack"),selection.Directory);Assert.Single(selection.Fixed);Assert.Empty(selection.Names);
         Assert.Null(service.Read().ActiveDirectory);Assert.Equal(selection,service.Pending);

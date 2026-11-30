@@ -107,6 +107,7 @@ public sealed class NavPlugin : Plugin
         resources=null;
         var options = SpeechOptions.Load(AppContext.BaseDirectory);
         if (!options.Enabled) return null;
+        if (!File.Exists(options.WorkerPath)) log.Event(SpeechWorker.MissingMessage(options.WorkerPath), DateTimeOffset.UtcNow);
         resources=new ReloadableSpeech(options,SpeechPackSettings.Current,message=>log.Event(message,DateTimeOffset.UtcNow));
         log.Event(options.PreparedSpeechOnly
             ? "预录语音已启用，文件缓存=" + options.CacheDirectory

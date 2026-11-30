@@ -70,7 +70,7 @@ function Add-HostSource([string]$destination, $deps) {
     $source = [IO.Compression.ZipFile]::Open((Join-Path $destination 'Source.zip'), [IO.Compression.ZipArchiveMode]::Create)
     try {
         Add-Source $source $root '' @('LICENSE','README.md','.gitmodules','global.json','Directory.Build.targets',
-            'Plugins/LinkEts2Nav','tools/LinkEts2Nav.Speech','dev-host/LinkEts2Nav.Host',
+            'Plugins/LinkEts2Nav','tools/LinkEts2Nav.Speech','tools/LinkEts2Nav.Probe/ProbeCrashHandling.cs','dev-host/LinkEts2Nav.Host',
             ':(top,glob)dev-host/*.cs','dev-host/prepare-local-host.ps1','dev-host/ui','scripts/dev.ps1',
             'scripts/package.ps1','scripts/speech-model.ps1','scripts/ProbeRunner') -LocalSources
         $upstream = @('LICENSE.txt','README.md','dotnet-tools.json','.gitmodules','Assets/Sounds/pre_alert.wav')
@@ -153,7 +153,8 @@ try {
     try { Invoke-Checked 'dotnet' @('tool', 'restore') } finally { Pop-Location }
     Publish-App $speechProject $speech
     Publish-App $hostProject $standalone
-    foreach ($required in @('LinkEts2Nav.Speech.exe','coreclr.dll','hostfxr.dll','sherpa-onnx-c-api.dll','onnxruntime.dll')) {
+    foreach ($required in @('LinkEts2Nav.Speech.dll','LinkEts2Nav.Speech.exe','LinkEts2Nav.Speech.runtimeconfig.json',
+        'LinkEts2Nav.Speech.deps.json','coreclr.dll','hostfxr.dll','sherpa-onnx-c-api.dll','onnxruntime.dll')) {
         if (-not [IO.File]::Exists((Join-Path $speech $required))) { throw "Speech publish output is missing $required." }
     }
     foreach ($required in @('LinkEts2Nav.Host.exe','LinkEts2Nav.dll','coreclr.dll','Assets/Sounds/pre_alert.wav','libdeflate.dll')) {

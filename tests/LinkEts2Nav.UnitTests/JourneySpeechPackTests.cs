@@ -34,19 +34,70 @@ public sealed class JourneySpeechPackTests : IDisposable
     {
         var entries = WriteBase();
         Save(Journey, [.. entries, Write(Journey, "全程一点二公里，", 80), Write(Journey, "大约需要两分钟。", 81)]);
-        await using var worker = new KokoroSpeechProcess(new SpeechOptions { Enabled = true, WorkerPath = typeof(SpeechPack).Assembly.Location,
-            ModelDirectory = Path.Combine(root, "absent-model"), Voice = "zf_067", Threads = 1, PackDirectory = root, CacheDirectory = Cache });
+        InstallLegacySettings();
+        SpeechWorkerFixture.Install(root);
+        await using var worker = new KokoroSpeechProcess(SpeechOptions.Load(root));
         var token = TestContext.Current.CancellationToken;
-        string text = NavigationJourneyPrompts.Format(NavigationJourneyNoticeKind.Start, 1200, 100);
-        Assert.Equal(Example, text);
-        string first = await worker.SynthesizeAsync(text, token);
+        var utterance = NavigationJourneyPrompts.Utterance(NavigationJourneyNoticeKind.Start, 1200, 100);
+        Assert.Equal(Example, utterance.Text);
+        string first = (await worker.PrepareAsync(utterance, token)).File;
         Assert.StartsWith("journey-", Path.GetFileName(first));
         Assert.False(worker.LastCacheHit);
         Assert.Equal(new byte[] { 1, 0, 80, 0, 81, 0 }, PcmAudio.Read(first));
-        Assert.Equal(first, await worker.SynthesizeAsync(text, token));
+        Assert.Equal(first, (await worker.PrepareAsync(utterance, token)).File);
         Assert.True(worker.LastCacheHit);
-        Save(root, Write(root, text, 99));
-        Assert.Equal(new byte[] { 99, 0 }, PcmAudio.Read(await worker.SynthesizeAsync(text, token)));
+        Save(root, Write(root, utterance.Text, 99));
+        Assert.Equal(new byte[] { 99, 0 }, PcmAudio.Read((await worker.PrepareAsync(utterance, token)).File));
+    }
+
+    private void InstallLegacySettings()
+    {
+        const string legacy = "Tools/LinkEts2Nav.Speech-008e84d089f3/LinkEts2Nav.Speech.dll";
+        string oldWorker = Path.GetFullPath(legacy, root);
+        Directory.CreateDirectory(Path.GetDirectoryName(oldWorker)!);
+        File.WriteAllText(oldWorker, "outdated worker fixture");
+        string settings = Directory.CreateDirectory(Path.Combine(root, "Settings")).FullName;
+        File.WriteAllText(Path.Combine(settings, "LinkEts2Nav.Speech.json"), JsonSerializer.Serialize(new
+        {
+            workerPath = legacy, modelDirectory = "absent-model", threads = 1,
+            packDirectory = ".", cacheDirectory = "cache"
+        }));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MissingOrBrokenWorkerLeavesSpeechQueueUsableAndGenerationReportsTheFailure(bool broken)
+    {
+        InstallLegacySettings();
+        var options = SpeechOptions.Load(root);
+        Assert.True(options.Enabled);
+        if (broken)
+        {
+            SpeechWorkerFixture.Install(root);
+            File.WriteAllText(options.WorkerPath, "invalid assembly");
+        }
+        var token = TestContext.Current.CancellationToken;
+        await using var worker = new KokoroSpeechProcess(options);
+        var unavailable = await Assert.ThrowsAsync<SpeechUnavailableException>(() => worker.SynthesizeAsync(Example, token));
+        Assert.Equal(SpeechUnavailableReason.WorkerUnavailable, unavailable.Reason);
+        Assert.Contains(options.WorkerPath, unavailable.Message);
+        Assert.Contains(broken ? "无法启动" : "缺少", unavailable.Message);
+
+        var messages = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        await using var queue = new SpeechAnnouncementQueue(new KokoroSpeechProcess(options), _ => { }, messages.Enqueue, token);
+        var preparation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        queue.CacheChanged += () => preparation.TrySetResult();
+        queue.UpdatePlan("journey", [Example]);
+        await preparation.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+        Assert.Equal(SpeechUnavailableReason.WorkerUnavailable, queue.GetResult(new(Example)).Unavailable);
+        Assert.Contains(messages, message => message.Contains(options.WorkerPath));
+        queue.ThrowIfFaulted();
+
+        var generation = new SpeechPackGeneration(root, new SpeechPackSettings(root), () => null);
+        var error = await Assert.ThrowsAsync<SpeechPackGeneration.Failure>(() =>
+            generation.PreviewAsync(new(Source: "local", Budget: 20), token));
+        Assert.Contains(options.WorkerPath, error.Message);
     }
 
     [Fact]

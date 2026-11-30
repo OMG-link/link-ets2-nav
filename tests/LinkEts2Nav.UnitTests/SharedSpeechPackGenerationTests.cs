@@ -15,8 +15,9 @@ public sealed class SharedSpeechPackGenerationTests : IDisposable
     private readonly string root = Directory.CreateTempSubdirectory("shared-pack-generation-").FullName;
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    private WorkerJob Job(string cache) => new("", "model", "voice", null, "{}", "", "",
-        [new(Text, 1, 0, Content)], "", Path.Combine(root, cache), "", 5);
+    private WorkerJob Job(string output, string? mode = null, long budget = 5) =>
+        new("", "model", "voice", null, "{}", "", "", [new(Text, 1, 0, Content)],
+            output, root, budget, ExistingMode: mode);
 
     private static V1SpeechJob[] Jobs()
     {
@@ -29,57 +30,73 @@ public sealed class SharedSpeechPackGenerationTests : IDisposable
     [Fact]
     public async Task OrderedSettingsAndRouteJobsShareTheSameRecordingAndCheckedClips()
     {
-        var settingsJob = Job("settings-cache");
-        var routeJob = Job("route-cache");
-        // Matching ordinary entries are valid for whole playback, but cannot do the timed work.
-        foreach (var job in new[] { settingsJob, routeJob })
-        {
-            string whole = Path.Combine(job.CacheDirectory, "profile", SpeechPack.FileName(Text));
-            var ordinary = Carrier(timed: true);
-            PcmAudio.Write(whole, ordinary.Samples);
-            File.WriteAllText(whole + ".sha256", SpeechPackFormat.HashFile(whole));
-            File.WriteAllText(whole + ".timestamps.json", JsonSerializer.Serialize(ordinary.Timestamps));
-        }
-        var (settings, requests, progress) = await Settings(settingsJob, "settings-pack", canCut: true);
-        var route = new V1SpeechGeneration(0, 5, Path.Combine(routeJob.CacheDirectory, "profile"), "model", "voice", true, []);
-        string routeOutput = Path.Combine(root, "route-pack");
+        var settingsJob = Job("settings-pack");
+        var routeJob = Job("route-pack");
+        var settingsRequests = new List<(string Text, bool Timed)>();
         var routeRequests = new List<(string Text, bool Timed)>();
-        route.PlanOrdered(Jobs(), Token);
-        await route.GenerateAsync(routeOutput, Recorder(routeRequests), Token);
+        var settings = await Generate(settingsJob, settingsRequests, settings: true);
+        var route = await Generate(routeJob, routeRequests, settings: false);
+        Assert.Equal(new[] { (Text, true) }, settingsRequests);
+        Assert.Equal(settingsRequests, routeRequests);
+        Assert.Equal(5, settings.IssuedUnits);
+        Assert.Equal(settings.IssuedUnits, route.IssuedUnits);
+        Assert.Equal(JsonSerializer.Serialize(settings.Selection), JsonSerializer.Serialize(route.Selection));
+        string routeOutput = Path.Combine(root, routeJob.OutputDirectory), settingsOutput = Path.Combine(root, settingsJob.OutputDirectory);
+        foreach (var file in Directory.GetFiles(routeOutput, "*", SearchOption.AllDirectories))
+            Assert.Equal(File.ReadAllBytes(file), File.ReadAllBytes(Path.Combine(settingsOutput, Path.GetRelativePath(routeOutput, file))));
 
-        Assert.Equal(new[] { (Text, true) }, requests);
-        Assert.Equal(requests, routeRequests);
-        Assert.Equal(5, progress.IssuedUnits);
-        Assert.Equal(progress.IssuedUnits, route.Report().IssuedUnits);
-        Assert.Equal(3, progress.ComposedCount);
-        foreach (var job in Jobs().Where(job => job.Fragment is not null))
-        {
-            string file = Path.Combine("Navigation", SpeechPack.FileName(job.Key));
-            Assert.Equal(File.ReadAllBytes(Path.Combine(routeOutput, file)), File.ReadAllBytes(Path.Combine(settings, file)));
-        }
-        using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(settings, "context-provenance.json")));
+        using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(settingsOutput, "context-provenance.json")));
         Assert.Equal(3, report.RootElement.GetArrayLength());
         Assert.All(report.RootElement.EnumerateArray(), item =>
         {
             Assert.Equal(Text, item.GetProperty("Fragment").GetProperty("CarrierText").GetString());
             Assert.Equal("model", item.GetProperty("Model").GetString());
             Assert.Equal("voice", item.GetProperty("Voice").GetString());
-            Assert.Equal(64, item.GetProperty("SourcePcmSha256").GetString()!.Length);
+            Assert.Equal("profile", item.GetProperty("Profile").GetString());
+            Assert.Equal(64, item.GetProperty("WavSha256").GetString()!.Length);
         });
-        var (_, reused, cached) = await Settings(settingsJob, "cached-pack", canCut: false);
-        Assert.Empty(reused);
-        Assert.Equal(0, cached.IssuedUnits);
-        Assert.Equal(3, cached.ComposedCount);
+
+        var added = new V1SpeechJob("v1/test/进入", "进入", new("进入", Text, ["Oslo"], 0, 2));
+        foreach (var (job, useSettings) in new[] { (routeJob, true), (settingsJob, false) })
+        {
+            var requests = new List<(string Text, bool Timed)>();
+            var reuse = await Generate(job with { ExistingMode = "reuse", Budget = 1 }, requests, useSettings, canCut: false);
+            Assert.Empty(requests);
+            Assert.Equal(0, reuse.IssuedUnits);
+            Assert.Equal(3, reuse.Selection.Count);
+            string output = Path.Combine(root, job.OutputDirectory);
+            var before = SpeechPackFormat.ReadManifest(Path.Combine(output, "Navigation", "manifest.json"));
+            await Generate(job with { ExistingMode = "reuse" }, requests, useSettings, [added]);
+            Assert.Equal(new[] { (Text, true) }, requests);
+            var after = SpeechPackFormat.ReadManifest(Path.Combine(output, "Navigation", "manifest.json"));
+            foreach (var entry in before.Entries) Assert.Contains(entry, after.Entries);
+            Assert.Contains(after.Entries, entry => entry.Text == added.Key);
+            var playback = new SpeechPack(output, Path.Combine(root, "playback"));
+            Assert.Equal(SpeechAudioSource.RecordedFragments, playback.Render(new(Text, Content), _ => throw new InvalidOperationException(), preparedOnly: true).Source);
+        }
     }
 
     [Fact]
     public async Task WithoutCutPointsOnlyTheWholeCueIsRequested()
     {
-        var (path, requests, progress) = await Settings(Job("whole-cache"), "whole", canCut: false);
+        var requests = new List<(string Text, bool Timed)>();
+        var report = await Generate(Job("whole"), requests, settings: true, canCut: false);
         Assert.Equal(new[] { (Text, false) }, requests);
-        Assert.Equal(5, progress.IssuedUnits);
-        Assert.Equal(1, progress.WholeCount);
-        Assert.False(Directory.Exists(Path.Combine(path, "Navigation")));
+        Assert.Equal(5, report.IssuedUnits);
+        Assert.False(Directory.Exists(Path.Combine(root, "whole", "Navigation")));
+    }
+
+    [Fact]
+    public async Task OrdinaryWholeWithTimestampsCannotBeUsedForACut()
+    {
+        string output = Path.Combine(root, "ordinary");
+        var pack = await SpeechPackBuilder.BuildAsync(output, "model", "voice", [Text],
+            (_, _) => Task.FromResult(Carrier(timed: true).Samples), cancellationToken: Token);
+        File.WriteAllText(Path.Combine(output, pack.Entries[0].File + ".timestamps.json"),
+            JsonSerializer.Serialize(Carrier(timed: true).Timestamps));
+        var requests = new List<(string Text, bool Timed)>();
+        await Generate(Job("ordinary", "reuse"), requests, settings: false, Jobs().Where(job => job.Fragment is not null));
+        Assert.Equal(new[] { (Text, true) }, requests);
     }
 
     [Fact]
@@ -90,27 +107,22 @@ public sealed class SharedSpeechPackGenerationTests : IDisposable
             (_, _) => Task.FromResult(new byte[] { 7, 0 }), cancellationToken: Token);
         string manifest = Path.Combine(existing, "manifest.json");
         byte[] before = File.ReadAllBytes(manifest);
-        string stage = Path.Combine(root, "failed");
         var requests = new List<(string Text, bool Timed)>();
-        var failure = await Assert.ThrowsAsync<InvalidDataException>(() => PopularSpeechPack.BuildRecordings(
-            Job("invalid-cache") with { SourcePack = existing }, "profile", null, Recorder(requests, invalid: true),
-            true, Directory.CreateDirectory(stage), new(), _ => {}, Token));
+        var failure = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            Generate(Job("previous", "replace"), requests, settings: true, invalid: true));
         Assert.Equal(new[] { (Text, true) }, requests);
         Assert.Equal(Jobs()[0].Key, failure.Data["SpeechFragment"]);
         Assert.Equal(before, File.ReadAllBytes(manifest));
-        Assert.Empty(Directory.GetFiles(stage, "*.wav", SearchOption.AllDirectories));
+        Assert.Single(Directory.GetFiles(existing, "*.wav", SearchOption.AllDirectories));
     }
 
-    private async Task<(string Directory, List<(string Text, bool Timed)> Requests, WorkerReply Progress)> Settings(
-        WorkerJob job, string output, bool canCut)
-    {
-        string dir = Path.Combine(root, output);
-        var requests = new List<(string Text, bool Timed)>();
-        WorkerReply? last = null;
-        await PopularSpeechPack.BuildRecordings(job, "profile", null, Recorder(requests), canCut,
-            Directory.CreateDirectory(dir), new(), progress => last = progress, Token);
-        return (dir, requests, last!);
-    }
+    private async Task<V1SpeechReport> Generate(WorkerJob job, List<(string Text, bool Timed)> requests,
+        bool settings, IEnumerable<V1SpeechJob>? jobs = null, bool canCut = true, bool invalid = false) =>
+        (await SpeechPackPublication.RunAsync(job, "profile", canCut, Recorder(requests, invalid), planner =>
+        {
+            planner.PlanOrdered(jobs ?? (settings ? PopularSpeechPack.OrderedJobs(job.Candidates) : Jobs()), Token);
+            return true;
+        }, 0, [], null, Token))!;
 
     private static Func<string, bool, Action, CancellationToken, Task<V1SpeechGeneration.Carrier>> Recorder(
         List<(string Text, bool Timed)> requests, bool invalid = false) => (text, timed, charge, token) =>

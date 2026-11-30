@@ -219,13 +219,16 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
         var pack = NavigationSpeechPack.Read(fragmentDirectory);
         if (pack is null) return null;
         using var joined = new MemoryStream();
+        string? source = null;
         foreach (var part in parts)
         {
-            if (pack.Entries.SingleOrDefault(entry => entry.Text == part.Key && NavigationSpeechPack.InVoice(entry, pack)) is not {} entry)
+            if (pack.Entries.SingleOrDefault(entry => entry.Text == part.Key && !entry.ExactOnly && !entry.Composed && entry.VoiceProfile != "") is not {} entry)
                 return null;
             try
             {
-                if (!NavigationSpeechPack.Append(joined, ReadVerified(entry, fragmentDirectory))) return null;
+                string origin = entry.VoiceProfile ?? pack.ApiProfile ?? "";
+                source ??= origin;
+                if (source != origin || !NavigationSpeechPack.Append(joined, ReadVerified(entry, fragmentDirectory))) return null;
             }
             catch (Exception error) when (SpeechPackFormat.IsReadFailure(error)) { return null; }
         }

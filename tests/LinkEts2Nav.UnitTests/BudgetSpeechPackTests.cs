@@ -45,13 +45,12 @@ public sealed class BudgetSpeechPackTests : IDisposable
         return app;
     }
 
-    private async Task<JsonElement> Run(WebApplication server, string source, string output, Candidate[] candidates, long budget)
+    private async Task<JsonElement> Run(WebApplication server, string output, Candidate[] candidates, long budget, string? mode = null, bool allowUnknown = false)
     {
         string endpoint = server.Urls.Single();
         var job = new { Endpoint = endpoint + "/speak", Model = "model", Voice = "voice", ApiKey = "fake-only",
             RequestTemplate = Template, AuthHeader = "X-Test", AuthPrefix = "", Candidates = candidates,
-            OutputDirectory = Path.Combine(root, output), CacheDirectory = Path.Combine(root, "cache"),
-            SourcePack = Path.Combine(root, source), Budget = budget };
+            OutputDirectory = output, HostDirectory = root, ExistingMode = mode, AllowUnknown = allowUnknown, Budget = budget };
         var start = new ProcessStartInfo("dotnet") { RedirectStandardInput = true, RedirectStandardOutput = true,
             RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true, StandardInputEncoding = new UTF8Encoding(false) };
         start.Environment["NO_PROXY"] = "127.0.0.1";
@@ -95,8 +94,11 @@ public sealed class BudgetSpeechPackTests : IDisposable
             (_, _) => Task.FromResult<byte[]>([91, 0]), cancellationToken: TestContext.Current.CancellationToken);
         File.WriteAllText(Path.Combine(source, "manifest.json"), JsonSerializer.Serialize(manifest with
         {
-            Entries = manifest.Entries.Select(entry => entry with { Composed = entry.Text == legacy }).ToArray()
+            Entries = [.. manifest.Entries.Select(entry => entry with { Composed = entry.Text == legacy }),
+                new("broken", "old-recording.wav", new string('0', 64))]
         }));
+        string obsolete = Path.Combine(source, "old-recording.wav");
+        PcmAudio.Write(obsolete, [3, 0]);
         string names = Directory.CreateDirectory(Path.Combine(source, "CityNames")).FullName;
         await File.WriteAllTextAsync(Path.Combine(names, "extra.txt"), "original language", TestContext.Current.CancellationToken);
         string journey = Directory.CreateDirectory(Path.Combine(source, "Journey")).FullName;
@@ -105,29 +107,42 @@ public sealed class BudgetSpeechPackTests : IDisposable
         File.WriteAllText(Path.Combine(navigation, "manifest.json"), "{}");
         File.WriteAllText(Path.Combine(source, "context-provenance.json"), "{}");
 
-        var first = await Run(api, "original", "first", candidates, 13);
+        var before = File.ReadAllBytes(Path.Combine(source, "manifest.json"));
+        var noMode = await Run(api, "original", candidates, 13);
+        Assert.Equal("confirm", noMode.GetProperty("Code").GetString());
+        var refused = await Run(api, "original", candidates, 13, "reuse");
+        Assert.Equal("unknown", refused.GetProperty("Code").GetString());
+        Assert.Empty(spoken);
+        Assert.Equal(before, File.ReadAllBytes(Path.Combine(source, "manifest.json")));
+        Assert.True(File.Exists(obsolete));
+
+        var first = await Run(api, "original", candidates, 13, "reuse", allowUnknown: true);
         Assert.Equal("done", first.GetProperty("Kind").GetString());
         Assert.Equal(13, first.GetProperty("IssuedUnits").GetInt64());
         Assert.Equal(3, first.GetProperty("WholeCount").GetInt32());
         Assert.Equal(1, first.GetProperty("ComposedCount").GetInt32());
         Assert.Equal(new[] { hot, next }, spoken);
 
-        var second = await Run(api, "first", "second", candidates, 1);
+        var second = await Run(api, "original", candidates, 1, "reuse");
         Assert.Equal("done", second.GetProperty("Kind").GetString());
         Assert.Equal(0, second.GetProperty("IssuedUnits").GetInt64());
         Assert.Equal(2, spoken.Count);
-        var after = ReadPack("second");
+        var after = ReadPack("original");
         Assert.Equal(5, after.Entries.Length);
         Assert.True(Assert.Single(after.Entries, entry => entry.Text == legacy).Composed);
-        Assert.Equal(new byte[] { 91, 0 }, PcmAudio.Read(Path.Combine(root, "second", SpeechPack.FileName(original))));
-        Assert.True(File.Exists(Path.Combine(root, "second", "CityNames", "extra.txt")));
-        Assert.True(File.Exists(Path.Combine(root, "second", "context-provenance.json")));
-        Assert.True(File.Exists(Path.Combine(root, "second", "Journey", "manifest.json")));
-        Assert.True(File.Exists(Path.Combine(root, "second", "Navigation", "manifest.json")));
-        var rotated = await Run(api, "empty", "first", [new(hot, 40)], 1);
-        Assert.Equal("done", rotated.GetProperty("Kind").GetString());
-        Assert.False(Directory.Exists(Path.Combine(root, "first", "Journey")));
-        Assert.False(Directory.Exists(Path.Combine(root, "first", "Navigation")));
+        Assert.Equal(new byte[] { 91, 0 }, PcmAudio.Read(Path.Combine(source, SpeechPack.FileName(original))));
+        Assert.True(File.Exists(Path.Combine(names, "extra.txt")));
+        Assert.False(File.Exists(obsolete));
+        Assert.False(File.Exists(Path.Combine(source, "context-provenance.json")));
+        Assert.False(File.Exists(Path.Combine(journey, "manifest.json")));
+        Assert.False(File.Exists(Path.Combine(navigation, "manifest.json")));
+
+        var replacement = await Run(api, "original", [new(hot, 40)], 6, "replace");
+        Assert.Equal("done", replacement.GetProperty("Kind").GetString());
+        Assert.Equal(6, replacement.GetProperty("IssuedUnits").GetInt64());
+        Assert.Equal(new[] { hot, next, hot }, spoken);
+        Assert.Equal(hot, Assert.Single(ReadPack("original").Entries).Text);
+        Assert.True(File.Exists(Path.Combine(names, "extra.txt")));
     }
 
     [Fact]
@@ -135,7 +150,7 @@ public sealed class BudgetSpeechPackTests : IDisposable
     {
         const string prefix = "前方，", hot = "左转。", rare = "右转。";
         await using var api = await Api(_ => 2);
-        var reply = await Run(api, "empty", "ranked", [new(prefix + hot, 100), new(prefix + rare, 1)], 4);
+        var reply = await Run(api, "ranked", [new(prefix + hot, 100), new(prefix + rare, 1)], 4);
         Assert.Equal("done", reply.GetProperty("Kind").GetString());
         Assert.Equal(new[] { prefix + hot }, spoken);
         Assert.False(Assert.Single(ReadPack("ranked").Entries).Composed);
@@ -145,10 +160,10 @@ public sealed class BudgetSpeechPackTests : IDisposable
     public async Task StopsAtTheFirstUnaffordableCueInsteadOfChoosingACheaperOne()
     {
         await using var api = await Api(_ => 2);
-        var good = await Run(api, "empty", "old", [new("good", 1)], 10);
+        var good = await Run(api, "old", [new("good", 1)], 10);
         Assert.Equal("done", good.GetProperty("Kind").GetString());
         var original = File.ReadAllBytes(Path.Combine(root, "old", "manifest.json"));
-        var bad = await Run(api, "old", "failed", [new("五百米后，左转", 2), new("右转", 1)], 5);
+        var bad = await Run(api, "failed", [new("五百米后，左转", 2), new("右转", 1)], 5);
         Assert.Equal("error", bad.GetProperty("Kind").GetString());
         Assert.Equal("budget", bad.GetProperty("Code").GetString());
         Assert.Equal(0, bad.GetProperty("IssuedUnits").GetInt64());
@@ -162,7 +177,7 @@ public sealed class BudgetSpeechPackTests : IDisposable
     {
         const string name = "在 St. Louis 的 1,000 至 2，000 号出口，", turn = "向右转。";
         await using var api = await Api(_ => 1);
-        var reply = await Run(api, "empty", "names", [new(name + turn, 2)], 50);
+        var reply = await Run(api, "names", [new(name + turn, 2)], 50);
         Assert.Equal("done", reply.GetProperty("Kind").GetString());
         Assert.Equal(new[] { name + turn }, spoken);
     }

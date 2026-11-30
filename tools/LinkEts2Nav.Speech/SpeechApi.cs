@@ -26,7 +26,7 @@ internal sealed class SpeechApi(GenerationJob job, JsonElement request)
     }
 
     public string Profile => SpeechPack.Hash(JsonSerializer.SerializeToUtf8Bytes(new {
-        job.Endpoint, job.Model, job.Voice, Request = request, job.AuthHeader, job.AuthPrefix }));
+        Source = "api", Endpoint = new Uri(job.Endpoint).AbsoluteUri, job.Model, job.Voice, Request = request }));
 
     private byte[] Body(string text)
     {

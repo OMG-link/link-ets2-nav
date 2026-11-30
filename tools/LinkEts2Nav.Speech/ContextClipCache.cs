@@ -3,7 +3,11 @@ using System.Text.Json;
 namespace LinkEts2Nav.Speech;
 
 internal sealed record ContextClipProvenance(string Key, ContextFragment Fragment, string RecordingPlanId,
-    string Model, string Voice, ContextSlice Slice, int SourceSamples, string SourcePcmSha256);
+    string Model, string Voice, ContextSlice Slice, int SourceSamples, string SourcePcmSha256)
+{
+    public string? Profile { get; init; }
+    public string? WavSha256 { get; init; }
+}
 internal sealed record ContextClip(byte[] Samples, ContextClipProvenance Provenance);
 
 /// <summary>Stores verified cut WAVs and their provenance. Carrier PCM is never written here.</summary>

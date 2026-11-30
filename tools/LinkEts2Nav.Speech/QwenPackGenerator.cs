@@ -10,6 +10,18 @@ internal static class QwenPackGenerator
     internal const string Model = SpeechProtocol.GenerationJob.QwenModel;
     internal const string Voice = SpeechProtocol.GenerationJob.QwenVoice;
 
+    private static object Parameters(string? instruction, bool timestamps) => new
+    {
+        text_type = "PlainText", voice = Voice, format = "pcm", sample_rate = 24000,
+        volume = 50, rate = 1, pitch = 1, enable_ssml = false, instruction,
+        word_timestamp_enabled = timestamps ? true : (bool?)null
+    };
+
+    internal static string Profile { get; } = SpeechPack.Hash(JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        Source = "qwen", Endpoint, Model, Parameters = Parameters(null, false)
+    }));
+
     internal static async Task<V1SpeechGeneration.Carrier> RecordAsync(string key, string text, bool timing,
         Action charge, CancellationToken token)
     {
@@ -83,9 +95,7 @@ internal static class QwenPackGenerator
             Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message,new JsonSerializerOptions{DefaultIgnoreCondition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull})).AsMemory(), WebSocketMessageType.Text, true, token);
         await Send(new { header = Header("run-task"), payload = new {
             task_group = "audio", task = "tts", function = "SpeechSynthesizer", model = Model,
-            parameters = new { text_type = "PlainText", voice = Voice, format = "pcm", sample_rate = 24000,
-                volume = 50, rate = 1, pitch = 1, enable_ssml = false, instruction,
-                word_timestamp_enabled = timestamps ? true : (bool?)null }, input = new { } } });
+            parameters = Parameters(instruction, timestamps), input = new { } } });
         using var audio = new MemoryStream();
         byte[] buffer = new byte[16384];
         bool started = false;

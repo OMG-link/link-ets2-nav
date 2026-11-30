@@ -57,7 +57,7 @@ internal static class SpeechPackFormat
     }
 
     internal static PackManifest ReadManifest(Stream stream, int? maximumEntries, int? maximumBytes,
-        CancellationToken token)
+        CancellationToken token, Action? rejectEntry = null)
     {
         if (maximumBytes is int bytes && stream.Length > bytes) throw new InvalidDataException("Speech pack manifest is too large.");
         using var json = JsonDocument.Parse(stream);
@@ -69,9 +69,8 @@ internal static class SpeechPackFormat
             throw new InvalidDataException("Speech pack Entries must be an array.");
         int count = items.GetArrayLength();
         if (maximumEntries is int limit && count > limit) throw new InvalidDataException("Too many speech pack entries.");
-        var entries = new PackEntry[count];
+        var entries = new List<PackEntry>(count);
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        int i = 0;
         bool packMetadataValid = true;
         string? model = OptionalString(root, "Model", ref packMetadataValid);
         string? voice = OptionalString(root, "Voice", ref packMetadataValid);
@@ -79,23 +78,29 @@ internal static class SpeechPackFormat
         foreach (var item in items.EnumerateArray())
         {
             token.ThrowIfCancellationRequested();
-            if (item.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid speech pack entry.");
-            string text = RequiredString(item, "Text");
-            if (text.Length > 2048 || !seen.Add(text))
-                throw new InvalidDataException("Invalid or duplicate speech pack text.");
-            bool entryMetadataValid = packMetadataValid;
-            string? voiceProfile = OptionalString(item, "VoiceProfile", ref entryMetadataValid);
-            bool composed = OptionalFlag(item, "Composed", ref entryMetadataValid);
-            bool exactOnly = OptionalFlag(item, "ExactOnly", ref entryMetadataValid);
-            entries[i++] = new(text, RequiredString(item, "File"), RequiredString(item, "Sha256"))
+            try
             {
-                Composed = composed, ExactOnly = exactOnly || !entryMetadataValid,
-                VoiceProfile = entryMetadataValid ? voiceProfile : ""
-            };
+                if (item.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid speech pack entry.");
+                string text = RequiredString(item, "Text");
+                if (text.Length > 2048 || seen.Contains(text))
+                    throw new InvalidDataException("Invalid or duplicate speech pack text.");
+                bool entryMetadataValid = packMetadataValid;
+                string? voiceProfile = OptionalString(item, "VoiceProfile", ref entryMetadataValid);
+                bool composed = OptionalFlag(item, "Composed", ref entryMetadataValid);
+                bool exactOnly = OptionalFlag(item, "ExactOnly", ref entryMetadataValid);
+                if (!entryMetadataValid) rejectEntry?.Invoke();
+                entries.Add(new(text, RequiredString(item, "File"), RequiredString(item, "Sha256"))
+                {
+                    Composed = composed, ExactOnly = exactOnly || !entryMetadataValid,
+                    VoiceProfile = entryMetadataValid ? voiceProfile : ""
+                });
+                seen.Add(text);
+            }
+            catch (InvalidDataException) when (rejectEntry is not null) { rejectEntry(); }
         }
         // Early fixed packs omitted model and voice. They can be played as whole recordings;
         // composition still requires an explicitly shared voice.
-        return new(1, packMetadataValid ? model ?? "" : "", packMetadataValid ? voice ?? "" : "", entries)
+        return new(1, packMetadataValid ? model ?? "" : "", packMetadataValid ? voice ?? "" : "", entries.ToArray())
             { ApiProfile = packMetadataValid ? profile : null };
     }
 

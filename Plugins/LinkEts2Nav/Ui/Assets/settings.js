@@ -43,7 +43,7 @@
     const count = running && job.total > 0 ? "（" + job.completed + " / " + job.total + "）" : "";
     feedback("job-message", generationError || (job.message + count), Boolean(generationError) || phase === "Failed");
     feedback("job-usage", phase === "Idle" ? "" :
-      "已用 " + job.issuedUnits + " / " + job.budget + " 字／单词，整句 " + job.wholeCount + " 条，拼接 " + job.composedCount + " 条。");
+      "已用 " + job.issuedUnits + " / " + job.budget + " 字／单词，计划 " + job.plannedUnits + " 字／单词，整句 " + job.wholeCount + " 条，拼接 " + job.composedCount + " 条。");
   }
   function sourceView() {
     const local = $("source").value === "local";
@@ -52,8 +52,7 @@
     $("api-fields").disabled = !custom;
     $("key-fields").hidden = local;
     $("key-fields").disabled = local;
-    $("api-key").required = !local && !custom;
-    $("api-key-label").textContent = custom ? "API 密钥（可选）" : "Qwen API 密钥";
+    $("api-key-label").textContent = custom ? "API 密钥（可选）" : "Qwen API 密钥（合成时需要）";
     $("local-help").hidden = !local;
   }
   $("source").addEventListener("change", sourceView);
@@ -92,7 +91,7 @@
     if (starting || phase === "Running") return;
     generationError = "";
     const budget = $("speech-budget").value.trim();
-    const input = {source:$("source").value, budget};
+    const input = {source:$("source").value, budget, outputDirectory:$("output-directory").value.trim()};
     try {
       if (!/^\d+$/.test(budget) || BigInt(budget) <= 0n || BigInt(budget) > 9223372036854775807n)
         throw new Error("字／单词预算须为不超过 9223372036854775807 的正整数。");
@@ -114,10 +113,28 @@
       feedback("job-message", generationError, true);
       return;
     }
-    $("api-key").value = "";
     starting = true;
     $("generation-fields").disabled = true;
-    try { await api("speech/generate", input); }
+    try {
+      const preview = await api("speech/preview", input);
+      const dialog = $("generation-confirm");
+      $("generation-path").textContent = preview.directory;
+      $("existing-pack").hidden = !preview.hasPack;
+      dialog.querySelector('[value="reuse"]').checked = true;
+      dialog.returnValue = "cancel";
+      const closed = new Promise(resolve => dialog.addEventListener("close", resolve, {once:true}));
+      dialog.showModal();
+      await closed;
+      if (dialog.returnValue !== "generate") return;
+      input.outputDirectory = preview.directory;
+      if (preview.hasPack) input.existingMode = dialog.querySelector('[name="existing-mode"]:checked').value;
+      if (preview.hasUnknown && input.existingMode === "reuse") {
+        if (!window.confirm("目标目录中存在无法识别的旧数据，是否覆盖？")) return;
+        input.allowUnknown = true;
+      }
+      $("api-key").value = "";
+      await api("speech/generate", input);
+    }
     catch (error) { generationError = error.message; }
     finally {
       starting = false;

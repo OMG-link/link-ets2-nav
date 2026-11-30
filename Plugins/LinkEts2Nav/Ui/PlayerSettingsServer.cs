@@ -70,6 +70,8 @@ public sealed class PlayerSettingsServer : IAsyncDisposable
             Asset(app, "/settings.css", "settings.css", "text/css; charset=utf-8");
             Asset(app, "/settings.js", "settings.js", "text/javascript; charset=utf-8");
             app.MapGet("/api/status", Status);
+            app.MapPost("/api/speech/preview", (HttpRequest request, CancellationToken token) =>
+                PreviewGeneration(request, SpeechPackGeneration.Current, token));
             app.MapPost("/api/speech/generate", (HttpRequest request, CancellationToken token) =>
                 Generate(request, SpeechPackGeneration.Current, token));
             app.MapPost("/api/speech/cancel", () => SpeechPackGeneration.Current.TryCancel()
@@ -123,7 +125,19 @@ public sealed class PlayerSettingsServer : IAsyncDisposable
         new { phase = job.Phase.ToString(), job.Completed, job.Total, job.Message,
             budget = job.Budget.ToString(System.Globalization.CultureInfo.InvariantCulture),
             issuedUnits = job.IssuedUnits.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            plannedUnits = job.PlannedUnits.ToString(System.Globalization.CultureInfo.InvariantCulture),
             job.WholeCount, job.ComposedCount };
+
+    internal static async Task<IResult> PreviewGeneration(HttpRequest request, SpeechPackGeneration generation, CancellationToken token)
+    {
+        var input = await request.ReadFromJsonAsync<SpeechPackGenerationRequest>(token);
+        if (input is null) return Message(400, "请填写生成设置。");
+        if (input.ValidationError() is { } invalid) return Message(400, invalid);
+        try { return Results.Json(await generation.PreviewAsync(input, token)); }
+        catch (SpeechPackGeneration.Failure error) { return Message(400, error.Message); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or JsonException)
+        { return Message(400, "无法读取合成配置或保存目录。"); }
+    }
 
     internal static async Task<IResult> Generate(HttpRequest request, SpeechPackGeneration generation, CancellationToken token)
     {

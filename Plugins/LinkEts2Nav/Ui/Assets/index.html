@@ -55,9 +55,24 @@
                 </div>
               </details>
             </fieldset>
-            <button id="generate" type="submit" class="primary">生成并应用</button>
+            <label for="output-directory">保存目录</label>
+            <input id="output-directory" maxlength="4096" placeholder="留空使用本次合成配置的默认目录">
+            <button id="generate" type="submit" class="primary">检查保存目录</button>
           </fieldset>
         </form>
+        <dialog id="generation-confirm">
+          <form method="dialog">
+            <h3>确认保存目录</h3>
+            <p id="generation-path" class="code"></p>
+            <fieldset id="existing-pack" hidden>
+              <legend>目录内已有语音包</legend>
+              <label><input type="radio" name="existing-mode" value="reuse" checked> 复用已有音频</label>
+              <label><input type="radio" name="existing-mode" value="replace"> 重新生成并替换</label>
+            </fieldset>
+            <button value="cancel">取消</button>
+            <button value="generate" class="primary">生成并应用</button>
+          </form>
+        </dialog>
         <div class="job" id="job" hidden>
           <progress id="progress" aria-label="语音包生成进度"></progress>
           <p id="job-message" role="status" aria-live="polite"></p>

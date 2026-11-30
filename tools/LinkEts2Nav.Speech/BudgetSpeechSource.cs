@@ -4,27 +4,33 @@ namespace LinkEts2Nav.Speech;
 
 internal sealed class BudgetSpeechSource : IDisposable
 {
+    private readonly GenerationJob job;
     private readonly KokoroSynthesis? local;
     private readonly SpeechApi? api;
     private readonly HttpClient? client;
-    private readonly string? qwenKey;
+    private readonly Func<Task<string>>? getQwenKey;
+    private string? qwenKey;
+    private readonly string? scratch;
     internal string Profile { get; }
-    internal bool SupportsCuts => qwenKey is not null;
+    internal bool SupportsCuts => job.UseQwen;
 
-    internal BudgetSpeechSource(GenerationJob job)
+    internal BudgetSpeechSource(GenerationJob job, Func<Task<string>>? getQwenKey = null)
     {
+        this.job = job;
+        this.getQwenKey = getQwenKey;
         if (job.UseQwen)
         {
             if (job.Model != QwenPackGenerator.Model || job.Voice != QwenPackGenerator.Voice ||
-                string.IsNullOrWhiteSpace(job.ApiKey) || job.ApiKey.Any(char.IsControl))
+                job.ApiKey is {} key && (string.IsNullOrWhiteSpace(key) || key.Any(char.IsControl)))
                 throw new PackGenerationException("auth");
             qwenKey = job.ApiKey;
-            Profile = QwenPackGenerator.Model + "/" + QwenPackGenerator.Voice;
+            Profile = QwenPackGenerator.Profile;
         }
         else if (job.LocalModelDirectory is { } model)
         {
             if (job.Voice != "zf_067" || job.LocalThreads is < 1 or > 8) throw new PackGenerationException("local-model");
-            local = new(new(model, job.LocalCacheDirectory ?? Path.Combine(job.CacheDirectory, "Kokoro"), job.Voice, job.LocalThreads, null));
+            scratch = Path.Combine(job.HostDirectory, "Cache", "LinkEts2Nav", "SpeechPackGeneration", Guid.NewGuid().ToString("N"));
+            local = new(new(model, scratch, job.Voice, job.LocalThreads, null));
             Profile = local.Fingerprint;
         }
         else
@@ -35,17 +41,28 @@ internal sealed class BudgetSpeechSource : IDisposable
         }
     }
 
-    public byte[]? ReadCached(string text) => local?.FindCached(text) is {} path ? PcmAudio.Read(path) : null;
-
     public async Task<V1SpeechGeneration.Carrier> SynthesizeAsync(string text, bool cut, Action charge, CancellationToken token)
     {
-        if (qwenKey is not null) return await QwenPackGenerator.RecordAsync(qwenKey, text, cut, charge, token);
+        if (job.UseQwen)
+        {
+            qwenKey ??= getQwenKey is null ? throw new PackGenerationException("auth") : await getQwenKey();
+            token.ThrowIfCancellationRequested();
+            return await QwenPackGenerator.RecordAsync(qwenKey, text, cut, charge, token);
+        }
         if (cut) throw new InvalidOperationException("The selected settings source cannot return verified cut points.");
         token.ThrowIfCancellationRequested();
-        if (local is not null) return new(PcmAudio.Read(local.Generate(text, charge).Path), null);
+        if (local is not null) return new(PcmAudio.Read(local.Generate(text, charge, reuse: false).Path), null);
         charge();
         return new(await api!.GenerateAsync(client!, text, token), null);
     }
 
-    public void Dispose() { client?.Dispose(); local?.Dispose(); }
+    public void Dispose()
+    {
+        client?.Dispose();
+        local?.Dispose();
+        if (scratch is null || !Directory.Exists(scratch)) return;
+        try { Directory.Delete(scratch, recursive: true); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        { Console.Error.WriteLine("Temporary synthesis directory could not be removed."); }
+    }
 }

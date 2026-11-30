@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using LinkEts2Nav.Runtime;
 using LinkEts2Nav.Speech;
 
@@ -112,8 +113,108 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
             File.Delete(Path.Combine(source, "manifest.json")); // An interrupted source update.
         }
 
-        await using var restarted = Start(new(root), source);
+        string spelling = OperatingSystem.IsWindows() ? "SOURCE" : "source";
+        SetConfiguredDirectory(Path.Combine(".", spelling) + Path.DirectorySeparatorChar);
+        await using var restarted = StartFromConfiguration(new(root));
         Assert.Equal(new byte[] { 1, 0 }, PcmAudio.Read(restarted.Fixed[Cue]));
+    }
+
+    [Fact]
+    public async Task ManuallyConfiguredNewPackIsUsedOnBothRestarts()
+    {
+        string original = await Pack("original", 1);
+        string updated = await Pack("updated", 2);
+        await using (var speech = Start(new(root), original))
+            Assert.Equal(new byte[] { 1, 0 }, PcmAudio.Read(speech.Fixed[Cue]));
+        SetConfiguredDirectory("updated");
+
+        var firstSettings = new SpeechPackSettings(root);
+        string appliedFile;
+        await using (var firstRestart = StartFromConfiguration(firstSettings))
+        {
+            appliedFile = firstRestart.Fixed[Cue];
+            Assert.Equal(new byte[] { 2, 0 }, PcmAudio.Read(appliedFile));
+            Assert.Equal(updated, firstSettings.Read().ActiveDirectory);
+        }
+
+        SetConfiguredDirectory(updated + Path.DirectorySeparatorChar);
+        File.Delete(Path.Combine(updated, "manifest.json"));
+        var secondSettings = new SpeechPackSettings(root);
+        await using var secondRestart = StartFromConfiguration(secondSettings);
+        Assert.Equal(appliedFile, secondRestart.Fixed[Cue]);
+        Assert.Equal(updated, secondSettings.Read().ActiveDirectory);
+    }
+
+    [Fact]
+    public async Task InvalidConfiguredDirectoryKeepsTheOldRecordForSwitchingBack()
+    {
+        string original = await Pack("original", 1);
+        await using (var speech = Start(new(root), original))
+            Assert.True(File.Exists(speech.Fixed[Cue]));
+        var originalRecord = JsonNode.Parse(File.ReadAllText(Config))!["appliedPack"]!.DeepClone();
+        SetConfiguredDirectory("missing");
+        var log = new List<string>();
+
+        var failedSettings = new SpeechPackSettings(root);
+        await using (var failed = StartFromConfiguration(failedSettings, log.Add))
+        {
+            Assert.Empty(failed.Fixed);
+            Assert.Null(failedSettings.Read().ActiveDirectory);
+        }
+        Assert.Contains(log, line => line.Contains(Path.Combine(root, "missing")) && line.Contains("目录不存在"));
+        Assert.True(JsonNode.DeepEquals(originalRecord, JsonNode.Parse(File.ReadAllText(Config))!["appliedPack"]));
+
+        File.Delete(Path.Combine(original, "manifest.json"));
+        SetConfiguredDirectory("original");
+        await using var restored = StartFromConfiguration(new(root));
+        Assert.Equal(new byte[] { 1, 0 }, PcmAudio.Read(restored.Fixed[Cue]));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task HotSwitchPinsTheValidatedPackContent(bool damageSnapshot, bool changeSource)
+    {
+        await Pack("original", 1);
+        string updated = await Pack("updated", 2);
+        string journey = Path.Combine("updated", "Journey");
+        await Pack(journey, 3);
+        SetConfiguredDirectory("original");
+        var settings = new SpeechPackSettings(root);
+        var speech = StartFromConfiguration(settings);
+        string oldConfig = File.ReadAllText(Config);
+        await using (var queue = new SpeechAnnouncementQueue(speech, _ => { }, preGenerated: speech.Fixed))
+        {
+            var selection = settings.SelectAsync(updated, Token);
+            await WaitForPending(settings, selection);
+            var snapshot = settings.Pending!.Resources!;
+            string candidateWav = Path.Combine(snapshot.Directory, "Journey", SpeechPack.FileName(Cue));
+            if (damageSnapshot) File.Delete(candidateWav);
+            if (changeSource) await Pack(journey, 4);
+
+            if (damageSnapshot && changeSource)
+            {
+                Assert.False(await speech.ApplyPendingAsync(queue, Token));
+                var error = await Assert.ThrowsAsync<InvalidDataException>(() => selection);
+                Assert.Contains("请重新选择", error.Message);
+                Assert.Contains("源包内容自选择后已变化", error.Message);
+                Assert.Equal(oldConfig, File.ReadAllText(Config));
+                Assert.Equal(new byte[] { 1, 0 }, PcmAudio.Read(queue.GetResult(new(Cue)).Audio!.File));
+            }
+            else
+            {
+                Assert.True(await speech.ApplyPendingAsync(queue, Token));
+                await selection;
+                var appliedDirectory = Path.GetDirectoryName(speech.Fixed[Cue])!;
+                if (damageSnapshot) Assert.NotEqual(snapshot.Directory, appliedDirectory);
+                var appliedJourney = PreGeneratedSpeech.Load(Path.Combine(appliedDirectory, "Journey"));
+                Assert.Equal(new byte[] { 3, 0 }, PcmAudio.Read(appliedJourney[Cue]));
+                Assert.Equal(new byte[] { 2, 0 }, PcmAudio.Read(queue.GetResult(new(Cue)).Audio!.File));
+            }
+        }
+        await using var restarted = StartFromConfiguration(new(root));
+        Assert.Equal(new byte[] { damageSnapshot && changeSource ? (byte)1 : (byte)2, 0 }, PcmAudio.Read(restarted.Fixed[Cue]));
     }
 
     [Fact]
@@ -198,6 +299,22 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
 
     private ReloadableSpeech Start(SpeechPackSettings settings, string source, Action<string>? log = null)
         => new(new() { PackDirectory = source }, settings, log, _ => new Local());
+
+    private ReloadableSpeech StartFromConfiguration(SpeechPackSettings settings, Action<string>? log = null)
+    {
+        var options = SpeechOptions.Load(root);
+        Assert.True(options.Enabled);
+        return new(options, settings, log, _ => new Local());
+    }
+
+    private void SetConfiguredDirectory(string value)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Config)!);
+        var document = File.Exists(Config) ? JsonNode.Parse(File.ReadAllText(Config))! : new JsonObject();
+        document["packDirectory"] = value;
+        document["workerPath"] = typeof(SpeechPack).Assembly.Location;
+        File.WriteAllText(Config, document.ToJsonString());
+    }
 
     private async Task<string> Pack(string name, byte sample)
     {

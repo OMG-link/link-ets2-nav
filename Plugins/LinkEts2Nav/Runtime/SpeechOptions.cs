@@ -27,7 +27,7 @@ public sealed class SpeechOptions
     {
         string path = Path.Combine(hostDirectory, "Settings", "LinkEts2Nav.Speech.json");
         var value = new SpeechOptions();
-        bool explicitEnabled = false, explicitWorker = false;
+        bool explicitEnabled = false, explicitWorker = false, explicitPack = false;
         if (File.Exists(path))
         {
             if (new FileInfo(path).Length > 65536) throw new InvalidDataException("Speech configuration exceeds 64 KiB.");
@@ -39,6 +39,7 @@ public sealed class SpeechOptions
             }) ?? throw new InvalidDataException("Speech configuration is empty.");
             explicitEnabled = document.RootElement.TryGetProperty("enabled", out _);
             explicitWorker = document.RootElement.TryGetProperty("workerPath", out _);
+            explicitPack = document.RootElement.TryGetProperty("packDirectory", out _);
             if (!forGeneration && explicitEnabled && !value.Enabled) return value;
         }
 
@@ -54,7 +55,7 @@ public sealed class SpeechOptions
         string packDirectory = Path.GetFullPath(value.PackDirectory, hostDirectory);
         if (!forGeneration && !explicitEnabled)
         {
-            bool hasSpeech = value.PreparedSpeechOnly || value.AppliedPack.ValueKind == JsonValueKind.Object
+            bool hasSpeech = value.PreparedSpeechOnly || explicitPack || value.AppliedPack.ValueKind == JsonValueKind.Object
                 || File.Exists(Path.Combine(modelDirectory, "model.onnx"))
                 || File.Exists(Path.Combine(packDirectory, "manifest.json"))
                 || File.Exists(Path.Combine(packDirectory, "CityNames", "manifest.json"))

@@ -81,7 +81,9 @@ public sealed class ReloadableSpeechHandoffTests:IDisposable
         Assert.False(await resources.ApplyPendingAsync(queue));
         Assert.Equal(next,settings.Read().ActiveDirectory);
         await queue.DisposeAsync();
-        await using var restarted=new ReloadableSpeech(new(){PackDirectory=old},new SpeechPackSettings(directory),create:_=>IdleWorker("restart",order));
+        File.Delete(Path.Combine(next,"manifest.json"));
+        await using var restarted=new ReloadableSpeech(new(){PackDirectory=settings.Read().ResolvedDirectory},new SpeechPackSettings(directory),
+            create:_=>IdleWorker("restart",order));
         Assert.Contains("new fixed",restarted.Fixed.Keys);
         Assert.Equal(2,creates);Assert.Equal(1,first.DisposeCalls);Assert.Equal(1,second.DisposeCalls);
     }

@@ -33,8 +33,11 @@ public sealed class SpeechPackSettings(string hostDirectory)
     public SpeechPackSettingView Read()
     {
         string path=ReadDocument().Node["packDirectory"]?.GetValue<string>()??DefaultDirectory;
-        return new(path,Path.GetFullPath(path,hostDirectory),ActiveDirectory);
+        return new(path,ResolveDirectory(path),ActiveDirectory);
     }
+
+    private string ResolveDirectory(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path, hostDirectory));
+
     public Task<SpeechPackSelection> SaveAsync(string directory,CancellationToken token=default)
         => SaveAsync(directory, waitForApplication: false, token);
 
@@ -45,7 +48,7 @@ public sealed class SpeechPackSettings(string hostDirectory)
     {
         if(string.IsNullOrWhiteSpace(directory)||directory.Any(char.IsControl))throw new ArgumentException("请填写预生成语音包目录。");
         directory=directory.Trim();
-        string resolved=Path.GetFullPath(directory,hostDirectory);
+        string resolved=ResolveDirectory(directory);
         // Full checks run away from the UI dispatcher, before touching the old settings.
         var (validated,resources)=await Task.Run(()=>SpeechPackResources.Capture(resolved,ResourceCache,token),token);
         SpeechPackSelection selection;
@@ -96,13 +99,13 @@ public sealed class SpeechPackSettings(string hostDirectory)
     internal (string Source, SpeechPackResources Resources, bool Restored) Recover(
         string configuredDirectory, Action<string>? log)
     {
-        string source = configuredDirectory;
+        string source = ResolveDirectory(configuredDirectory);
         try
         {
             var applied = ReadApplied();
-            if (applied is not null)
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (applied is not null && string.Equals(source, ResolveDirectory(applied.SourceDirectory), comparison))
             {
-                source = applied.SourceDirectory;
                 try { return (source, SpeechPackResources.Load(ResourceCache, applied.SnapshotId), true); }
                 catch (Exception error) when (SpeechPackFormat.IsReadFailure(error))
                 { log?.Invoke($"无法恢复上次应用的语音快照 {applied.SnapshotId}。{error.Message}"); }
@@ -125,9 +128,8 @@ public sealed class SpeechPackSettings(string hostDirectory)
         if (!node.TryGetPropertyValue("appliedPack", out var applied)) return null;
         var record = applied?.Deserialize<AppliedSpeechPack>();
         if (record is not { SourceDirectory.Length: > 0, SnapshotId.Length: > 0 } ||
-            !Path.IsPathFullyQualified(record.SourceDirectory))
+            string.IsNullOrWhiteSpace(record.SourceDirectory))
             throw new InvalidDataException("语音包应用记录无效。");
-        _ = Path.GetFullPath(record.SourceDirectory);
         return record;
     }
 
@@ -150,7 +152,7 @@ public sealed class SpeechPackSettings(string hostDirectory)
 
     private void WriteApplied(string source, SpeechPackResources resources, string? configured, CancellationToken token)
     {
-        var record = new AppliedSpeechPack(Path.GetFullPath(source), resources.Id ??
+        var record = new AppliedSpeechPack(ResolveDirectory(source), resources.Id ??
             throw new InvalidOperationException("A validated speech snapshot is required."));
         var original = ReadDocument();
         original.Node["appliedPack"] = JsonSerializer.SerializeToNode(record);

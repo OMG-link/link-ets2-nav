@@ -136,11 +136,8 @@ public sealed class ReloadableSpeech:ISpeechPreparationSynthesizer,ISpeechSynthe
         try
         {
             cancellation.Token.ThrowIfCancellationRequested();
-            var prepared = selection.Resources ?? throw new InvalidOperationException("Pending speech pack has no validated resource version.");
-            SpeechPackResources resources;
-            try { resources = SpeechPackResources.Load(settings.ResourceCache, prepared.Id!, cancellation.Token); }
-            catch (Exception error) when (SpeechPackFormat.IsReadFailure(error))
-            { resources = SpeechPackResources.Capture(selection.Directory, settings.ResourceCache, cancellation.Token).Snapshot; }
+            string id = selection.Resources?.Id ?? throw new InvalidOperationException("Pending speech pack has no validated resource version.");
+            var resources = SpeechPackResources.LoadSelection(selection.Directory, settings.ResourceCache, id, cancellation.Token);
             next = new Generation(create(WorkerOptions(resources.Directory))) { Ready = ready.Task };
             var nextNames = resources.Names.Keys.ToFrozenSet(StringComparer.Ordinal);
             preparing = false;

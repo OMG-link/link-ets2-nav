@@ -16,9 +16,15 @@ internal sealed record SpeechPackResources(string Directory, string? Id,
 
     internal static (SpeechPackResources Source, SpeechPackResources Snapshot) Capture(
         string directory, string cache, CancellationToken token = default)
+        => Capture(directory, cache, token, expectedDigest: null);
+
+    private static (SpeechPackResources Source, SpeechPackResources Snapshot) Capture(
+        string directory, string cache, CancellationToken token, string? expectedDigest)
     {
         var (source, manifests) = Read(directory, null, token);
         string digest = source.Id!;
+        if (expectedDigest is not null && digest != expectedDigest)
+            throw new InvalidDataException($"源包内容自选择后已变化。{directory}");
         System.IO.Directory.CreateDirectory(cache);
         foreach (string candidate in System.IO.Directory.EnumerateDirectories(cache, digest + "*"))
         {
@@ -73,6 +79,21 @@ internal sealed record SpeechPackResources(string Directory, string? Id,
         string digest = ContentId(id);
         var (resources, _) = Read(Path.Combine(cache, id), digest, token);
         return resources with { Id = id };
+    }
+
+    internal static SpeechPackResources LoadSelection(string source, string cache, string id, CancellationToken token)
+    {
+        try { return Load(cache, id, token); }
+        catch (Exception snapshotError) when (SpeechPackFormat.IsReadFailure(snapshotError))
+        {
+            try { return Capture(source, cache, token, ContentId(id)).Snapshot; }
+            catch (Exception rebuildError) when (SpeechPackFormat.IsReadFailure(rebuildError))
+            {
+                throw new InvalidDataException(
+                    $"已选语音快照无法重建，请重新选择语音包。快照：{snapshotError.Message} 重建：{rebuildError.Message}",
+                    rebuildError);
+            }
+        }
     }
 
     private static string ContentId(string id)

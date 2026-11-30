@@ -13,6 +13,8 @@
 
 编写任何 .NET 程序时，应防止程序崩溃触发弹窗。
 
+纳入 Git 历史的内容必须可移植，不得包含本地绝对路径。
+
 ## 与用户交流时的规范
 
 Use precise, clear, natural, idiomatic language. Prefer common words and readable sentences. Avoid unnecessary jargon, abstraction, coined terms, complex syntax, formality, and ambiguity.

@@ -55,7 +55,7 @@ public static class ComponentManeuverProjection
                 fact=fact with{Kind=ComponentContinuityKind.Hard,ActionPoint=local.Terminal,LifecycleEnd=local.LifecycleEnd,
                     Turn=local.Turn,StructuralConstraintId=local.StructuralConstraintId,Lanes=[local]};
             if(fact.Kind is ComponentContinuityKind.Unknown or ComponentContinuityKind.Singular or ComponentContinuityKind.NeedsMapObjects)
-            {Fail(fact,"组件主侧关系或车道终点尚未确定");return;}
+            {Fail(fact,"The component's main or side role, or the lane endpoint, is unresolved");return;}
             if(!outgoing&&fact.Kind==ComponentContinuityKind.Soft&&UsesOwnSideExit(fact))return;
             bool choose=outgoing&&(fact.Kind==ComponentContinuityKind.Natural
                 ||fact.Kind==ComponentContinuityKind.Main&&fact.HasNaturalAlternative);
@@ -69,7 +69,7 @@ public static class ComponentManeuverProjection
             }
             var position=Locate(fact.ActionPoint,outgoing);var end=Locate(fact.LifecycleEnd,outgoing);
             if(position is null||end is null||end<position-.001)
-            {Fail(fact,"组件动作点或真实结束点不在本次导航访问中");return;}
+            {Fail(fact,"The component maneuver point or actual end is outside this route visit");return;}
             string? text;ManeuverKind kind;RoadForkInstruction? fork=null;ComponentTurn? actualTurn=null;
             if(!outgoing&&fact.Kind==ComponentContinuityKind.Natural)
             {
@@ -91,7 +91,7 @@ public static class ComponentManeuverProjection
                     {
                         AddPassage(fact,end.Value);
                     }
-                    else Fail(fact,"自然组件的有效车道集合尚未确定");
+                    else Fail(fact,"The valid lane set for the natural component is unresolved");
                     return;
                 }
                 NavigationSide side=NavigationSide.None;
@@ -111,7 +111,7 @@ public static class ComponentManeuverProjection
                 var selectedTurn=outgoing&&fact.Kind==ComponentContinuityKind.Soft?fact.Turn:SelectedTurn(fact);
                 actualTurn=selectedTurn;
                 if(selectedTurn is not {Side:NavigationSide.Left or NavigationSide.Right} turn||turn.Kind==ComponentTurnKind.Unknown)
-                {Fail(fact,selectedTurn?.Failure??"组件转向侧无法判定，不能推测播报方向",selectedTurn?.MapIssue);return;}
+                {Fail(fact,selectedTurn?.Failure??"The component's turn side is unresolved",selectedTurn?.MapIssue);return;}
                 bool left=turn.Side==NavigationSide.Left;
                 kind=fact.Kind==ComponentContinuityKind.Soft||turn.Kind==ComponentTurnKind.Forward
                     ?left?ManeuverKind.KeepLeft:ManeuverKind.KeepRight:
@@ -124,7 +124,7 @@ public static class ComponentManeuverProjection
             {
                 var start=Locate(fact.IntervalStart,outgoing);var finish=Locate(fact.IntervalEnd,outgoing);
                 if(start is null||finish is null||finish<start-.001)
-                {Fail(fact,"软组件的真实动作区间不在本次导航访问中");return;}
+                {Fail(fact,"The soft component's actual maneuver span is outside this route visit");return;}
                 interval=new(start.Value,finish.Value);
             }
             string id=$"component:{fact.EdgeId}:{(outgoing?"exit":"entry")}:{fact.Kind}";

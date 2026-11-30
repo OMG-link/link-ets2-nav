@@ -155,7 +155,7 @@ public sealed class SpeechUsageStore:IAsyncDisposable
                 replacement=new SpeechUsageCollector();
                 string backup=ReplaceCorruptPrimary(Path.Combine(directory,file),replacement.Capture());
                 primaryValid=true;savedRevision=replacement.Revision;
-                warning?.Invoke("\u8bed\u97f3\u7edf\u8ba1\u4e3b\u6863\u635f\u574f\uff0c\u5df2\u539f\u6837\u4fdd\u5b58\u81f3 "+backup+"\uff0c\u5e76\u521b\u5efa\u7a7a\u7edf\u8ba1\uff1a"+error);
+                warning?.Invoke("The speech usage summary was corrupt. Saved the original to "+backup+" and created an empty summary: "+error);
             }
             break;
         }
@@ -210,7 +210,7 @@ public sealed class SpeechUsageStore:IAsyncDisposable
             finally{if(File.Exists(temporary))File.Delete(temporary);}
         }
         catch(Exception ex)when(ex is IOException or UnauthorizedAccessException)
-        {Error("保存语音统计失败",ex);}
+        {Error("Could not save speech usage statistics",ex);}
         finally{writes.Release();}
     }
     public async Task<string> ExportAsync()
@@ -238,7 +238,7 @@ public sealed class SpeechUsageStore:IAsyncDisposable
         return "\""+text.Replace("\"","\"\"",StringComparison.Ordinal)+"\"";
     }
     private void Error(string action,Exception ex)
-    {LastError=action+"："+ex;log(LastError);}
+    {LastError=action+": "+ex;log(LastError);}
     public async ValueTask DisposeAsync()
     {stop.Cancel();try{await worker;await FlushAsync();}finally{SpeechUsageReports.Detach(this);stop.Dispose();}}
 }

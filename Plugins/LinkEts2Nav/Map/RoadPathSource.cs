@@ -210,19 +210,19 @@ public sealed class RoadPathSource:IDisposable
         RouteSnapshot route, RouteAvailability availability)
     {
         var direct = Vector3.Distance(position, camera.MonitoringPosition);
-        CameraCandidate Unknown(string reason = "位置或方向投影不确定") => new(camera.Id, CameraApproach.Unknown, direct) { MatchFailure = reason };
+        CameraCandidate Unknown(string reason = "Position or heading projection is ambiguous") => new(camera.Id, CameraApproach.Unknown, direct) { MatchFailure = reason };
         if (availability == RouteAvailability.None)
         {
             var path = CurrentRoad(position, heading);
             return IsPositionOnPath(camera.MonitoringPosition, path)
                 ? matcher.Match(position, heading, camera, path, false)
-                : Unknown("无导航：监测点不在当前唯一必经连接链，可能存在分岔");
+                : Unknown("No active route: the monitoring point is outside the unique unavoidable connection chain, which may branch");
         }
         if (availability != RouteAvailability.Available) return Unknown();
         IReadOnlyList<RouteComponent> chunks = GetRouteComponents(route);
         if(observedLanes.Count>0)
         {
-            if(MatchRoutePosition(position,heading,route).AlongMeters is null)return Unknown("车辆在当前原生行驶通路上的位置不确定");
+            if(MatchRoutePosition(position,heading,route).AlongMeters is null)return Unknown("The vehicle position on the current native path is ambiguous");
             chunks=chunks.Select(chunk=>observedLanes.TryGetValue(chunk,out var variants)?variants.Current:chunk).ToArray();
         }
         var playerChunks = chunks.Select((path, index) => (Path: path, Index: index))
@@ -232,8 +232,8 @@ public sealed class RoadPathSource:IDisposable
             .Where(p => IsPositionOnPath(camera.MonitoringPosition, p.Path)
                 && matcher.ProjectDistance(camera.MonitoringPosition, camera.TravelDirection, p.Path).HasValue)
             .ToArray();
-        if (playerChunks.Length != 1) return Unknown($"车辆未唯一匹配导航道路或路口（匹配 {playerChunks.Length} 段）");
-        if (cameraChunks.Length != 1) return Unknown($"监测点未唯一匹配导航方向（匹配 {cameraChunks.Length} 段）");
+        if (playerChunks.Length != 1) return Unknown($"The vehicle did not match a unique route road or junction ({playerChunks.Length} matches)");
+        if (cameraChunks.Length != 1) return Unknown($"The monitoring point did not match a unique route direction ({cameraChunks.Length} matches)");
         var player = playerChunks[0];
         var monitor = cameraChunks[0];
         if (player.Index == monitor.Index)
@@ -302,7 +302,7 @@ public sealed class RoadPathSource:IDisposable
             var key = (ids[i - 1], ids[i]);
             DirectedRoad? directed = null;
             if(ambiguous.Contains(key)&&reportedAmbiguities.Add(key))
-                diagnosticLog?.Invoke($"导航连接解析错误：已加载对象存在重复或冲突连接，入口={key.Item1:X16}，出口={key.Item2:X16}。");
+                diagnosticLog?.Invoke($"Route connection resolution failed: loaded objects have duplicate or conflicting connections, entrance={key.Item1:X16}, outlet={key.Item2:X16}.");
             if (!ambiguous.Contains(key))
             {
                 // Exact SDK node UIDs establish route membership. Distance is only
@@ -329,7 +329,7 @@ public sealed class RoadPathSource:IDisposable
                 if(ferries?.Connects(key.Item1,key.Item2)==true||ferries?.TryPortPassage(key.Item1,key.Item2,out _)==true)
                 {startChunk=true;continue;}
                 if(ambiguous.Contains(key))ReportMapIssue(new MapQueryFailure(MapQueryFailureKind.Ambiguous,
-                    $"已加载导航连接冲突：{key.Item1:X16}/{key.Item2:X16}"));
+                    $"Conflicting loaded route connections: {key.Item1:X16}/{key.Item2:X16}"));
                 else
                 {
                     var firstIssue=DescribeMissingConnection(key.Item1);
@@ -345,7 +345,7 @@ public sealed class RoadPathSource:IDisposable
                     {
                         validateMissingPrefabPassage?.Invoke(entry,exit);
                         if(reportedLoadedConnectionFailures.Add(key))
-                            diagnosticLog?.Invoke($"导航连接解析错误：已加载的 SDK 相邻节点 {key.Item1:X16} → {key.Item2:X16} 无可验证的行驶连接；起点：{firstIssue.Reason}；终点：{secondIssue.Reason}");
+                            diagnosticLog?.Invoke($"Route connection resolution failed: loaded adjacent SDK nodes {key.Item1:X16} to {key.Item2:X16} have no verifiable driveable connection; start: {firstIssue.Reason}; end: {secondIssue.Reason}");
                     }
                 }
                 startChunk = true; continue;

@@ -37,7 +37,7 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
             if(nearby.Companies.AtTerminal(route[^1].EndNodeUid) is {DisplayName:{} name})
             {
                 destination=destination with{DestinationCompanyName=name,ExecutionInstruction="到达"+name+"货场附近，本次导航结束"};
-                log?.Invoke("导航终点已按预制件归属确认货场名称："+name);
+                log?.Invoke("Resolved the route endpoint's company yard name from prefab ownership: "+name);
             }
             upcoming=upcoming.Append(destination).OrderBy(m=>m.DistanceMeters).ToArray();
         }

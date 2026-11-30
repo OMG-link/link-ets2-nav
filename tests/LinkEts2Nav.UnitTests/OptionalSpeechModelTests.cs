@@ -92,7 +92,7 @@ public sealed class OptionalSpeechModelTests
             Assert.Equal(new byte[] { 2, 0, 4, 0, 3, 0 }, PcmAudio.Read(await player.Next(token)));
             playback.Notify("test", new("another", "另一句需要模型的提醒。"));
             Assert.Equal("tone.wav", await player.Next(token));
-            string description = accessError is null ? "模型文件缺失或为空" : "模型文件无法读取";
+            string description = accessError is null ? "model file is missing or empty" : "Could not read local speech model file";
             string warning = Assert.Single(messages, message => message.Contains(description, StringComparison.Ordinal));
             Assert.Contains(problem == ModelProblem.EmptyTokens ? "tokens.txt" : "model.onnx", warning);
             if (accessError is not null)
@@ -105,7 +105,7 @@ public sealed class OptionalSpeechModelTests
                 // The same worker must reach the next input instead of caching its initial exception.
                 playback.Notify("test", new("retry", "新的临时提醒。"));
                 Assert.Equal("tone.wav", await player.Next(token));
-                Assert.Contains(messages, m => m.Contains("模型文件缺失或为空") && m.Contains("voices.bin"));
+                Assert.Contains(messages, m => m.Contains("model file is missing or empty") && m.Contains("voices.bin"));
             }
 
             // A new recording for a previously unavailable sentence must become playable after switching packs.
@@ -177,7 +177,7 @@ public sealed class OptionalSpeechModelTests
             Assert.Equal(new byte[] { 7, 0 }, PcmAudio.Read(await resources.SynthesizeAsync(first, token)));
             playback.Notify("test", new("missing", missing));
             Assert.Equal("tone.wav", await player.Next(token));
-            Assert.Contains(messages, line => line.Contains(preparedOnly ? "仅使用预录语音" : "模型文件缺失或为空"));
+            Assert.Contains(messages, line => line.Contains(preparedOnly ? "Prepared speech is required" : "model file is missing or empty"));
 
             string replacement = Path.Combine(host, "replacement");
             WritePack(replacement, (missing, 8));

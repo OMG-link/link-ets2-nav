@@ -90,7 +90,7 @@ public sealed class RouteJourneyEstimatorTests
         var route = Route(before.Node.Uid, before.ForwardNode.Uid, 999, after.Node.Uid, after.ForwardNode.Uid);
 
         var estimate = new RouteJourneyEstimator(map, Eighty).Estimate(route);
-        Assert.Contains("连接缺失", estimate.Failure);
+        Assert.Contains("Route connection is missing", estimate.Failure);
         Assert.Null(estimate.WorldMeters);
     }
 
@@ -100,7 +100,7 @@ public sealed class RouteJourneyEstimatorTests
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,Vector3.Zero,new(500,0,0),default);
         var prefab=new Prefab{Nodes=[road.Node,road.ForwardNode]};map.MapItems[prefab.Uid]=prefab;
         road.Node.BackwardItem=prefab;road.ForwardNode.ForwardItem=prefab;
-        Assert.Contains("归属不唯一",new RouteJourneyEstimator(map,Eighty).Estimate(Route(road.Node.Uid,road.ForwardNode.Uid)).Failure);
+        Assert.Contains("claimed by both",new RouteJourneyEstimator(map,Eighty).Estimate(Route(road.Node.Uid,road.ForwardNode.Uid)).Failure);
     }
 
     [Fact]

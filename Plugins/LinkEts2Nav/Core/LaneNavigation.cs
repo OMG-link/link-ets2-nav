@@ -56,8 +56,8 @@ public sealed class LaneRoutePlanner
         if(ReferenceEquals(previous,route)&&cached is not null)return cached;
         previous=route;
         var layers=route.Select((edge,index)=>(edge,index)).Where(p=>p.edge.Id.StartsWith("prefab:",StringComparison.Ordinal)).ToArray();
-        if(layers.Length==0)return cached=new([],[],false,"当前路线没有可选择的预制件车道路径");
-        if(layers.Any(p=>p.edge.LanePaths.Count==0))return cached=new([],[],false,"预制件车道图缺失，未虚构车道路径");
+        if(layers.Length==0)return cached=new([],[],false,"No prefab lane paths can be selected on the current route");
+        if(layers.Any(p=>p.edge.LanePaths.Count==0))return cached=new([],[],false,"Prefab lane graph is missing");
         for (int i = 1; i < layers.Length; i++)
         {
             if (layers[i].index != layers[i - 1].index + 1) continue;
@@ -96,7 +96,7 @@ public sealed class LaneRoutePlanner
             costs.Add(values);parents.Add(from);
         }
         int selected=Enumerable.Range(0,costs[^1].Length).MinBy(i=>costs[^1][i]);
-        if(!double.IsFinite(costs[^1][selected].Length))return cached=new([],[],false,"相邻预制件之间没有连续的车道链");
+        if(!double.IsFinite(costs[^1][selected].Length))return cached=new([],[],false,"No continuous lane chain connects the adjacent prefabs");
         var sections=new LaneRouteSection[layers.Length];
         for(int i=layers.Length-1;i>=0;i--){sections[i]=new(layers[i].edge.Id,layers[i].edge.LanePaths[selected],layers[i].index);selected=parents[i][selected];}
         var transfers=new List<LaneRouteTransfer>();
@@ -109,7 +109,7 @@ public sealed class LaneRoutePlanner
                 a.Path.ExitOrder,b.Path.EntryOrder,same){AllowedLaneChange=connection.Allowed});
         }
         bool complete=transfers.All(t=>t.SameLaneVerified||t.AllowedLaneChange);
-        return cached=new(sections,transfers,complete,complete?null:"存在需要变道或车道数变化的道路连接；尚未验证该道路上的变道许可");
+        return cached=new(sections,transfers,complete,complete?null:"A road connection requires a lane change or changes the lane count. Permission to change lanes there is unverified.");
     }
 
 

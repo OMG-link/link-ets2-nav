@@ -42,13 +42,13 @@ internal static class SignProjector
             var onEdge=candidates.ToLookup(b=>b.Edge);
             var bindings=onEdge.Select(g=>g.MinBy(b=>b.Error)!)
                 .OrderBy(b=>b.Dot>=.65f?0:1).ThenBy(b=>b.Error).ToList();
-            if(bindings.Count==0){warnings.Add("限速标牌未挂载："+sign.Id);continue;}
+            if(bindings.Count==0){warnings.Add("Speed limit sign is unbound: "+sign.Id);continue;}
             var best=bindings[0];
             // Multiple exits can share the same native approach curves: all inherit that sign.
             string? prefab=Prefab(graph[best.Edge]);
             var nearOwners=bindings.Where(b=>b.Error-best.Error<2 && b.Dot>=.65f).Select(b=>graph[b.Edge]).ToArray();
             bool uncertain=sign.OwnershipAmbiguous||sign.TemplateOverride||best.Dot<.65f||CompetingCorridors(nearOwners);
-            if(uncertain)warnings.Add("限速标牌归属、朝向或模板未确认："+sign.Id);
+            if(uncertain)warnings.Add("Speed limit sign ownership, heading or template is unverified: "+sign.Id);
             foreach(var binding in bindings.Where(b=>b.Edge==best.Edge || prefab is not null&&Prefab(graph[b.Edge])==prefab&&b.Dot>=.65f
                 && (b.Error-best.Error<2
                     || best.AtExit&&b.AtExit&&graph[b.Edge].EndNodeUid==graph[best.Edge].EndNodeUid

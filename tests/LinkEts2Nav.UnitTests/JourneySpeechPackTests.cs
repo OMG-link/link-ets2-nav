@@ -82,7 +82,7 @@ public sealed class JourneySpeechPackTests : IDisposable
         var unavailable = await Assert.ThrowsAsync<SpeechUnavailableException>(() => worker.SynthesizeAsync(Example, token));
         Assert.Equal(SpeechUnavailableReason.WorkerUnavailable, unavailable.Reason);
         Assert.Contains(options.WorkerPath, unavailable.Message);
-        Assert.Contains(broken ? "无法启动" : "缺少", unavailable.Message);
+        Assert.Contains(broken ? "Could not start" : "is missing", unavailable.Message);
 
         var messages = new System.Collections.Concurrent.ConcurrentQueue<string>();
         await using var queue = new SpeechAnnouncementQueue(new KokoroSpeechProcess(options), _ => { }, messages.Enqueue, token);

@@ -12,6 +12,11 @@ namespace LinkEts2Nav.Probe;
 
 internal static class SpeechV1Audit
 {
+    private sealed class CommandFailure(string diagnostic, string playerMessage) : Exception(diagnostic)
+    {
+        internal string PlayerMessage { get; } = playerMessage;
+    }
+
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     internal static int Run(NearbyCameraScanner scanner, System.Numerics.Vector3 center, float radius, int seed,
@@ -25,8 +30,8 @@ internal static class SpeechV1Audit
         bool Confirm(string option, string prompt)
         {
             if (options.TryGetValue(option, out var value))
-                return value switch { "yes" => true, "no" => false, _ => throw new ArgumentException($"{option} 须为 yes 或 no。") };
-            if (Console.IsInputRedirected) throw new ArgumentException($"{prompt} 非交互运行请明确指定 {option} yes。");
+                return value switch { "yes" => true, "no" => false, _ => throw new CommandFailure($"{option} requires yes or no.", $"{option} 须为 yes 或 no。") };
+            if (Console.IsInputRedirected) throw new CommandFailure($"Non-interactive execution requires {option} yes.", $"{prompt} 非交互运行请明确指定 {option} yes。");
             Console.WriteLine(prompt + " [y/N]");
             return string.Equals(Console.ReadLine(), "y", StringComparison.OrdinalIgnoreCase);
         }
@@ -66,7 +71,7 @@ internal static class SpeechV1Audit
                         new JsonSerializerOptions(JsonSerializerDefaults.Web)) ?? throw new InvalidDataException("Empty speech configuration.")
                     : new(Source: "qwen");
                 config = config with { Budget = budget };
-                if (config.Source != "qwen" && config.ValidationError() is {} invalid) throw new ArgumentException(invalid);
+                if (config.Source != "qwen" && config.ValidationError() is {} invalid) throw new CommandFailure("Invalid speech pack generation settings.", invalid);
                 var local = config.Source == "local" ? SpeechOptions.LoadForGeneration(host) : null;
                 var job = new GenerationJob(config.Endpoint, config.Model, config.Voice, config.ApiKey,
                     string.IsNullOrWhiteSpace(config.RequestTemplate) ? SpeechPackGeneration.DefaultRequestTemplate : config.RequestTemplate,
@@ -81,12 +86,12 @@ internal static class SpeechV1Audit
                 var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
                 string routeReport = Path.GetFullPath(output);
                 if (routeReport.Equals(target, comparison) || routeReport.StartsWith(target + Path.DirectorySeparatorChar, comparison))
-                    throw new ArgumentException("请将路线报告保存在语音包目录之外。");
+                    throw new CommandFailure("The route report must be outside the speech pack directory.", "请将路线报告保存在语音包目录之外。");
                 if (!Confirm("--speech-v1-confirm", "确认保存到此目录？")) return 1;
                 string? mode = options.GetValueOrDefault("--speech-v1-existing");
                 if (preview.HasPack && mode is null)
                 {
-                    if (Console.IsInputRedirected) throw new ArgumentException("请用 --speech-v1-existing reuse|replace 确认复用方式。");
+                    if (Console.IsInputRedirected) throw new CommandFailure("Non-interactive execution requires an existing-pack mode.", "请用 --speech-v1-existing reuse|replace 确认复用方式。");
                     Console.WriteLine("1 复用已有音频    2 重新生成并替换    其他输入取消");
                     mode = Console.ReadLine() switch { "1" => "reuse", "2" => "replace", _ => null };
                     if (mode is null) return 1;
@@ -115,9 +120,16 @@ internal static class SpeechV1Audit
             Console.Error.WriteLine("Speech V1 generation canceled.");
             return 130;
         }
+        catch (CommandFailure error)
+        {
+            failure = error.Message;
+            Console.Error.WriteLine(error.PlayerMessage);
+            return 2;
+        }
         catch (PackGenerationException error)
         {
-            failure = error.Code switch
+            failure = $"Speech pack generation failed: {error.Code}.";
+            string playerMessage = error.Code switch
             {
                 "budget" => "当前字／单词预算不足以生成下一项。",
                 "confirm" or "mode" => "请选择复用已有音频或重新生成并替换。",
@@ -125,7 +137,7 @@ internal static class SpeechV1Audit
                 "link" or "occupied" => "保存目录无法使用，请检查路径及文件冲突。",
                 _ => "语音包生成失败（" + error.Code + "）。"
             };
-            Console.Error.WriteLine(failure);
+            Console.Error.WriteLine(playerMessage);
             return 2;
         }
         catch (Exception error)

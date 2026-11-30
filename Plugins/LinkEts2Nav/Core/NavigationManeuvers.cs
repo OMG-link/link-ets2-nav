@@ -259,7 +259,7 @@ public sealed class NavigationManeuverDetector
                             angle<=-TurnAngleDegrees?ManeuverKind.TurnLeft:angle>=TurnAngleDegrees?ManeuverKind.TurnRight:
                             angle<0?ManeuverKind.KeepLeft:angle>0?ManeuverKind.KeepRight:ManeuverKind.Straight;
                         string? warning=direct.TrafficSide switch{NavigationSide.Left=>"注意左侧来车",NavigationSide.Right=>"注意右侧来车",_=>null};
-                        if(warning is null)forkIssues.Add(new(prefab,current.StartNodeUid,current.EndNodeUid,"直接合流已确认，但主路来车方向无法唯一确定"));
+                        if(warning is null)forkIssues.Add(new(prefab,current.StartNodeUid,current.EndNodeUid,"Direct merge confirmed; the side of approaching main-road traffic is ambiguous"));
                         result.Add(new($"direct-join:{prefab}:{current.StartNodeUid:X16}:{current.EndNodeUid:X16}",kind,
                             offset-vehicleAlong,i>0?route[i-1].Id:current.Id,current.Id)
                         {EntryDistanceMeters=offset-vehicleAlong,EndDistanceMeters=end-vehicleAlong,JunctionId="prefab:"+prefab,

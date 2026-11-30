@@ -24,8 +24,8 @@ public sealed class LoadedConnectionDiagnosticTests
         var ids=new[]{s.First.Node.Uid,s.First.ForwardNode.Uid,s.Second.Node.Uid,s.Second.ForwardNode.Uid};
         Assert.Equal(2,source.GetRouteComponents(Route(ids)).Count);
         source.GetRouteComponents(Route(ids.Skip(1).ToArray()));
-        var failure=Assert.Single(log.Where(x=>x.Contains("导航连接解析错误")));
-        Assert.Contains($"{ids[1]:X16} → {ids[2]:X16}",failure);
+        var failure=Assert.Single(log.Where(x=>x.Contains("Route connection resolution failed")));
+        Assert.Contains($"{ids[1]:X16} to {ids[2]:X16}",failure);
         Assert.Contains($"native {ids[1]:X16}: NavCurves=0",failure);
         Assert.Contains($"native {ids[2]:X16}: NavCurves=0",failure);
     }

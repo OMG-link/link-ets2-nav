@@ -25,7 +25,7 @@ public static class RoadJoinClassifier
         if(independent.Count>0)
         {
             if(priority?.MainEntry is not {} main||!independent.Any(g=>g[0].EntryNode==main))
-                return new(RoadJoinRole.Ambiguous){Reason=priority?.Reason??"无冲突汇合缺少完整主路评分"};
+                return new(RoadJoinRole.Ambiguous){Reason=priority?.Reason??"The conflict-free merge lacks a complete set of main-road scores"};
             return new(entry==main?RoadJoinRole.Continuing:RoadJoinRole.Entering,main){Reason=priority.Reason};
         }
         bool Branch(LaneConnection[] branch,LaneConnection[] main)

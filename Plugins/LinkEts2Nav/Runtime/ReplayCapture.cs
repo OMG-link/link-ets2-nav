@@ -15,11 +15,11 @@ public static class ReplayCapture
 
     public static async Task<string> SaveAsync(string? comment)
     {
-        if (comment?.Length > 4000) throw new ArgumentException("评论最多 4000 字。");
-        if (!await saves.WaitAsync(0)) throw new InvalidOperationException("正在保存另一份回放，请稍候。");
+        if (comment?.Length > 4000) throw new ArgumentException("Replay comments are limited to 4000 characters.");
+        if (!await saves.WaitAsync(0)) throw new InvalidOperationException("A replay save is already in progress.");
         try
         {
-            var active = Volatile.Read(ref recorder) ?? throw new InvalidOperationException("请先启用插件，再保存回放。");
+            var active = Volatile.Read(ref recorder) ?? throw new InvalidOperationException("The plugin must be running to save a replay.");
             var capturedAt = DateTimeOffset.Now;
             var diagnostic = NavDiagnostics.Current;
             var installation = ApplicationState.Current.RunningGame;
@@ -29,7 +29,7 @@ public static class ReplayCapture
             string destination = Path.Combine(root, name);
             Directory.CreateDirectory(partial);
             int traces = await active.SaveSnapshotAsync(partial);
-            if (traces == 0) throw new InvalidOperationException("还没有可保存的驾驶轨迹；请等待附近地图和行驶数据就绪。");
+            if (traces == 0) throw new InvalidOperationException("No driving trace is available; nearby map or telemetry data is still pending.");
             var missing = new List<string>();
             async Task Optional(string source, string file)
             {
@@ -40,7 +40,7 @@ public static class ReplayCapture
             await Optional(Path.Combine(AppContext.BaseDirectory, "ets2la.log"), "host-log.txt");
             if (installation is not null)
                 await Optional(Path.Combine(installation.DocumentsPath, "game.log.txt"), "game-log.txt");
-            else missing.Add("game-log.txt: 当前游戏不可用");
+            else missing.Add("game-log.txt: current game unavailable");
             await Optional(Path.Combine(AppContext.BaseDirectory, "Settings", "LinkEts2Nav.CameraCalibrations.json"), "camera-calibrations.json");
             await File.WriteAllTextAsync(Path.Combine(partial, "comment.txt"), comment ?? "");
             await File.WriteAllTextAsync(Path.Combine(partial, "incident.json"), JsonSerializer.Serialize(new
@@ -54,7 +54,7 @@ public static class ReplayCapture
                 ReplayRequiresMatchingGameResources = true
             }, new JsonSerializerOptions { WriteIndented = true, IncludeFields = true }));
             Directory.Move(partial, destination);
-            Logger.Info("[[LinkEts2Nav]] 回放已保存：" + destination);
+            Logger.Info("[[LinkEts2Nav]] Replay saved: " + destination);
             return destination;
         }
         finally { saves.Release(); }
@@ -71,7 +71,7 @@ public static class ReplayCapture
         while (remaining > 0)
         {
             int read = await input.ReadAsync(buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length)));
-            if (read == 0) throw new EndOfStreamException("保存期间源文件被截断：" + Path.GetFileName(source));
+            if (read == 0) throw new EndOfStreamException("Source file was truncated during the replay save: " + Path.GetFileName(source));
             await output.WriteAsync(buffer.AsMemory(0, read));
             remaining -= read;
         }

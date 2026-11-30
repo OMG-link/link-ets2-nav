@@ -261,7 +261,7 @@ public static class PrefabPathGeometry
         return points.ToArray();
 
         NotSupportedException Unsupported(string reason)
-            =>new($"Prefab {prefab.Uid:X16}, interfaces {prefab.Nodes[from].Uid:X16} → {prefab.Nodes[to].Uid:X16}, curves [{string.Join(',',chain)}]: {reason}.");
+            =>new($"Prefab {prefab.Uid:X16}, interfaces {prefab.Nodes[from].Uid:X16} to {prefab.Nodes[to].Uid:X16}, curves [{string.Join(',',chain)}]: {reason}.");
     }
 
     private static bool Finite(Vector3 p)=>float.IsFinite(p.X)&&float.IsFinite(p.Y)&&float.IsFinite(p.Z);

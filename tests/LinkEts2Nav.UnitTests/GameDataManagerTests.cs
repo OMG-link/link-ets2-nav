@@ -305,7 +305,7 @@ public sealed class GameDataManagerTests
         {
             var exception=Assert.Throws<InvalidDataException>(()=>paths.GetRouteComponents(route));
             Assert.Contains("000000000000002A (/prefab/facility.ppd)",exception.Message);
-            Assert.Contains("000000000000000A → 000000000000000B",exception.Message);
+            Assert.Contains("000000000000000A to 000000000000000B",exception.Message);
         }
     }
 

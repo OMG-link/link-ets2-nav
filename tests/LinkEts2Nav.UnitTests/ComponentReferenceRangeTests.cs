@@ -195,6 +195,6 @@ public sealed class ComponentReferenceRangeTests
         var side=end with{Id="prefab:0000000000000002:20:50",StartNodeUid=20,LanePaths=[end.LanePaths[1] with{EntryNodeUid=20,EntryOrder=0,EntryLaneCount=1}]};
         var fact=ComponentContinuityIndex.Build(new([main,side])).ForEntry(side.Id)!;
         Assert.Equal(ComponentContinuityKind.Unknown,fact.Kind);
-        Assert.Contains("主线资格已丢失",fact.Issue!.Reason);
+        Assert.Contains("Mainline eligibility was lost",fact.Issue!.Reason);
     }
 }

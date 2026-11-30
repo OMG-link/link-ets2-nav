@@ -21,7 +21,7 @@ public sealed class PreviewAudioBoundaryTests:IDisposable
  {
   string missing=Path.Combine(AppContext.BaseDirectory,"preview-missing-"+Guid.NewGuid()+".wav");File.WriteAllText(config,System.Text.Json.JsonSerializer.Serialize(new{filePath=missing}));
   await using var page=new Diagnostics();await Preview(page);Assert.Contains(missing,Field<string>(page,"audioMessage"));Assert.False(Field<bool>(page,"previewing"));
-  File.WriteAllText(config,"{\"filePath\":\"retry.fsb\"}");await Preview(page);Assert.Contains("WAV, OGG, MP3 or FLAC",Field<string>(page,"audioMessage"));Assert.False(Field<bool>(page,"previewing"));
+  File.WriteAllText(config,"{\"filePath\":\"retry.fsb\"}");await Preview(page);Assert.Contains("WAV、OGG、MP3 或 FLAC",Field<string>(page,"audioMessage"));Assert.False(Field<bool>(page,"previewing"));
  }
  [Fact] public async Task ConfiguredDirectoryIsReportedAsMissingMediaWithoutPlayingAudio()
  {

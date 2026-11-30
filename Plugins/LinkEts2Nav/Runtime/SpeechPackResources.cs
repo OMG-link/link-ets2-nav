@@ -24,7 +24,7 @@ internal sealed record SpeechPackResources(string Directory, string? Id,
         var (source, manifests) = Read(directory, null, token);
         string digest = source.Id!;
         if (expectedDigest is not null && digest != expectedDigest)
-            throw new InvalidDataException($"源包内容自选择后已变化。{directory}");
+            throw new InvalidDataException($"The source speech pack changed after selection: {directory}");
         System.IO.Directory.CreateDirectory(cache);
         foreach (string candidate in System.IO.Directory.EnumerateDirectories(cache, digest + "*"))
         {
@@ -90,7 +90,7 @@ internal sealed record SpeechPackResources(string Directory, string? Id,
             catch (Exception rebuildError) when (SpeechPackFormat.IsReadFailure(rebuildError))
             {
                 throw new InvalidDataException(
-                    $"已选语音快照无法重建，请重新选择语音包。快照：{snapshotError.Message} 重建：{rebuildError.Message}",
+                    $"Could not rebuild the selected speech snapshot. Snapshot: {snapshotError.Message} Rebuild: {rebuildError.Message}",
                     rebuildError);
             }
         }
@@ -100,7 +100,7 @@ internal sealed record SpeechPackResources(string Directory, string? Id,
     {
         if (id.Length is not (64 or 97) || id.Take(64).Any(c => !Uri.IsHexDigit(c)) ||
             (id.Length == 97 && (id[64] != '-' || !Guid.TryParseExact(id[65..], "N", out _))))
-            throw new InvalidDataException($"语音快照标识无效。{id}");
+            throw new InvalidDataException($"Invalid speech snapshot ID: {id}");
         return id[..64];
     }
 
@@ -114,7 +114,7 @@ internal sealed record SpeechPackResources(string Directory, string? Id,
         Read(string directory, string? expected, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (!System.IO.Directory.Exists(directory)) throw new DirectoryNotFoundException($"语音包目录不存在。{directory}");
+        if (!System.IO.Directory.Exists(directory)) throw new DirectoryNotFoundException($"Speech pack directory does not exist: {directory}");
         var manifests = new List<(string Part, byte[] Data, PackManifest Manifest)>();
         foreach (string part in Parts)
         {
@@ -130,7 +130,7 @@ internal sealed record SpeechPackResources(string Directory, string? Id,
                 try
                 {
                     int? maxBytes = names ? SpeechPackFormat.MaximumNameManifestBytes : null;
-                    if (input.Length > maxBytes) throw new InvalidDataException("语音包清单过大。");
+                    if (input.Length > maxBytes) throw new InvalidDataException("The speech pack manifest is too large.");
                     using var bytes = new MemoryStream();
                     input.CopyTo(bytes);
                     bytes.Position = 0;
@@ -139,16 +139,16 @@ internal sealed record SpeechPackResources(string Directory, string? Id,
                     manifests.Add((part, bytes.ToArray(), manifest));
                 }
                 catch (Exception error) when (SpeechPackFormat.IsReadFailure(error))
-                { throw new InvalidDataException($"{file}。{error.Message}", error); }
+                { throw new InvalidDataException($"{file}: {error.Message}", error); }
             }
         }
 
         string identity = string.Join("-", manifests.Select(m => m.Part + Convert.ToHexString(SHA256.HashData(m.Data))));
         string digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
         if (expected is not null && digest != expected)
-            throw new InvalidDataException($"语音快照清单集合或内容与标识不一致。{directory}");
+            throw new InvalidDataException($"Speech snapshot manifests or contents do not match its ID: {directory}");
         if (!manifests.Any(m => m.Manifest.Entries.Length > 0))
-            throw new InvalidDataException($"该目录没有可用的语音包清单。{directory}");
+            throw new InvalidDataException($"No usable speech pack manifest in directory: {directory}");
 
         IReadOnlyDictionary<string,string> fixedFiles = FrozenDictionary<string,string>.Empty;
         var namesFiles = FrozenDictionary<string,string>.Empty;
@@ -160,7 +160,7 @@ internal sealed record SpeechPackResources(string Directory, string? Id,
                 token.ThrowIfCancellationRequested();
                 try { SpeechPackFormat.ValidateEntry(location, entry); }
                 catch (Exception error) when (SpeechPackFormat.IsReadFailure(error))
-                { throw new InvalidDataException($"{location} / {entry.File}。{error.Message}", error); }
+                { throw new InvalidDataException($"{location} / {entry.File}: {error.Message}", error); }
             }
             if (part == "") fixedFiles = new SpeechRecordingFiles(
                 manifest.Entries.ToFrozenDictionary(e => e.Text, e => Path.Combine(location, e.File), StringComparer.Ordinal),

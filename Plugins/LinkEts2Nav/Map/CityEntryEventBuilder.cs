@@ -45,7 +45,7 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null)
             throw new ArgumentOutOfRangeException(nameof(playerAlongMeters));
         var warnings=new List<string>();removed=[];
         if(data.Error is not null)
-        {Report(["入城标牌暂不可用："+data.Error]);return [];}
+        {Report(["City entrance signs are temporarily unavailable: "+data.Error]);return [];}
         var projected=Projection(data,projectionPrefabPaths??route);
         var originals=data.Signs.DistinctBy(s=>s.Id).ToDictionary(s=>s.Id,StringComparer.Ordinal);
         var landmarks=new List<Landmark>();
@@ -63,10 +63,10 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null)
                 // Reuse the cached world point, not another polyline's local distance.
                 var at=SpeedLimitGeometry.Nearest(sign.Position,road);
                 if(at is not {Error:<=18,Vertical:<=3})
-                {warnings.Add("入城标牌未采用："+sign.SignId+"；挂点未匹配当前路线几何。");continue;}
+                {warnings.Add("City entrance sign skipped: "+sign.SignId+"; the hookup did not match the current route geometry.");continue;}
                 onRoute.Add(sign.SignId);
                 if(sign.Action.Urban!=true||sign.Action.Unsupported||original?.TemplateOverride==true||original?.OwnershipAmbiguous==true)
-                {warnings.Add("入城标牌未采用："+sign.SignId+"；规则、模板、归属或方向未确认。");continue;}
+                {warnings.Add("City entrance sign skipped: "+sign.SignId+"; the rule, template, ownership or direction could not be verified.");continue;}
                 float? side=original is null?null:Vector3.Cross(at.Value.Heading,original.Position-sign.Position).Y;
                 landmarks.Add(new(sign.SignId,road.Id,road.StartNodeUid,road.EndNodeUid,
                     along+(road.ObservedLane is null?at.Value.Along:sign.AlongMeters),sign.Position,
@@ -76,7 +76,7 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null)
         }
         foreach(var sign in originals.Values.Where(s=>s.Action.Urban==true&&!onRoute.Contains(s.Id)))
             foreach(string issue in projected.Diagnostics.Where(d=>d.Contains(sign.Id,StringComparison.Ordinal)))
-                warnings.Add("入城标牌未采用："+issue);
+                warnings.Add("City entrance sign skipped: "+issue);
         Report(warnings);
         if(previousVisits is not null)
             removed=ReconcileObservedVisits(previousVisits,route,landmarks,projected.SignProjections!,playerAlongMeters);

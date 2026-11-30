@@ -161,7 +161,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
             Assert.Empty(failed.Fixed);
             Assert.Null(failedSettings.Read().ActiveDirectory);
         }
-        Assert.Contains(log, line => line.Contains(Path.Combine(root, "missing")) && line.Contains("目录不存在"));
+        Assert.Contains(log, line => line.Contains(Path.Combine(root, "missing")) && line.Contains("directory does not exist"));
         Assert.True(JsonNode.DeepEquals(originalRecord, JsonNode.Parse(File.ReadAllText(Config))!["appliedPack"]));
 
         File.Delete(Path.Combine(original, "manifest.json"));
@@ -197,8 +197,8 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
             {
                 Assert.False(await speech.ApplyPendingAsync(queue, Token));
                 var error = await Assert.ThrowsAsync<InvalidDataException>(() => selection);
-                Assert.Contains("请重新选择", error.Message);
-                Assert.Contains("源包内容自选择后已变化", error.Message);
+                Assert.Contains("Could not rebuild", error.Message);
+                Assert.Contains("source speech pack changed after selection", error.Message);
                 Assert.Equal(oldConfig, File.ReadAllText(Config));
                 Assert.Equal(new byte[] { 1, 0 }, PcmAudio.Read(queue.GetResult(new(Cue)).Audio!.File));
             }
@@ -288,8 +288,8 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         await using var playback = new GuidancePlaybackManager(queue, player, () => "tone.wav", cancellationToken: Token);
         playback.Notify("recovery", new("cue", Cue));
         Assert.Equal("tone.wav", await player.Played.Task.WaitAsync(TimeSpan.FromSeconds(5), Token));
-        Assert.Contains(log, message => message.Contains("无法恢复上次应用的语音快照") && message.Contains(Path.GetFileName(sourceWav)));
-        Assert.Contains(log, message => message.Contains("无法从源目录恢复语音包") && message.Contains(source));
+        Assert.Contains(log, message => message.Contains("Could not restore the last applied speech snapshot") && message.Contains(Path.GetFileName(sourceWav)));
+        Assert.Contains(log, message => message.Contains("Could not restore the speech pack from its source directory") && message.Contains(source));
         Assert.Equal(applied, File.ReadAllText(Config));
     }
 

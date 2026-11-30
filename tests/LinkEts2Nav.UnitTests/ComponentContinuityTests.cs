@@ -463,7 +463,7 @@ public sealed class ComponentContinuityTests
 
         Assert.Equal(ComponentContinuityKind.Unknown,outlet.Kind);
         Assert.Equal(ComponentLaneFate.Unresolved,Assert.Single(outlet.Lanes).Fate);
-        Assert.Equal("最近主线不唯一",Assert.IsType<MapQueryFailure>(outlet.Issue).Reason);
+        Assert.Equal("The nearest mainline is ambiguous",Assert.IsType<MapQueryFailure>(outlet.Issue).Reason);
     }
 
     private static (NativeLaneGraph Graph,DirectedRoad Side) SeparateOutletWithoutUpstream()

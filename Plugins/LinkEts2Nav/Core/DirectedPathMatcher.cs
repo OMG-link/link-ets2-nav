@@ -132,15 +132,15 @@ public sealed class DirectedPathMatcher
         if (!Finite(vehiclePosition) || !Finite(camera.MonitoringPosition)
             || !TryNormalizeHorizontal(vehicleDirection, out var vehicleHeading)
             || !TryNormalizeHorizontal(camera.TravelDirection, out var cameraHeading))
-            return Unknown("车辆或监测点位置、方向无效");
+            return Unknown("The vehicle or monitoring point has an invalid position or heading");
 
         var segments = SegmentsOf(orderedForwardRoads);
         if (segments is null)
-            return Unknown("必经路径节点未连接或几何无效");
+            return Unknown("The unavoidable path has disconnected nodes or invalid geometry");
         var player = Project(vehiclePosition, vehicleHeading, segments);
         var monitor = Project(camera.MonitoringPosition, cameraHeading, segments);
-        if (player is null) return Unknown("车辆在必经路径上的投影不确定");
-        if (monitor is null) return Unknown("监测点在必经路径上的投影不确定");
+        if (player is null) return Unknown("The vehicle projection onto the unavoidable path is ambiguous");
+        if (monitor is null) return Unknown("The monitoring point projection onto the unavoidable path is ambiguous");
 
         var alongDistance = monitor.Value.AlongDistance - player.Value.AlongDistance;
         return new CameraCandidate(camera.Id,

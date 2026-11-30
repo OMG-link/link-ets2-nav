@@ -98,10 +98,10 @@ public sealed class LaneMergeDetector
                 var origin=origins.Classify(ending,xEnds?xa:ya,main,xEnds?ya:xa);
                 var kind=direction.FirstEnds is null&&!direction.AllDead?LaneMergeKind.Uncertain:origin.Kind;
                 bool? left=direction.FirstEnds is null?null:direction.MoveLeft;
-                string reason=direction.Reason+"；"+origin.Reason;
+                string reason=direction.Reason+"; "+origin.Reason;
                 int count=direction.SurvivingOrders.Count;
                 result.Add(new(ending,main,ending.Points[ei],left,count,parallel,kind,
-                    reason+"；类别按累计500米原生来源窗口判定，不以旧并行测量覆盖",origin,
+                    reason+"; merge kind follows the cumulative 500 m native origin window and takes precedence over legacy parallel measurements",origin,
                     direction.SurvivingOrders,direction.AllIncomingLanesDie));
             }
         }

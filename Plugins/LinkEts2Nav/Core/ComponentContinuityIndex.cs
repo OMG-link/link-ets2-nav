@@ -86,7 +86,7 @@ public sealed class ComponentContinuityIndex
         LaneTurnKind.Right=>new(NavigationSide.Right,ComponentTurnKind.Turn),
         LaneTurnKind.RearLeft=>new(NavigationSide.Left,ComponentTurnKind.Back),
         LaneTurnKind.RearRight=>new(NavigationSide.Right,ComponentTurnKind.Back),
-        _=>new(NavigationSide.None,ComponentTurnKind.Unknown,directionIssue?.Reason??"原生切线无法确定转向方向"){MapIssue=directionIssue}
+        _=>new(NavigationSide.None,ComponentTurnKind.Unknown,directionIssue?.Reason??"Native tangents do not resolve the turn direction"){MapIssue=directionIssue}
     };
 
     private sealed class Builder
@@ -137,7 +137,7 @@ public sealed class ComponentContinuityIndex
                 if(priority?.MainEntry is not {} main)
                 {
                     var issue=new MapQueryFailure(MapQueryFailureKind.Ambiguous,
-                        priority?.Reason??"组件缺少完整主入口评分");
+                        priority?.Reason??"The component lacks a complete set of main entrance scores");
                     foreach(var edge in group)result[edge.Id]=IncompletePriority(edge,issue);
                     continue;
                 }
@@ -308,7 +308,7 @@ public sealed class ComponentContinuityIndex
         private Local Inspect(DirectedRoad edge,PrefabLanePath path)
         {
             if(!continuity.TryGetValue(path.PrefabUid,out var facts))
-                return new(edge,path,null,null,false,new MapQueryFailure(MapQueryFailureKind.DefinitionUnavailable,"组件缺少合法原生曲线几何"));
+                return new(edge,path,null,null,false,new MapQueryFailure(MapQueryFailureKind.DefinitionUnavailable,"The component lacks valid native curve geometry"));
             ValidateLaneAnalysis(edge,path,facts.MapIssue);
             for(int i=0;i<path.CurveIndices.Count;i++)
             {
@@ -394,8 +394,8 @@ public sealed class ComponentContinuityIndex
             }
             else
             {
-                if(chosen is null)return Missing("原生车道没有唯一身份延续",initial.StartNodeUid,
-                    initialIssue??new MapQueryFailure(MapQueryFailureKind.Ambiguous,"原生车道没有唯一身份延续"));
+                if(chosen is null)return Missing("The native lane has no unique continuation",initial.StartNodeUid,
+                    initialIssue??new MapQueryFailure(MapQueryFailureKind.Ambiguous,"The native lane has no unique continuation"));
                 // The scored main entrance needs only its local identity proof.
                 // Its downstream graph is a dependency of side-lane classification,
                 // not of the already confirmed main continuation in this component.
@@ -408,8 +408,8 @@ public sealed class ComponentContinuityIndex
             {
                 token.ThrowIfCancellationRequested();
                 var localLane=chosen!;
-                if(mains.Length==0&&localLane.Death is null)return Missing("主线资格已丢失，无法确认最近主线",localLane.Edge.StartNodeUid,
-                    new MapQueryFailure(MapQueryFailureKind.Ambiguous,"主线资格已丢失，无法确认最近主线"));
+                if(mains.Length==0&&localLane.Death is null)return Missing("Mainline eligibility was lost and the nearest mainline could not be confirmed",localLane.Edge.StartNodeUid,
+                    new MapQueryFailure(MapQueryFailureKind.Ambiguous,"Mainline eligibility was lost and the nearest mainline could not be confirmed"));
                 double referenceEnd=references.Length>0&&references.All(r=>r.Local.Death is not null)
                     ?references.Max(r=>LaneTraceDistance.Advance(r.StartDistance,DeathOffset(r.Local))):double.PositiveInfinity;
                 double limit=Math.Min(ComponentContinuity.WindowMeters,referenceEnd);
@@ -424,7 +424,7 @@ public sealed class ComponentContinuityIndex
                     .OrderBy(p=>p.Distance).ToArray();
                 if(nearest.Length>1&&Math.Abs(nearest[0].Distance-nearest[1].Distance)<1e-6
                     &&nearest[0].Main.Lane.ExitNodeUid!=nearest[1].Main.Lane.ExitNodeUid)
-                    return Missing("最近主线不唯一",localLane.Edge.StartNodeUid,new MapQueryFailure(MapQueryFailureKind.Ambiguous,"最近主线不唯一"));
+                    return Missing("The nearest mainline is ambiguous",localLane.Edge.StartNodeUid,new MapQueryFailure(MapQueryFailureKind.Ambiguous,"The nearest mainline is ambiguous"));
                 if(nearest.Length>0&&localLane.Lane.ExitNodeUid!=nearest[0].Main.Lane.ExitNodeUid)
                 {
                     var terminal=At(localLane.Edge,localLane.Lane,0);
@@ -471,7 +471,7 @@ public sealed class ComponentContinuityIndex
                     var next=(starts.GetValueOrDefault(node)??[]).Where(e=>NativeLaneGraph.Prefab(e)!=previousPrefab&&e.Id!=previousRoad).ToArray();
                     var roads=next.Where(e=>NativeLaneGraph.Prefab(e) is null).ToArray();
                     if(roads.Length==0)break;
-                    if(roads.Length!=1||next.Length!=1)return Missing("相接普通道路不唯一",node,new MapQueryFailure(MapQueryFailureKind.Ambiguous,"相接普通道路不唯一"));
+                    if(roads.Length!=1||next.Length!=1)return Missing("The adjoining ordinary road is ambiguous",node,new MapQueryFailure(MapQueryFailureKind.Ambiguous,"The adjoining ordinary road is ambiguous"));
                     var road=roads[0];double length=LaneTraceDistance.Positive(RouteGeometry.Length(road),$"Road {road.Id}");
                     mainEnds=mainEnds.Select(r=>(r.Path,Distance:LaneTraceDistance.Advance(r.Distance,length))).ToArray();
                     trace.Add(new(road,null,distance,length));distance=LaneTraceDistance.Advance(distance,length);node=road.EndNodeUid;previousRoad=road.Id;
@@ -482,11 +482,11 @@ public sealed class ComponentContinuityIndex
                 var component=(starts.GetValueOrDefault(node)??[]).Where(e=>NativeLaneGraph.Prefab(e) is not null&&NativeLaneGraph.Prefab(e)!=previousPrefab).ToArray();
                 if (seam is not null && !component.SelectMany(e => e.LanePaths).Any(p => Connects(source,p)))
                     return Result(ComponentLaneFate.Continues,false,distance);
-                if(component.Length==0)return Missing("500米窗口内相接组件尚未加载",node);
+                if(component.Length==0)return Missing("The adjoining component within the 500 m window has not loaded",node);
                 if(component.Any(e=>e.Junction?.IsJunction==true))
                     return Result(ComponentLaneFate.Continues,false,distance);
                 if(component.Select(e=>NativeLaneGraph.Prefab(e)).Distinct().Count()!=1)
-                    return Missing("相接预制件不唯一",node,new MapQueryFailure(MapQueryFailureKind.Ambiguous,"相接预制件不唯一"));
+                    return Missing("The adjoining prefab is ambiguous",node,new MapQueryFailure(MapQueryFailureKind.Ambiguous,"The adjoining prefab is ambiguous"));
                 var options=component.SelectMany(e=>e.LanePaths.Where(p=>Connects(source,p)).Select(p=>Inspect(e,p))).ToArray();
                 chosen=Choose(options);
                 if(chosen is null&&upstreamReferenceOrders is not null
@@ -501,8 +501,8 @@ public sealed class ComponentContinuityIndex
                             Math.Min(ComponentContinuity.WindowMeters,LaneTraceDistance.Advance(distance,boundary)));
                     }
                 }
-                if(chosen is null)return Missing("相接组件车道没有唯一原生延续",node,
-                    options.Select(p=>p.Issue).OfType<MapQueryIssue>().FirstOrDefault()??new MapQueryFailure(MapQueryFailureKind.Ambiguous,"相接组件车道没有唯一原生延续"));
+                if(chosen is null)return Missing("The adjoining component lane has no unique native continuation",node,
+                    options.Select(p=>p.Issue).OfType<MapQueryIssue>().FirstOrDefault()??new MapQueryFailure(MapQueryFailureKind.Ambiguous,"The adjoining component lane has no unique native continuation"));
                 var mainCandidates=component.SelectMany(e=>e.LanePaths.Where(p=>mainEnds.Any(r=>Connects(r.Path,p))).Select(p=>Inspect(e,p))).ToArray();
 #if DEBUG
                 // Remove this check once lane analysis stops returning issues on reference candidates.
@@ -544,8 +544,8 @@ public sealed class ComponentContinuityIndex
         {
             var curve=side.NativeGeometry?.Curves.FirstOrDefault(c=>c.Index==side.CurveIndices[0]);
             var standard=main.NativeGeometry?.Curves.FirstOrDefault(c=>c.Index==main.CurveIndices[0]);
-            if(curve is null||standard is null)return (new(NavigationSide.None,ComponentTurnKind.Unknown,"侧向并入缺少原生入口曲线"),
-                new MapQueryFailure(MapQueryFailureKind.DefinitionUnavailable,"侧向并入缺少原生入口曲线"));
+            if(curve is null||standard is null)return (new(NavigationSide.None,ComponentTurnKind.Unknown,"Lateral merge lacks a native entrance curve"),
+                new MapQueryFailure(MapQueryFailureKind.DefinitionUnavailable,"Lateral merge lacks a native entrance curve"));
             var description=LaneContinuity.DescribeTurn(side.NativeGeometry!,curve.Index,standard.StartTangent,standard.Start,true);
             var turn=ConvertTurn(description.Turn,description.MapIssue);
             return (turn.Kind==ComponentTurnKind.Unknown?turn:turn with{Kind=ComponentTurnKind.Forward},description.MapIssue);

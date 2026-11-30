@@ -9,9 +9,13 @@ internal static class SpeechWorker
 
     internal static string AssemblyPath(string hostDirectory) => Path.GetFullPath(RelativeAssemblyPath, hostDirectory);
 
-    internal static string MissingMessage(string assembly) => $"缺少随导航安装的语音工具 DLL（{assembly}）。";
+    internal static string MissingMessage(string assembly) => $"Bundled speech worker DLL is missing ({assembly}).";
 
-    internal static string StartFailureMessage(string assembly, string reason) => $"语音工具无法启动（{assembly}）。{reason}";
+    internal static string MissingPlayerMessage(string assembly) => $"缺少随导航安装的语音工具 DLL（{assembly}）。";
+
+    internal static string StartFailureMessage(string assembly, string reason) => $"Could not start the speech worker ({assembly}): {reason}";
+
+    internal static string StartFailurePlayerMessage(string assembly) => $"语音工具无法启动（{assembly}）。";
 
     internal static ProcessStartInfo CreateStartInfo(string assembly)
     {

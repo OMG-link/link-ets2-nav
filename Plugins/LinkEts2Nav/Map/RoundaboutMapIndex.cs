@@ -246,7 +246,7 @@ public sealed class RoundaboutMapIndex
         }
         MapIssues=waitingBoundaries.Values.SelectMany(nodes=>nodes).Distinct()
             .Select(p=>(attachments.GetValueOrDefault(p.NodeUid).Issue ?? missingConnection?.Invoke(p.NodeUid)
-                ??new MapQueryFailure(MapQueryFailureKind.UnresolvedReference,$"环岛搜索接口{p.NodeUid:X16}未解析外部附件，缺少其所属区块证据"))
+                ??new MapQueryFailure(MapQueryFailureKind.UnresolvedReference,$"Roundabout search interface {p.NodeUid:X16} has an unresolved external attachment and lacks evidence from its owning sector"))
                 with{QueryAnchor=p.QueryAnchor})
             .ToArray();
     }

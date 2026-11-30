@@ -95,7 +95,7 @@ public sealed class SpeechPackFormatTests : IDisposable
         await using var speech = new ReloadableSpeech(new SpeechOptions { PackDirectory = dir }, settings, messages.Add, _ => new Dummy());
         Assert.Empty(speech.Fixed);
         Assert.Empty(speech.Names);
-        Assert.Contains(messages, m => m.Contains("无法从源目录恢复") && m.Contains(badRoot ? dir : names));
+        Assert.Contains(messages, m => m.Contains("Could not restore the speech pack from its source directory") && m.Contains(badRoot ? dir : names));
         Assert.Equal("local", await speech.SynthesizeAsync("未录制。", TestContext.Current.CancellationToken));
         await Assert.ThrowsAsync<InvalidDataException>(() => settings.SaveAsync(dir, TestContext.Current.CancellationToken));
         Assert.Null(settings.Pending);

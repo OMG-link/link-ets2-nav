@@ -82,6 +82,6 @@ public sealed class NavigationDestinationTests
         Assert.Equal("一百五十米后，到达目的地。",first.LastSpoken);
         Assert.Equal("到达目的地附近，导航结束。",runtime.Process(Data(180),nearby,Now).LastSpoken);
         Assert.Equal("到达目的地附近，导航结束。",runtime.Process(Data(181),nearby,Now).LastSpoken);
-        Assert.Single(spoken,s=>s.StartsWith("导航指令：到达目的地附近，导航结束。",StringComparison.Ordinal));
+        Assert.Single(spoken,s=>s.StartsWith("Navigation instruction: 到达目的地附近，导航结束。",StringComparison.Ordinal));
     }
 }

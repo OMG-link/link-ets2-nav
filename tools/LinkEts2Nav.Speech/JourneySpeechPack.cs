@@ -52,7 +52,7 @@ internal static class JourneySpeechPack
             if (number.Length > 1 && Clip(number) is { } wholeNumber && Phrase(unit) is { } measure)
                 return Join(lead, wholeNumber, measure);
 
-            // Only split on a complete Chinese place-value group, e.g. 一百 + 二十二分钟.
+            // Split only after a complete Chinese place-value group.
             // A decimal point, an isolated digit or a succession of short number clips
             // cannot stand in for a naturally recorded quantity.
             for (int split = 2; split < number.Length; split++)

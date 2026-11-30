@@ -19,9 +19,9 @@ public sealed class LimitComparisonArchiveTests
         reporter.ReportLimitComparison(sample with {SampledAt=Now.AddSeconds(2),X=101});
         Assert.Equal(2,warnings.Count);
         reporter.ReportLimitComparison(sample with {SampledAt=Now.AddSeconds(3),InferredKph=null,Reason="missing lane"});
-        Assert.Contains("推断失败",warnings.Last());Assert.Contains("实际=80.0",warnings.Last());
+        Assert.Contains("inference failed",warnings.Last());Assert.Contains("actual=80.0",warnings.Last());
         reporter.ReportLimitComparison(sample with {SampledAt=Now.AddSeconds(4),InferredKph=80});
-        Assert.Contains("核验恢复",Assert.Single(info));
+        Assert.Contains("verification recovered",Assert.Single(info));
         reporter.ReportLimitComparison(sample with {SampledAt=Now.AddSeconds(5),InferredKph=80});
         Assert.Single(info);
     }

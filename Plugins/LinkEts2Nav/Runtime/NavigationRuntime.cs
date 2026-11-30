@@ -7,6 +7,7 @@ namespace LinkEts2Nav.Runtime;
 
 public sealed record NavigationDiagnostic(string State, NavigationManeuver? Next = null, string? LastSpoken = null)
 {
+    internal string DiagnosticState { get; init; } = "No navigation status available.";
     public IReadOnlyList<LaneMergeObservation> LaneMerges { get; init; } = [];
     public IReadOnlyList<RoadForkDiagnostic> RoadForks { get; init; } = [];
     public LaneNavigationPlan? LaneRoute { get; init; }
@@ -62,7 +63,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
                      .OrderBy(r => r.Trigger.Priority))
         {
             lastSpoken = due.Trigger.Text;
-            log?.Invoke("导航指令：" + lastSpoken + " 当前路口=" + diagnostic.Upcoming.FirstOrDefault()?.Id + "；下一动作=" + diagnostic.Next?.Id);
+            log?.Invoke("Navigation instruction: " + lastSpoken + " current junction=" + diagnostic.Upcoming.FirstOrDefault()?.Id + "; next maneuver=" + diagnostic.Next?.Id);
         }
         return diagnostic with { LastSpoken = lastSpoken };
     }
@@ -76,12 +77,13 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         var vehicle = data.Vehicle;
         if (!data.IsVehicleUsable || vehicle is not { SdkActive: true, Paused: false, IsFinite: true }
             || vehicle.SpeedMetersPerSecond < -.1 || now < vehicle.ReceivedAt || now - vehicle.ReceivedAt > TimeSpan.FromSeconds(2))
-            return Suspend("等待有效的行驶数据。", now);
+            return Suspend("等待有效的行驶数据。", now, "Waiting for valid driving data.");
         if (data.RouteAvailability != RouteAvailability.Available)
         {
             if(data.RouteAvailability == RouteAvailability.None)paths?.ResetObservedLanes();
             return Suspend(data.RouteAvailability == RouteAvailability.None
-                ? "未设置游戏导航路线，转向提示暂挂。" : "等待有效的游戏导航路线。", now);
+                ? "未设置游戏导航路线，转向提示暂挂。" : "等待有效的游戏导航路线。", now,
+                data.RouteAvailability == RouteAvailability.None ? "No game route set; turn prompts suspended." : "Waiting for a valid game route.");
         }
         if (mapIdentity is null || !mapIdentity.Matches(nearby))
         {
@@ -151,7 +153,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         {
             var localTolls = tollApproach.Update(Coordinator, data, stable, nearby.TollGates, components,
                 route, null, position, vehicle.ForwardDirection);
-            var diagnostic = SuspendNavigation("当前位置未唯一匹配连续导航道路，暂不提示转向。", now);
+            var diagnostic = SuspendNavigation(new("当前位置未唯一匹配连续导航道路，暂不提示转向。", "Current position does not match a unique continuous route; turn prompts suspended."), now);
             return diagnostic with { Next = localTolls.FirstOrDefault(), Upcoming = localTolls };
         }
         var structure=StructureFor(route);
@@ -159,7 +161,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         {
             ReportConnectionFailure(structure.Route,structure.ConfirmedUntil,structure.Unresolved,structure.UnresolvedAlong);
             foreach(var issue in structure.Forks)
-                log?.Invoke($"道路分流未定：{issue.Prefab}，入口={issue.EntryNode:X16}，出口={issue.ExitNode:X16}；{issue.Reason}");
+                log?.Invoke($"Unresolved road fork: {issue.Prefab}, entrance={issue.EntryNode:X16}, outlet={issue.ExitNode:X16}; {issue.Reason}");
         }
         var laneRoute=structure.Lanes;
         bool structuralUpdate=!ReferenceEquals(publishedStructure,structure)||planningSession!=data.SessionId||publishedGeneration!=stable.GeometryGeneration;
@@ -221,14 +223,16 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             Coordinator.UpdateProgress(source,data.SessionId,playerAlong,vehicle.ReceivedAt,true);
         if(guidance is not null)lastSpoken=Coordinator.LastPlayed("navigation");
         publishedStructure=structure;planningSession=data.SessionId;publishedGeneration=stable.GeometryGeneration;
-        string state = yardApproach ? "货场出口方向提示（距出口采用直线距离）。" : defer ? "正在通过当前路口。" : next is not null ? "沿游戏导航路线提供基础路口提示。"
-            : progressFrame.ConfirmedContinuation ? "当前可见路线没有非直行动作，沿当前道路行驶，等待下一操作提示。"
-            : "当前连续路径内没有可确认的普通路口操作。";
+        PlayerStatus state = yardApproach ? new("货场出口方向提示（距出口采用直线距离）。", "Guiding toward the company exit using direct distance.")
+            : defer ? new("正在通过当前路口。", "Passing through the current junction.")
+            : next is not null ? new("沿游戏导航路线提供基础路口提示。", "Providing junction guidance along the game route.")
+            : progressFrame.ConfirmedContinuation ? new("当前可见路线没有非直行动作，沿当前道路行驶，等待下一操作提示。", "No turn on the visible route; continue on the current road.")
+            : new("当前连续路径内没有可确认的普通路口操作。", "No confirmed ordinary junction maneuver on the continuous path.");
         var actions = tolls.Count == 0 ? upcoming : upcoming.Concat(tolls).OrderBy(m => m.DistanceMeters).ToArray();
         var nextAction = actions.FirstOrDefault(NavigationEventPlanner.IsNavigationAction);
-        if (nextAction?.Kind == ManeuverKind.ApproachTollGate) state = NavigationPrompts.TollApproachText;
+        if (nextAction?.Kind == ManeuverKind.ApproachTollGate) state = new(NavigationPrompts.TollApproachText, "Approaching a toll gate.");
         Report(state, nextAction, now);
-        return new(state, nextAction, lastSpoken) { LaneRoute = laneRoute, LaneMerges = merges, RoadForks=structure.Forks, Upcoming = actions, ConfirmedAheadMeters = progressFrame.ConfirmedAhead, DeferredUntilJunctionExit = defer };
+        return new(state.Text, nextAction, lastSpoken) { DiagnosticState = state.Diagnostic, LaneRoute = laneRoute, LaneMerges = merges, RoadForks=structure.Forks, Upcoming = actions, ConfirmedAheadMeters = progressFrame.ConfirmedAhead, DeferredUntilJunctionExit = defer };
     }
 
     // Missing map tails are normal. A failure inside the already constructed
@@ -249,23 +253,26 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             }
             failure=$"{edge?.Id}:{edge?.StartNodeUid:X16}:{edge?.EndNodeUid:X16}:{unresolved}";
             if(failure!=connectionFailureSignature)
-                log?.Invoke($"导航连接解析错误：已加载的连续路线内存在未能确认的连接；对象={edge?.Id}，入口={edge?.StartNodeUid:X16}，出口={edge?.EndNodeUid:X16}，原因={(unresolved?"合流或分流结构未定":"原生几何或路口连接无法解析")}。");
+                log?.Invoke($"Route connection resolution failed inside the loaded continuous route: object={edge?.Id}, entrance={edge?.StartNodeUid:X16}, outlet={edge?.EndNodeUid:X16}, reason={(unresolved?"merge or fork structure unresolved":"native geometry or junction connection unresolved")}.");
         }
         connectionFailureSignature=failure;
     }
 
     public NavigationDiagnostic Suspend(string state, DateTimeOffset now)
+        => Suspend(state, now, "Navigation suspended.");
+
+    internal NavigationDiagnostic Suspend(string state, DateTimeOffset now, string diagnostic)
     {
         tollApproach.Withdraw(Coordinator);
-        return SuspendNavigation(state, now);
+        return SuspendNavigation(new(state, diagnostic), now);
     }
 
-    private NavigationDiagnostic SuspendNavigation(string state, DateTimeOffset now)
+    private NavigationDiagnostic SuspendNavigation(PlayerStatus state, DateTimeOffset now)
     {
         SuspendSources();
         if(guidance is null)Coordinator.ClearPreparation();
         Report(state, null, now);
-        return new(state, null, lastSpoken);
+        return new(state.Text, null, lastSpoken) { DiagnosticState = state.Diagnostic };
     }
 
     private void SuspendSources()
@@ -275,14 +282,14 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         Coordinator.Suspend(NarrowRoadEventBuilder.Kind);
     }
 
-    private void Report(string state, NavigationManeuver? next, DateTimeOffset now)
+    private void Report(PlayerStatus state, NavigationManeuver? next, DateTimeOffset now)
     {
-        string current = state + ":" + next?.Id;
+        string current = state.Diagnostic + ":" + next?.Id;
         if (signature == current && now - reportedAt < TimeSpan.FromSeconds(30)) return;
         signature = current;
         reportedAt = now;
-        log?.Invoke("导航状态：" + state + (next is null ? "" :
-            FormattableString.Invariant($" 下一操作={next.Kind}，沿路={next.DistanceMeters:F0} m，路口={next.Id}")));
+        log?.Invoke("Navigation status: " + state.Diagnostic + (next is null ? "" :
+            FormattableString.Invariant($" next={next.Kind}, by road={next.DistanceMeters:F0} m, junction={next.Id}")));
     }
 
     public void Reset()

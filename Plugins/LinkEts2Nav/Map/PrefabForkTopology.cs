@@ -125,11 +125,11 @@ public static class PrefabForkTopology
                             incoming.X*outgoing.X+incoming.Z*outgoing.Z);
                 }
                 branches.Add(new(prefab.Nodes[to].Uid,signal,inputs,inputs.Where(orders.ContainsKey).Select(l=>orders[l]).Order().ToArray(),
-                    (decisions.GetValueOrDefault(to)??[]).ToArray(),inherited,signal is null?"目标出口的完整原生路线含不同或冲突的灯光":null)
+                    (decisions.GetValueOrDefault(to)??[]).ToArray(),inherited,signal is null?"The target outlet's complete native paths have differing or conflicting signals":null)
                     {ExitTurnRadians=turn});
             }
             result[prefab.Nodes[from].Uid]=new(prefab.Nodes[from].Uid,orders.Count,branches,
-                inputValid?null:"原生入口车道索引或顺序数据不完整");
+                inputValid?null:"Native entrance lane indices or ordering are incomplete");
         }
         return Finish();
     }

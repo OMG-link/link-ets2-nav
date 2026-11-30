@@ -98,7 +98,7 @@ public sealed class TrafficLightBindingTests
         Assert.NotNull(binder.Match(Data(false),shared,Navigation(),out _));
         var split=Nearby([Control(),Control(1,1,3.5f)],map,[Edge(through),Edge(turn)]);
         Assert.Null(new TrafficSignalBinder().Match(Data(false),split,Navigation(),out var reason));
-        Assert.Contains("不共享",reason);
+        Assert.Contains("do not share",reason);
         // A nearby lamp is insufficient when there is no proven road approach at all.
         Assert.Null(new TrafficSignalBinder().Match(Data(false),Nearby([Control()],paths:[Edge(through)]),Navigation(),out _));
     }

@@ -36,7 +36,7 @@ public static class PreGeneratedSpeech
             SpeechPackFormat.ValidateEntry(directory, entry);
             result.Add(entry.Text, Path.Combine(directory, entry.File));
         }
-        log?.Invoke("预生成语音已预载：" + result.Count + " 条，首次触发可直接播放。");
+        log?.Invoke("Preloaded recorded speech: " + result.Count + " cues ready for their first trigger.");
         return new SpeechRecordingFiles(result, pack.Entries.Where(entry => entry.Composed)
             .Select(entry => entry.Text).ToHashSet(StringComparer.Ordinal));
     }

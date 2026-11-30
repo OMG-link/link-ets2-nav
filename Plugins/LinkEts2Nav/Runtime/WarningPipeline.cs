@@ -23,7 +23,8 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
         {
             planner?.ClearPlan();guidance?.Suspend("landmarks");
             return new(now, "等待有效的车辆数据；暂停或连接中断期间不预警。", data.RouteAvailability.ToString(), nearby.Cameras.Count, [], lastWarning, LatestFine: data.LatestFine, LatestCameraFine: data.LatestCameraFine,
-                FineHistory: data.FineHistory, DroppedFineCount: data.DroppedFineCount);
+                FineHistory: data.FineHistory, DroppedFineCount: data.DroppedFineCount)
+                { DiagnosticState = "Waiting for valid vehicle data; warnings are suspended while paused or disconnected." };
         }
         var position = new Vector3((float)vehicle.X, (float)vehicle.Y, (float)vehicle.Z);
         if (!ReferenceEquals(previousMap, nearby.Map))
@@ -44,9 +45,9 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
             if (camera.NonEnforcing)
             {
                 diagnostics.Add(new(camera.Id, camera.Hookup, directDistance, false,
-                    "按匹配配置暂记不测速，不预警；依据：" + camera.NonEnforcingEvidence,
+                    "Warning suppressed by the matching non-enforcing profile: " + camera.NonEnforcingEvidence,
                     SourceDescriptor: camera.SourceDescriptor, Variant: camera.ModelVariant,
-                    MetadataFingerprint: camera.MetadataFingerprint, SpeedLimitReason: "配置暂记不测速"));
+                    MetadataFingerprint: camera.MetadataFingerprint, SpeedLimitReason: "Configured as non-enforcing"));
                 continue;
             }
             var candidate = new CameraCandidate(camera.Id, CameraApproach.Unknown, directDistance);
@@ -54,23 +55,23 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
                 unknownCameras.Add(new(camera.Id, CameraApproach.UncalibratedNearby,
                     Vector3.Distance(position, camera.LocatorPosition)));
             string decision;
-            if (!usableRoute) decision = $"路线数据缺失或过期（SDK节点={data.Route.Nodes.Count}，遥测剩余={vehicle.NavigationDistanceRemainingMeters:F0} m）";
-            else if (!camera.DirectionVerified) decision = "监测位置和方向尚未校准";
+            if (!usableRoute) decision = $"Route data is missing or stale (SDK nodes={data.Route.Nodes.Count}, telemetry remaining={vehicle.NavigationDistanceRemainingMeters:F0} m)";
+            else if (!camera.DirectionVerified) decision = "The monitoring position and direction are uncalibrated";
             else
             {
                 candidate = paths!.MatchCamera(position, vehicle.ForwardDirection,
                     new(camera.Id, camera.MonitoredPosition, camera.TravelDirection), data.Route, data.RouteAvailability);
                 decision = candidate.Approach switch
                 {
-                    CameraApproach.RouteAhead => candidate.RoadDistanceMeters.HasValue ? "位于导航前方" :
-                        "位于导航前方（直线距离回退，受已知道路长度下限约束）",
-                    CameraApproach.UnavoidableAhead => "当前道路必经",
-                    CameraApproach.Behind => "已在身后",
-                    _ => candidate.MatchFailure ?? "方向或位置匹配不确定"
+                    CameraApproach.RouteAhead => candidate.RoadDistanceMeters.HasValue ? "Ahead on the route" :
+                        "Ahead on the route (direct-distance fallback bounded by the known road length)",
+                    CameraApproach.UnavoidableAhead => "Unavoidable on the current road",
+                    CameraApproach.Behind => "Behind the vehicle",
+                    _ => candidate.MatchFailure ?? "Direction or position match is ambiguous"
                 };
             }
             var limit = camera.DirectionVerified ? speedLimits!.ResolveToCamera(data,new(camera.Id, camera.MonitoredPosition, camera.TravelDirection))
-                : new SpeedLimitResult(null, "探头方向未校准");
+                : new SpeedLimitResult(null, "Camera direction is uncalibrated");
             candidate = candidate with { SpeedLimitKph = limit.Kph };
             candidates.Add(candidate);
             diagnostics.Add(new(camera.Id, camera.Hookup, directDistance, camera.DirectionVerified, decision,
@@ -99,18 +100,19 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
         var warnings = engine.Update(warningSnapshot, now).Concat(uncalibrated.Update(proximitySnapshot, now));
         foreach (var warning in warnings)
         {
-            lastWarning = $"{warning.CameraId} · {warning.StageDistanceMeters:F0} m 阶段 · 实距 {warning.DistanceMeters:F0} m · {warning.DistanceKind}";
+            lastWarning = $"{warning.CameraId} | {warning.StageDistanceMeters:F0} m stage | actual distance {warning.DistanceMeters:F0} m | {warning.DistanceKind}";
         }
         }
-        string state = nearby.Cameras.Count > 0 && nearby.Cameras.All(c => c.NonEnforcing)
-            ? "附近探头识别运行中；当前目标均按配置暂记不测速，不播报预警。"
+        PlayerStatus state = nearby.Cameras.Count > 0 && nearby.Cameras.All(c => c.NonEnforcing)
+            ? new("附近探头识别运行中；当前目标均按配置暂记不测速，不播报预警。", "Nearby camera detection active; all targets are configured as non-enforcing.")
             : nearby.Cameras.Any(c => c.DirectionVerified)
-            ? "预警运行中；已校准目标按路线预警，未校准目标仅作500米接近提醒。"
-            : "附近探头识别运行中；未校准目标仅作500米接近提醒。";
-        if (nearby.Diagnostics.Count > 0) state += " " + nearby.Diagnostics[0];
-        return new(now, state, data.RouteAvailability.ToString(), nearby.Cameras.Count,
+            ? new("预警运行中；已校准目标按路线预警，未校准目标仅作500米接近提醒。", "Warnings active; calibrated cameras use route matching, uncalibrated cameras use 500 m approach alerts.")
+            : new("附近探头识别运行中；未校准目标仅作500米接近提醒。", "Nearby camera detection active; uncalibrated cameras use 500 m approach alerts.");
+        string detail = nearby.Diagnostics.Count > 0 ? " " + nearby.Diagnostics[0] : "";
+        return new(now, state.Text, data.RouteAvailability.ToString(), nearby.Cameras.Count,
             diagnostics.OrderBy(d => d.DistanceMeters).Take(30).ToArray(), lastWarning,
-            FormattableString.Invariant($"{vehicle.X:F1}, {vehicle.Y:F1}, {vehicle.Z:F1}"), data.LatestFine, data.LatestCameraFine, data.FineHistory, data.DroppedFineCount);
+            FormattableString.Invariant($"{vehicle.X:F1}, {vehicle.Y:F1}, {vehicle.Z:F1}"), data.LatestFine, data.LatestCameraFine, data.FineHistory, data.DroppedFineCount)
+            { DiagnosticState = state.Diagnostic + detail };
     }
 
     public void Reset()

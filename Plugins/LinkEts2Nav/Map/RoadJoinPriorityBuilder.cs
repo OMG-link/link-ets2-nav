@@ -36,7 +36,7 @@ public sealed class RoadJoinPriorityBuilder(IReadOnlyDictionary<ulong,List<Road>
                 var input=sampler.Sample(uid,true,group.Key.Prefab);
                 if(input.MapIssue is {} inputIssue){dependencies.Add(inputIssue);reportMapIssue?.Invoke(inputIssue);}
                 double? angle=candidate is null?null:DirectionDifference(candidate);
-                string? failure=angle is null?"竞争入口原生方向缺失":null;
+                string? failure=angle is null?"Competing entrance lacks a native heading":null;
                 measurements.Add(new(uid,count,input.AngleDegrees,output.AngleDegrees,angle,failure)
                     {SlopeWeightFactor=SlopeWeightFactor(input,output)});
             }
@@ -44,8 +44,8 @@ public sealed class RoadJoinPriorityBuilder(IReadOnlyDictionary<ulong,List<Road>
             foreach(var (_,index) in group)
                 result[index]=result[index] with{JoinPriority=priority,JoinPriorityDependency=dependency};
             if(priority is null)continue;
-            log?.Invoke($"组件入口主路评分：prefab:{group.Key.Prefab}，出口={group.Key.Exit:X16}，主路={priority.MainEntry?.ToString("X16")??"未知"}；{priority.Reason}；"+
-                string.Join("；",priority.Scores.Select(s=>FormattableString.Invariant($"{s.Measurement.Entry:X16} 坡差={s.Measurement.SlopeDifferenceDegrees:F4}° 角差={s.Measurement.DirectionDifferenceDegrees:F4}° 车道={s.Measurement.LaneCount}，分数={s.SlopeScore:F3}+{s.DirectionScore:F3}+{s.LaneScore:F3}={s.Total:F3}"))));
+            log?.Invoke($"Component entrance main-road scores: prefab:{group.Key.Prefab}, outlet={group.Key.Exit:X16}, main road={priority.MainEntry?.ToString("X16")??"unknown"}; {priority.Reason}; "+
+                string.Join("; ",priority.Scores.Select(s=>FormattableString.Invariant($"{s.Measurement.Entry:X16} grade difference={s.Measurement.SlopeDifferenceDegrees:F4} deg heading difference={s.Measurement.DirectionDifferenceDegrees:F4} deg lanes={s.Measurement.LaneCount}, score={s.SlopeScore:F3}+{s.DirectionScore:F3}+{s.LaneScore:F3}={s.Total:F3}"))));
         }
         var continuity=new Dictionary<NativeLaneGeometry,LaneContinuityResult>(ReferenceEqualityComparer.Instance);
         bool ProvenHard(PrefabLanePath path)
@@ -79,9 +79,9 @@ public sealed class RoadJoinPriorityBuilder(IReadOnlyDictionary<ulong,List<Road>
             foreach(var (_,index) in group)
                 result[index]=result[index] with{SplitPriority=priority,SplitPriorityDependency=dependency};
             if(priority is null)continue;
-            log?.Invoke($"组件出口主路评分：prefab:{group.Key.Prefab}，入口={group.Key.Entry:X16}，主路={priority.MainEntry?.ToString("X16")??"未知"}；"+
-                $"硬出口排除={outlets.Length-eligible.Length}；{priority.Reason}；"+
-                string.Join("；",priority.Scores.Select(s=>FormattableString.Invariant($"{s.Measurement.Entry:X16} 坡差={s.Measurement.SlopeDifferenceDegrees:F4}° 角差={s.Measurement.DirectionDifferenceDegrees:F4}° 车道={s.Measurement.LaneCount}，分数={s.Total:F3}"))));
+            log?.Invoke($"Component outlet main-road scores: prefab:{group.Key.Prefab}, entrance={group.Key.Entry:X16}, main road={priority.MainEntry?.ToString("X16")??"unknown"}; "+
+                $"excluded hard outlets={outlets.Length-eligible.Length}; {priority.Reason}; "+
+                string.Join("; ",priority.Scores.Select(s=>FormattableString.Invariant($"{s.Measurement.Entry:X16} grade difference={s.Measurement.SlopeDifferenceDegrees:F4} deg heading difference={s.Measurement.DirectionDifferenceDegrees:F4} deg lanes={s.Measurement.LaneCount}, score={s.Total:F3}"))));
 
             RoadJoinPriority SelectSoleOutlet(ulong outlet)
             {
@@ -102,7 +102,7 @@ public sealed class RoadJoinPriorityBuilder(IReadOnlyDictionary<ulong,List<Road>
                     var output=sampler.Sample(outlet.Key,false,group.Key.Prefab);
                     if(output.MapIssue is {} issue){dependencies.Add(issue);reportMapIssue?.Invoke(issue);}
                     double? angle=candidate is null?null:DirectionDifference(candidate);
-                    string? failure=angle is null?"竞争出口原生方向缺失":null;
+                    string? failure=angle is null?"Competing outlet lacks a native heading":null;
                     measurements.Add(new(outlet.Key,outlet.Select(p=>p.ExitLane).Distinct().Count(),
                         output.AngleDegrees is {} a?-a:null,input.AngleDegrees is {} b?-b:null,angle,failure)
                         {SlopeWeightFactor=SlopeWeightFactor(output,input)});

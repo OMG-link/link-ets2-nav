@@ -43,7 +43,7 @@ public static class PrefabPlayerAccessWindow
             {
                 // No trustworthy endpoint binding: internal explicit rules still apply.
                 for(int i=0;i<curves.Count;i++){openIn.Add(starts[s]+i);openOut.Add(starts[s]+i);}
-                diagnostic?.Invoke($"逐车道权限未绑定：Prefab {source.Prefab.Uid:X16} 放置关系不完整。");continue;
+                diagnostic?.Invoke($"Lane permissions were not bound: prefab {source.Prefab.Uid:X16} has incomplete placement data.");continue;
             }
             for(int n=0;n<placement.ControlNodes.Count;n++)foreach(bool isInput in new[]{true,false})
             {
@@ -99,7 +99,7 @@ public static class PrefabPlayerAccessWindow
             if(roads.Length!=1)
             {
                 foreach(var port in lanePorts)Boundary(port,null);
-                diagnostic?.Invoke($"逐车道权限未绑定：Prefab {sources[p.Source].Prefab.Uid:X16} 接口 {p.NodeUid:X16} 关联多条道路。");continue;
+                diagnostic?.Invoke($"Lane permissions were not bound: interface {p.NodeUid:X16} on prefab {sources[p.Source].Prefab.Uid:X16} connects to multiple roads.");continue;
             }
             var road=roads[0];bool forward=(road.Node.Uid==p.NodeUid)==!p.Input;
             if(directionAccess(road,forward)==false){foreach(var port in lanePorts)Boundary(port,false);continue;}
@@ -113,7 +113,7 @@ public static class PrefabPlayerAccessWindow
             if(ambiguous)
             {
                 foreach(var port in lanePorts)Boundary(port,null);
-                if(permissions?.Any(a=>a==false)==true)diagnostic?.Invoke($"逐车道权限未绑定：Road {road.Uid:X16} → Prefab {sources[p.Source].Prefab.Uid:X16} 接口 {p.NodeUid:X16}，方向车道数或横向顺序不唯一。");
+                if(permissions?.Any(a=>a==false)==true)diagnostic?.Invoke($"Lane permissions were not bound: road {road.Uid:X16} to prefab {sources[p.Source].Prefab.Uid:X16} at interface {p.NodeUid:X16} has an ambiguous directional lane count or lateral ordering.");
                 continue;
             }
             for(int i=0;i<ordered.Length;i++)Boundary(ordered[i],permissions![i]);

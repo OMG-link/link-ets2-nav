@@ -16,7 +16,7 @@ public static class PlayerSettingsSession
         await gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (closed) throw new InvalidOperationException("请先加载导航插件。");
+            if (closed) throw new InvalidOperationException("The navigation plugin must be loaded first.");
             server ??= await PlayerSettingsServer.StartAsync().ConfigureAwait(false);
             return server.Address;
         }

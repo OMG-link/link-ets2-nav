@@ -213,7 +213,7 @@ public class JunctionLaneLayoutTests
     public void PlacedCurvedApproachSpeaksBeforeEntryWithControlsMasked()
     {
         // ETS2 1.62.3.3, placed prefab 53C7716AA80E0001. The seven local native
-        // curves below retain the input 9, the paths 10→16→8 and 11→17→4,
+        // curves below retain the input 9, the paths 10 to 16 to 8 and 11 to 17 to 4,
         // and its curved and straight approach geometry.
         var north = new Quaternion(0, 1, 0, 0);
         var northwest = new Quaternion(0, .880686f, 0, .47370058f);
@@ -272,7 +272,7 @@ public class JunctionLaneLayoutTests
     public void PlacedUnsignalizedSampleUsesTheStartOfTheNativeConflictRegion()
     {
         // ETS2 1.62.3.3, prefab 50BFD38B73A80001. Input curve 6 splits
-        // into 7→9→10 and 8→11→12 before the first crossing on curve 11.
+        // into 7 to 9 to 10 and 8 to 11 to 12 before the first crossing on curve 11.
         var angled = new Quaternion(0, .18339749f, 0, .98303884f);
         var west = new Quaternion(0, .70710677f, 0, .70710677f);
         var south = Quaternion.Identity;

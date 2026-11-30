@@ -64,7 +64,7 @@ internal sealed class ContextClipCache(string directory, string model, string vo
         catch (Exception error) when (SpeechPackFormat.IsReadFailure(error))
         {
             var failure = new InvalidDataException(
-                $"Cannot verify fragment {key} ({fragment.StartChar}–{fragment.EndChar}) in {fragment.CarrierText}. {error.Message}", error);
+                $"Cannot verify fragment {key} ({fragment.StartChar}-{fragment.EndChar}) in {fragment.CarrierText}. {error.Message}", error);
             failure.Data["SpeechFragment"] = key;
             throw failure;
         }

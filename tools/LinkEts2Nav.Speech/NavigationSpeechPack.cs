@@ -62,7 +62,7 @@ internal sealed class NavigationSpeechPack
             string word = Pronunciation(e.Text).Trim('，','。','；','、','！','？');
             if (word.Length == 0) continue;
             // A suffix following a distance and a complete one-digit number can stand
-            // alone. Do not build a spoken word such as 左转 out of isolated characters.
+            // alone. Do not build a spoken turn instruction out of isolated characters.
             if (word.Length == 1 && word[0] != '后' && !("零一二两三四五六七八九十".Contains(word[0]))) continue;
             if (!words.TryGetValue(word[0], out var clips)) words.Add(word[0], clips = []);
             clips.Add(new(word, directory, e));

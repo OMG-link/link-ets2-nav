@@ -86,7 +86,7 @@ public sealed class NonEnforcingCameraTests
         var diagnostic=recorder.Process(Data(new(-4798.147f,13.172825f,-13201.328f),now.AddSeconds(1)),snapshot,now.AddSeconds(1));
         Assert.Empty(recorder.Queued);Assert.Equal(2,diagnostic.CameraCount);
         Assert.Equal(2,diagnostic.Cameras.Count);
-        Assert.All(diagnostic.Cameras,c=>Assert.Contains("暂记不测速",c.Decision));
+        Assert.All(diagnostic.Cameras,c=>Assert.Contains("non-enforcing",c.Decision));
         Assert.All(diagnostic.Cameras,c=>Assert.Null(c.SpeedLimitKph));
     }
 

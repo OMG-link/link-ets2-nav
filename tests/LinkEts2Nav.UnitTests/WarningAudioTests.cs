@@ -39,7 +39,7 @@ public sealed class WarningAudioTests : IDisposable
         Assert.True(player.TryPlay());
         Assert.Equal(audio, queued);
         Assert.Equal(0, defaults);
-        Assert.Contains(logs, text => text.Contains("自定义预警音频已提交"));
+        Assert.Contains(logs, text => text.Contains("Custom warning audio submitted"));
     }
 
     [Fact]

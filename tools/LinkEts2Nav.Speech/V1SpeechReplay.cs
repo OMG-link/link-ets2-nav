@@ -5,6 +5,8 @@ namespace LinkEts2Nav.Speech;
 
 internal static class V1SpeechReplay
 {
+    private sealed record Outcome(string Category, string? SpokenText, SpeechAudioSource? AudioSource, string? UnavailableReason);
+
     internal static int Run(string[] arguments)
     {
         if (arguments.Length < 7 || arguments[1] != "--routes" || arguments[3] != "--output")
@@ -20,7 +22,8 @@ internal static class V1SpeechReplay
         using var input = File.OpenRead(arguments[2]);
         using var tree = JsonDocument.Parse(input);
         var pack = new SpeechPack(options.PackDirectory, options.CacheDirectory);
-        var outcomes = new Dictionary<SpeechUtterance, string>();
+        var outcomes = new Dictionary<SpeechUtterance, Outcome>();
+        var played = new List<object>();
         var auditions = new Dictionary<string, string>(StringComparer.Ordinal);
         var recordedTexts = listening is null ? [] : RecordedTexts(options.PackDirectory);
         var counts = new Dictionary<string,long>(StringComparer.Ordinal)
@@ -36,12 +39,12 @@ internal static class V1SpeechReplay
                     var text = cue.GetProperty("text").GetString() ?? throw new InvalidDataException("Missing replay wording.");
                     var content = cue.GetProperty("content").Deserialize<SpeechContent>();
                     var utterance = new SpeechUtterance(text, content).AudioKey;
-                    if (!outcomes.TryGetValue(utterance, out string? outcome))
+                    if (!outcomes.TryGetValue(utterance, out var outcome))
                     {
                         try
                         {
                             var result = pack.Render(utterance, value => (synthesis ??= new(options)).Generate(value), options.PreparedSpeechOnly);
-                            outcome = result.Source switch
+                            string category = result.Source switch
                             {
                                 SpeechAudioSource.Recording => "whole",
                                 SpeechAudioSource.RecordedFragments => "fragments",
@@ -49,7 +52,8 @@ internal static class V1SpeechReplay
                                 SpeechAudioSource.LocalSynthesis => "dynamic",
                                 _ => throw new InvalidDataException("Unexpected V1 playback audio source.")
                             };
-                            if (listening is not null && outcome == "fragments" && !recordedTexts.Contains(text)
+                            outcome = new(category, result.SpokenText, result.Source, null);
+                            if (listening is not null && category == "fragments" && !recordedTexts.Contains(text)
                                 && !auditions.ContainsKey(text))
                             {
                                 Directory.CreateDirectory(listening);
@@ -59,16 +63,20 @@ internal static class V1SpeechReplay
                             }
                         }
                         catch (Exception ex) when (ex is UnavailableModelResource or PreparedSpeechUnavailableException)
-                        { outcome = "tone"; }
+                        { outcome = new("tone", null, null, ex is UnavailableModelResource ? "MissingModel" : "MissingRecording"); }
                         outcomes.Add(utterance, outcome);
                     }
-                    counts[outcome]++;
+                    counts[outcome.Category]++;
+                    played.Add(new { attempt = route.GetProperty("attempt").GetInt32(),
+                        triggerId = cue.GetProperty("triggerId").GetString(), original = new SpeechUtterance(text, content),
+                        spokenText = outcome.SpokenText, audioSource = outcome.AudioSource?.ToString(),
+                        category = outcome.Category, unavailableReason = outcome.UnavailableReason });
                 }
         }
         finally { synthesis?.Dispose(); }
 
         long total = counts.Values.Sum();
-        var report = new { seed = tree.RootElement.GetProperty("seed").GetInt32(), total, counts, auditions,
+        var report = new { seed = tree.RootElement.GetProperty("seed").GetInt32(), total, counts, auditions, played,
             ratios = counts.ToDictionary(pair => pair.Key, pair => total == 0 ? 0d : (double)pair.Value / total) };
         string path = Path.GetFullPath(arguments[4]);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

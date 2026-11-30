@@ -1,7 +1,9 @@
+using System.Text.Json;
 using LinkEts2Nav.Core;
 using LinkEts2Nav.Core.Guidance;
 using LinkEts2Nav.Probe;
 using LinkEts2Nav.Runtime;
+using LinkEts2Nav.Speech;
 
 namespace LinkEts2Nav.UnitTests;
 
@@ -37,5 +39,103 @@ public sealed class RouteAuditPlaybackTests
         Assert.Equal(helperFirst ? ["straight", "turn"] : new[] {"turn then straight"}, played.Select(p => p.Text));
         Assert.All(played, p => Assert.Equal("Execution", p.Stage));
         Assert.DoesNotContain(played, p => p.EventId == "future");
+    }
+
+    [Fact]
+    public async Task PlaybackReceiptsKeepOriginalFragmentsAndTheActualFallback()
+    {
+        string root = Directory.CreateTempSubdirectory("speech-audit-receipts-").FullName;
+        try
+        {
+            const string generic = "即将进入城区，请注意减速慢行。";
+            static SpeechUtterance City(string name) =>
+                new("即将进入" + name + "城区，请注意减速慢行。", new(Names: new NamedSpeech(
+                    "即将进入", name, "城区，请注意减速慢行。", generic) { AllowRecordedFallback = true }));
+            var recorded = City("Oslo");
+            var missing = City("Bergen");
+            var contextKeys = SpeechFragmentPlan.Resolve(recorded).Select(part => part.Key);
+            var token = TestContext.Current.CancellationToken;
+            await SpeechPackBuilder.BuildAsync(root, "model", "voice", [generic], (_, _) => Task.FromResult(new byte[] { 1, 0 }),
+                cancellationToken: token);
+            await SpeechPackBuilder.BuildAsync(Path.Combine(root, "Navigation"), "model", "voice", contextKeys,
+                (_, _) => Task.FromResult(new byte[] { 2, 0 }), cancellationToken: token);
+            var synth = new KokoroSpeechProcess(new()
+            {
+                Enabled = true, PreparedSpeechOnly = true, PackDirectory = root, CacheDirectory = Path.Combine(root, "cache"),
+                WorkerPath = typeof(SpeechPack).Assembly.Location
+            });
+            var played = new List<GuidancePlaybackReceipt>();
+            using (var audit = new AuditSpeechPlayback((_, receipt) => played.Add(receipt), synth))
+            {
+                foreach (var (id, utterance) in new[] { ("assembled", recorded), ("generic", missing) })
+                {
+                    audit.Guidance.Notify("city", Frame.SessionId, new(id, utterance.Text) { Content = utterance.Content });
+                    audit.FinishBatch();
+                }
+            }
+            Assert.Collection(played,
+                receipt =>
+                {
+                    Assert.Equal(recorded, receipt.Original);
+                    Assert.Equal("Oslo", Assert.Single(SpeechFragmentPlan.Resolve(receipt.Original), p => p.Text == "Oslo").Text);
+                    Assert.Equal(recorded.Text, receipt.SpokenText);
+                    Assert.Equal(SpeechAudioSource.RecordedFragments, receipt.AudioSource);
+                },
+                receipt =>
+                {
+                    Assert.Equal(missing, receipt.Original);
+                    Assert.Equal("Bergen", receipt.Original.Content!.Names!.First);
+                    Assert.Equal(generic, receipt.SpokenText);
+                    Assert.Equal(SpeechAudioSource.RecordedFallback, receipt.AudioSource);
+                });
+
+            string routes = Path.Combine(root, "routes.json");
+            string output = Path.Combine(root, "replay.json");
+            await File.WriteAllTextAsync(routes, JsonSerializer.Serialize(new
+            {
+                seed = 5,
+                speechRoutes = new[] { new { attempt = 1, played = played.Select(receipt => new
+                    { text = receipt.Original.Text, content = receipt.Original.Content, triggerId = receipt.TriggerId }) } }
+            }), token);
+            Assert.Equal(0, V1SpeechReplay.Run(["--replay-speech-v1", "--routes", routes, "--output", output,
+                "--pack-dir", root, "--cache-dir", Path.Combine(root, "cache"), "--prepared-only"]));
+            using var replay = JsonDocument.Parse(File.ReadAllText(output));
+            Assert.Equal(1, replay.RootElement.GetProperty("counts").GetProperty("fragments").GetInt32());
+            Assert.Equal(1, replay.RootElement.GetProperty("counts").GetProperty("fallback").GetInt32());
+            var reportedFallback = replay.RootElement.GetProperty("played")[1];
+            Assert.Equal(generic, reportedFallback.GetProperty("spokenText").GetString());
+            Assert.Equal(missing.Text, reportedFallback.GetProperty("original").GetProperty("Text").GetString());
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public void CompletedReplanKeepsItsJourneyFragmentsAndNormalPrefixTrimmingIsSilent()
+    {
+        var played = new List<GuidancePlaybackReceipt>();
+        using var audit = new AuditSpeechPlayback((_, receipt) => played.Add(receipt));
+        audit.Guidance.JourneyEstimateProvider = _ => new(2100, 61, null);
+        var state = NavigationRouteState.Empty;
+        void Tick(int seconds, params ulong[] nodes)
+        {
+            var at = Now.AddSeconds(seconds);
+            var route = RouteSnapshot.Parse(nodes.Select((uid, index) => new RouteNode(uid, (nodes.Length - index - 1) * 800, 0)), at);
+            state = state.Accept(route);
+            var frame = Frame with { Route = route, RouteAvailability = route.Availability, NavigationRoute = state,
+                Vehicle = Frame.Vehicle! with { X = seconds * 12, ReceivedAt = at } };
+            audit.Guidance.Observe(frame, at);
+            audit.Guidance.Tick(frame, at);
+            audit.FinishBatch();
+        }
+        Tick(0, 1, 2, 3, 4);
+        Tick(1, 2, 3, 4);
+        Assert.Single(played);
+        Tick(2, 2, 3, 5, 6);
+        Tick(3, 3, 5, 6);
+        Assert.Equal(2, played.Count);
+        var replan = played[1];
+        Assert.StartsWith("重新规划路线，", replan.Original.Text);
+        Assert.Equal(replan.Original.Text, replan.SpokenText);
+        Assert.Equal(2, SpeechFragmentPlan.Resolve(replan.Original).Count(part => !part.Fixed));
     }
 }

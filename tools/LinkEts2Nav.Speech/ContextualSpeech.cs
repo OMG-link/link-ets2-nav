@@ -6,13 +6,29 @@ namespace LinkEts2Nav.Speech;
 public sealed record ContextFragment(string Text,string CarrierText,string[] FilledWords,int StartChar,int EndChar);
 public sealed record ContextPlan(int Schema,ContextFragment[] Items);
 public sealed record TimestampOutput(JsonElement Output,long ReceivedSamples);
-public sealed record ContextTimestamps(int Schema,string SourceText,string PcmSha256,TimestampOutput[] Events);
+public sealed record ContextTimestamps(int Schema,string SourceText,string PcmSha256,TimestampOutput[] Events)
+{
+    public string? DedicatedPlan { get; init; }
+}
 public sealed record ContextSlice(int StartSample,int EndSample,string Method);
 
 /// <summary>Generate complete carrier sentences, then extract fragments at verified word boundaries.</summary>
 public static class ContextualSpeech
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented=true };
+
+    internal static string DedicatedId(string source, IEnumerable<ContextFragment> targets) =>
+        SpeechPack.Hash(JsonSerializer.SerializeToUtf8Bytes(new { source,
+            targets = targets.OrderBy(part => part.Text, StringComparer.Ordinal).ToArray() }));
+
+    private static ContextTimestamps ReadDedicatedTiming(string directory, string source, string expectedPlan)
+    {
+        string path = Path.Combine(directory, SpeechPack.FileName(source) + ".timestamps.json");
+        var timing = JsonSerializer.Deserialize<ContextTimestamps>(File.ReadAllText(path));
+        if (timing is null || timing.DedicatedPlan != expectedPlan)
+            throw new InvalidDataException($"Recording has no matching dedicated cut plan for {source}.");
+        return timing;
+    }
     public static ContextPlan ReadPlan(string? file=null)
     {
         using var stream=file is null?typeof(ContextualSpeech).Assembly.GetManifestResourceStream("LinkEts2Nav.Speech.contextual-fragments.json")!
@@ -73,7 +89,7 @@ public static class ContextualSpeech
     {
         var options=new Dictionary<string,string>(StringComparer.Ordinal);
         for(int i=1;i<args.Length;i+=2)
-            if(i+1>=args.Length||args[i] is not ("--plan" or "--output" or "--keys" or "--carriers")
+            if(i+1>=args.Length||args[i] is not ("--plan" or "--output" or "--keys" or "--carriers" or "--cache")
                 ||!options.TryAdd(args[i],args[i+1]))throw new ArgumentException("Unknown, repeated or incomplete context option.");
         string Required(string key)=>options.GetValueOrDefault(key)??throw new ArgumentException("Missing "+key);
         var plan=ReadPlan(options.GetValueOrDefault("--plan"));
@@ -87,44 +103,78 @@ public static class ContextualSpeech
             await File.WriteAllLinesAsync(Path.Combine(output,"direct-texts.txt"),SpeechTextCatalog.DefaultTexts.Where(t=>!fragments.Contains(t)),new UTF8Encoding(false));
             Console.WriteLine($"Context fragments: {plan.Items.Length}; complete carrier sentences: {carriers.Length}.");return 0;
         }
-        string sourceDirectory=Path.GetFullPath(options.GetValueOrDefault("--carriers")??Path.Combine(output,"carriers"));
-        if(string.Equals(sourceDirectory,output,OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal))
-            throw new ArgumentException("Carrier and fragment directories must differ.");
+        var targets = plan.Items.ToLookup(part => part.CarrierText, StringComparer.Ordinal);
+        var requests = carriers.ToDictionary(source => source, source => DedicatedId(source, targets[source]), StringComparer.Ordinal);
+        var clips = new Dictionary<string, ContextClip>(StringComparer.Ordinal);
+        string model, voice;
         if(args[0]=="--generate-context-pack")
         {
-            string key=await QwenPackGenerator.ReadKeyAsync(Required("--keys"));
-            await SpeechPackBuilder.BuildAsync(sourceDirectory,QwenPackGenerator.Model,QwenPackGenerator.Voice,carriers,
-                async(text,token)=>
+            model = QwenPackGenerator.Model;
+            voice = QwenPackGenerator.Voice;
+            var cache = new ContextClipCache(Path.GetFullPath(options.GetValueOrDefault("--cache") ?? output + ".fragment-cache"), model, voice);
+            if (options.ContainsKey("--carriers"))
+                throw new ArgumentException("Use --cache to retain verified clips. --carriers is an input for offline slicing.");
+            string? key = null;
+            foreach (var source in targets)
+            {
+                var missing = new List<ContextFragment>();
+                foreach (var fragment in source)
                 {
-                    using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);timeout.CancelAfter(TimeSpan.FromSeconds(90));
-                    var events=new List<TimestampOutput>();
-                    byte[] pcm=await QwenPackGenerator.GenerateAsync(key,text,timeout.Token,timestamps:true,
-                        observeOutput:(item,samples)=>events.Add(new(item,samples)));
-                    await File.WriteAllTextAsync(Path.Combine(sourceDirectory,SpeechPack.FileName(text)+".timestamps.json"),
-                        JsonSerializer.Serialize(new ContextTimestamps(1,text,SpeechPack.Hash(pcm),events.ToArray()),Json),token);
-                    return pcm;
-                },Console.WriteLine);
+                    if (cache.Read(fragment.Text, fragment) is {} clip) clips.Add(fragment.Text, clip);
+                    else missing.Add(fragment);
+                }
+                if (missing.Count == 0) continue;
+                key ??= await QwenPackGenerator.ReadKeyAsync(Required("--keys"));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+                var events = new List<TimestampOutput>();
+                byte[] pcm = await QwenPackGenerator.GenerateAsync(key, source.Key, timeout.Token, timestamps: true,
+                    observeOutput: (item, samples) => events.Add(new(item, samples)));
+                string request = requests[source.Key];
+                var timing = new ContextTimestamps(1, source.Key, SpeechPack.Hash(pcm), events.ToArray());
+                foreach (var fragment in missing)
+                {
+                    var clip = cache.Cut(fragment.Text, fragment, request, pcm, timing);
+                    cache.Save(clip);
+                    clips.Add(fragment.Text, clip);
+                }
+            }
         }
-        else if(args[0]!="--slice-context-pack")throw new ArgumentException("Unknown contextual speech command.");
-        var sourcePack=SpeechPackFormat.ReadManifest(Path.Combine(sourceDirectory,"manifest.json"));
-        if(string.IsNullOrWhiteSpace(sourcePack.Model)||string.IsNullOrWhiteSpace(sourcePack.Voice))
-            throw new InvalidDataException("Carrier recordings require a known model and voice.");
-        var samples=new Dictionary<string,byte[]>(StringComparer.Ordinal);var provenance=new List<object>();
-        foreach(var item in plan.Items)
+        else if(args[0]=="--slice-context-pack")
         {
-            var source=sourcePack.Entries.Single(e=>e.Text==item.CarrierText);
-            if(source.ExactOnly)throw new InvalidDataException("Carrier recording cannot be used as a fragment.");
-            byte[] pcm=SpeechPackFormat.ReadEntry(sourceDirectory,source);
-            string path=Path.Combine(sourceDirectory,source.File);
-            var times=JsonSerializer.Deserialize<ContextTimestamps>(await File.ReadAllTextAsync(path+".timestamps.json"))
-                ??throw new InvalidDataException("Missing carrier timestamps.");
-            var cut=Locate(item,times,pcm);
-            samples.Add(item.Text,pcm[(cut.StartSample*2)..(cut.EndSample*2)]);
-            provenance.Add(new{item.Text,item.CarrierText,item.FilledWords,item.StartChar,item.EndChar,SourceFile=source.File,
-                SourceSha256=source.Sha256,cut.StartSample,cut.EndSample,SampleRate=24000,cut.Method,Model=sourcePack.Model,Voice=sourcePack.Voice});
+            string sourceDirectory = Path.GetFullPath(Required("--carriers"));
+            if (string.Equals(sourceDirectory, output, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                throw new ArgumentException("Carrier input and fragment output directories must differ.");
+            var sourcePack = SpeechPackFormat.ReadManifest(Path.Combine(sourceDirectory, "manifest.json"));
+            model = sourcePack.Model;
+            voice = sourcePack.Voice;
+            if (string.IsNullOrWhiteSpace(model) || string.IsNullOrWhiteSpace(voice))
+                throw new InvalidDataException("Carrier recordings require a known model and voice.");
+            var cache = new ContextClipCache(Path.GetFullPath(options.GetValueOrDefault("--cache") ?? output + ".fragment-cache"), model, voice);
+            foreach (var source in targets)
+            {
+                var entry = sourcePack.Entries.Single(e => e.Text == source.Key);
+                if (!NavigationSpeechPack.InVoice(entry, sourcePack))
+                    throw new InvalidDataException("Carrier recording cannot be used as a fragment.");
+                string request = requests[source.Key];
+                var timing = ReadDedicatedTiming(sourceDirectory, source.Key, request);
+                byte[] pcm = SpeechPackFormat.ReadEntry(sourceDirectory, entry);
+                foreach (var fragment in source)
+                {
+                    var clip = cache.Cut(fragment.Text, fragment, request, pcm, timing);
+                    cache.Save(clip);
+                    clips.Add(fragment.Text, clip);
+                }
+            }
         }
-        await SpeechPackBuilder.BuildAsync(output,sourcePack.Model,sourcePack.Voice,plan.Items.Select(i=>i.Text),
-            (text,_)=>Task.FromResult(samples[text]),Console.WriteLine,reuseCachedAudio:false);
+        else throw new ArgumentException("Unknown contextual speech command.");
+        var provenance = clips.Values.Select(clip =>
+        {
+            var p = clip.Provenance;
+            return new { p.Fragment.Text, p.Fragment.CarrierText, p.Fragment.FilledWords, p.Fragment.StartChar, p.Fragment.EndChar,
+                p.RecordingPlanId, p.SourcePcmSha256, p.Slice.StartSample, p.Slice.EndSample, SampleRate = 24000, p.Slice.Method, p.Model, p.Voice };
+        });
+        await SpeechPackBuilder.BuildAsync(output,model,voice,plan.Items.Select(i=>i.Text),
+            (text,_)=>Task.FromResult(clips[text].Samples),Console.WriteLine,reuseCachedAudio:false);
         await File.WriteAllTextAsync(Path.Combine(output,"context-provenance.json"),JsonSerializer.Serialize(provenance,Json));
         Console.WriteLine("Context fragments ready: "+plan.Items.Length);return 0;
     }

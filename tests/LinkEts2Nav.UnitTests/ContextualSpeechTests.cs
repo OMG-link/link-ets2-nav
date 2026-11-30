@@ -60,14 +60,29 @@ public sealed class ContextualSpeechTests : IDisposable
         string sources=Path.Combine(root,"source"),fragments=Path.Combine(root,"fragments"),planFile=Path.Combine(root,"plan.json");
         Directory.CreateDirectory(root);var fragment=Fragment("五百米后，进入");var pcm=Pcm();
         await File.WriteAllTextAsync(planFile,JsonSerializer.Serialize(new ContextPlan(1,[fragment])));
-        await SpeechPackBuilder.BuildAsync(sources,"model","voice",[Carrier],(_,_)=>Task.FromResult(pcm),cancellationToken:TestContext.Current.CancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(sources,SpeechPack.FileName(Carrier)+".timestamps.json"),JsonSerializer.Serialize(Timestamps(pcm)));
+        await SpeechPackBuilder.BuildAsync(sources,QwenPackGenerator.Model,QwenPackGenerator.Voice,[Carrier],
+            (_,_)=>Task.FromResult(pcm),cancellationToken:TestContext.Current.CancellationToken);
+        string timingFile = Path.Combine(sources, SpeechPack.FileName(Carrier) + ".timestamps.json");
+        await File.WriteAllTextAsync(timingFile, JsonSerializer.Serialize(Timestamps(pcm)));
         await SpeechPackBuilder.BuildAsync(fragments,"model","voice",[fragment.Text],(_,_)=>Task.FromResult(new byte[]{1,0}),cancellationToken:TestContext.Current.CancellationToken);
+        var ordinary = await Assert.ThrowsAsync<InvalidDataException>(() => ContextualSpeech.RunAsync(
+            ["--slice-context-pack","--plan",planFile,"--carriers",sources,"--output",fragments]));
+        Assert.Contains("dedicated cut plan", ordinary.Message);
+        Assert.Equal(new byte[] { 1, 0 }, PcmAudio.Read(Path.Combine(fragments, SpeechPack.FileName(fragment.Text))));
+        await File.WriteAllTextAsync(timingFile, JsonSerializer.Serialize(Timestamps(pcm) with
+            { DedicatedPlan = ContextualSpeech.DedicatedId(Carrier, [fragment]) }));
         await ContextualSpeech.RunAsync(["--slice-context-pack","--plan",planFile,"--carriers",sources,"--output",fragments]);
         Assert.Equal(pcm[..(560*24*2)],PcmAudio.Read(Path.Combine(fragments,SpeechPack.FileName(fragment.Text))));
         using var provenance=JsonDocument.Parse(File.ReadAllText(Path.Combine(fragments,"context-provenance.json")));
         Assert.Equal(560*24,provenance.RootElement[0].GetProperty("EndSample").GetInt32());
         Assert.True(File.Exists(Path.Combine(sources,SpeechPack.FileName(Carrier))));
+
+        string fromCache = Path.Combine(root, "new-pack");
+        await ContextualSpeech.RunAsync(["--generate-context-pack", "--plan", planFile, "--cache", fragments + ".fragment-cache",
+            "--output", fromCache]);
+        Assert.Single(Directory.GetFiles(fromCache, "*.wav", SearchOption.AllDirectories));
+        Assert.False(Directory.Exists(Path.Combine(fromCache, "carriers")));
+        Assert.Equal(pcm[..(560*24*2)], PcmAudio.Read(Path.Combine(fromCache, SpeechPack.FileName(fragment.Text))));
     }
 
     [Fact]

@@ -26,7 +26,7 @@ if (args.Length == 0 || args.Contains("--help"))
     Console.WriteLine("Mileage target definitions only: --game-path <directory> --export-mileage-targets <output directory> [--game-log <game.log.txt>].");
     Console.WriteLine("SVG: --game-path <ETS2 directory> --prefab-svg <virtual .ppd path> --output <file.svg> [--game-log <game.log.txt>]");
     Console.WriteLine("Navigation: --game-path <directory> --x <world X> --z <world Z> --check-routes <count> --seed <integer> --output <report.json> [--radius 2500]");
-    Console.WriteLine("Speech V1: replace --check-routes with --speech-v1-budget <tokens>; optionally pass --speech-v1-pack DIR --speech-v1-keys FILE --speech-v1-cache DIR --speech-v1-token-costs JSON.");
+    Console.WriteLine("Speech V1: --speech-v1-budget <budget> [--speech-v1-token-endpoint URL] [--speech-v1-pack DIR --speech-v1-keys FILE --speech-v1-cache DIR].");
     Console.WriteLine("Replay regression fixtures: replay --help");
     Console.WriteLine("Official map junction lane audit: audit-junction-lanes --help");
     Console.WriteLine("Reads local game archives only; does not start ETS2 or ETS2LA. Default mounts installed official archives, not the active profile. Explicit --archive order is highest priority first.");
@@ -43,7 +43,8 @@ try
         if (i + 1 >= args.Length) throw new ArgumentException($"Missing value after {args[i]}");
         if (args[i] == "--archive") archives.Add(args[i + 1]);
         else if (args[i] is "--game-path" or "--x" or "--z" or "--radius" or "--game-log" or "--inspect-model" or "--prefab-svg" or "--output" or "--export-city-names" or "--country" or "--export-map-names" or "--export-company-names" or "--export-mileage-targets" or "--check-routes" or "--seed"
-            or "--speech-v1-budget" or "--speech-v1-pack" or "--speech-v1-keys" or "--speech-v1-cache" or "--speech-v1-token-costs")
+            or "--speech-v1-budget" or "--speech-v1-pack" or "--speech-v1-keys" or "--speech-v1-cache" or "--speech-v1-token-costs"
+            or "--speech-v1-token-endpoint")
         {
             if (!options.TryAdd(args[i], args[i + 1])) throw new ArgumentException($"Repeated option {args[i]}");
         }

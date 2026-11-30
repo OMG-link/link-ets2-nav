@@ -4,7 +4,7 @@
 
 仓库保存文本和工具，不保存生成的 WAV、模型或 API 密钥。默认中文清单位于 `tools/LinkEts2Nav.Speech/Texts/zh-CN.txt`，它同时是工具嵌入的默认清单；修改后需要重新构建工具。
 
-## 语音资源预生成 V1
+## 语音资源预生成 V1.1.2
 
 正式导航按全文预录、完整预录拼接、登记的预录降级句、本地动态合成、提示音依次选择。降级只用于带地点名称的少量无数值提示，例如缺少入城名称片段时可播放“即将进入城区，请注意减速慢行”。带距离、限速或时长的提示继续保留原文和数值。
 
@@ -16,13 +16,13 @@
 dotnet run --project tools/LinkEts2Nav.Probe -- --game-path GAME_DIR --x X --z Z --radius 2500 --seed 432917 --speech-v1-budget 10000 --output artifacts/speech/v1/routes.json
 ```
 
-同一次采样依次增加 100、200、400、800 条路线。语音经正式导航的规划和播放队列，计数取被覆盖和撤回处理后实际播放的文案。已登记的固定全文跳过热度统计。可拼接文案的每个动态片段和完整句各计一次。报告记录种子、每批新增和累计路线数、动态清单最低热度、生成顺序及输入 token 支出。
+同一次采样依次增加 100、200、400、800 条路线。回放在同一会话中选择与当前车道相接的替代路线，位置和时间保持连续。模拟行程估算使用已选物理路线和模拟车速，改线识别和播报仍由正式导航处理。只有完成播放的提示才纳入采样。热度使用实际选中提示的原始结构，保留地名、数值和原文。当播放的是降级句，回执另记实际播出文字和音频来源。已登记的固定全文跳过热度统计。可拼接文案的每个动态片段和完整句各计一次。报告记录种子、每批新增和累计路线数、动态清单最低热度、生成顺序及输入成本。
 
-预算先覆盖固定全文，再覆盖固定拼接片段，最后按累计热度覆盖动态片段和全文。预算在首个无法生成的项目处截断。动态清单最低热度达到 3 时停止采样。榜首也无法生成时，保留前两阶段的清单。片段按完整原句计算输入成本，同一合成请求的多个切片只计一次。缓存中的录音及必要的切点重新校验后可免费复用。
+预算先覆盖固定全文，再覆盖固定拼接片段，最后按累计热度覆盖动态片段和全文。预算在首个无法生成的项目处截断。动态清单最低热度达到 3 时停止采样。榜首也无法生成时，保留前两阶段的清单。切分前登记原句、真实填词、目标片段和字符范围。本次任务对同一原句的多个缺失片段只合成一次，完整原句音频只在内存中临时使用。预算规划和制包均逐条验证成品片段的来源、切点、WAV 格式及校验和。可用成品直接复用，后续任务仍缺片段时重新合成该原句并计费。普通整句继续按全文规则缓存。生成后仍无法验证切点时，报告会标明片段和字符范围，当前已应用的包继续使用。
 
-默认按 UTF-8 字节数保守估算输入 token。可用 `--speech-v1-token-costs FILE` 提供服务的输入 token 计数，文件为完整原句到非负整数的 JSON 对象。报告标明口径。
+默认使用 UTF-8 字节估算模式。严格模式追加 `--speech-v1-token-endpoint URL`，由与当前语音模型和音色匹配的计数服务接收 JSON POST，其中包含 `text`、`model`、`voice`，并返回含非负整数 `tokens` 的 JSON。工具在采样发现候选后才询问完整原句的输入计数。计数无效或服务不可用时，严格模式停止。报告分别记录计划成本、已发起请求的估算成本或输入 token 计数，以及语音服务实际返回的用量字段。已有离线计数文件可继续用 `--speech-v1-token-costs FILE` 读取。
 
-追加 `--speech-v1-pack artifacts/speech/v1/pack --speech-v1-keys .api-keys` 可用 Qwen 生成。输出包须使用新目录。可用 `--speech-v1-cache DIR` 指定跨次复用的原录音目录。采样结果和计划报告位于 `routes.json` 和 `routes.speech-v1.json`。生成完毕后，包内的 `context-provenance.json` 提供原句、切点和原音频摘要，可通过下文的“校验并应用”切换至该包。
+追加 `--speech-v1-pack artifacts/speech/v1/pack --speech-v1-keys .api-keys` 可用 Qwen 生成。输出包须使用新目录。可用 `--speech-v1-cache DIR` 指定普通全文和已校验成品片段的缓存目录。采样结果和计划报告位于 `routes.json` 和 `routes.speech-v1.json`。生成完毕后，包内的 `context-provenance.json` 提供原句、目标范围、切点、原音频摘要和模型音色，可通过下文的“校验并应用”切换至该包。
 
 ### 回放与试听
 
@@ -30,7 +30,7 @@ dotnet run --project tools/LinkEts2Nav.Probe -- --game-path GAME_DIR --x X --z Z
 dotnet run --project tools/LinkEts2Nav.Speech -- --replay-speech-v1 --routes artifacts/speech/v1/routes.json --output artifacts/speech/v1/replay.json --pack-dir artifacts/speech/v1/pack --cache-dir artifacts/speech/v1/replay-cache --model-dir MODEL_DIR
 ```
 
-回放分别给出全文、拼接、降级、本地生成和提示音的数量及占比。用另一采样种子生成回放输入，在 `--output` 参数之后追加 `--listening-dir DIR`，可导出未作为原句录制过的拼接 WAV。试听时，逐条对照原句清单，选择录制中未用过的名称、数值和组合，确认读音完整且接缝自然。片段应取自完整真实句子，并区分句中和句末等语法位置。调整原句和切点后须重新试听。
+回放按实际处理结果给出全文、拼接、降级、本地生成和提示音的数量及占比，并逐条记录原始结构、实际文字和音频来源。用另一采样种子生成回放输入，在 `--output` 参数之后追加 `--listening-dir DIR`，可导出未作为原句录制过的拼接 WAV。试听时，逐条对照原句清单，选择录制中未用过的名称、数值和组合，确认读音完整且接缝自然。片段应取自完整真实句子，并区分句中和句末等语法位置。调整原句和切点后须重新试听。
 
 ## 用输入 token 预算生成常用语音
 
@@ -158,14 +158,14 @@ dotnet run --project tools/LinkEts2Nav.Speech -- --generate-pack --keys .api-key
 dotnet run --project tools/LinkEts2Nav.Speech -- --generate-context-pack --keys .api-keys --output artifacts/speech/context
 ```
 
-后两条命令会调用云端服务并可能计费；应顺序运行，避免触发并发限流。上下文生成开启 Qwen 的 `word_timestamp_enabled`，完整原句 WAV、原句清单及不含密钥的响应内容保存在输出的 `carriers` 子目录。工具按返回的实际文字和时间戳找到字边界，验证源音频校验和后换算为 24 kHz 样本范围；不会根据字数或音频长度比例猜测切点。
+后两条命令会调用云端服务并可能计费，应顺序运行，避免触发并发限流。上下文生成开启 Qwen 的 `word_timestamp_enabled`。完整原句音频仅在本次任务内使用。工具按返回的实际文字和时间戳验证字边界并换算为 24 kHz 样本范围，持久化经校验的成品片段及来源。可通过 `--cache DIR` 指定片段缓存，默认使用输出目录旁的 `.fragment-cache` 目录。
 
-输出的 `context-provenance.json` 保存原句、填词、文字范围、源 WAV 校验和、样本切点和模型音色。时间戳缺失、文字不能逐字对应、切点跨越一个时间戳词，或服务把原句分成多个独立句子时，会保留完整源音频并报错，不生成推测的片段。提供方的索引可能按朗读字计数并将标点附在相邻字上，因此实际原文位置通过返回文字的严格顺序匹配确定。
+输出的 `context-provenance.json` 保存原句、填词、文字范围、源 PCM 校验和、样本切点和模型音色。时间戳缺失、文字不能逐字对应、切点跨越一个时间戳词，或服务把原句分成多个独立句子时，工具会报告具体片段。提供方的索引可能按朗读字计数并将标点附在相邻字上，因此实际原文位置通过返回文字的严格顺序匹配确定。
 
-修改切点处理或方案后，可使用保留的源音频离线重新裁切，不再调用 API：
+已有外部专用录音时，可以从带有相同切分登记的输入目录导入切分。输入文件由调用者管理，工具仍只保存校验通过的片段：
 
 ```powershell
-dotnet run --project tools/LinkEts2Nav.Speech -- --slice-context-pack --carriers artifacts/speech/context/carriers --output artifacts/speech/context
+dotnet run --project tools/LinkEts2Nav.Speech -- --slice-context-pack --carriers REGISTERED_CARRIER_INPUT --output artifacts/speech/context
 ```
 
 三个上下文命令都支持 `--plan FILE` 使用自定义方案。离线裁切总会更新片段及校验和，不能让旧半句音频或旧切点命中缓存。直接生成包与片段包分别只包含各自的文本，安装前使用默认完整任务清单与已有导入命令，将两者整理为一个完整固定包。

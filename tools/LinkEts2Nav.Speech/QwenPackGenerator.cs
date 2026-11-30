@@ -61,7 +61,8 @@ internal static class QwenPackGenerator
     }
 
     internal static async Task<byte[]> GenerateAsync(string key, string text, CancellationToken token,string? instruction=null,
-        bool timestamps=false, Action<JsonElement,long>? observeOutput=null)
+        bool timestamps=false, Action<JsonElement,long>? observeOutput=null, Action? inputSent=null,
+        Action<JsonElement>? observeUsage=null)
     {
         using var socket = new ClientWebSocket();
         socket.Options.SetRequestHeader("Authorization", "bearer " + key);
@@ -98,10 +99,14 @@ internal static class QwenPackGenerator
             }
             using var json = JsonDocument.Parse(message.ToArray());
             var header = json.RootElement.GetProperty("header");
-            if (json.RootElement.TryGetProperty("payload",out var payload) && payload.TryGetProperty("output",out var output))
-                observeOutput?.Invoke(output.Clone(),audio.Length/2);
             if (header.GetProperty("task_id").GetString() != id) throw new InvalidDataException("Qwen task ID mismatch.");
             string? kind = header.GetProperty("event").GetString();
+            if (json.RootElement.TryGetProperty("payload",out var payload))
+            {
+                if (payload.TryGetProperty("output",out var output)) observeOutput?.Invoke(output.Clone(),audio.Length/2);
+                if (kind is "task-finished" or "task-failed" && payload.TryGetProperty("usage", out var usage))
+                    observeUsage?.Invoke(usage.Clone());
+            }
             if (kind == "task-failed")
             {
                 // Never echo provider messages: a service error could contain request credentials.
@@ -111,6 +116,7 @@ internal static class QwenPackGenerator
             if (kind == "task-started" && !started)
             {
                 started = true;
+                inputSent?.Invoke();
                 await Send(new { header = Header("continue-task"), payload = new { input = new { text } } });
                 await Send(new { header = Header("finish-task"), payload = new { input = new { } } });
             }

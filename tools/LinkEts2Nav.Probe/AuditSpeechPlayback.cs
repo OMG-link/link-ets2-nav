@@ -24,18 +24,21 @@ internal sealed class AuditSpeechPlayback : IDisposable
     public GuidanceCoordinator Guidance { get; }
 
     public AuditSpeechPlayback(Action<QueuedGuidanceSpeech> record)
+        : this((speech, _) => record(speech)) { }
+
+    public AuditSpeechPlayback(Action<QueuedGuidanceSpeech, GuidancePlaybackReceipt> record, ISpeechSynthesizer? synth = null)
     {
         var audio = new SilentAudio();
-        cache = new(audio, _ => { });
-        playback = new(cache, audio, () => null, usage: usage);
+        cache = new(synth ?? audio, _ => { });
+        playback = new(cache, audio, () => Environment.ProcessPath, usage: usage);
         Guidance = new(cache, playback);
         cache.CacheChanged += Wake;
         Guidance.Queued += Prepare;
-        playback.Played += speech =>
+        playback.PlaybackCompleted += (speech, receipt) =>
         {
             lock (gate)
             {
-                record(speech);
+                record(speech, receipt);
                 completed++;
                 Monitor.PulseAll(gate);
             }
@@ -47,9 +50,10 @@ internal sealed class AuditSpeechPlayback : IDisposable
         hasRequests = true;
         // Both wordings are ready before a trigger batch is released. Only the playback owner
         // chooses whether a follow-on can still be spoken, has ended, or was covered already.
-        string[] texts = speech.FollowOn is { } follow ? [speech.Text, follow.StandaloneText] : [speech.Text];
-        cache.UpdatePlan("audit-ready", texts, -20);
-        WaitUntil(() => texts.All(cache.IsReady));
+        var utterances = speech.MainUtterance is { } main ? new[] { speech.Utterance, main } : [speech.Utterance];
+        cache.UpdateRequests("audit-ready", utterances.Select((utterance, index) =>
+            new SpeechPreparationRequest(index.ToString(System.Globalization.CultureInfo.InvariantCulture), utterance, true, -20, null, index)).ToArray());
+        WaitUntil(() => utterances.All(utterance => cache.GetResult(utterance) is { Audio: not null } or { Unavailable: not null }));
     }
 
     internal void PrepareText(string text)

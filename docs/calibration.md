@@ -75,6 +75,6 @@
 
 [ETS2 1.62 speed_camera_02_poc 模型配置](calibration-profiles/ets2-1.62-speed-camera-02-poc.json) 覆盖 `/model2/speedcamera/speed_camera_02_poc.pmd` 的 default 与 se 变体、0 号 speedcam.20 挂点，各自严格匹配独立的资源指纹。两个变体均有顺向测速罚款及轨迹支持局部 +Z 方向、-Z20 米监测点估计；偏移不是精确测量。se 变体的另一处相反朝向实例虽然近距离超速未罚，但距顺向罚款仅约 4.85 秒，可能受执法冷却影响，不能证明反向一定不测速。独立实例的反向样本均不等同于同一探头的双向验证，其它同类实例仍需实测。
 
-[ETS2 1.62 德国高速探头暂定不测速配置](calibration-profiles/ets2-1.62-germany-hw-non-enforcing.json) 覆盖 `/model/speedcamera/speedcamera_hw_de.pmd` 的 default 变体、0 号 speedcam.20 挂点及指定指纹。该分类来自用户对两处现场及其他德国路段的观察和明确决定；未罚款不构成游戏内部禁用测速的证明，因此保留为暂定、可撤销的模型级配置，不泛化到全德国或其他 speedcam.20 挂点。
+[ETS2 1.62 德国高速探头暂定不测速配置](calibration-profiles/ets2-1.62-germany-hw-non-enforcing.json) 覆盖 `/model/speedcamera/speedcamera_hw_de.pmd` 的 default 变体、0 号 speedcam.20 挂点及指定指纹。该分类由开发者根据两处现场及其他德国路段的游戏内观察决定；未罚款不构成游戏内部禁用测速的证明，因此保留为暂定、可撤销的模型级配置，不泛化到全德国或其他 speedcam.20 挂点。
 
 使用时将其中 entries 的记录合并到宿主 Settings/LinkEts2Nav.CameraCalibrations.json 的 entries 数组，保留已有其他模型记录。不要添加重复键。插件会自动重新读取配置，无需重启。该文件不会自动启用，也不为其他指纹或变体提供兜底。

@@ -1,6 +1,6 @@
 # 项目 Agent 入口
 
-四个角色平级，均直接与用户沟通，可调用子 Agent 并行处理任务。
+四个角色平级，均直接与开发者沟通，可调用子 Agent 并行处理任务。
 
 - [设计](docs/agents/design.md)
 - [开发](docs/agents/development.md)
@@ -15,7 +15,7 @@
 
 纳入 Git 历史的内容必须可移植，不得包含本地绝对路径。
 
-## 与用户交流时的规范
+## 与开发者交流时的规范
 
 Use precise, clear, natural, idiomatic language. Prefer common words and readable sentences. Avoid unnecessary jargon, abstraction, coined terms, complex syntax, formality, and ambiguity.
 

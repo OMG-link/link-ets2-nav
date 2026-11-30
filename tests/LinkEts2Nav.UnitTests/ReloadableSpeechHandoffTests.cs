@@ -61,7 +61,7 @@ public sealed class ReloadableSpeechHandoffTests:IDisposable
         await Await(first.CancellationSeen.Task);Assert.False(first.DisposeEntered.Task.IsCompleted);Assert.False(switching.IsCompleted);
         first.AllowExit.SetResult();Assert.True(await switching.WaitAsync(TimeSpan.FromSeconds(4),TestContext.Current.CancellationToken));
         await Await(second.Started.Task);Assert.True(first.Disposed);Assert.Equal(1,first.DisposeCalls);
-        Assert.Same(names,resources.Names);Assert.Contains("Paris",names);Assert.Equal(next,settings.Read().ActiveDirectory);
+        Assert.DoesNotContain("Paris",names);Assert.Contains("Paris",resources.Names);Assert.Equal(next,settings.Read().ActiveDirectory);
         var events=order.ToArray();Assert.True(Array.IndexOf(events,"cancel-old")<Array.IndexOf(events,"exit-old"));
         Assert.True(Array.IndexOf(events,"exit-old")<Array.IndexOf(events,"dispose-old"));
         Assert.True(Array.IndexOf(events,"dispose-old")<Array.IndexOf(events,"start-new"));
@@ -69,17 +69,23 @@ public sealed class ReloadableSpeechHandoffTests:IDisposable
     }
 
     [Fact]
-    public async Task OldDisposalFailureIsNotLoggedAwayOrRetried()
+    public async Task OldDisposalFailureIsReportedAfterTheNewPackCommits()
     {
-        string old=await Pack("old"),next=await Pack("new");var order=new ConcurrentQueue<string>();
+        string old=await Pack("old"),next=await Pack("new","new fixed");var order=new ConcurrentQueue<string>();
         var failure=new IOException("native dispose defect");var first=IdleWorker("old",order);first.DisposeFailure=failure;int creates=0;
+        var second=IdleWorker("new",order);
         var settings=new SpeechPackSettings(directory);
-        var resources=new ReloadableSpeech(new(){Enabled=true,PackDirectory=old},settings,create:_=>{creates++;return first;});
+        var resources=new ReloadableSpeech(new(){Enabled=true,PackDirectory=old},settings,create:_=>++creates==1?first:second);
         var queue=new SpeechAnnouncementQueue(resources,_=>{});await settings.SaveAsync(next,TestContext.Current.CancellationToken);
         Assert.Same(failure,await Assert.ThrowsAsync<IOException>(()=>resources.ApplyPendingAsync(queue)));
-        Assert.Same(failure,await Assert.ThrowsAsync<IOException>(()=>resources.ApplyPendingAsync(queue)));
-        Assert.Same(failure,await Assert.ThrowsAsync<IOException>(()=>queue.DisposeAsync().AsTask()));
-        Assert.Equal(1,creates);Assert.Equal(1,first.DisposeCalls);Assert.Null(settings.Read().ActiveDirectory);
+        Assert.False(await resources.ApplyPendingAsync(queue));
+        Assert.Equal(next,settings.Read().ActiveDirectory);
+        await queue.DisposeAsync();
+        File.Delete(Path.Combine(next,"manifest.json"));
+        await using var restarted=new ReloadableSpeech(new(){PackDirectory=settings.Read().ResolvedDirectory},new SpeechPackSettings(directory),
+            create:_=>IdleWorker("restart",order));
+        Assert.Contains("new fixed",restarted.Fixed.Keys);
+        Assert.Equal(2,creates);Assert.Equal(1,first.DisposeCalls);Assert.Equal(1,second.DisposeCalls);
     }
 
     [Fact]

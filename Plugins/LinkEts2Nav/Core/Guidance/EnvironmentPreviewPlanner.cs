@@ -2,7 +2,10 @@
 
 /// <summary>A directed environment landmark; dynamic coordinates are used only for Euclidean fallback.</summary>
 public sealed record EnvironmentPreviewEvent(string Id,string Kind,double AlongMeters,double? EndAlongMeters,
-    Func<int,string> Text,bool DynamicDistance=false,bool Ended=false,bool IncludeTwoHundred=true,double DistanceLowerBoundMeters=0,SpeechEndBoundary? PhysicalEnd=null);
+    Func<int,string> Text,bool DynamicDistance=false,bool Ended=false,bool IncludeTwoHundred=true,double DistanceLowerBoundMeters=0,SpeechEndBoundary? PhysicalEnd=null)
+{
+    public Func<int,SpeechContent?>? Speech { get; init; }
+}
 public sealed record EnvironmentPreviewPlan(IReadOnlyList<SpeechSequence> Sequences)
 {
     public IReadOnlyList<GuidanceEvent> Events=>Sequences.SelectMany(s=>s.Events).ToArray();
@@ -108,13 +111,13 @@ public sealed class EnvironmentPreviewPlanner
                 double first=normal&&item.DynamicDistance?directedMinimum-500:state.FirstAlong!.Value;
                 if(!previousDone)first=Math.Max(first,blocker!.Value);
                 triggers.Add(new(item.Id+":first",item.Id,SpeechTriggerKind.Advance,first,item.Text(meters))
-                    {Enabled=active,StrictCrossing=state.FirstStrict||!previousDone&&first==blocker,SequenceOrder=normal?-500:-meters});
+                    {Content=item.Speech?.Invoke(meters),Enabled=active,StrictCrossing=state.FirstStrict||!previousDone&&first==blocker,SequenceOrder=normal?-500:-meters});
                 if(item.IncludeTwoHundred&&DistancePreviewStages.Includes(distance,200,Stages))
                 {
                     double second=(item.DynamicDistance?directedMinimum:item.AlongMeters)-200;
                     if(!previousDone)second=Math.Max(second,blocker!.Value);
                     triggers.Add(new(item.Id+":200",item.Id,SpeechTriggerKind.Advance,second,item.Text(200))
-                        {Enabled=active,StrictCrossing=!previousDone&&second==blocker,SequenceOrder=-200});
+                        {Content=item.Speech?.Invoke(200),Enabled=active,StrictCrossing=!previousDone&&second==blocker,SequenceOrder=-200});
                 }
             }
         }

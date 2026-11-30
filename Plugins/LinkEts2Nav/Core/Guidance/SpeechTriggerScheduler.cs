@@ -20,15 +20,17 @@ public sealed class SpeechTriggerScheduler
 
     /// <summary>Only pending, active plans are prepared. Trigger-time speed never removes audio preparation.</summary>
     public IReadOnlyList<string> Prepare(GuidanceTimeline timeline,DateTimeOffset now)
+        => PreparationPoints(timeline,now).SelectMany(p=>p.Trigger.MainUtterance is {} main
+            ?new[]{p.Trigger.Text,main.Text}:new[]{p.Trigger.Text}).Distinct(StringComparer.Ordinal).ToArray();
+
+    internal IReadOnlyList<(string Source,SpeechTrigger Trigger,double Distance)> PreparationPoints(GuidanceTimeline timeline,DateTimeOffset now)
     {
         EnsureSession(timeline.Sources);
         return timeline.Sources.Where(p=>(p.Active||p.PrepareWhileInactive)&&now>=p.ObservedAt&&now-p.ObservedAt<=MaximumAge)
-            .SelectMany(p=>p.Sequences.Where(s=>!IsConsumed(p.Source,SpeechSequence.EndTriggerId(s.Id))).SelectMany(s=>s.Triggers)
-            .Where(t=>!t.Silent&&!IsConsumed(p.Source,t.Id)&&t.Text.Length>0)
-            .Select(t=>(Trigger:t,Distance:(t.Window?.StartAlongMeters??t.AlongMeters)-p.PlayerAlongMeters)))
-            .OrderBy(t=>t.Distance).ThenBy(t=>t.Trigger.Priority)
-            .SelectMany(t=>t.Trigger.FollowOn is {} follow?new[]{t.Trigger.Text,follow.StandaloneText}:new[]{t.Trigger.Text})
-            .Distinct(StringComparer.Ordinal).ToArray();
+            .SelectMany(p=>p.Sequences.Where(s=>!s.Ended&&!IsConsumed(p.Source,SpeechSequence.EndTriggerId(s.Id))).SelectMany(s=>s.Triggers)
+                .Where(t=>!t.Silent&&!IsConsumed(p.Source,t.Id)&&t.Text.Length>0)
+                .Select(t=>(Source:p.Source,Trigger:t,Distance:(t.Window?.StartAlongMeters??t.AlongMeters)-p.PlayerAlongMeters)))
+            .OrderBy(p=>p.Distance).ThenBy(p=>p.Trigger.Priority).ToArray();
     }
 
     public IReadOnlyList<GuidanceTriggerResult> Update(GuidanceTimeline timeline,DateTimeOffset now,
@@ -36,7 +38,7 @@ public sealed class SpeechTriggerScheduler
         =>Update(timeline,now,speedMetersPerSecond,onlySource,observedEndsOnly,null);
 
     internal IReadOnlyList<GuidanceTriggerResult> Update(GuidanceTimeline timeline,DateTimeOffset now,
-        double speedMetersPerSecond,string? onlySource,bool observedEndsOnly,Func<string,bool>? canQueue)
+        double speedMetersPerSecond,string? onlySource,bool observedEndsOnly,Func<SpeechTrigger,bool>? canQueue)
     {
         var sources=timeline.Sources;
         if(sources.Count==0)return [];
@@ -63,7 +65,7 @@ public sealed class SpeechTriggerScheduler
             else
             {
                 // A text-only driver can wait for prepared audio without consuming the point.
-                if(canQueue is not null&&!canQueue(t.Text))continue;
+                if(canQueue is not null&&!canQueue(t))continue;
                 disposition=TriggerDisposition.Queued;
             }
             if(t.Window is not null&&disposition==TriggerDisposition.Queued)

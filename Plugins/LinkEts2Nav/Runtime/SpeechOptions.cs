@@ -15,6 +15,8 @@ public sealed class SpeechOptions
     public string WorkerPath { get; init; } = DefaultWorker;
     public string CacheDirectory { get; init; } = "Cache/LinkEts2Nav/Speech";
     public string PackDirectory { get; init; } = "Assets/LinkEts2Nav/SpeechPack";
+    [JsonInclude, JsonPropertyName("appliedPack")]
+    internal JsonElement AppliedPack { get; init; }
     public string Voice { get; init; } = "zf_067";
     public int Threads { get; init; } = 2;
 
@@ -25,7 +27,7 @@ public sealed class SpeechOptions
     {
         string path = Path.Combine(hostDirectory, "Settings", "LinkEts2Nav.Speech.json");
         var value = new SpeechOptions();
-        bool explicitEnabled = false, explicitWorker = false;
+        bool explicitEnabled = false, explicitWorker = false, explicitPack = false;
         if (File.Exists(path))
         {
             if (new FileInfo(path).Length > 65536) throw new InvalidDataException("Speech configuration exceeds 64 KiB.");
@@ -37,6 +39,7 @@ public sealed class SpeechOptions
             }) ?? throw new InvalidDataException("Speech configuration is empty.");
             explicitEnabled = document.RootElement.TryGetProperty("enabled", out _);
             explicitWorker = document.RootElement.TryGetProperty("workerPath", out _);
+            explicitPack = document.RootElement.TryGetProperty("packDirectory", out _);
             if (!forGeneration && explicitEnabled && !value.Enabled) return value;
         }
 
@@ -52,9 +55,12 @@ public sealed class SpeechOptions
         string packDirectory = Path.GetFullPath(value.PackDirectory, hostDirectory);
         if (!forGeneration && !explicitEnabled)
         {
-            bool hasSpeech = value.PreparedSpeechOnly || File.Exists(Path.Combine(modelDirectory, "model.onnx"))
+            bool hasSpeech = value.PreparedSpeechOnly || explicitPack || value.AppliedPack.ValueKind == JsonValueKind.Object
+                || File.Exists(Path.Combine(modelDirectory, "model.onnx"))
                 || File.Exists(Path.Combine(packDirectory, "manifest.json"))
-                || File.Exists(Path.Combine(packDirectory, "CityNames", "manifest.json"));
+                || File.Exists(Path.Combine(packDirectory, "CityNames", "manifest.json"))
+                || File.Exists(Path.Combine(packDirectory, "Navigation", "manifest.json"))
+                || File.Exists(Path.Combine(packDirectory, "Journey", "manifest.json"));
             if (!hasSpeech || !File.Exists(workerPath)) return value;
         }
 

@@ -34,7 +34,7 @@ public sealed class CityEntryEventBuilderTests
         var inner=new LimitSign("inner-city",new(0,0,-720),-Vector3.UnitZ,false,new(Urban:true)){CityName="内城"};
         var scene=new NearbyMapSnapshot(new TruckLib.ScsMap.Map(),[],[],[]){PrefabPaths=edges,
             SpeedLimits=ProjectedSignBuilder.Build(innerCity?Data(sign,inner):Data(sign),edges,TestContext.Current.CancellationToken)};
-        var guidance=new GuidanceCoordinator();var runtime=new NavigationRuntime(guidance:guidance,spokenCityNames:new HashSet<string>{"内城"});
+        var guidance=new GuidanceCoordinator();var runtime=new NavigationRuntime(guidance:guidance);
         var queued=new List<QueuedGuidanceSpeech>();guidance.Queued+=queued.Add;
         void Step(float px,float z)
         {
@@ -61,16 +61,14 @@ public sealed class CityEntryEventBuilderTests
     }
 
     [Fact]
-    public void UsesVisibleNameOnlyWhenItsAudioWasPreGenerated()
+    public void PreservesTheVisibleNameAndItsGenericWordingForPreparation()
     {
         const string name="Patreksfjörður";
         var data=Data(Sign("entry",600) with{CityName=name});
-        var generic=Assert.Single(new CityEntryEventBuilder().Build([Road],0,data));
-        Assert.Equal("五百米后，进入城区，请注意减速慢行。",generic.Text(500));
-        var named=Assert.Single(new CityEntryEventBuilder(spokenCityNames:new HashSet<string>{name}).Build([Road],0,data));
+        var named=Assert.Single(new CityEntryEventBuilder().Build([Road],0,data));
+        Assert.Equal("五百米后，进入城区，请注意减速慢行。",named.Speech!(500)!.Names!.GenericText);
         Assert.Equal("五百米后，进入Patreksfjörður城区，请注意减速慢行。",named.Text(500));
         Assert.Equal("即将进入Patreksfjörður城区，请注意减速慢行。",named.Text(0));
-        Assert.Equal(generic.Id,named.Id);Assert.Equal(generic.EndAlongMeters,named.EndAlongMeters);
     }
     [Fact] public void SignPositionIsTheEventAndEndWithOrdinaryFiveHundredTwoHundredProfile()
     {

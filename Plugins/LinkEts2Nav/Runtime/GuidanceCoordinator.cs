@@ -25,7 +25,7 @@ public sealed class GuidanceCoordinator
     private readonly SpeechAnnouncementQueue? cache;
     private readonly GuidancePlaybackManager? playback;
     private readonly Action<string> log;
-    private Func<string,bool>? AnalysisAudioReady { get; init; }
+    private Func<SpeechTrigger,bool>? AnalysisAudioReady { get; init; }
     private readonly object gate=new();
     private readonly EnvironmentPreviewPlanner environment=new();
     private readonly NavigationJourneyTracker journey=new();
@@ -49,7 +49,9 @@ public sealed class GuidanceCoordinator
     public event Action<QueuedGuidanceSpeech>? Queued;
     internal IReadOnlyList<GuidanceTriggerResult> LatestTriggers => latest;
     internal static GuidanceCoordinator ForAnalysis(SpeechAnnouncementQueue? cache) =>
-        new(cache) { AnalysisAudioReady = cache is null ? null : cache.IsReady };
+        new(cache) { AnalysisAudioReady = cache is null ? null : trigger =>
+            cache.GetResult(new(trigger.Text,trigger.Content)).Audio is not null
+            ||trigger.MainUtterance is {} main&&cache.GetResult(main).Audio is not null };
     public GuidanceCoordinator(SpeechAnnouncementQueue? cache=null,GuidancePlaybackManager? playback=null,Action<string>? log=null)
     {
         this.cache=cache;this.playback=playback;this.log=log??(_=>{});
@@ -99,6 +101,7 @@ public sealed class GuidanceCoordinator
     public void Publish(GuidanceSourcePlan plan)
     {
         EnsureSession(plan.SessionId);playback?.BeginUpdate();
+        cache?.InvalidateRequests(PreparationChannel,plan.Source+"\u001f");
         var previous=Timeline.Sources.FirstOrDefault(p=>p.Source==plan.Source);
         if(previous is not null&&WillReplaceSource(plan.Source,plan.RouteRevision))
         {
@@ -144,7 +147,8 @@ public sealed class GuidanceCoordinator
             input.Add(new(id,CameraChain(sample.Kind,sample.CameraId),playerAlong+sample.DistanceMeters,road?playerAlong+sample.DistanceMeters:null,
                 meters=>PlannedSpeechAnnouncer.DistanceText(meters,sample.SpeedLimitKph,sample.Kind),
                 DynamicDistance:!road,IncludeTwoHundred:sample.Kind==CameraWarningKind.Calibrated,DistanceLowerBoundMeters:distance,
-                PhysicalEnd:Boundary(sample.CameraId,sample.Kind)));
+                PhysicalEnd:Boundary(sample.CameraId,sample.Kind))
+                {Speech=meters=>PlannedSpeechAnnouncer.DistanceUtterance(meters,sample.SpeedLimitKph,sample.Kind).Content});
             kinds[id]=sample.DistanceKind;
         }
         foreach(var passage in passages??[])
@@ -185,6 +189,7 @@ public sealed class GuidanceCoordinator
         =>kind==CameraWarningKind.Calibrated?"camera":"uncalibrated-proximity:"+cameraId;
     public void ClearSource(string source)
     {
+        cache?.InvalidateRequests(PreparationChannel,source+"\u001f");
         var ids=Timeline.Sources.FirstOrDefault(p=>p.Source==source)?.Events.Select(e=>e.Id).ToArray()??[];
         playback?.Withdraw(source,ids);Scheduler.ForgetEvents(source,ids);Timeline.Clear(source);
         publishedContinuity.Remove(source);
@@ -192,10 +197,11 @@ public sealed class GuidanceCoordinator
     public void Suspend(string source)
     {
         Timeline.Suspend(source);
+        cache?.InvalidateRequests(PreparationChannel,source+"\u001f");
         if(playback is not null && HasNewRoute(source))
             Scheduler.ForgetEvent(source,playback.DeferPending(source));
     }
-    internal void ClearPreparation() => cache?.ClearPlan("guidance-preparation");
+    internal void ClearPreparation() => cache?.ClearPlan(PreparationChannel);
     public void UpdateProgress(string source,string sessionId,double along,DateTimeOffset observedAt,bool active)
         =>Timeline.UpdateProgress(source,sessionId,along,observedAt,active);
     public void ObservePassage(string source,string eventPrefix,DateTimeOffset observedAt)
@@ -230,6 +236,7 @@ public sealed class GuidanceCoordinator
                 {AllowsStalePosition=true});
         else if(!data.PositionSignal.IsWeak)WithdrawNotifications(SignalSource);
         if(knownRunning && AnalysisAudioReady is null)cache?.UpdatePlan(SignalSource,[PositionSignalTracker.Text],-5);
+        else cache?.ClearPlan(SignalSource);
         var route = RouteFor(data);
         // Playback is released only after the whole trigger batch has been applied.
         playback?.SetActive(data.IsVehicleUsable&&data.Vehicle is {Paused:false,SdkActive:true,IsFinite:true,SpeedMetersPerSecond:>=-.1} v
@@ -250,8 +257,8 @@ public sealed class GuidanceCoordinator
             {
                 if(estimate.Ready)
                 {
-                    string text=NavigationJourneyPrompts.Format(pendingJourney.Kind,estimate.WorldMeters!.Value,estimate.RealSeconds!.Value);
-                    Notify(NavigationJourneyTracker.Source,data.SessionId,new(pendingJourney.Id,text));pendingJourney=null;
+                    var speech=NavigationJourneyPrompts.Utterance(pendingJourney.Kind,estimate.WorldMeters!.Value,estimate.RealSeconds!.Value);
+                    Notify(NavigationJourneyTracker.Source,data.SessionId,new(pendingJourney.Id,speech.Text){Content=speech.Content});pendingJourney=null;
                 }
                 else
                 {
@@ -277,7 +284,6 @@ public sealed class GuidanceCoordinator
         try
         {
         latest=Scheduler.Update(Timeline,now,data.Vehicle!.SpeedMetersPerSecond,null,false,AnalysisAudioReady);
-        cache?.UpdatePlan("guidance-preparation",Scheduler.Prepare(Timeline,now));
         foreach(var result in latest)
         {
             if(result.Disposition==TriggerDisposition.Ended){log("语音系列结束："+result.Event.SequenceId);continue;}
@@ -289,8 +295,32 @@ public sealed class GuidanceCoordinator
             Queued?.Invoke(item);
         }
         }
-        finally {playback?.ApplyBatch(latest,active);}
+        finally
+        {
+            var planned=PreparationRequests(now);
+            if(playback is not null)playback.ApplyBatch(latest,active,planned);
+            else cache?.UpdateRequests(PreparationChannel,planned);
+        }
     }
+    internal const string PreparationChannel="guidance-preparation";
+    private IReadOnlyList<SpeechPreparationRequest> PreparationRequests(DateTimeOffset now)
+    {
+        if(cache is null)return [];
+        var requests=new List<SpeechPreparationRequest>();
+        foreach(var point in Scheduler.PreparationPoints(Timeline,now))
+        {
+            var trigger=point.Trigger;
+            string id=point.Source+"\u001f"+trigger.Id;
+            double along=trigger.Window?.StartAlongMeters??trigger.AlongMeters;
+            requests.Add(new(id,new(trigger.Text,trigger.Content),false,trigger.Priority,point.Distance,requests.Count)
+                {ExpectedAtAlongMeters=along});
+            if(trigger.MainUtterance is {} main)
+                requests.Add(new(id+"\u001fmain",main,false,
+                    trigger.Priority,point.Distance,requests.Count){ExpectedAtAlongMeters=along});
+        }
+        return requests;
+    }
+
     private void EnsureSession(string value)
     {if(session!=value)ResetForSession(value);}
     internal void ResetForSession(string? value)
@@ -308,7 +338,7 @@ public sealed class GuidanceCoordinator
             journey.Reset();
             routes.Reset();
         }
-        nextJourneyEstimate=default;journeyEstimateFailure=null;Timeline.Reset();Scheduler.Reset();playback?.Reset();ClearPreparation();
+        nextJourneyEstimate=default;journeyEstimateFailure=null;Timeline.Reset();Scheduler.Reset();playback?.Reset();ClearPreparation();cache?.ClearPlan(SignalSource);
         latest=[];lastQueued.Clear();notifications.Clear();environment.Reset();environmentFrame=null;session=null;
         publishedContinuity.Clear();lock(gate){lastPlayed=null;playedBySource.Clear();}
     }

@@ -1,7 +1,29 @@
 using System.Threading.Channels;
 using System.Diagnostics;
+using LinkEts2Nav.Core;
 
 namespace LinkEts2Nav.Runtime;
+
+/// <summary>The owning channel scopes the identity. The immutable utterance is its wording version.</summary>
+public sealed record SpeechPreparationRequest(string Id, SpeechUtterance Utterance,
+    bool Waiting, int Priority, double? ExpectedInMeters, long Order)
+{
+    public double? ExpectedAtAlongMeters { get; init; }
+}
+
+public sealed record PreparedSpeechAudio(string File, string SpokenText, SpeechAudioSource Source, bool? CacheHit = null);
+
+public sealed record SpeechPreparationResult(PreparedSpeechAudio? Audio, SpeechUnavailableReason? Unavailable, long ResourceVersion)
+{
+    public bool Current { get; init; } = true;
+}
+
+public interface ISpeechPreparationSynthesizer : ISpeechSynthesizer
+{
+    Task<PreparedSpeechAudio> PrepareAsync(SpeechUtterance utterance, CancellationToken cancellationToken);
+}
+
+internal sealed class SpeechResourcesChangedException : Exception;
 
 /// <summary>Shared text/audio cache with independent plans. Synthesis completion never plays audio.</summary>
 public sealed class SpeechAnnouncementQueue : IAsyncDisposable
@@ -13,13 +35,13 @@ public sealed class SpeechAnnouncementQueue : IAsyncDisposable
     private readonly Channel<bool> changed = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
     { SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite });
     private readonly object gate = new();
-    private readonly Dictionary<string, string> ready = new(StringComparer.Ordinal);
-    private readonly HashSet<string> unavailable = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (int Priority, string[] Texts)> plans = new(StringComparer.Ordinal);
+    private readonly Dictionary<SpeechUtterance, PreparedSpeechAudio> ready = [];
+    private readonly Dictionary<SpeechUtterance, SpeechUnavailableReason> unavailable = [];
+    private readonly Dictionary<string, SpeechPreparationRequest[]> plans = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> recordings = new(StringComparer.Ordinal);
     private readonly Task worker;
     private long audioVersion;
     private readonly SpeechUsageCollector? usage;
-    private readonly HashSet<string> exactPack=new(StringComparer.Ordinal);
     public event Action? CacheChanged;
     public bool IsStopped => stop.IsCancellationRequested;
 
@@ -32,8 +54,8 @@ public sealed class SpeechAnnouncementQueue : IAsyncDisposable
         this.play = play;
         this.log = log ?? (_ => { });
         if (preGenerated is not null)
-            foreach (var entry in preGenerated){ready[entry.Key] = entry.Value;exactPack.Add(entry.Key);}
-        usage?.SetExactPack(exactPack);
+            foreach (var entry in preGenerated) recordings.Add(entry.Key,entry.Value);
+        usage?.SetExactPack(recordings.Keys);
         stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         worker = Task.Run(PrepareAsync);
     }
@@ -44,82 +66,138 @@ public sealed class SpeechAnnouncementQueue : IAsyncDisposable
     }
 
     public void UpdatePlan(string channel, IReadOnlyList<string> texts, int priority = 0)
+        => UpdateRequests(channel, texts.Distinct(StringComparer.Ordinal)
+            .Select((text, index) => new SpeechPreparationRequest(text, new(text), false, priority, null, index)).ToArray());
+
+    public void UpdateRequests(string channel, IReadOnlyList<SpeechPreparationRequest> requests)
+        => UpdateRequests(channel,requests,null,null);
+
+    internal void UpdateRequests(string channel, IReadOnlyList<SpeechPreparationRequest> requests,
+        string? otherChannel, IReadOnlyList<SpeechPreparationRequest>? otherRequests)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(channel);
         ThrowIfFaulted();
         if (IsStopped) return;
-        string[] ordered = texts.Distinct(StringComparer.Ordinal).ToArray();
+        var snapshot = requests.ToArray();
         bool updated;
         lock (gate)
         {
-            updated = !plans.TryGetValue(channel, out var previous)
-                || previous.Priority != priority || !previous.Texts.SequenceEqual(ordered);
-            plans[channel] = (priority, ordered);
-            foreach (string text in ready.Where(p => !File.Exists(p.Value)).Select(p => p.Key).ToArray())
-            {
-                ready.Remove(text);
-                exactPack.Remove(text);usage?.SetExactPack(exactPack);
-                updated = true;
-            }
+            updated = ReplaceRequests(channel,snapshot);
+            if(otherChannel is not null)updated |= ReplaceRequests(otherChannel,otherRequests!.ToArray());
+            foreach(var request in snapshot.Concat(otherRequests??[]))
+                if(ready.TryGetValue(request.Utterance.AudioKey,out var audio)&&!File.Exists(audio.File))
+                {
+                    ready.Remove(request.Utterance.AudioKey);
+                    updated=true;
+                }
         }
         if (updated) changed.Writer.TryWrite(true);
     }
 
-    public void ClearPlan(string channel) { lock (gate) plans.Remove(channel); }
-    public void ReplacePreparedAudio(IReadOnlyDictionary<string,string> files,Action replaceSynthesizer)
+    private bool ReplaceRequests(string channel,SpeechPreparationRequest[] snapshot)
     {
-        ThrowIfFaulted();
-        lock(gate)
-        {
-            replaceSynthesizer();audioVersion++;ready.Clear();exactPack.Clear();unavailable.Clear();
-            foreach(var entry in files){ready[entry.Key]=entry.Value;exactPack.Add(entry.Key);}
-            usage?.SetExactPack(exactPack);
-        }
-        changed.Writer.TryWrite(true);CacheChanged?.Invoke();
-    }
-    public bool IsReady(string text)
-    {
-        ThrowIfFaulted();
-        lock (gate) return ready.TryGetValue(text, out string? file) && File.Exists(file);
-    }
-    internal bool IsUnavailable(string text)
-    {
-        ThrowIfFaulted();
-        lock (gate) return unavailable.Contains(text);
+        if(snapshot.Length==0)return plans.Remove(channel);
+        if(plans.TryGetValue(channel,out var previous)&&previous.SequenceEqual(snapshot))return false;
+        plans[channel]=snapshot;
+        return true;
     }
 
-    public bool TryGetAudio(string text,out string file)
-        =>TryGetAudio(text,out file,out _);
-    public bool TryGetAudio(string text,out string file,out bool isExactPack)
+    public void ClearPlan(string channel) { lock (gate) plans.Remove(channel); }
+
+    internal void InvalidateRequests(string channel,string idPrefix)
+    {
+        lock(gate)
+            if(plans.TryGetValue(channel,out var requests))
+                ReplaceRequests(channel,requests.Where(request=>!request.Id.StartsWith(idPrefix,StringComparison.Ordinal)).ToArray());
+    }
+
+    public void ReplacePreparedAudio(IReadOnlyDictionary<string,string> files, Action replaceSynthesizer)
     {
         ThrowIfFaulted();
-        lock(gate)
+        lock (gate)
         {
-            if(ready.TryGetValue(text,out var candidate)&&File.Exists(candidate)){file=candidate;isExactPack=exactPack.Contains(text);return true;}
+            replaceSynthesizer();
+            audioVersion++;
+            ready.Clear();
+            recordings.Clear();
+            unavailable.Clear();
+            foreach (var entry in files) recordings.Add(entry.Key,entry.Value);
+            usage?.SetExactPack(recordings.Keys);
         }
-        file="";isExactPack=false;return false;
+        changed.Writer.TryWrite(true);
+        CacheChanged?.Invoke();
+    }
+
+    public SpeechPreparationResult GetResult(SpeechUtterance utterance)
+    {
+        ThrowIfFaulted();
+        lock (gate) return Result(utterance);
+    }
+
+    public SpeechPreparationResult GetResult(string channel,string id,SpeechUtterance wordingVersion)
+    {
+        ThrowIfFaulted();
+        lock (gate)
+            return plans.TryGetValue(channel,out var requests)&&requests.Any(request=>request.Id==id&&request.Utterance==wordingVersion)
+                ? Result(wordingVersion)
+                : new(null,null,audioVersion){Current=false};
+    }
+
+    private SpeechPreparationResult Result(SpeechUtterance utterance)
+    {
+        var audio = FindAudio(utterance);
+        if (audio is not null) return new(audio,null,audioVersion);
+        if (unavailable.TryGetValue(utterance.AudioKey,out var reason)) return new(null,reason,audioVersion);
+        changed.Writer.TryWrite(true);
+        return new(null,null,audioVersion);
+    }
+
+    // Caller holds gate. Deleted files are eligible for preparation again.
+    private PreparedSpeechAudio? FindAudio(SpeechUtterance utterance)
+    {
+        if (recordings.TryGetValue(utterance.Text,out var recording) && File.Exists(recording))
+            return new(recording,utterance.Text,SpeechAudioSource.Recording);
+        if (!ready.TryGetValue(utterance.AudioKey,out var audio)) return null;
+        if (File.Exists(audio.File)) return audio;
+        ready.Remove(utterance.AudioKey);
+        return null;
+    }
+
+    internal Task? StartPlayback(SpeechPreparationResult result, Func<Task> start)
+    {
+        lock (gate) return result.Current&&result.ResourceVersion==audioVersion?start():null;
+    }
+
+    public bool IsReady(string text) => GetResult(new(text)).Audio is not null;
+    internal bool IsUnavailable(string text) => GetResult(new(text)).Unavailable.HasValue;
+    public bool TryGetAudio(string text, out string file) => TryGetAudio(text,out file,out _);
+    public bool TryGetAudio(string text, out string file, out bool isExactPack)
+    {
+        var audio = GetResult(new(text)).Audio;
+        file = audio?.File ?? "";
+        isExactPack = audio?.Source == SpeechAudioSource.Recording && audio.SpokenText == text;
+        return audio is not null;
     }
 
     public bool TryAnnounce(string text, string context = "预警")
     {
-        ThrowIfFaulted();
-        if (IsStopped) return false;
-        string? file;
-        lock (gate) ready.TryGetValue(text, out file);
-        if (file is not null && File.Exists(file))
-        {
-            if (IsStopped) return false;
-            play(file);
-            log("TTS " + context + "已提交播放：" + text + " 文件=" + file);
-            return true;
-        }
-        if (file is not null && !File.Exists(file))
-        {
-            lock (gate){ready.Remove(text);if(exactPack.Remove(text))usage?.SetExactPack(exactPack);}
-            changed.Writer.TryWrite(true);
-        }
-        return false;
+        var audio = GetResult(new(text)).Audio;
+        if (audio is null || IsStopped) return false;
+        play(audio.File);
+        log("TTS " + context + "已提交播放：" + audio.SpokenText + " 文件=" + audio.File);
+        return true;
     }
+
+    private SpeechUtterance? NextUtterance() => plans.Values.SelectMany(plan => plan)
+        .OrderByDescending(request => request.Waiting)
+        .ThenBy(request => request.Waiting ? request.Priority : 0)
+        .ThenBy(request => request.Waiting ? 0 : request.ExpectedInMeters ?? double.PositiveInfinity)
+        .ThenBy(request => request.Waiting ? 0 : request.Priority)
+        .ThenBy(request => request.Order)
+        .Select(request => request.Utterance)
+        .FirstOrDefault(utterance => !ready.ContainsKey(utterance.AudioKey)
+            && !unavailable.ContainsKey(utterance.AudioKey)
+            && !(recordings.TryGetValue(utterance.Text,out var file)&&File.Exists(file)));
 
     private async Task PrepareAsync()
     {
@@ -131,44 +209,57 @@ public sealed class SpeechAnnouncementQueue : IAsyncDisposable
                 while (changed.Reader.TryRead(out _)) { }
                 while (!stop.IsCancellationRequested)
                 {
-                    string? text;long version;
-                    lock (gate){version=audioVersion;text = plans.OrderBy(p => p.Value.Priority).ThenBy(p => p.Key, StringComparer.Ordinal).SelectMany(p => p.Value.Texts).FirstOrDefault(p => !ready.ContainsKey(p) && !unavailable.Contains(p));}
-                    if (text is null) break;
-                    var preparation=Stopwatch.StartNew();
-                    log("开始准备语音：" + text);
-                    string file;bool synthesized=false,cancelled=false;
+                    SpeechUtterance? utterance;
+                    long version;
+                    lock (gate) { version = audioVersion; utterance = NextUtterance(); }
+                    if (utterance is null) break;
+                    var preparation = Stopwatch.StartNew();
+                    log("开始准备语音：" + utterance.Text);
+                    PreparedSpeechAudio audio;
                     try
                     {
-                        file = await synthesizer.SynthesizeAsync(text, stop.Token);
-                        synthesized=true;
+                        audio = synthesizer is ISpeechPreparationSynthesizer service
+                            ? await service.PrepareAsync(utterance, stop.Token)
+                            : new(await synthesizer.SynthesizeAsync(utterance.Text, stop.Token),utterance.Text,
+                                SpeechAudioSource.LocalSynthesis,(synthesizer as ISpeechSynthesisDiagnostics)?.LastCacheHit);
+                    }
+                    catch (SpeechResourcesChangedException)
+                    {
+                        usage?.Prepared(utterance.Text,preparation.Elapsed.TotalMilliseconds,null,cancelled:true);
+                        continue;
                     }
                     catch (OperationCanceledException) when (stop.IsCancellationRequested)
-                    {cancelled=true;usage?.Prepared(text,preparation.Elapsed.TotalMilliseconds,null,cancelled:true);break;}
+                    {
+                        usage?.Prepared(utterance.Text,preparation.Elapsed.TotalMilliseconds,null,cancelled:true);
+                        break;
+                    }
                     catch (SpeechUnavailableException issue)
                     {
+                        usage?.Prepared(utterance.Text,preparation.Elapsed.TotalMilliseconds,null,failed:true);
                         lock (gate)
                         {
                             if (version != audioVersion) continue;
-                            unavailable.Add(text);
+                            unavailable[utterance.AudioKey] = issue.Reason;
                         }
                         if (reportedUnavailable.Add(issue.Reason))
-                        {
-                            log($"{issue.Message} 已安装的录音可继续使用，其余语句将播放提示音。");
-                        }
+                            log(issue.Message);
                         CacheChanged?.Invoke();
                         continue;
                     }
-                    finally
+                    catch
                     {
-                        // Telemetry does not turn an exception into a normal failed-text result.
-                        if(!synthesized&&!cancelled)usage?.Prepared(text,preparation.Elapsed.TotalMilliseconds,null,failed:true);
+                        usage?.Prepared(utterance.Text,preparation.Elapsed.TotalMilliseconds,null,failed:true);
+                        throw;
                     }
-                    if (stop.IsCancellationRequested)
-                    {usage?.Prepared(text,preparation.Elapsed.TotalMilliseconds,null,cancelled:true);break;}
-                    bool stale;lock (gate){stale=version!=audioVersion;if(!stale){ready[text] = file;exactPack.Remove(text);}}
-                    usage?.Prepared(text,preparation.Elapsed.TotalMilliseconds,stale?null:(synthesizer as ISpeechSynthesisDiagnostics)?.LastCacheHit,cancelled:stale);
-                    if(stale)continue;
-                    log("语音已就绪：" + text + " 文件=" + file);
+                    bool stale;
+                    lock (gate)
+                    {
+                        stale = version != audioVersion || stop.IsCancellationRequested;
+                        if (!stale) ready[utterance.AudioKey] = audio;
+                    }
+                    usage?.Prepared(audio.SpokenText,preparation.Elapsed.TotalMilliseconds,audio.CacheHit,cancelled:stale);
+                    if (stale) continue;
+                    log("语音已就绪：" + audio.SpokenText + " 文件=" + audio.File);
                     CacheChanged?.Invoke();
                 }
             }

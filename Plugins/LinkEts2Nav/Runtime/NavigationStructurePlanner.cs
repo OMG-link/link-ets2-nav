@@ -20,7 +20,7 @@ internal sealed record NavigationStructurePlan(IReadOnlyList<DirectedRoad> Route
 }
 
 /// <summary>Runs only when route topology or loaded map facts change.</summary>
-internal sealed class NavigationStructurePlanner(IReadOnlySet<string>? spokenPlaceNames=null,Action<string>? log=null)
+internal sealed class NavigationStructurePlanner(Action<string>? log=null)
 {
     private readonly NavigationManeuverDetector detector=new();
     private readonly LaneMergeDetector mergeDetector=new();
@@ -37,8 +37,7 @@ internal sealed class NavigationStructurePlanner(IReadOnlySet<string>? spokenPla
             if(nearby.Companies.AtTerminal(route[^1].EndNodeUid) is {DisplayName:{} name})
             {
                 destination=destination with{DestinationCompanyName=name,ExecutionInstruction="到达"+name+"货场附近，本次导航结束"};
-                log?.Invoke("导航终点已按预制件归属确认货场名称："+name+
-                    (spokenPlaceNames?.Contains(name)==true?"；名称音频已准备。":"；缺少该名称的预生成音频，播放时使用通用目的地提示。"));
+                log?.Invoke("导航终点已按预制件归属确认货场名称："+name);
             }
             upcoming=upcoming.Append(destination).OrderBy(m=>m.DistanceMeters).ToArray();
         }
@@ -52,10 +51,11 @@ internal sealed class NavigationStructurePlanner(IReadOnlySet<string>? spokenPla
                 if(edge.EndNodeUid==leg.EntranceUid){entry=offset;break;}
             }
             if(entry is not {} at)continue;
+            var names=FerryNavigationPrompts.Passage(leg.Source.Name,leg.Target.Name);
             upcoming=upcoming.Append(new NavigationManeuver(leg.Id,ManeuverKind.BoardFerry,at,route[^1].Id,route[^1].Id)
             {
                 EntryDistanceMeters=at,EndDistanceMeters=at,JunctionId="prefab:"+leg.Source.PrefabUid.ToString("X16"),
-                Instruction="进入码头",NearInstruction=FerryNavigationPrompts.Passage(leg.Source.Name,leg.Target.Name,spokenPlaceNames)
+                Instruction="进入码头",NearInstruction=string.Concat(names.Parts().Select(part=>part.Text)),PlaceSpeech=names
             }).OrderBy(m=>m.DistanceMeters).ToArray();
         }
         foreach(var issue in detector.Components.Issues)paths.ReportMapIssue(issue);

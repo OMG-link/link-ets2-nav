@@ -103,7 +103,7 @@ public sealed class SpeechPackSettingsTests:IDisposable
         await workers[0].Started.Task.WaitAsync(TimeSpan.FromSeconds(3),TestContext.Current.CancellationToken);
         var nameReference=resources.Names;
         await service.SaveAsync(next,TestContext.Current.CancellationToken);Assert.True(await resources.ApplyPendingAsync(queue));
-        Assert.True(workers[0].Disposed);Assert.Same(nameReference,resources.Names);Assert.Contains("Paris",nameReference);
+        Assert.True(workers[0].Disposed);Assert.DoesNotContain("Paris",nameReference);Assert.Contains("Paris",resources.Names);
         workers[0].Finish.TrySetResult(Path.Combine(root,"stale.wav"));
         await workers[1].Started.Task.WaitAsync(TimeSpan.FromSeconds(3),TestContext.Current.CancellationToken);
         Assert.False(queue.IsReady("等待合成"));queue.ThrowIfFaulted();

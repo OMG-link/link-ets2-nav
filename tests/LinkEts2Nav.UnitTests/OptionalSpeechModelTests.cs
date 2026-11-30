@@ -1,3 +1,4 @@
+using LinkEts2Nav.Core;
 using System.Collections.Concurrent;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -86,7 +87,8 @@ public sealed class OptionalSpeechModelTests
             Assert.True(queue.IsUnavailable(unknown));
             playback.Notify("test", new("fixed", fixedText));
             Assert.Equal(resources.Fixed[fixedText], await player.Next(token));
-            playback.Notify("test", new("city", "即将进入Oslo城区，请注意减速慢行。"));
+            playback.Notify("test", new("city", "即将进入Oslo城区，请注意减速慢行。")
+                {Content=new(Names:new("即将进入","Oslo","城区，请注意减速慢行。","即将进入城区，请注意减速慢行。"))});
             Assert.Equal(new byte[] { 2, 0, 4, 0, 3, 0 }, PcmAudio.Read(await player.Next(token)));
             playback.Notify("test", new("another", "另一句需要模型的提醒。"));
             Assert.Equal("tone.wav", await player.Next(token));

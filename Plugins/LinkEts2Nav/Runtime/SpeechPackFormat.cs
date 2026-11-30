@@ -53,6 +53,12 @@ internal static class SpeechPackFormat
         CancellationToken token = default)
     {
         using var stream = File.OpenRead(file);
+        return ReadManifest(stream, maximumEntries, maximumBytes, token);
+    }
+
+    internal static PackManifest ReadManifest(Stream stream, int? maximumEntries, int? maximumBytes,
+        CancellationToken token)
+    {
         if (maximumBytes is int bytes && stream.Length > bytes) throw new InvalidDataException("Speech pack manifest is too large.");
         using var json = JsonDocument.Parse(stream);
         var root = json.RootElement;

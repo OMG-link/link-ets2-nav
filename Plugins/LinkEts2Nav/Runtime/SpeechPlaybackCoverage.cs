@@ -18,7 +18,7 @@ internal sealed class SpeechPlaybackCoverage
         if(speech.FollowOn is not {} follow)return speech;
         bool unavailable=IsSpoken(speech.Source,follow.TriggerId)||ended.Contains((speech.Source,follow.SequenceId))
             ||withdrawn.Contains((speech.Source,follow.EventId));
-        return unavailable?speech with{Text=follow.StandaloneText,FollowOn=null}:speech;
+        return unavailable?speech with{Text=follow.StandaloneText,Content=follow.StandaloneContent,FollowOn=null}:speech;
     }
     public void Confirm(QueuedGuidanceSpeech speech)
     {

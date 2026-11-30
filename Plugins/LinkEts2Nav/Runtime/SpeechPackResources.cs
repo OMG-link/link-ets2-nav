@@ -1,0 +1,167 @@
+using System.Collections.Frozen;
+using System.Security.Cryptography;
+using System.Text;
+using LinkEts2Nav.Runtime.SpeechFiles;
+
+namespace LinkEts2Nav.Runtime;
+
+/// <summary>A validated snapshot shared by direct playback and the worker.</summary>
+internal sealed record SpeechPackResources(string Directory, string? Id,
+    IReadOnlyDictionary<string,string> Fixed, IReadOnlyDictionary<string,string> Names)
+{
+    private static readonly string[] Parts = ["", "CityNames", "Navigation", "Journey"];
+
+    internal static SpeechPackResources Empty(string cache) => new(Path.Combine(cache, "empty-" + Guid.NewGuid().ToString("N")),
+        null, FrozenDictionary<string,string>.Empty, FrozenDictionary<string,string>.Empty);
+
+    internal static (SpeechPackResources Source, SpeechPackResources Snapshot) Capture(
+        string directory, string cache, CancellationToken token = default)
+        => Capture(directory, cache, token, expectedDigest: null);
+
+    private static (SpeechPackResources Source, SpeechPackResources Snapshot) Capture(
+        string directory, string cache, CancellationToken token, string? expectedDigest)
+    {
+        var (source, manifests) = Read(directory, null, token);
+        string digest = source.Id!;
+        if (expectedDigest is not null && digest != expectedDigest)
+            throw new InvalidDataException($"源包内容自选择后已变化。{directory}");
+        System.IO.Directory.CreateDirectory(cache);
+        foreach (string candidate in System.IO.Directory.EnumerateDirectories(cache, digest + "*"))
+        {
+            try
+            {
+                string id = Path.GetFileName(candidate);
+                if (ContentId(id) == digest) return (source, Load(cache, id, token));
+            }
+            catch (Exception error) when (SpeechPackFormat.IsReadFailure(error)) { }
+        }
+
+        string stage = Path.Combine(cache, "new-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            foreach (var (part, data, manifest) in manifests)
+            {
+                token.ThrowIfCancellationRequested();
+                string destination = Path.Combine(stage, part);
+                System.IO.Directory.CreateDirectory(destination);
+                File.WriteAllBytes(Path.Combine(destination, "manifest.json"), data);
+                foreach (var entry in manifest.Entries)
+                {
+                    token.ThrowIfCancellationRequested();
+                    File.Copy(SpeechPackFormat.EntryPath(Path.Combine(directory, part), entry), Path.Combine(destination, entry.File));
+                }
+            }
+
+            var (verified, _) = Read(stage, digest, token);
+            string id = digest;
+            string destinationDirectory = Path.Combine(cache, id);
+            token.ThrowIfCancellationRequested();
+            try { System.IO.Directory.Move(stage, destinationDirectory); }
+            catch (IOException) when (System.IO.Directory.Exists(destinationDirectory) || File.Exists(destinationDirectory))
+            {
+                // Existing readers retain their original paths, including when the old snapshot is damaged.
+                id = digest + "-" + Guid.NewGuid().ToString("N");
+                destinationDirectory = Path.Combine(cache, id);
+                token.ThrowIfCancellationRequested();
+                System.IO.Directory.Move(stage, destinationDirectory);
+            }
+            return (source, new(destinationDirectory, id, Rebase(verified.Fixed, destinationDirectory),
+                Rebase(verified.Names, Path.Combine(destinationDirectory, "CityNames"))));
+        }
+        finally
+        {
+            if (System.IO.Directory.Exists(stage)) System.IO.Directory.Delete(stage, recursive: true);
+        }
+    }
+
+    internal static SpeechPackResources Load(string cache, string id, CancellationToken token = default)
+    {
+        string digest = ContentId(id);
+        var (resources, _) = Read(Path.Combine(cache, id), digest, token);
+        return resources with { Id = id };
+    }
+
+    internal static SpeechPackResources LoadSelection(string source, string cache, string id, CancellationToken token)
+    {
+        try { return Load(cache, id, token); }
+        catch (Exception snapshotError) when (SpeechPackFormat.IsReadFailure(snapshotError))
+        {
+            try { return Capture(source, cache, token, ContentId(id)).Snapshot; }
+            catch (Exception rebuildError) when (SpeechPackFormat.IsReadFailure(rebuildError))
+            {
+                throw new InvalidDataException(
+                    $"已选语音快照无法重建，请重新选择语音包。快照：{snapshotError.Message} 重建：{rebuildError.Message}",
+                    rebuildError);
+            }
+        }
+    }
+
+    private static string ContentId(string id)
+    {
+        if (id.Length is not (64 or 97) || id.Take(64).Any(c => !Uri.IsHexDigit(c)) ||
+            (id.Length == 97 && (id[64] != '-' || !Guid.TryParseExact(id[65..], "N", out _))))
+            throw new InvalidDataException($"语音快照标识无效。{id}");
+        return id[..64];
+    }
+
+    private static FrozenDictionary<string,string> Rebase(IReadOnlyDictionary<string,string> files, string directory)
+        => files.ToFrozenDictionary(pair => pair.Key, pair => Path.Combine(directory, Path.GetFileName(pair.Value)), StringComparer.Ordinal);
+
+    private static (SpeechPackResources Resources, List<(string Part, byte[] Data, PackManifest Manifest)> Manifests)
+        Read(string directory, string? expected, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!System.IO.Directory.Exists(directory)) throw new DirectoryNotFoundException($"语音包目录不存在。{directory}");
+        var manifests = new List<(string Part, byte[] Data, PackManifest Manifest)>();
+        foreach (string part in Parts)
+        {
+            token.ThrowIfCancellationRequested();
+            string file = Path.Combine(directory, part, "manifest.json");
+            bool names = part == "CityNames";
+            FileStream input;
+            try { input = File.OpenRead(file); }
+            catch (FileNotFoundException) { continue; }
+            catch (DirectoryNotFoundException) { continue; }
+            using (input)
+            {
+                try
+                {
+                    int? maxBytes = names ? SpeechPackFormat.MaximumNameManifestBytes : null;
+                    if (input.Length > maxBytes) throw new InvalidDataException("语音包清单过大。");
+                    using var bytes = new MemoryStream();
+                    input.CopyTo(bytes);
+                    bytes.Position = 0;
+                    var manifest = SpeechPackFormat.ReadManifest(bytes,
+                        names ? SpeechPackFormat.MaximumNameEntries : null, maxBytes, token);
+                    manifests.Add((part, bytes.ToArray(), manifest));
+                }
+                catch (Exception error) when (SpeechPackFormat.IsReadFailure(error))
+                { throw new InvalidDataException($"{file}。{error.Message}", error); }
+            }
+        }
+
+        string identity = string.Join("-", manifests.Select(m => m.Part + Convert.ToHexString(SHA256.HashData(m.Data))));
+        string digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+        if (expected is not null && digest != expected)
+            throw new InvalidDataException($"语音快照清单集合或内容与标识不一致。{directory}");
+        if (!manifests.Any(m => m.Manifest.Entries.Length > 0))
+            throw new InvalidDataException($"该目录没有可用的语音包清单。{directory}");
+
+        var fixedFiles = FrozenDictionary<string,string>.Empty;
+        var namesFiles = FrozenDictionary<string,string>.Empty;
+        foreach (var (part, _, manifest) in manifests)
+        {
+            string location = Path.Combine(directory, part);
+            foreach (var entry in manifest.Entries)
+            {
+                token.ThrowIfCancellationRequested();
+                try { SpeechPackFormat.ValidateEntry(location, entry); }
+                catch (Exception error) when (SpeechPackFormat.IsReadFailure(error))
+                { throw new InvalidDataException($"{location} / {entry.File}。{error.Message}", error); }
+            }
+            if (part == "") fixedFiles = manifest.Entries.ToFrozenDictionary(e => e.Text, e => Path.Combine(location, e.File), StringComparer.Ordinal);
+            if (part == "CityNames") namesFiles = manifest.Entries.ToFrozenDictionary(e => e.Text, e => Path.Combine(location, e.File), StringComparer.Ordinal);
+        }
+        return (new(directory, digest, fixedFiles, namesFiles), manifests);
+    }
+}

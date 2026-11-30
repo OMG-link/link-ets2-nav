@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using LinkEts2Nav.Core;
+using LinkEts2Nav.SpeechProtocol;
 
 namespace LinkEts2Nav.Speech;
 
@@ -32,180 +33,205 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
     }
 
     public (string Path, bool CacheHit) Generate(string text, Func<string, (string Path, bool CacheHit)> local,
-        bool preparedOnly = false) => Generate(text, local, preparedOnly, asFragment: false);
-
-    private (string Path, bool CacheHit) Generate(string text, Func<string, (string Path, bool CacheHit)> local,
-        bool preparedOnly, bool asFragment)
+        bool preparedOnly = false)
     {
-        if (preparedOnly) local = _ => throw new PreparedSpeechUnavailableException();
+        var result = Render(new(text, LegacyContent(text)), local, preparedOnly);
+        return (result.Path,result.CacheHit);
+    }
+
+    internal sealed record Rendered(string Path,bool CacheHit,string SpokenText,SpeechAudioSource Source);
+
+    internal Rendered Render(SpeechUtterance utterance, Func<string,(string Path,bool CacheHit)> local,
+        bool preparedOnly, bool asFragment = false)
+    {
+        string text = utterance.Text;
+        if(preparedOnly)local = _ => throw new PreparedSpeechUnavailableException();
         PackManifest? pack = null;
+        byte[]? exactSamples = null;
+        string? exactHash = null;
         try
         {
-            if (directory is not null && File.Exists(Path.Combine(directory, "manifest.json")))
+            if(directory is not null&&File.Exists(Path.Combine(directory,"manifest.json")))
             {
-                pack = SpeechPackFormat.ReadManifest(Path.Combine(directory, "manifest.json"));
-                var exact = pack.Entries.SingleOrDefault(e => e.Text == text);
-                if (exact is not null && (!asFragment || !exact.ExactOnly))
+                pack=SpeechPackFormat.ReadManifest(Path.Combine(directory,"manifest.json"));
+                if(pack.Entries.SingleOrDefault(entry=>entry.Text==text&&(!asFragment||!entry.ExactOnly)) is {} exact)
                 {
-                    using var source = File.OpenRead(SpeechPackFormat.EntryPath(directory, exact));
-                    SpeechPackFormat.Verify(source, exact.Sha256);
-                    string target = Path.Combine(cacheDirectory, "qwen-" + exact.Sha256 + ".wav");
-                    // Verify the original even on a cache hit. A removed or damaged pack
-                    // must still take its normal recovery path.
-                    if (File.Exists(target) && new FileInfo(target).Length == source.Length &&
-                        string.Equals(SpeechPackFormat.HashFile(target), exact.Sha256, StringComparison.OrdinalIgnoreCase))
-                        return (target, true);
-                    // Preserve ancillary RIFF chunks too: the cache is keyed by the digest of the complete source file.
-                    source.Position = 0;
-                    PcmAudio.Copy(target, source);
-                    return (target, false);
+                    using var source=File.OpenRead(SpeechPackFormat.EntryPath(directory,exact));
+                    SpeechPackFormat.Verify(source,exact.Sha256);
+                    source.Position=0;
+                    using var bytes=new MemoryStream();
+                    source.CopyTo(bytes);
+                    exactSamples=bytes.ToArray();exactHash=exact.Sha256;
                 }
             }
         }
-        catch (Exception ex) when (SpeechPackFormat.IsReadFailure(ex))
+        catch(Exception error) when(SpeechPackFormat.IsReadFailure(error))
+        {Console.Error.WriteLine("Speech pack unavailable: "+error.GetType().Name);pack=null;}
+        if(exactSamples is not null)
         {
-            Console.Error.WriteLine("Speech pack unavailable: " + ex.GetType().Name);
-            pack = null;
+            string target=Path.Combine(cacheDirectory,"qwen-"+exactHash+".wav");
+            if(File.Exists(target)&&new FileInfo(target).Length==exactSamples.Length
+                &&string.Equals(SpeechPackFormat.HashFile(target),exactHash,StringComparison.OrdinalIgnoreCase))
+                return new(target,true,text,SpeechAudioSource.Recording);
+            using var source=new MemoryStream(exactSamples,false);
+            PcmAudio.Copy(target,source);
+            return new(target,false,text,SpeechAudioSource.Recording);
         }
-        var journey = JourneySpeechText.Parse(text);
-        var brief = directory is not null && journey is not null ? JourneySpeechPack.Read(directory, journey) : null;
-        if (brief?.Save(cacheDirectory) is { } recordedJourney) return recordedJourney;
-        var navigation = directory is null ? null : NavigationSpeechPack.Open(directory, pack);
-        (string Path, bool CacheHit)? RecordedNavigation() =>
-            navigation?.Render(text) is { } recorded
-                ? NavigationSpeechPack.Save(cacheDirectory, "navigation", recorded) : null;
-        if (!preparedOnly && RecordedNavigation() is { } complete) return complete;
-        if (!preparedOnly && brief is not null && journey is not null && (brief.Distance is null) != (brief.Time is null))
+
+        var content=utterance.Content;
+        var printed=content?.Journey is {} estimate
+            ?new JourneySpeechText(estimate.Heading,estimate.DistanceNumber,estimate.Kilometers,estimate.Minutes):null;
+        if(printed is not null&&text!=printed.Heading+printed.DistanceClause+printed.TimeClause)
+            throw new InvalidDataException("Journey wording does not match its preparation clauses.");
+        var journey=printed is null?null:printed with
         {
-            int endDistance = text.IndexOf('，', journey.Heading.Length) + 1;
-            // Pass the original clause to the existing model cache, retaining printed large
-            // numbers and punctuation. A model failure keeps its ordinary worker protocol.
-            var hybrid = brief.Distance is null
-                ? brief with { Distance = PcmAudio.Read(local(text[journey.Heading.Length..endDistance]).Path) }
-                : brief with { Time = PcmAudio.Read(local(text[endDistance..]).Path) };
-            if (hybrid.Save(cacheDirectory, hybrid: true) is { } result) return result;
-        }
-        var company=Regex.Match(text,@"^(?<prefix>(?:.*，然后)?.*?)到达(?<name>[^\r\n]+?)货场(?<suffix>附近，本次导航结束。|。)$",
-            RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
-        if(company.Success)
+            DistanceNumber=SpokenNumber(printed.DistanceNumber),
+            Minutes=SpokenNumber(printed.Minutes)
+        };
+        var brief=directory is not null&&journey is not null?JourneySpeechPack.Read(directory,journey):null;
+        if(brief?.Save(cacheDirectory) is {} trip)return Audio(trip,SpeechAudioSource.RecordedFragments);
+        var navigation=directory is null?null:NavigationSpeechPack.Open(directory,pack);
+        if((!preparedOnly||content?.Names is null)&&navigation?.Render(text) is {} recorded)
+            return Audio(NavigationSpeechPack.Save(cacheDirectory,"navigation",recorded),SpeechAudioSource.RecordedFragments);
+
+        if(content?.Names is {} names)return RenderNames(utterance,names,local,pack,preparedOnly);
+        if(preparedOnly)throw new PreparedSpeechUnavailableException();
+        if(brief is not null&&printed is not null&&(brief.Distance is null)!=(brief.Time is null))
         {
-            string prefix=company.Groups["prefix"].Value+"到达",suffix="货场"+company.Groups["suffix"].Value;
-            string fallback=company.Groups["prefix"].Value+(suffix=="货场。"?"到达目的地。":"到达目的地附近，导航结束。");
-            return GenerateNamedParts(text,fallback,
-                [(prefix,false),(company.Groups["name"].Value,true),(suffix,false)],"company-arrival-v1","company",local,pack,preparedOnly);
+            var hybrid=brief.Distance is null
+                ?brief with{Distance=PcmAudio.Read(local(printed.DistanceClause).Path)}
+                :brief with{Time=PcmAudio.Read(local(printed.TimeClause).Path)};
+            if(hybrid.Save(cacheDirectory,hybrid:true) is {} tripWithLocal)
+                return Audio(tripWithLocal,SpeechAudioSource.Hybrid);
         }
-        var ferry=Regex.Match(text,@"^(?<prefix>.*?)进入(?<from>[^，。\r\n]+)码头，乘坐前往(?<to>[^，。\r\n]+)的轮渡。$",
-            RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
-        if(ferry.Success)
+
+        if(content?.Camera is {} camera&&pack is not null&&directory is not null)
         {
-            string prefix=ferry.Groups["prefix"].Value;
-            return GenerateNamedParts(text,prefix+"进入码头，按导航方向乘坐轮渡。",
-                [(prefix+"进入",false),(ferry.Groups["from"].Value,true),("码头，乘坐前往",false),
-                    (ferry.Groups["to"].Value,true),("的轮渡。",false)],"ferry-entry-v1","ferry",local,pack,preparedOnly);
+            byte[]? carrier=null;
+            try
+            {
+                if(pack.Entries.SingleOrDefault(entry=>entry.Text==camera.Carrier&&!entry.ExactOnly) is {} clip)
+                    carrier=ReadVerified(clip,directory);
+            }
+            catch(Exception error) when(SpeechPackFormat.IsReadFailure(error))
+            {Console.Error.WriteLine("Camera recording unavailable: "+error.GetType().Name);}
+            if(carrier is not null)
+            {
+                var samples=new List<byte[]>(3);
+                if(camera.DistanceNumber is {} distance)samples.Add(PcmAudio.Read(local(distance).Path));
+                samples.Add(carrier);
+                if(camera.SpeedNumber is {} speed)samples.Add(PcmAudio.Read(local(speed).Path));
+                return Audio(NavigationSpeechPack.Save(cacheDirectory,"hybrid",samples.SelectMany(sample=>sample).ToArray()),SpeechAudioSource.Hybrid);
+            }
         }
-        var city=Regex.Match(text,@"^(?<prefix>.*?进入)(?<name>[^，。\r\n]+)城区，请注意减速慢行。$",
-            RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
-        if(city.Success)
-        {
-            string prefix=city.Groups["prefix"].Value, suffix="城区，请注意减速慢行。";
-            return GenerateNamedParts(text,prefix+suffix,[(prefix,false),(city.Groups["name"].Value,true),(suffix,false)],
-                "city-entry-v1","city",local,pack,preparedOnly);
-        }
-        if (preparedOnly) return RecordedNavigation() ?? throw new PreparedSpeechUnavailableException();
-        if (pack is null) return local(text);
+        return Audio(local(text),SpeechAudioSource.LocalSynthesis);
+
+        Rendered Audio((string Path,bool CacheHit) sample,SpeechAudioSource source)
+            =>new(sample.Path,sample.CacheHit,text,source);
+    }
+
+    private static string SpokenNumber(string text)
+        => int.TryParse(text,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out int number)
+            ? JourneySpeechText.SpokenNumber(number) : text;
+
+    private Rendered RenderNames(SpeechUtterance utterance,NamedSpeech names,
+        Func<string,(string Path,bool CacheHit)> local,PackManifest? fixedPack,bool preparedOnly)
+    {
+        var parts=names.Parts().Where(part=>part.Text.Length>0).ToArray();
+        var nameKeys=parts.Where(part=>part.IsName).Select(part=>part.Text).Distinct(StringComparer.Ordinal).ToArray();
+        if(string.Concat(parts.Select(part=>part.Text))!=utterance.Text
+            ||nameKeys.Length==0||nameKeys.Any(string.IsNullOrWhiteSpace)||string.IsNullOrWhiteSpace(names.GenericText))
+            throw new InvalidDataException("Place-name wording does not match its preparation parts.");
+        Rendered Generic()=>Render(new(names.GenericText),local,preparedOnly);
+        if(directory is null)return Generic();
+        var nameDirectory=Path.Combine(directory,"CityNames");
+        var manifest=Path.Combine(nameDirectory,"manifest.json");
+        if(!File.Exists(manifest))return Generic();
+
+        PackManifest? pack=null;
+        var recordings=new Dictionary<string,byte[]>(StringComparer.Ordinal);
+        bool namesInVoice=true;
         try
         {
-            // Capture spoken numbers without inventing a speed limit.
-            var match = Regex.Match(text, @"^(?:(?<distance>[零一二两三四五六七八九十百0-9]+)(?<where>米处|米内)，有测速照相|(?<ahead>前方有测速照相))(?:，限速(?<speed>[零一二两三四五六七八九十百0-9]+))?。$",
-                RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-            if (!match.Success) return local(text);
-            bool hasSpeed = match.Groups["speed"].Success;
-            string middleText = match.Groups["ahead"].Success ? "前方有测速照相" :
-                match.Groups["where"].Value + "，有测速照相";
-            middleText += hasSpeed ? "，限速" : "。";
-            var middle = pack.Entries.SingleOrDefault(e => e.Text == middleText);
-            if (middle is null || middle.ExactOnly) return local(text);
-            // Validate the cloud fragment before spending time on local inference.
-            string middlePath = SpeechPackFormat.EntryPath(directory!, middle);
-            SpeechPackFormat.VerifyWave(middlePath, middle.Sha256);
-            var identity = JsonSerializer.Serialize(new { schema = 2, text, pack.Model, pack.Voice, middle.Sha256 });
-            var paths = new List<string>();
-            if (match.Groups["distance"].Success) paths.Add(local(match.Groups["distance"].Value).Path);
-            paths.Add(middlePath);
-            if (hasSpeed) paths.Add(local(match.Groups["speed"].Value).Path);
-            // Hash actual local samples too, so changing the local voice invalidates the assembled file.
-            var samples = paths.Select(PcmAudio.Read).ToArray();
-            string key = Hash(Encoding.UTF8.GetBytes(identity + string.Join("", samples.Select(Hash))));
-            string result = Path.Combine(cacheDirectory, "hybrid-" + key + ".wav");
-            byte[] joined = samples.SelectMany(x => x).ToArray();
-            if (File.Exists(result))
+            pack=SpeechPackFormat.ReadManifest(manifest,SpeechPackFormat.MaximumNameEntries,SpeechPackFormat.MaximumNameManifestBytes);
+            foreach(string name in nameKeys)
             {
-                try { if (PcmAudio.Read(result).AsSpan().SequenceEqual(joined)) return (result, true); }
-                catch (Exception ex) when (ex is IOException or InvalidDataException) { }
+                if(pack.Entries.SingleOrDefault(entry=>entry.Text==name&&!entry.ExactOnly) is not {} clip)break;
+                namesInVoice &= NavigationSpeechPack.InVoice(clip,pack);
+                recordings.Add(name,ReadVerified(clip,nameDirectory));
             }
-            PcmAudio.Write(result, joined);
-            return (result, false);
         }
-        catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
+        catch(Exception error) when(SpeechPackFormat.IsReadFailure(error))
         {
-            Console.Error.WriteLine("Speech pack unavailable; using local synthesis: " + ex.GetType().Name);
-            return local(text);
+            Console.Error.WriteLine("Place-name fragment unavailable: "+error.GetType().Name);
+            recordings.Clear();
+        }
+        if(recordings.Count!=nameKeys.Length)return Generic();
+        var book=namesInVoice?NavigationSpeechPack.Open(directory,fixedPack,pack):null;
+        if(book is not null)
+        {
+            using var joined=new MemoryStream();
+            bool complete=parts.All(part=>(part.IsName?recordings[part.Text]:book.Render(part.Text)) is {} pcm
+                &&NavigationSpeechPack.Append(joined,pcm));
+            if(complete)return Audio(joined.ToArray(),SpeechAudioSource.RecordedFragments);
+        }
+        if(preparedOnly)return Generic();
+        var samples=parts.Select(part=>part.IsName?recordings[part.Text]
+            :PcmAudio.Read(Render(new(part.Text),local,false,asFragment:true).Path));
+        return Audio(samples.SelectMany(sample=>sample).ToArray(),SpeechAudioSource.Hybrid);
+
+        Rendered Audio(byte[] samples,SpeechAudioSource source)
+        {
+            var (path,hit)=NavigationSpeechPack.Save(cacheDirectory,"names-"+source,samples);
+            return new(path,hit,utterance.Text,source);
         }
     }
 
-    // The historic CityNames directory stores reusable original-language place
-    // clips. Validate every requested name before invoking the local voice.
-    private (string Path,bool CacheHit) GenerateNamedParts(string text,string fallback,
-        (string Text,bool IsName)[] parts,string identity,string filePrefix,
-        Func<string,(string Path,bool CacheHit)> local,PackManifest? fixedPack,bool preparedOnly)
+    // Text-only offline callers still use the legacy pack interface. The runtime
+    // worker always receives producer-supplied content, including an empty value.
+    internal static SpeechContent? LegacyContent(string text)
     {
-        (string Path,bool CacheHit) Generic() => Generate(fallback, local, preparedOnly);
-        try
+        if(JourneySpeechText.Parse(text) is {} trip)
         {
-            string nameDirectory=Path.Combine(directory??"","CityNames"),manifest=Path.Combine(nameDirectory,"manifest.json");
-            if(directory is null||!File.Exists(manifest))return Generic();
-            var pack=SpeechPackFormat.ReadManifest(manifest,SpeechPackFormat.MaximumNameEntries,SpeechPackFormat.MaximumNameManifestBytes);
-            var names=new Dictionary<string,byte[]>(StringComparer.Ordinal);
-            bool namesInVoice=true;
-            foreach(string name in parts.Where(p=>p.IsName).Select(p=>p.Text).Distinct(StringComparer.Ordinal))
-            {
-                var clip=pack.Entries.SingleOrDefault(e=>e.Text==name);
-                if(clip is null || clip.ExactOnly)return Generic();
-                namesInVoice &= NavigationSpeechPack.InVoice(clip,pack);
-                names[name]=ReadVerified(clip,nameDirectory);
-            }
-            // Foreign names are exact CityNames recordings. Recorded-only composition requires
-            // every Chinese carrier (including a preceding turn) to belong to that same voice.
-            var book=namesInVoice?NavigationSpeechPack.Open(directory,fixedPack,pack):null;
-            if(book is not null)
-            {
-                using var joinedNames=new MemoryStream();
-                int i=0;
-                for(;i<parts.Length;i++)
-                {
-                    var part=parts[i];
-                    byte[]? pcm=part.IsName?names[part.Text]:book.Render(part.Text);
-                    if(pcm is null||!NavigationSpeechPack.Append(joinedNames,pcm))break;
-                }
-                if(i==parts.Length)return NavigationSpeechPack.Save(cacheDirectory,filePrefix,joinedNames.ToArray());
-            }
-            if(preparedOnly)return Generic();
-            var samples=parts.Select(p=>p.IsName?names[p.Text]:PcmAudio.Read(Generate(p.Text,local,false,asFragment:true).Path)).ToArray();
-            string key=Hash(Encoding.UTF8.GetBytes(identity+"|"+text+"|"+string.Join("|",samples.Select(Hash))));
-            string result=Path.Combine(cacheDirectory,filePrefix+"-"+key+".wav");
-            byte[] joined=samples.SelectMany(x=>x).ToArray();
-            if(File.Exists(result))
-            {
-                try{if(PcmAudio.Read(result).AsSpan().SequenceEqual(joined))return(result,true);}
-                catch(Exception e) when(e is IOException or InvalidDataException){}
-            }
-            PcmAudio.Write(result,joined);return(result,false);
+            int start=trip.Heading.Length+JourneySpeechText.DistancePrefix.Length;
+            int end=text.IndexOf(trip.DistanceUnit,start,StringComparison.Ordinal);
+            int time=end+trip.DistanceUnit.Length+JourneySpeechText.TimePrefix.Length;
+            return new(Journey:new(trip.Heading,text[start..end],trip.Kilometers,text[time..^JourneySpeechText.TimeSuffix.Length],0,0));
         }
-        catch(Exception e) when(SpeechPackFormat.IsReadFailure(e))
+        Match Match(string pattern)=>Regex.Match(text,pattern,RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+        var company=Match(@"^(?<prefix>(?:.*，然后)?.*?)到达(?<name>[^
+
+]+?)货场(?<suffix>附近，本次导航结束。|。)$");
+        if(company.Success)
         {
-            Console.Error.WriteLine("Place-name fragment unavailable; using generic audio: "+e.GetType().Name);
-            return Generic();
+            string prefix=company.Groups["prefix"].Value, suffix="货场"+company.Groups["suffix"].Value;
+            string fallback=prefix+(suffix=="货场。"?"到达目的地。":"到达目的地附近，导航结束。");
+            return new(Names:new(prefix+"到达",company.Groups["name"].Value,suffix,fallback));
         }
+        var ferry=Match(@"^(?<prefix>.*?)进入(?<from>[^，。
+
+]+)码头，乘坐前往(?<to>[^，。
+
+]+)的轮渡。$");
+        if(ferry.Success)
+        {
+            string prefix=ferry.Groups["prefix"].Value;
+            return new(Names:new(prefix+"进入",ferry.Groups["from"].Value,"的轮渡。",prefix+"进入码头，按导航方向乘坐轮渡。",
+                "码头，乘坐前往",ferry.Groups["to"].Value));
+        }
+        var city=Match(@"^(?<prefix>.*?进入)(?<name>[^，。
+
+]+)城区，请注意减速慢行。$");
+        if(city.Success)
+        {
+            string prefix=city.Groups["prefix"].Value, suffix="城区，请注意减速慢行。";
+            return new(Names:new(prefix,city.Groups["name"].Value,suffix,prefix+suffix));
+        }
+        var camera=Match(@"^(?:(?<distance>[零一二两三四五六七八九十百0-9]+)(?<where>米处|米内)，有测速照相|(?<ahead>前方有测速照相))(?:，限速(?<speed>[零一二两三四五六七八九十百0-9]+))?。$");
+        if(!camera.Success)return null;
+        string carrier=camera.Groups["ahead"].Success?"前方有测速照相":camera.Groups["where"].Value+"，有测速照相";
+        var speed=camera.Groups["speed"];var distance=camera.Groups["distance"];
+        return new(Camera:new(carrier+(speed.Success?"，限速":"。"),distance.Success?distance.Value:null,speed.Success?speed.Value:null,null));
     }
 
     internal static byte[] ReadVerified(PackEntry entry, string directory) => SpeechPackFormat.ReadEntry(directory, entry);

@@ -48,12 +48,9 @@ internal sealed class AuditSpeechPlayback : IDisposable
     private void Prepare(QueuedGuidanceSpeech speech)
     {
         hasRequests = true;
-        // Both wordings are ready before a trigger batch is released. Only the playback owner
-        // chooses whether a follow-on can still be spoken, has ended, or was covered already.
-        var utterances = speech.MainUtterance is { } main ? new[] { speech.Utterance, main } : [speech.Utterance];
-        cache.UpdateRequests("audit-ready", utterances.Select((utterance, index) =>
-            new SpeechPreparationRequest(index.ToString(System.Globalization.CultureInfo.InvariantCulture), utterance, true, -20, null, index)).ToArray());
-        WaitUntil(() => utterances.All(utterance => cache.GetResult(utterance) is { Audio: not null } or { Unavailable: not null }));
+        var utterance = speech.Utterance;
+        cache.UpdateRequests("audit-ready", [new SpeechPreparationRequest("cue", utterance, true, -20, null, 0)]);
+        WaitUntil(() => cache.GetResult(utterance) is { Audio: not null } or { Unavailable: not null });
     }
 
     internal void PrepareText(string text)

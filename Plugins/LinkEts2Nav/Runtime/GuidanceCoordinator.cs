@@ -50,8 +50,7 @@ public sealed class GuidanceCoordinator
     internal IReadOnlyList<GuidanceTriggerResult> LatestTriggers => latest;
     internal static GuidanceCoordinator ForAnalysis(SpeechAnnouncementQueue? cache) =>
         new(cache) { AnalysisAudioReady = cache is null ? null : trigger =>
-            cache.GetResult(new(trigger.Text,trigger.Content)).Audio is not null
-            ||trigger.MainUtterance is {} main&&cache.GetResult(main).Audio is not null };
+            cache.GetResult(new(trigger.Text,trigger.Content)).Audio is not null };
     public GuidanceCoordinator(SpeechAnnouncementQueue? cache=null,GuidancePlaybackManager? playback=null,Action<string>? log=null)
     {
         this.cache=cache;this.playback=playback;this.log=log??(_=>{});
@@ -315,9 +314,6 @@ public sealed class GuidanceCoordinator
             double along=trigger.Window?.StartAlongMeters??trigger.AlongMeters;
             requests.Add(new(id,new(trigger.Text,trigger.Content),false,trigger.Priority,point.Distance,requests.Count)
                 {ExpectedAtAlongMeters=along});
-            if(trigger.MainUtterance is {} main)
-                requests.Add(new(id+"\u001fmain",main,false,
-                    trigger.Priority,point.Distance,requests.Count){ExpectedAtAlongMeters=along});
         }
         return requests;
     }

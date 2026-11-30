@@ -9,13 +9,12 @@ internal static class NavigationSpeechTransitions
         var instructions = ordered.Select((visit, index) => (visit.Id, Wording: Execution(ordered, index, playerAlong)))
             .ToDictionary(visit => visit.Id, visit => visit.Wording);
         var spoken = sequences.Select(sequence => sequence.MapTriggers(trigger => trigger.Kind == SpeechTriggerKind.Execution
-            ? trigger with { Text = instructions[trigger.EventId].Joined.Text,Content=instructions[trigger.EventId].Joined.Content,
-                Standalone=instructions[trigger.EventId].Main } : trigger)).ToArray();
+            ? trigger with { Text = instructions[trigger.EventId].Text,Content=instructions[trigger.EventId].Content }
+            : trigger)).ToArray();
         return JoinPassages(ordered, spoken, auxiliaries);
     }
 
-    // Keep physical series independent. Playback confirms the optional second
-    // clause before retiring its own trigger; queueing the first clause is not enough.
+    // Keep physical series independent until playback confirms the appended clause.
     private static SpeechSequence[] JoinPassages(IReadOnlyList<NavigationActionVisit> ordered,
         IReadOnlyList<SpeechSequence> sequences,IReadOnlyList<SpeechSequence> auxiliaries)
     {
@@ -37,35 +36,34 @@ internal static class NavigationSpeechTransitions
             string alone=NavigationPrompts.Execute(state.Maneuver.Kind,state.Maneuver.ExecutionInstruction??NavigationSpeechStages.Instruction(state.Maneuver,0));
             string text=NavigationPrompts.Then(alone,ManeuverKind.Straight,
                 following.Event.AlongMeters-state.Along,following.Trigger.Text.TrimEnd('\u3002'));
-            return t with{Text=text,Content=NavigationSpeechStages.Content(state.Maneuver,text),Standalone=null,
-                FollowOn=new(following.Event.Id,following.Sequence.Id,following.Trigger.Id,alone)
-                    {StandaloneContent=NavigationSpeechStages.Content(state.Maneuver,alone,allowRecordedFallback:true)}};
+            return t with{Text=text,Content=NavigationSpeechStages.Content(state.Maneuver,text),
+                FollowOn=new(following.Sequence.Id,following.Trigger.Id,text[alone.TrimEnd('。').Length..])};
         })).ToArray();
     }
 
     private static int ActionIndex(IReadOnlyList<NavigationActionVisit> list,int start)
     {for(int i=start;i<list.Count;i++)if(NavigationEventPlanner.IsNavigationAction(list[i].Maneuver))return i;return -1;}
-    private static (SpeechUtterance Joined,SpeechUtterance? Main) Execution(IReadOnlyList<NavigationActionVisit> list,int i,double playerAlong)
+    private static SpeechUtterance Execution(IReadOnlyList<NavigationActionVisit> list,int i,double playerAlong)
     {
         var m=list[i].Maneuver;string text=NavigationPrompts.Execute(m.Kind,m.ExecutionInstruction??NavigationSpeechStages.Instruction(m,0));
         var main=new SpeechUtterance(text,NavigationSpeechStages.Content(m,text,allowRecordedFallback:true));
-        if(m.ExecutionOnly||m.Kind is ManeuverKind.EnterRoundabout or ManeuverKind.ApproachTollGate||m.AnnouncementMode!=NavigationAnnouncementMode.Normal)return (main,null);
-        int next=ActionIndex(list,i+1);if(next<0||list[next].Maneuver.ExecutionOnly||list[next].Maneuver.JunctionId==m.JunctionId)return (main,null);
+        if(m.ExecutionOnly||m.Kind is ManeuverKind.EnterRoundabout or ManeuverKind.ApproachTollGate||m.AnnouncementMode!=NavigationAnnouncementMode.Normal)return main;
+        int next=ActionIndex(list,i+1);if(next<0||list[next].Maneuver.ExecutionOnly||list[next].Maneuver.JunctionId==m.JunctionId)return main;
         var current = list[i];
         var following = list[next];
-        if (current.EndAlong is not {} end || end < current.Along || following.BriefingAlong is not {} briefing) return (main,null);
+        if (current.EndAlong is not {} end || end < current.Along || following.BriefingAlong is not {} briefing) return main;
         double afterExit = following.Along - end;
         double available = following.Along - briefing;
         // Eligibility starts at the physical exit. The spoken distance starts at the current action.
         double spokenDistance = following.Along - current.Along;
         if (afterExit is not (>= 0 and < 100) || available is not (>= 0 and < 100)
-            || spokenDistance is not (> 0 and < 10_000)) return (main,null);
+            || spokenDistance is not (> 0 and < 10_000)) return main;
         string? nextInstruction=list[next].Maneuver.Kind==ManeuverKind.Destination&&list[next].Maneuver.DestinationCompanyName is {} company
             ?"到达"+company+"货场":list[next].Maneuver.Instruction;
         if(list[next].Maneuver.JunctionLaneInstruction is {} lanes)
         {
             if(list[next].Along-playerAlong<=NavigationSpeechStages.JunctionLaneDistance)nextInstruction=lanes;
-            else if(list[next].Maneuver.Kind==ManeuverKind.ChooseLanes)return (main,null);
+            else if(list[next].Maneuver.Kind==ManeuverKind.ChooseLanes)return main;
         }
         string combined=NavigationPrompts.Then(text,list[next].Maneuver.Kind,spokenDistance,nextInstruction);
         var head=NavigationSpeechStages.Content(m,combined);
@@ -84,6 +82,6 @@ internal static class NavigationSpeechTransitions
                 });
             }
         }
-        return (new(combined,content),main);
+        return new(combined,content);
     }
 }

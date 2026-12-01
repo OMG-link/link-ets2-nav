@@ -88,7 +88,7 @@ public sealed class GameDataManager:IDisposable
             const string mapPath="/map/europe.mbd";
             string? indexFile=onDemand?NavigationIndexPath(mount.ArchivePaths):null;
             var manager=new GameDataManager(mount.FileSystem,mount.ActiveModPaths,map,mapPath,mount,indexFile,mount,
-                Path.Combine(AppContext.BaseDirectory, "Cache", "LinkEts2Nav", "SignAssociations"))
+                DefaultSignCacheDirectory)
                 {MapVersion=ReadGameVersion(gamePath)??"unversioned dataset"};
             transferred=true;
             return manager;
@@ -96,8 +96,12 @@ public sealed class GameDataManager:IDisposable
         finally { if(!transferred)mount.Dispose(); }
     }
 
-    internal static GameDataManager ForSignAudit(OfficialArchiveMount mount, string directory)
-        => new(mount.FileSystem, mount.ActiveModPaths, null, "/map/europe.mbd", null, null, mount, directory);
+    private static string DefaultSignCacheDirectory =>
+        Path.Combine(AppContext.BaseDirectory, "Cache", "LinkEts2Nav", "SignAssociations");
+
+    internal static GameDataManager FromMountedArchives(OfficialArchiveMount mount, string? signCacheDirectory = null)
+        => new(mount.FileSystem, mount.ActiveModPaths, null, "/map/europe.mbd", null, null, mount,
+            signCacheDirectory ?? DefaultSignCacheDirectory);
 
     internal SignComponentAssociations PrepareSignAssociations(CancellationToken token, Action<string>? report = null)
     {

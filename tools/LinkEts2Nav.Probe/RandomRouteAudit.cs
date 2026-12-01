@@ -29,7 +29,8 @@ internal static class RandomRouteAudit
         string stage = "map scan";
         try
         {
-            var map = scanner.ReadNearby(center, radius);
+            scanner.Data.PrepareSignAssociations(token, Console.Error.WriteLine);
+            var map = scanner.ReadNearby(center, radius, token);
             stage = "route generation";
             var data = scanner.Data;
             double sdkScale = map.Map.NormalScale;

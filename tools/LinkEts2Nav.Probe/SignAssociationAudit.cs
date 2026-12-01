@@ -38,7 +38,7 @@ internal static class SignAssociationAudit
                 ? OfficialArchiveMount.FromGameLog(args[0], File.ReadLines(args[1]))
                 : new OfficialArchiveMount(OfficialArchiveMount.FindInstalledArchives(args[0]));
             using var data = cacheDirectory is null ? new GameDataManager(mount.FileSystem, mount.ActiveModPaths)
-                : GameDataManager.ForSignAudit(mount, cacheDirectory);
+                : GameDataManager.FromMountedArchives(mount, cacheDirectory);
             var clock = Stopwatch.StartNew();
             if (useCache)
             {

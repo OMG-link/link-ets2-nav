@@ -6,6 +6,10 @@ The build uses the sampled road reference and the individual PPD navigation curv
 
 The archive paths, file stamps, mount order, map path and build version determine which persisted associations can be loaded. Update `SignComponentAssociations.BuildVersion` in the same commit as any change that can alter the pair set for identical inputs. Changes limited to applying traffic rules and projecting onto runtime lanes can reuse the existing associations. The native sector index has its own file format version.
 
+## Probe scans
+
+Nearby scans, `--check-routes`, and `--speech-v1-budget` use the runtime cache format and mount identity by default. Probe stores the cache under `Cache/LinkEts2Nav/SignAssociations` beside its executable and reports cache preparation on stderr. Pass `--no-sign-cache` to build associations in memory for one invocation and bypass disk reads and writes.
+
 ## Offline audit
 
 ```powershell

@@ -32,6 +32,7 @@ if (args.Length == 0 || args.Contains("--help"))
     Console.WriteLine("Replay regression fixtures: replay --help");
     Console.WriteLine("Official map junction lane audit: audit-junction-lanes --help");
     Console.WriteLine("标牌组件关联审计：audit-sign-associations --help");
+    Console.WriteLine("--no-sign-cache 禁用附近扫描、路线检查和语音预算的标牌关联磁盘缓存。");
     Console.WriteLine("Reads local game archives only; does not start ETS2 or ETS2LA. Default mounts installed official archives, not the active profile. Explicit --archive order is highest priority first.");
     return 0;
 }
@@ -41,16 +42,25 @@ try
 {
     var options = new Dictionary<string, string>(StringComparer.Ordinal);
     var archives = new List<string>();
-    for (int i = 0; i < args.Length; i += 2)
+    bool noSignCache = false;
+    for (int i = 0; i < args.Length;)
     {
-        if (i + 1 >= args.Length) throw new ArgumentException($"Missing value after {args[i]}");
-        if (args[i] == "--archive") archives.Add(args[i + 1]);
-        else if (args[i] is "--game-path" or "--x" or "--z" or "--radius" or "--game-log" or "--inspect-model" or "--prefab-svg" or "--output" or "--export-city-names" or "--country" or "--export-map-names" or "--export-company-names" or "--export-mileage-targets" or "--check-routes" or "--seed"
+        string option = args[i++];
+        if (option == "--no-sign-cache")
+        {
+            if (noSignCache) throw new ArgumentException($"Repeated option {option}");
+            noSignCache = true;
+            continue;
+        }
+        if (i == args.Length) throw new ArgumentException($"Missing value after {option}");
+        string value = args[i++];
+        if (option == "--archive") archives.Add(value);
+        else if (option is "--game-path" or "--x" or "--z" or "--radius" or "--game-log" or "--inspect-model" or "--prefab-svg" or "--output" or "--export-city-names" or "--country" or "--export-map-names" or "--export-company-names" or "--export-mileage-targets" or "--check-routes" or "--seed"
             or "--speech-v1-budget" or "--speech-v1-pack" or "--speech-v1-keys" or "--speech-v1-host" or "--speech-v1-config" or "--speech-v1-confirm" or "--speech-v1-existing" or "--speech-v1-overwrite-unknown")
         {
-            if (!options.TryAdd(args[i], args[i + 1])) throw new ArgumentException($"Repeated option {args[i]}");
+            if (!options.TryAdd(option, value)) throw new ArgumentException($"Repeated option {option}");
         }
-        else throw new ArgumentException($"Unknown option {args[i]}");
+        else throw new ArgumentException($"Unknown option {option}");
     }
     string Required(string key) => options.TryGetValue(key, out var value) ? value : throw new ArgumentException($"Missing {key}");
     float Number(string text) => float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float value)
@@ -92,10 +102,13 @@ try
         mounted = new OfficialArchiveMount(archives);
     }
     var fs = mounted.FileSystem;
+    GameDataManager CreateScanData() => noSignCache
+        ? new GameDataManager(fs, mounted.ActiveModPaths)
+        : GameDataManager.FromMountedArchives(mounted);
     if (routeMode)
     {
         int seed = int.Parse(Required("--seed"), CultureInfo.InvariantCulture);
-        using var data = new GameDataManager(fs, mounted.ActiveModPaths);
+        using var data = CreateScanData();
         if (speechV1) return SpeechV1Audit.Run(new NearbyCameraScanner(data), new(x, 0, z), radius, seed, Required("--output"), options);
         int count = int.Parse(routeCount!, CultureInfo.InvariantCulture);
         if (count <= 0) throw new ArgumentException("--check-routes must be positive.");
@@ -149,11 +162,17 @@ try
         }, new JsonSerializerOptions { WriteIndented = true }));
         return 0;
     }
-    var scanner = new NearbyCameraScanner(fs);
+    using var scanData = CreateScanData();
+    var scanner = new NearbyCameraScanner(scanData);
     // TruckLib emits sector diagnostics to stdout. Keep machine-readable results clean.
     var output = Console.Out;
     NearbyMapSnapshot snapshot;
-    try { Console.SetOut(Console.Error); snapshot = scanner.ReadNearby(new Vector3(x, 0, z), radius); }
+    try
+    {
+        Console.SetOut(Console.Error);
+        scanData.PrepareSignAssociations(CancellationToken.None, Console.Error.WriteLine);
+        snapshot = scanner.ReadNearby(new Vector3(x, 0, z), radius);
+    }
     finally { Console.SetOut(output); }
     Console.WriteLine(JsonSerializer.Serialize(new
     {

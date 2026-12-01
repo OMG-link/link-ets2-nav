@@ -106,18 +106,22 @@ internal static class SignAssociationAudit
         {
             int identity = 1, builds = 0;
             byte[] Fingerprint() { var bytes = new byte[32]; bytes[0] = (byte)identity; return bytes; }
-            SignComponentPair[] Build() { builds++; return [new(new(1), 2)]; }
-            SignComponentAssociations Open(int version = 1) => SignComponentAssociations.OpenOrBuild(
-                root, Fingerprint, Build, CancellationToken.None, version: version);
+            SignComponentPair[] Build() { builds++; return [new(new(1), (ulong)builds + 1)]; }
+            SignComponentAssociations Open(int version = 1, bool forceRebuild = false) => SignComponentAssociations.OpenOrBuild(
+                root, Fingerprint, Build, CancellationToken.None, version: version, forceRebuild: forceRebuild);
             var index = Open();
             Require(index.Components(new(1)).SequenceEqual([2UL]) && index.Signs(2).SequenceEqual([new SignIdentity(1)])
                 && !index.Signs(3).Any(), "Sign association cache queries returned incorrect IDs.");
             _ = Open();
             Require(builds == 1, "The same map and build version should reuse the cache.");
+            Require(Open(forceRebuild: true).Components(new(1)).SequenceEqual([3UL]) && builds == 2,
+                "Forced preparation reused existing association pairs.");
+            Require(Open().Components(new(1)).SequenceEqual([3UL]) && builds == 2,
+                "The forced rebuild did not publish reusable association pairs.");
             identity++;
             _ = Open();
             _ = Open(2);
-            Require(builds == 3, "Map identity or build-version change failed to invalidate the cache.");
+            Require(builds == 4, "Map identity or build-version change failed to invalidate the cache.");
 
             void Fails<T>(Action operation) where T : Exception
             {

@@ -46,7 +46,7 @@ internal sealed class SignComponentAssociations
 
     internal static SignComponentAssociations OpenOrBuild(string? directory, Func<byte[]>? fingerprint,
         Func<SignComponentPair[]> build, CancellationToken token, Action<string>? report = null,
-        int version = BuildVersion, Action<SignComponentAssociations>? validate = null)
+        int version = BuildVersion, Action<SignComponentAssociations>? validate = null, bool forceRebuild = false)
     {
         token.ThrowIfCancellationRequested();
         if (directory is null || fingerprint is null)
@@ -68,8 +68,11 @@ internal sealed class SignComponentAssociations
         }
 
         SignComponentAssociations? cached = null;
-        try { cached = new(Read(file, identity, version, token)); }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or InvalidDataException or EndOfStreamException) { }
+        if (!forceRebuild)
+        {
+            try { cached = new(Read(file, identity, version, token)); }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or InvalidDataException or EndOfStreamException) { }
+        }
         if (cached is not null)
         {
             report?.Invoke($"Sign association cache hit: {cached.Pairs.Count} pairs in {clock.Elapsed.TotalSeconds:F3}s.");

@@ -8,7 +8,7 @@ The archive paths, file stamps, mount order, map path and build version determin
 
 ## Probe scans
 
-Nearby scans, `--check-routes`, and `--speech-v1-budget` use the runtime cache format and mount identity by default. Probe stores the cache under `Cache/LinkEts2Nav/SignAssociations` beside its executable and reports cache preparation on stderr. Pass `--no-sign-cache` to build associations in memory for one invocation and bypass disk reads and writes.
+Nearby scans, `--check-routes`, and `--speech-v1-budget` use the runtime cache format and mount identity by default. Probe stores the cache under `Cache/LinkEts2Nav/SignAssociations` beside its executable and reports cache preparation on stderr. Pass `--no-sign-cache` to skip reading the existing association cache and force the normal rebuild and publication. The native UID index remains available for sector lookups.
 
 ## Offline audit
 

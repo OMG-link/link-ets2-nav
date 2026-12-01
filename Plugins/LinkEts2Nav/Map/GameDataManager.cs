@@ -33,6 +33,7 @@ public sealed class GameDataManager:IDisposable
     private bool prepared;
     private readonly OfficialArchiveMount? mount;
     private readonly string? signCacheDirectory;
+    private bool ForceSignCacheRebuild { get; init; }
     private NavigationSectorIndex? signSectorIndex;
     private NativeMap? signInputMap;
     private SignComponentAssociations? signAssociations;
@@ -99,9 +100,10 @@ public sealed class GameDataManager:IDisposable
     private static string DefaultSignCacheDirectory =>
         Path.Combine(AppContext.BaseDirectory, "Cache", "LinkEts2Nav", "SignAssociations");
 
-    internal static GameDataManager FromMountedArchives(OfficialArchiveMount mount, string? signCacheDirectory = null)
+    internal static GameDataManager FromMountedArchives(OfficialArchiveMount mount, string? signCacheDirectory = null,
+        bool forceSignCacheRebuild = false)
         => new(mount.FileSystem, mount.ActiveModPaths, null, "/map/europe.mbd", null, null, mount,
-            signCacheDirectory ?? DefaultSignCacheDirectory);
+            signCacheDirectory ?? DefaultSignCacheDirectory) { ForceSignCacheRebuild = forceSignCacheRebuild };
 
     internal SignComponentAssociations PrepareSignAssociations(CancellationToken token, Action<string>? report = null)
     {
@@ -116,7 +118,8 @@ public sealed class GameDataManager:IDisposable
             try
             {
                 var result = SignComponentAssociations.OpenOrBuild(signCacheDirectory,
-                    mount is null ? null : Fingerprint, Build, token, report, validate: OpenSectorIndex);
+                    mount is null ? null : Fingerprint, Build, token, report, validate: OpenSectorIndex,
+                    forceRebuild: ForceSignCacheRebuild);
                 signSectorIndex = index;
                 signAssociations = result;
                 return result;

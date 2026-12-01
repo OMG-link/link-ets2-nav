@@ -203,7 +203,8 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             var previousCityRoute=planningSession==data.SessionId&&publishedGeneration==stable.GeometryGeneration?publishedStructure?.Route as RouteComponent:null;
             if(previousCityRoute is not null&&(!route.Any(e=>e.ObservedLane is not null)
                 ||!previousCityRoute.SourceNodeIndices.SequenceEqual(route.SourceNodeIndices)))previousCityRoute=null;
-            var entries=cityEntries.Build(route,playerAlong,nearby.SpeedLimits,routeOrigin,nearby.PrefabPaths,previousCityRoute,out var removedEntries)
+            var signData = nearby.Data is null ? nearby.SpeedLimits : nearby.SpeedLimits.RequireProjection();
+            var entries=cityEntries.Build(route,playerAlong,signData,routeOrigin,nearby.PrefabPaths,previousCityRoute,out var removedEntries)
                 .Select(e=>e with{Id=e.Id+"#"+progressFrame.CoordinateFrame}).ToArray();
             var withdrawn=removedEntries.Select(id=>id+"#"+progressFrame.CoordinateFrame).ToArray();
             foreach(string id in withdrawn)cityPlanner.Withdraw(id);

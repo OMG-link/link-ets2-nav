@@ -15,11 +15,11 @@ internal readonly record struct NavigationNodeLocation(SectorCoordinate Sector, 
 internal sealed class NavigationSectorIndex : IDisposable
 {
     private const ulong Magic = 0x315849534156414E; // NAVASIX1
-    private const int Version = 1;
+    private const int Version = 3;
     private const int BucketCount = 65536;
     private const int PartCount = 128;
     private const int BucketsPerPart = BucketCount / PartCount;
-    private const int NodeBytes = 28, ItemBytes = 12, ChecksumBytes = 32;
+    private const int NodeBytes = 28, ItemBytes = 13, ChecksumBytes = 32;
     private const int HeaderBytes = sizeof(ulong) + 2 * sizeof(int);
     private readonly FileStream stream;
     // Node start, item start for each bucket, then one end offset.
@@ -67,10 +67,10 @@ internal sealed class NavigationSectorIndex : IDisposable
         return false;
     }
 
-    internal bool TryGetItem(ulong uid, out SectorCoordinate sector)
+    internal bool TryGetItem(ulong uid, out SectorCoordinate sector, bool includeSigns = false)
     {
         Span<byte> record = stackalloc byte[ItemBytes];
-        if (Find(uid, 2 * Bucket(uid) + 1, record))
+        if (Find(uid, 2 * Bucket(uid) + 1, record) && (includeSigns || record[12] == 0))
         {
             sector = SectorAt(record[8..]);
             return true;
@@ -178,7 +178,7 @@ internal sealed class NavigationSectorIndex : IDisposable
         finally { ArrayPool<byte>.Shared.Return(buffer); }
     }
 
-    private enum RowKind { Node, Endpoint, Item }
+    private enum RowKind { Node, Endpoint, Item, Sign, CompoundSign }
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct Row(ulong Uid, ulong Back, ulong Forward, int SectorIndex, RowKind Kind);
 
@@ -210,12 +210,16 @@ internal sealed class NavigationSectorIndex : IDisposable
             int compare = Bucket(a.Uid).CompareTo(Bucket(b.Uid));
             if (compare != 0) return compare;
             // The node table and its expected endpoints precede the item table in every bucket.
-            compare = (a.Kind == RowKind.Item).CompareTo(b.Kind == RowKind.Item);
+            compare = (a.Kind >= RowKind.Item).CompareTo(b.Kind >= RowKind.Item);
             if (compare != 0) return compare;
             compare = a.Uid.CompareTo(b.Uid);
             if (compare != 0) return compare;
             compare = a.Kind.CompareTo(b.Kind);
-            return compare != 0 ? compare : a.SectorIndex.CompareTo(b.SectorIndex);
+            if (compare != 0) return compare;
+            // The recursive walk starts at the last compound root. Both readers
+            // enumerate sectors in the same mounted archive order.
+            return a.Kind == RowKind.CompoundSign
+                ? b.SectorIndex.CompareTo(a.SectorIndex) : a.SectorIndex.CompareTo(b.SectorIndex);
         }
         public void Dispose()
         {
@@ -241,9 +245,13 @@ internal sealed class NavigationSectorIndex : IDisposable
             ReadSector(files, directory, paths[sector], token, OnItem, OnNode);
             void OnNode(ulong uid, ulong back, ulong forward) =>
                 parts.Add(new(uid, back, forward, sector, RowKind.Node));
-            void OnItem(MapItem item)
+            void OnItem(MapItem item, bool topLevel)
             {
-                if (item is not (Road or Prefab or Ferry)) return;
+                if (item is Sign)
+                {
+                    parts.Add(new(item.Uid, 0, 0, sector, topLevel ? RowKind.Sign : RowKind.CompoundSign));
+                    return;
+                }
                 parts.Add(new(item.Uid, 0, 0, sector, RowKind.Item));
                 if (item is Ferry ferry)
                 {
@@ -278,20 +286,24 @@ internal sealed class NavigationSectorIndex : IDisposable
             {
                 token.ThrowIfCancellationRequested();
                 offsets[2 * bucket] = output.Position;
-                while (current < rows.Length && Bucket(rows[current].Uid) == bucket && rows[current].Kind != RowKind.Item)
+                while (current < rows.Length && Bucket(rows[current].Uid) == bucket && rows[current].Kind < RowKind.Item)
                 {
                     int first = current++;
-                    while (current < rows.Length && rows[current].Uid == rows[first].Uid && rows[current].Kind != RowKind.Item) current++;
+                    while (current < rows.Length && rows[current].Uid == rows[first].Uid && rows[current].Kind < RowKind.Item) current++;
                     WriteNode(writer, rows.AsSpan(first, current - first), sectors, routeOwners);
                 }
                 offsets[2 * bucket + 1] = output.Position;
                 while (current < rows.Length && Bucket(rows[current].Uid) == bucket)
                 {
                     var item = rows[current++];
-                    if (current < rows.Length && rows[current].Uid == item.Uid)
-                        throw new InvalidDataException($"Native map item {item.Uid:X16} occurs twice.");
+                    while (current < rows.Length && rows[current].Uid == item.Uid)
+                    {
+                        if (rows[current++].Kind != RowKind.CompoundSign)
+                            throw new InvalidDataException($"Native map item {item.Uid:X16} occurs twice.");
+                    }
                     writer.Write(item.Uid);
                     WriteSector(writer, sectors[item.SectorIndex]);
+                    writer.Write(item.Kind is RowKind.Sign or RowKind.CompoundSign);
                 }
             }
         }
@@ -339,7 +351,7 @@ internal sealed class NavigationSectorIndex : IDisposable
     }
 
     private static void ReadSector(IFileSystem files, string directory, string basePath, CancellationToken token,
-        Action<MapItem> item, Action<ulong, ulong, ulong> node)
+        Action<MapItem, bool> item, Action<ulong, ulong, ulong> node)
     {
         // Asking the native reader for one sector at a time bounds the graph to that sector;
         // its Nodes cover .base, .aux and .snd, independent of each node's world position.
@@ -350,7 +362,11 @@ internal sealed class NavigationSectorIndex : IDisposable
         finally { evidence.End(); }
         token.ThrowIfCancellationRequested();
         if (evidence.Failures.Count != 0) throw new MapSectorReadException(evidence.Failures);
-        foreach (var record in map.MapItems.Values) { token.ThrowIfCancellationRequested(); item(record); }
+        foreach (var record in LoadedMapItems.Enumerate(map.MapItems.Values))
+        {
+            token.ThrowIfCancellationRequested();
+            if (record is Road or Prefab or Ferry or Sign) item(record, map.MapItems.ContainsKey(record.Uid));
+        }
         foreach (Node record in map.Nodes.Values)
         {
             token.ThrowIfCancellationRequested();
@@ -364,7 +380,8 @@ internal sealed class NavigationSectorIndex : IDisposable
         protected override bool PostProcessItem(MapItem item)
         {
             token.ThrowIfCancellationRequested();
-            return item is Road or Prefab or Ferry;
+            return item is Road or Prefab or Ferry or Sign ||
+                item is Compound compound && LoadedMapItems.RetainSupplementSigns(compound);
         }
     }
 

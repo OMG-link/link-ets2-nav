@@ -73,7 +73,7 @@ public sealed class NearbyCameraScanner
     public NearbyCameraScanner(GameDataManager data)=>this.data=data;
     public RouteJourneyEstimator? JourneyEstimator=>data.JourneyEstimator;
     public FerryJourneyIndex? Ferries=>data.Ferries;
-    public void Prepare(CancellationToken cancellationToken=default)=>data.Prepare(cancellationToken);
+    public void Prepare(CancellationToken cancellationToken=default)=>data.PrepareSignAssociations(cancellationToken);
 
     public NearbyMapSnapshot ReadNearby(Vector3 playerPosition, float radiusMeters = 1000,
         CancellationToken cancellationToken = default, MapScanCoverage? coverage = null)
@@ -90,6 +90,7 @@ public sealed class NearbyCameraScanner
         if (map == null || !sectors.SequenceEqual(loadedSectors))
         {
             var nextMap=data.ReadWindow(sectors);
+            var signWindow = new AssociatedSignProjection.Window(data, nextMap, cancellationToken);
             var typedIssues=new List<MapQueryIssue>();
             Func<ulong,MapQueryIssue> need=uid=>data.DescribeMissingConnection(nextMap,uid);
             companies=data.Companies.Build(nextMap);
@@ -131,10 +132,11 @@ public sealed class NearbyCameraScanner
             typedIssues.AddRange(seams.Prepare(nextMap.MapItems.Values.OfType<Prefab>(), cancellationToken));
             var permissions=PrefabPlayerAccessWindow.Build(prefabSources,speedReader.RoadLanePlayerAccess,
                 speedReader.RoadPlayerAccess,speedReader.RulePlayerAccess,data.Map.ConnectedItems,issues.Add,cancellationToken,seams);
+            PrefabPlayerProjection AccessFor(ulong uid) => signWindow.AccessFor(uid) ?? permissions[uid];
             foreach(var source in prefabSources)
             {
                 cancellationToken.ThrowIfCancellationRequested();var prefab=source.Prefab;string resource=prefabResources[prefab.Uid];
-                var access=permissions[prefab.Uid];var key=(prefab.Uid,access.CacheKey);
+                var access=AccessFor(prefab.Uid);var key=(prefab.Uid,access.CacheKey);
                 if (masksReady || !prefab.CustomSemaphores)
                     signalPrefabs.Add((data.ResolvePrefabSignals(prefab, resource, speedReader.CountryNames, knownMasks), access));
                 gates.AddRange(TollGateMap.Build(prefab, resource, access, data.World.SemaphoreProfiles, IsRemoved)
@@ -156,7 +158,7 @@ public sealed class NearbyCameraScanner
             typedIssues.AddRange(roundaboutIndex.MapIssues);
             var builtRoundabouts = roundaboutIndex.Structures;
             var roundaboutMembers = builtRoundabouts.SelectMany(ring => ring.PrefabUids).ToHashSet();
-            var v3=new JunctionV3Planner(prefabSources.Select(source=>source with{Descriptor=permissions[source.Prefab.Uid].Descriptor}),
+            var v3=new JunctionV3Planner(prefabSources.Select(source=>source with{Descriptor=AccessFor(source.Prefab.Uid).Descriptor}),
                 data.Map.ConnectedItems,node=>GameDataManager.DescribeMissingNativeObjects(nextMap,node),
                 roundaboutMembers,uid=>prefabResources[uid],data.MapVersion);
 
@@ -213,7 +215,7 @@ public sealed class NearbyCameraScanner
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var prefab = source.Prefab;
-                var access = permissions[prefab.Uid];
+                var access = AccessFor(prefab.Uid);
                 var paths = nextGeometry[(prefab.Uid, access.CacheKey)].Paths.Select(edge => edge with
                 {
                     LanePaths = edge.LanePaths.Select(path => path with { LaneSeams = seams }).ToArray()
@@ -226,7 +228,7 @@ public sealed class NearbyCameraScanner
                 junctions.SelectMany(e=>e.Points).Concat(nextMap.MapItems.Values.OfType<Road>().Where(r=>r.Node is Node&&r.ForwardNode is Node)
                     .SelectMany(r=>Enumerable.Range(0,Math.Clamp((int)Math.Ceiling(r.Length/100),1,256)+1)
                         .Select(i=>r.InterpolateCurve((float)i/Math.Clamp((int)Math.Ceiling(r.Length/100),1,256)).Position))).Append(playerPosition),cancellationToken);
-            var builtLimits = ProjectedSignBuilder.Build(data.ReadSpeedLimits(nextMap,regionData,cancellationToken),junctions,cancellationToken);
+            var builtLimits = signWindow.Build(junctions,regionData,cancellationToken);
             var builtSignals = TrafficSignalMap.ForPlayer(signalPrefabs);
             tollGates = new(gates);
             // One annotated geometry graph per map version, shared with navigation consumers.

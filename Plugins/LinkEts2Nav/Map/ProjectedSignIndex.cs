@@ -10,7 +10,7 @@ internal readonly record struct LimitEdgeKey(string Id,ulong Start,ulong End)
 /// <summary>A sign projected onto one directed road/PPD connection, not a propagated speed interval.</summary>
 public sealed record ProjectedLimitSign(string SignId,double AlongMeters,Vector3 Position,LimitAction Action);
 
-internal sealed class DirectedSignEvents(IReadOnlyList<PrefabLanePath> lanes)
+internal sealed class DirectedSignEvents(IReadOnlyList<PrefabLanePath> lanes, bool matchNativeLane = false)
 {
     private readonly List<ProjectedLimitSign> passage=[];
     private Dictionary<PrefabLanePath,List<ProjectedLimitSign>>? byLane;
@@ -29,8 +29,19 @@ internal sealed class DirectedSignEvents(IReadOnlyList<PrefabLanePath> lanes)
         passage.Sort(Compare);
         if(byLane is not null)foreach(var signs in byLane.Values)signs.Sort(Compare);
     }
-    public bool Contains(PrefabLanePath? lane)=>lane is null||lanes.Contains(lane,ReferenceEqualityComparer.Instance);
-    public IReadOnlyList<ProjectedLimitSign> On(PrefabLanePath? lane)=>lane is null?passage:byLane?.GetValueOrDefault(lane)??[];
+    public bool Contains(PrefabLanePath? lane) => lane is null || Resolve(lane) is not null;
+    public IReadOnlyList<ProjectedLimitSign> On(PrefabLanePath? lane)
+        => lane is null ? passage : byLane is not null && Resolve(lane) is {} native ? byLane.GetValueOrDefault(native) ?? [] : [];
+
+    private PrefabLanePath? Resolve(PrefabLanePath lane)
+    {
+        if (lanes.Contains(lane, ReferenceEqualityComparer.Instance)) return lane;
+        if (!matchNativeLane) return null;
+        return lanes.SingleOrDefault(candidate => candidate.PrefabUid == lane.PrefabUid
+            && candidate.EntryNodeUid == lane.EntryNodeUid && candidate.ExitNodeUid == lane.ExitNodeUid
+            && candidate.EntryLane == lane.EntryLane && candidate.ExitLane == lane.ExitLane
+            && candidate.CurveIndices.SequenceEqual(lane.CurveIndices));
+    }
 }
 
 public sealed class ProjectedSignIndex

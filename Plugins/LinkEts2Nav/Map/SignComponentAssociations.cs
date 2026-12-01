@@ -1,0 +1,251 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Numerics;
+using System.Security.Cryptography;
+using System.Text;
+using LinkEts2Nav.Core;
+
+namespace LinkEts2Nav.Map;
+
+internal readonly record struct SignIdentity(ulong Uid, int Locator = -1) : IComparable<SignIdentity>
+{
+    public int CompareTo(SignIdentity other)
+    {
+        int byUid = Uid.CompareTo(other.Uid);
+        return byUid != 0 ? byUid : Locator.CompareTo(other.Locator);
+    }
+
+    public override string ToString() => Locator < 0 ? Uid.ToString("X16") : FormattableString.Invariant($"ppd:{Uid:X16}:{Locator}");
+}
+
+internal readonly record struct SignComponentPair(SignIdentity Sign, ulong Component);
+internal readonly record struct SignPosition(SignIdentity Id, Vector3 Position);
+
+/// <summary>The persistent payload contains only sign/component pairs. The indexes are derived on open.</summary>
+internal sealed class SignComponentAssociations
+{
+    // Bump in the same commit as any change to the set of pairs produced from identical inputs.
+    internal const int BuildVersion = 1;
+    private const ulong Magic = 0x314E47495356414E; // NAVSIGN1
+    private const int PairBytes = sizeof(ulong) * 2 + sizeof(int);
+    private const int DigestBytes = 32;
+    private const int HeaderBytes = sizeof(ulong) + sizeof(int) + DigestBytes + sizeof(int);
+    private readonly ILookup<SignIdentity, ulong> bySign;
+    private readonly ILookup<ulong, SignIdentity> byComponent;
+
+    internal SignComponentAssociations(SignComponentPair[] pairs)
+    {
+        Pairs = pairs;
+        bySign = pairs.ToLookup(pair => pair.Sign, pair => pair.Component);
+        byComponent = pairs.ToLookup(pair => pair.Component, pair => pair.Sign);
+    }
+
+    internal IReadOnlyList<SignComponentPair> Pairs { get; }
+    internal IEnumerable<ulong> Components(SignIdentity sign) => bySign[sign];
+    internal IEnumerable<SignIdentity> Signs(ulong component) => byComponent[component];
+
+    internal static SignComponentAssociations OpenOrBuild(string? directory, Func<byte[]>? fingerprint,
+        Func<SignComponentPair[]> build, CancellationToken token, Action<string>? report = null,
+        int version = BuildVersion, Action<SignComponentAssociations>? validate = null)
+    {
+        token.ThrowIfCancellationRequested();
+        if (directory is null || fingerprint is null)
+        {
+            var associations = new SignComponentAssociations(build());
+            token.ThrowIfCancellationRequested();
+            validate?.Invoke(associations);
+            return associations;
+        }
+
+        var clock = Stopwatch.StartNew();
+        byte[] identity = fingerprint();
+        string file = Path.Combine(directory, $"{Convert.ToHexString(identity)}.v{version}.bin");
+        void CheckInputs()
+        {
+            token.ThrowIfCancellationRequested();
+            if (!identity.AsSpan().SequenceEqual(fingerprint()))
+                throw new InvalidDataException("Map inputs changed while preparing sign-component associations.");
+        }
+
+        SignComponentAssociations? cached = null;
+        try { cached = new(Read(file, identity, version, token)); }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or InvalidDataException or EndOfStreamException) { }
+        if (cached is not null)
+        {
+            report?.Invoke($"Sign association cache hit: {cached.Pairs.Count} pairs in {clock.Elapsed.TotalSeconds:F3}s.");
+            validate?.Invoke(cached);
+            CheckInputs();
+            return cached;
+        }
+
+        var pairs = build().Distinct().OrderBy(pair => pair.Sign).ThenBy(pair => pair.Component).ToArray();
+        Directory.CreateDirectory(directory);
+        string temporary = file + $".{Guid.NewGuid():N}.tmp";
+        clock.Restart();
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                writer.Write(Magic);
+                writer.Write(version);
+                writer.Write(identity);
+                writer.Write(pairs.Length);
+                Span<byte> row = stackalloc byte[PairBytes];
+                foreach (var pair in pairs)
+                {
+                    token.ThrowIfCancellationRequested();
+                    WritePair(row, pair);
+                    hash.AppendData(row);
+                    writer.Write(row);
+                }
+                writer.Write(hash.GetHashAndReset());
+                writer.Flush();
+                stream.Flush(flushToDisk: true);
+            }
+            var validated = new SignComponentAssociations(Read(temporary, identity, version, token));
+            TimeSpan writeElapsed = clock.Elapsed;
+            validate?.Invoke(validated);
+            CheckInputs();
+            File.Move(temporary, file, overwrite: true);
+            report?.Invoke($"Sign association cache write and validation: {validated.Pairs.Count} pairs in {writeElapsed.TotalSeconds:F3}s.");
+            return validated;
+        }
+        finally { File.Delete(temporary); }
+    }
+
+    private static SignComponentPair[] Read(string file, byte[] identity, int version, CancellationToken token)
+    {
+        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        using var reader = new BinaryReader(stream);
+        if (reader.ReadUInt64() != Magic || reader.ReadInt32() != version ||
+            !reader.ReadBytes(DigestBytes).AsSpan().SequenceEqual(identity))
+            throw new InvalidDataException("Invalid sign association cache identity.");
+        int count = reader.ReadInt32();
+        if (count < 0 || stream.Length != HeaderBytes + (long)count * PairBytes + DigestBytes)
+            throw new InvalidDataException("Invalid sign association cache length.");
+
+        var pairs = new SignComponentPair[count];
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        Span<byte> row = stackalloc byte[PairBytes];
+        for (int i = 0; i < count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            stream.ReadExactly(row);
+            hash.AppendData(row);
+            var pair = ReadPair(row);
+            if (pair.Sign.Uid == 0 || pair.Component == 0 || pair.Sign.Locator < -1 ||
+                i > 0 && (pair.Sign.CompareTo(pairs[i - 1].Sign) < 0 ||
+                    pair.Sign == pairs[i - 1].Sign && pair.Component <= pairs[i - 1].Component))
+                throw new InvalidDataException("Invalid or unordered sign association cache record.");
+            pairs[i] = pair;
+        }
+
+        if (!reader.ReadBytes(DigestBytes).AsSpan().SequenceEqual(hash.GetHashAndReset()))
+            throw new InvalidDataException("Invalid sign association cache checksum.");
+        return pairs;
+    }
+
+    private static void WritePair(Span<byte> row, SignComponentPair pair)
+    {
+        BinaryPrimitives.WriteUInt64LittleEndian(row, pair.Sign.Uid);
+        BinaryPrimitives.WriteInt32LittleEndian(row[8..], pair.Sign.Locator);
+        BinaryPrimitives.WriteUInt64LittleEndian(row[12..], pair.Component);
+    }
+
+    private static SignComponentPair ReadPair(ReadOnlySpan<byte> row)
+        => new(new(BinaryPrimitives.ReadUInt64LittleEndian(row),
+                BinaryPrimitives.ReadInt32LittleEndian(row[8..])),
+            BinaryPrimitives.ReadUInt64LittleEndian(row[12..]));
+}
+
+internal sealed class SignComponentShape
+{
+    internal const double Radius = 18;
+    private const double GridPadding = 0.0625;
+    internal ulong Uid { get; }
+    internal Vector2[][] Lines { get; }
+    internal (double MinX, double MinZ, double MaxX, double MaxZ) Bounds { get; }
+
+    internal SignComponentShape(ulong uid, IEnumerable<IReadOnlyList<Vector3>> lines)
+    {
+        Uid = uid;
+        Lines = lines.Where(line => line.Count >= 2).Select(line =>
+            line.Select(point => new Vector2(point.X, point.Z)).ToArray()).ToArray();
+        double minX = double.PositiveInfinity, minZ = double.PositiveInfinity;
+        double maxX = double.NegativeInfinity, maxZ = double.NegativeInfinity;
+        foreach (var line in Lines)
+        foreach (var p in line)
+        {
+            if (!float.IsFinite(p.X) || !float.IsFinite(p.Y))
+                throw new NavigationContractException($"Component {uid:X16} has a nonfinite sign-association point.");
+            minX = Math.Min(minX, p.X);
+            minZ = Math.Min(minZ, p.Y);
+            maxX = Math.Max(maxX, p.X);
+            maxZ = Math.Max(maxZ, p.Y);
+        }
+        double expanded = Radius + GridPadding;
+        Bounds = (minX - expanded, minZ - expanded, maxX + expanded, maxZ + expanded);
+    }
+
+    internal bool WithinRadius(Vector3 point)
+    {
+        foreach (var line in Lines)
+        for (int i = 1; i < line.Length; i++)
+        {
+            var a = line[i - 1];
+            var b = line[i];
+            double x = (double)point.X - a.X, z = (double)point.Z - a.Y;
+            double dx = (double)b.X - a.X, dz = (double)b.Y - a.Y;
+            double lengthSquared = dx * dx + dz * dz;
+            double t = lengthSquared == 0 ? 0 : Math.Clamp((x * dx + z * dz) / lengthSquared, 0, 1);
+            x -= t * dx;
+            z -= t * dz;
+            if (x * x + z * z <= Radius * Radius) return true;
+        }
+        return false;
+    }
+}
+
+internal sealed class SignComponentGrid
+{
+    private const double CellSize = 128;
+    private readonly Dictionary<(int X, int Z), List<ulong>> cells = [];
+    private readonly Dictionary<ulong, SignComponentShape> components = [];
+
+    internal SignComponentGrid(IEnumerable<SignComponentShape> geometry, CancellationToken token)
+    {
+        foreach (var component in geometry)
+        {
+            token.ThrowIfCancellationRequested();
+            if (component.Lines.Length == 0) continue;
+            components.Add(component.Uid, component);
+            var bounds = component.Bounds;
+            int lastX = Cell(bounds.MaxX), lastZ = Cell(bounds.MaxZ);
+            for (int x = Cell(bounds.MinX); x <= lastX; x++)
+            for (int z = Cell(bounds.MinZ); z <= lastZ; z++)
+            {
+                if (!cells.TryGetValue((x, z), out var list)) cells.Add((x, z), list = []);
+                list.Add(component.Uid);
+            }
+        }
+    }
+
+    internal SignComponentPair[] Match(IEnumerable<SignPosition> signs, CancellationToken token)
+    {
+        var pairs = new List<SignComponentPair>();
+        foreach (var sign in signs)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!float.IsFinite(sign.Position.X) || !float.IsFinite(sign.Position.Z))
+                throw new NavigationContractException($"Sign {sign.Id} has a nonfinite position.");
+            if (!cells.TryGetValue((Cell(sign.Position.X), Cell(sign.Position.Z)), out var candidates)) continue;
+            foreach (ulong uid in candidates)
+                if (components[uid].WithinRadius(sign.Position)) pairs.Add(new(sign.Id, uid));
+        }
+        return pairs.Distinct().OrderBy(pair => pair.Sign).ThenBy(pair => pair.Component).ToArray();
+    }
+
+    private static int Cell(double value) => checked((int)Math.Floor(value / CellSize));
+}

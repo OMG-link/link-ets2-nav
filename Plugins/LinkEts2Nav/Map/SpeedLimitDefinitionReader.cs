@@ -119,12 +119,18 @@ public sealed class SpeedLimitDefinitionReader
     public SpeedLimitData Build(TruckLib.ScsMap.Map map) => Build(map,CancellationToken.None);
 
     public SpeedLimitData Build(TruckLib.ScsMap.Map map,CancellationToken cancellationToken, TruckLib.ScsMap.Map? hostMap = null, IReadOnlyList<LimitRegion>? regionsOverride = null)
+        => Build(map, LoadedMapItems.Enumerate(map.MapItems.Values).OfType<Sign>()
+            .Where(sign => sign.Node is Node).Select(ReadSign).OfType<LimitSign>(),
+            cancellationToken, hostMap, regionsOverride);
+
+    internal SpeedLimitData Build(TruckLib.ScsMap.Map map, IEnumerable<LimitSign> placedSigns,
+        CancellationToken cancellationToken, TruckLib.ScsMap.Map? hostMap, IReadOnlyList<LimitRegion>? regionsOverride)
     {
         var roads=new Dictionary<ulong,LimitRoad>();
         foreach(var road in map.MapItems.Values.OfType<Road>().Where(r=>r.Node is Node&&r.ForwardNode is Node))
         {
-            int count=Math.Clamp((int)Math.Ceiling(road.Length/5),16,256);
-            var points=Enumerable.Range(0,count+1).Select(i=>road.InterpolateCurve((float)i/count).Position).ToArray();
+            cancellationToken.ThrowIfCancellationRequested();
+            var points=SampleRoadReference(road);
             var left=RoadClass(road,true);var right=RoadClass(road,false);
             string? cls=left==right?left:left??right;
             roads[road.Uid]=new(new(road.Uid.ToString("X16"),road.Node.Uid,road.ForwardNode.Uid,points),cls)
@@ -132,26 +138,40 @@ public sealed class SpeedLimitDefinitionReader
               DirectionalClasses=road.LeftHandTraffic?new(left,right):new(right,left),
               ForwardTraffic=HasLanes(road,road.LeftHandTraffic),ReverseTraffic=HasLanes(road,!road.LeftHandTraffic) };
         }
-        var placedSigns=new List<LimitSign>();
-        foreach(var sign in LoadedMapItems.Enumerate(map.MapItems.Values).OfType<Sign>().Where(s=>s.Node is Node))
-            if(signs.TryGetValue(sign.Model.ToString(),out var action)&&action.Relevant)
-            {
-                bool hasTemplate=!string.IsNullOrEmpty(sign.SignTemplate)||sign.SignOverrides?.Count>0;
-                // A fixed urban transition belongs to the sign model's traffic_rule.
-                // Its editable template supplies the city name/layout, not the urban state.
-                // Keep the conservative template check for numeric or unresolved rules.
-                bool fixedUrban=action.Urban.HasValue&&!action.Unsupported&&(action.SetKph is null
-                    ||citySignNames.TrafficRule(sign)==signRules.GetValueOrDefault(sign.Model.ToString()));
-                placedSigns.Add(new(sign.Uid.ToString("X16"),sign.Node.Position,Vector3.Transform(-Vector3.UnitZ,sign.Node.Rotation),
-                    sign.FollowRoadDir,action,hasTemplate&&!fixedUrban){CityName=action.Urban==true?citySignNames.Read(sign):null});
-            }
         var regions=regionsOverride??ReadRegions(map);
         PrepareHost(hostMap, cancellationToken);
         var countryIndex=RoadCountryIndex.Build(map,countryNames,cancellationToken);
         foreach(ulong uid in roads.Keys.ToArray())
             roads[uid]=roads[uid] with{CountryQuery=()=>countryIndex.QueryCountry(uid)};
-        return new(roads,placedSigns,regions,limits,null);
+        return new(roads,placedSigns.ToArray(),regions,limits,null);
     }
+    internal static Vector3[] SampleRoadReference(Road road)
+    {
+        int count = Math.Clamp((int)Math.Ceiling(road.Length / 5), 16, 256);
+        return Enumerable.Range(0, count + 1).Select(i => road.InterpolateCurve((float)i / count).Position).ToArray();
+    }
+
+    internal LimitSign? ReadSign(Sign sign)
+    {
+        string model = sign.Model.ToString();
+        if (!signs.TryGetValue(model, out var action) || !action.Relevant) return null;
+
+        bool hasTemplate = !string.IsNullOrEmpty(sign.SignTemplate) || sign.SignOverrides?.Count > 0;
+        // A fixed urban transition belongs to the model rule. Its editable template
+        // supplies the city name/layout. Numeric or unresolved rules need the template check.
+        bool fixedUrban = action.Urban.HasValue && !action.Unsupported && (action.SetKph is null ||
+            citySignNames.TrafficRule(sign) == signRules.GetValueOrDefault(model));
+        return new(new SignIdentity(sign.Uid).ToString(), sign.Node.Position,
+            Vector3.Transform(-Vector3.UnitZ, sign.Node.Rotation), sign.FollowRoadDir, action, hasTemplate && !fixedUrban)
+        {
+            CityName = action.Urban == true ? citySignNames.Read(sign) : null
+        };
+    }
+
+    internal LimitSign? ReadSign(PrefabSignLocator locator)
+        => signs.TryGetValue(locator.Model, out var action) && action.Relevant
+            ? new(locator.Id.ToString(), locator.Position, locator.Direction, false, action) : null;
+
     public IReadOnlyList<LimitRegion> ReadRegions(TruckLib.ScsMap.Map map)
     {
         var regions=new List<LimitRegion>();

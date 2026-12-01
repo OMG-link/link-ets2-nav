@@ -220,25 +220,8 @@ public static class PrefabPathGeometry
             var points = new List<Vector3>();
             foreach (int index in chain)
             {
-                var curve = curves[index];
-                var startDirection = Vector3.Transform(-Vector3.UnitZ, curve.StartRotation);
-                var endDirection = Vector3.Transform(-Vector3.UnitZ, curve.EndRotation);
-                if (!Finite(startDirection) || !Finite(endDirection)
-                    || !Finite(placement.ToWorldDirection(startDirection)) || !Finite(placement.ToWorldDirection(endDirection)))
-                    throw Unsupported($"curve {index} has a nonfinite endpoint tangent");
-                int samples = Math.Clamp((int)Math.Ceiling(curve.Length / 3), 4, 256);
-                for (int i = 0; i <= samples; i++)
-                {
-                    float t = (float)i / samples, t2 = t * t, t3 = t2 * t;
-                    var position = (2*t3 - 3*t2 + 1)*curve.StartPosition
-                        + (t3 - 2*t2 + t)*startDirection*curve.Length
-                        + (-2*t3 + 3*t2)*curve.EndPosition
-                        + (t3 - t2)*endDirection*curve.Length;
-                    var worldPosition=placement.ToWorld(position);
-                    if (!Finite(worldPosition))
-                        throw Unsupported($"curve {index} at t={t} has nonfinite sampled coordinates");
-                    points.Add(worldPosition);
-                }
+                foreach (var point in SampleCurve(curves[index], placement))
+                    points.Add(point);
             }
             if (points.Count < 2) throw Unsupported("passage geometry has fewer than two points");
             // Grade the actual sampled lane chain, never an invented node-to-node edge.
@@ -262,6 +245,28 @@ public static class PrefabPathGeometry
 
         NotSupportedException Unsupported(string reason)
             =>new($"Prefab {prefab.Uid:X16}, interfaces {prefab.Nodes[from].Uid:X16} to {prefab.Nodes[to].Uid:X16}, curves [{string.Join(',',chain)}]: {reason}.");
+    }
+
+    // All permitted passage variants use these same XZ samples. Grading of the
+    // chosen passage only adjusts Y. Each returned array is a separate polyline.
+    internal static Vector3[] SampleCurve(NavCurve curve, PrefabPlacement placement)
+    {
+        var startDirection = Vector3.Transform(-Vector3.UnitZ, curve.StartRotation);
+        var endDirection = Vector3.Transform(-Vector3.UnitZ, curve.EndRotation);
+        int samples = Math.Clamp((int)Math.Ceiling(curve.Length / 3), 4, 256);
+        var points = new Vector3[samples + 1];
+        for (int i = 0; i <= samples; i++)
+        {
+            float t = (float)i / samples, t2 = t * t, t3 = t2 * t;
+            var position = (2*t3 - 3*t2 + 1)*curve.StartPosition
+                + (t3 - 2*t2 + t)*startDirection*curve.Length
+                + (-2*t3 + 3*t2)*curve.EndPosition
+                + (t3 - t2)*endDirection*curve.Length;
+            points[i] = placement.ToWorld(position);
+            if (!Finite(points[i]))
+                throw new NavigationContractException($"PPD curve at t={t} has nonfinite sampled coordinates.");
+        }
+        return points;
     }
 
     private static bool Finite(Vector3 p)=>float.IsFinite(p.X)&&float.IsFinite(p.Y)&&float.IsFinite(p.Z);

@@ -102,6 +102,9 @@ public sealed record SpeedLimitData(
 {
     public ProjectedSignIndex? SignProjections { get; init; }
     public LimitRegionIndex? RegionIndex { get; init; }
+    internal SpeedLimitData RequireProjection()
+        => SignProjections is not null || Error is not null ? this
+            : throw new NavigationContractException("The active map window has no prepared sign projection.");
     public IReadOnlyList<string> Diagnostics { get; init; } = [];
     public static SpeedLimitData Empty { get; } = new(new Dictionary<ulong,LimitRoad>(),[],[],
         new Dictionary<string,TruckSpeedLimit>(),null,"Speed limit resources have not loaded");

@@ -10,15 +10,17 @@ internal static class SignProjector
     internal const float InterfaceToleranceMeters=2;
     private static readonly PrefabLanePath?[] RoadReference=[null];
     private sealed record Binding(int Edge,PrefabLanePath? Lane,double At,Vector3 Position,float Error,float Dot,bool AtEntry,bool AtExit);
-    public static SignProjection Build(SpeedLimitData data,DirectedRoad[] graph,CancellationToken token)
+    public static SignProjection Build(SpeedLimitData data, DirectedRoad[] graph, CancellationToken token,
+        Func<LimitSign, IEnumerable<int>>? candidatesFor = null)
     {
-        var events=graph.Select(edge=>new DirectedSignEvents(edge.LanePaths)).ToArray();
+        var events=graph.Select(edge=>new DirectedSignEvents(edge.LanePaths, candidatesFor is not null)).ToArray();
+        var all = Enumerable.Range(0, graph.Length);
         var warnings=new HashSet<string>(StringComparer.Ordinal);
         foreach(var sign in data.Signs)
         {
             token.ThrowIfCancellationRequested();
             var candidates=new List<Binding>();
-            for(int i=0;i<graph.Length;i++)
+            foreach (int i in candidatesFor?.Invoke(sign) ?? all)
             {
                 var edge=graph[i];
                 if(sign.RoadId is not null&&sign.RoadId!=edge.Id)continue;

@@ -32,7 +32,7 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
             previousMap = nearby.Map;
             paths?.Dispose();
             paths = new RoadPathSource(nearby);
-            speedLimits = new SpeedLimitResolver(nearby.SpeedLimits, paths);
+            speedLimits = new SpeedLimitResolver(nearby.Data is null ? nearby.SpeedLimits : nearby.SpeedLimits.RequireProjection(), paths);
         }
         bool hasRoute = data.RouteAvailability == RouteAvailability.Available;
         bool usableRoute = hasRoute || data.RouteAvailability == RouteAvailability.None;

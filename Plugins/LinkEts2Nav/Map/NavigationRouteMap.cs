@@ -1,3 +1,4 @@
+using LinkEts2Nav.Core;
 using LinkEts2Nav.Runtime;
 using TruckLib;
 using TruckLib.ScsMap;
@@ -35,14 +36,26 @@ internal static class NavigationRouteMap
         return selection.Read();
     }
 
-    private enum Need { Node, Component, AdjacentRoad }
+    internal static NativeMap ReadSignInputs(IFileSystem files, string mapPath, NavigationSectorIndex index,
+        IEnumerable<ulong> components, IEnumerable<SignIdentity> signs, CancellationToken token)
+    {
+        using var reader = new NavigationSectorReader(files, mapPath, token);
+        var selection = new Selection(reader, index, token, includeSigns: true);
+        foreach (ulong uid in components)
+            selection.RequestIndexedItem(uid, Need.SignComponent);
+        foreach (var sign in signs)
+            selection.RequestIndexedItem(sign.Uid, Need.SignSource);
+        return selection.Read();
+    }
+
+    private enum Need { Node, AdjacentRoad, SignSource, Component, SignComponent }
 
     private sealed class Selection(NavigationSectorReader reader, NavigationSectorIndex index,
-        CancellationToken token)
+        CancellationToken token, bool includeSigns = false)
     {
         private readonly Dictionary<SectorCoordinate, List<(ulong Uid, Need Kind)>> pending = [];
         private readonly Dictionary<ulong, NavigationNodeLocation> nodes = [];
-        private readonly HashSet<ulong> items = [];
+        private readonly Dictionary<ulong, Need> items = [];
 
         internal bool RequestNode(ulong uid, Need owners)
         {
@@ -63,8 +76,19 @@ internal static class NavigationRouteMap
         internal void RequestItem(ulong uid, Need kind)
         {
             // All primary components are requested before the first adjacency is explored.
-            if (uid != 0 && items.Add(uid) && index.TryGetItem(uid, out var sector))
+            if (uid == 0 || items.TryGetValue(uid, out var previous) && (!includeSigns || previous >= kind)) return;
+            if (index.TryGetItem(uid, out var sector, kind == Need.SignSource))
+            {
+                items[uid] = kind;
                 Enqueue(sector, uid, kind);
+            }
+        }
+
+        internal void RequestIndexedItem(ulong uid, Need kind)
+        {
+            RequestItem(uid, kind);
+            if (!items.ContainsKey(uid))
+                throw new NavigationContractException($"Sign association object {uid:X16} has no native sector index entry.");
         }
 
         private void Enqueue(SectorCoordinate sector, ulong uid, Need kind)
@@ -78,7 +102,7 @@ internal static class NavigationRouteMap
             while (pending.Count > 0)
             {
                 token.ThrowIfCancellationRequested();
-                var sectors = pending.Keys.Take(SectorsPerBatch).ToArray();
+                var sectors = pending.Keys.Take(includeSigns ? 1 : SectorsPerBatch).ToArray();
                 ReadBatch(sectors);
             }
             reader.Bind();
@@ -88,7 +112,7 @@ internal static class NavigationRouteMap
         private void ReadBatch(SectorCoordinate[] sectors)
         {
             var candidates = new Dictionary<ulong, MapItem>();
-            var batch = reader.ReadBatch(sectors, candidates);
+            var batch = reader.ReadBatch(sectors, candidates, includeSigns);
             foreach (var (coordinate, sector) in batch.Sectors)
             {
                 sector.Map = reader.Result;
@@ -117,12 +141,19 @@ internal static class NavigationRouteMap
                             continue;
                         }
 
+                        if (includeSigns && items[uid] != kind) continue;
                         if (!candidates.TryGetValue(uid, out var item)) throw MissingIndexedObject(uid, sector);
-                        if (kind == Need.AdjacentRoad && item is not Road) continue;
-                        reader.Result.MapItems.Add(uid, item);
-                        var owners = kind == Need.Component ? Need.AdjacentRoad : Need.Node;
+                        if (kind == Need.AdjacentRoad && item is not Road ||
+                            kind == Need.SignComponent && item is not (Road or Prefab)) continue;
+                        reader.Result.MapItems.TryAdd(uid, item);
+                        var owners = kind switch
+                        {
+                            Need.Component => Need.AdjacentRoad,
+                            Need.SignComponent when item is Prefab => Need.SignComponent,
+                            _ => Need.Node
+                        };
                         foreach (var endpoint in HostMapView.NodesOf(item))
-                            if (!RequestNode(endpoint.Uid, owners))
+                            if (!(item is Sign && endpoint is Node) && !RequestNode(endpoint.Uid, owners))
                                 throw new InvalidDataException($"Physical node {endpoint.Uid:X16} of {item.Uid:X16} is missing from the map.");
                     }
                 }

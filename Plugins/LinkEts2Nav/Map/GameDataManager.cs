@@ -31,6 +31,11 @@ public sealed class GameDataManager:IDisposable
     private readonly IDisposable? owner;
     private readonly string mapPath;
     private bool prepared;
+    private readonly OfficialArchiveMount? mount;
+    private readonly string? signCacheDirectory;
+    private NavigationSectorIndex? signSectorIndex;
+    private NativeMap? signInputMap;
+    private SignComponentAssociations? signAssociations;
     private long parses;
     private SpeedLimitDefinitionReader? speedLimits;
     private CompanyPlaceReader? companies;
@@ -57,11 +62,13 @@ public sealed class GameDataManager:IDisposable
     public GameDataManager(IFileSystem source,IReadOnlyList<string>? activeMods=null,NativeMap? map=null,string mapPath="/map/europe.mbd")
         :this(source,activeMods,map,mapPath,null) { }
     private GameDataManager(IFileSystem source,IReadOnlyList<string>? activeMods,NativeMap? map,string mapPath,IDisposable? owner,
-        string? navigationIndexFile=null)
+        string? navigationIndexFile = null, OfficialArchiveMount? mount = null, string? signCacheDirectory = null)
     {
         mods=activeMods?.ToArray()??[];this.mapPath=mapPath;this.owner=owner;
         resources=new(this,()=>GameDefinitionFileSystem.Create(source,mods),mapPath);
         NavigationIndexFile=navigationIndexFile;
+        this.mount = mount;
+        this.signCacheDirectory = signCacheDirectory;
         Map=new(map,retainSupplementHistory:navigationIndexFile is null);
         world=new(()=>new WorldDefinitionIndex(this),LazyThreadSafetyMode.ExecutionAndPublication);
     }
@@ -80,13 +87,75 @@ public sealed class GameDataManager:IDisposable
         {
             const string mapPath="/map/europe.mbd";
             string? indexFile=onDemand?NavigationIndexPath(mount.ArchivePaths):null;
-            var manager=new GameDataManager(mount.FileSystem,mount.ActiveModPaths,map,mapPath,mount,indexFile)
+            var manager=new GameDataManager(mount.FileSystem,mount.ActiveModPaths,map,mapPath,mount,indexFile,mount,
+                Path.Combine(AppContext.BaseDirectory, "Cache", "LinkEts2Nav", "SignAssociations"))
                 {MapVersion=ReadGameVersion(gamePath)??"unversioned dataset"};
             transferred=true;
             return manager;
         }
         finally { if(!transferred)mount.Dispose(); }
     }
+
+    internal static GameDataManager ForSignAudit(OfficialArchiveMount mount, string directory)
+        => new(mount.FileSystem, mount.ActiveModPaths, null, "/map/europe.mbd", null, null, mount, directory);
+
+    internal SignComponentAssociations PrepareSignAssociations(CancellationToken token, Action<string>? report = null)
+    {
+        lock (preparation)
+        {
+            if (signAssociations is not null) return signAssociations;
+            Prepare(token);
+            report ??= message => System.Diagnostics.Trace.WriteLine(message);
+            byte[] Fingerprint() => SignAssociationInputs.Fingerprint(mapPath, mount!.ArchivePaths, mods, token);
+            byte[]? initialIdentity = mount is null ? null : Fingerprint();
+            NavigationSectorIndex? index = null;
+            try
+            {
+                var result = SignComponentAssociations.OpenOrBuild(signCacheDirectory,
+                    mount is null ? null : Fingerprint, Build, token, report, validate: OpenSectorIndex);
+                signSectorIndex = index;
+                signAssociations = result;
+                return result;
+            }
+            catch
+            {
+                index?.Dispose();
+                throw;
+            }
+
+            void OpenSectorIndex(SignComponentAssociations associations)
+            {
+                if (associations.Pairs.Count == 0 || mount is null) return;
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                string directory = Path.Combine(signCacheDirectory!, "Sectors");
+                string indexFile = mods.Count == 0 && NavigationIndexFile is not null
+                    ? NavigationIndexFile
+                    : Path.Combine(directory, Convert.ToHexString(initialIdentity!) + ".bin");
+                index = NavigationSectorIndex.OpenOrBuild(SequentialMapReads(), mapPath, indexFile, token);
+                if (!initialIdentity!.AsSpan().SequenceEqual(Fingerprint()))
+                    throw new InvalidDataException("Map inputs changed while preparing sign association lookup.");
+                report($"Sign association UID index: {clock.Elapsed.TotalSeconds:F3}s.");
+            }
+
+            SignComponentPair[] Build()
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                // Injected maps can supply the native input directly when there is no mounted archive.
+                var input = mount is null && !FileExists(mapPath) && !DirectoryExists(mapPath)
+                    ? new SignAssociationMap(this, Map.NativeBase ?? new NativeMap())
+                    : SignAssociationMap.Read(this, token);
+                report($"Sign association map read: {clock.Elapsed.TotalSeconds:F3}s.");
+                var pairs = input.Build(token, report);
+                if (mount is null) signInputMap = input.Native;
+                return pairs;
+            }
+        }
+    }
+
+    internal NativeMap ReadSignInputs(IEnumerable<ulong> components, IEnumerable<SignIdentity> signs, CancellationToken token)
+        => signSectorIndex is null
+            ? signInputMap ?? throw new InvalidOperationException("The sign association source was not prepared.")
+            : NavigationRouteMap.ReadSignInputs(SequentialMapReads(), mapPath, signSectorIndex, components, signs, token);
 
     internal static string? ReadGameVersion(string gamePath)
     {
@@ -264,8 +333,6 @@ public sealed class GameDataManager:IDisposable
             prepared=true;
         }
     }
-    internal SpeedLimitData ReadSpeedLimits(NativeMap window,IReadOnlyList<LimitRegion> regions,CancellationToken token)
-        =>SpeedLimits.Build(window,token,Map.NativeBase,regions);
     internal NativeMap ReadWindow(IEnumerable<SectorCoordinate> requested)
     {
         var sectors=OrderedSectors(requested);
@@ -304,7 +371,11 @@ public sealed class GameDataManager:IDisposable
     }
 
     internal MapWindowReadiness WindowReadiness(NativeMap window)=>windowReadiness.TryGetValue(window,out var value)?value:throw new InvalidOperationException("Unknown map read window.");
-    public void Dispose()=>owner?.Dispose();
+    public void Dispose()
+    {
+        try { signSectorIndex?.Dispose(); }
+        finally { owner?.Dispose(); }
+    }
     internal static MapQueryIssue DescribeMissingNativeObjects(NativeMap window,ulong boundaryUid)
     {
         if(!window.Nodes.TryGetValue(boundaryUid,out var raw)||raw is not Node node)

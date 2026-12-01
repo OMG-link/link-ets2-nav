@@ -9,7 +9,7 @@ namespace LinkEts2Nav.Probe;
 
 internal static class SignAssociationAudit
 {
-    private const string Usage = "?? audit-sign-associations [--cache <????> | --projection <????>] <ETS2 ????> [game.log.txt]";
+    private const string Usage = "用法：audit-sign-associations [--cache <缓存目录> | --projection <投影审计缓存目录>] <ETS2 安装目录> [game.log.txt]";
 
     internal static int Run(string[] args)
     {

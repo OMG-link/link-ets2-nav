@@ -208,6 +208,7 @@ public sealed class LaneMergeDetectorTests
         var plan=new LaneNavigationPlan([new(sideEdge.Id,side,0)],[],true,null);
         var observation=Assert.Single(new LaneMergeDetector().Find([sideEdge],[scene.Graph[0],sideRoad,mainEdge,sideEdge],plan));
         Assert.Equal(LaneMergeKind.Ramp,observation.Kind);Assert.False(observation.MoveLeft);
+        Assert.Equal([0],observation.SurvivingEntryOrders);
     }
     [Fact]
     public void MissingUpstreamCoverageDoesNotTurnLongUnknownRoadIntoRamp()

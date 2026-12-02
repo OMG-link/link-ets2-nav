@@ -11,6 +11,8 @@ if (args.FirstOrDefault() == "audit-sign-associations")
     return SignAssociationAudit.Run(args[1..]);
 if (args.FirstOrDefault() == "audit-traffic-signals")
     return TrafficSignalAudit.Run(args[1..]);
+if (args.FirstOrDefault() == "audit-local-merge-paths")
+    return LocalMergePathAudit.Run(args[1..]);
 if (args.FirstOrDefault() == "audit-prefab-lane-seams")
     return PrefabLaneSeamAudit.Run(args[1..]);
 
@@ -31,6 +33,7 @@ if (args.Length == 0 || args.Contains("--help"))
     Console.WriteLine("Speech V1: --speech-v1-budget <max characters/words> [--speech-v1-pack DIR|default --speech-v1-host DIR --speech-v1-config FILE --speech-v1-keys FILE --speech-v1-confirm yes --speech-v1-existing reuse|replace --speech-v1-overwrite-unknown yes].");
     Console.WriteLine("Replay regression fixtures: replay --help");
     Console.WriteLine("Official map junction lane audit: audit-junction-lanes --help");
+    Console.WriteLine("局部合流路径检查：audit-local-merge-paths --help");
     Console.WriteLine("标牌组件关联审计：audit-sign-associations --help");
     Console.WriteLine("--no-sign-cache 跳过现有标牌关联缓存，强制重建并写入新缓存。");
     Console.WriteLine("Reads local game archives only; does not start ETS2 or ETS2LA. Default mounts installed official archives, not the active profile. Explicit --archive order is highest priority first.");

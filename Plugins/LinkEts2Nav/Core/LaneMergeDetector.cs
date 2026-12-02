@@ -69,17 +69,18 @@ public sealed class LaneMergeDetector
 
     private static IReadOnlyList<Model> Build(IReadOnlyList<DirectedRoad> graph,Func<ulong,LinkEts2Nav.Map.MapQueryIssue>? missingConnection)
     {
-        var allPaths=graph.Where(e=>!e.ReturnsToEntry).SelectMany(e=>e.LanePaths).ToArray();
-        var lanes=allPaths.DistinctBy(p=>(p.PrefabUid,p.EntryNodeUid,p.EntryLane,p.ExitNodeUid,p.ExitLane)).ToArray();
+        var lanes=graph.Where(edge=>!edge.ReturnsToEntry)
+            .SelectMany(edge=>edge.LanePaths.Select(path=>(Edge:edge,Path:path)))
+            .DistinctBy(lane=>(lane.Path.PrefabUid,lane.Path.EntryNodeUid,lane.Path.EntryLane,lane.Path.ExitNodeUid,lane.Path.ExitLane)).ToArray();
         var result=new List<Model>();var origins=new LaneMergeOriginClassifier(new NativeLaneGraph(graph),missingConnection);
-        var continuity=lanes.Where(p=>p.NativeGeometry is not null).GroupBy(p=>p.PrefabUid)
+        var continuity=lanes.Select(lane=>lane.Path).Where(p=>p.NativeGeometry is not null).GroupBy(p=>p.PrefabUid)
             .ToDictionary(g=>g.Key,g=>LaneContinuity.Analyze(g.First().NativeGeometry!));
-        foreach(var group in lanes.GroupBy(p=>(p.PrefabUid,p.ExitNodeUid,p.ExitLane)))
+        foreach(var group in lanes.GroupBy(lane=>(lane.Path.PrefabUid,lane.Path.ExitNodeUid,lane.Path.ExitLane)))
         {
             var paths=group.ToArray();
             for(int a=0;a<paths.Length;a++)for(int b=a+1;b<paths.Length;b++)
             {
-                var x=paths[a];var y=paths[b];int common=0;
+                var (edge,x)=paths[a];var y=paths[b].Path;int common=0;
                 while(common<Math.Min(x.CurveIndices.Count,y.CurveIndices.Count)&&x.CurveIndices[^(common+1)]==y.CurveIndices[^(common+1)])common++;
                 if(common==0||common==Math.Min(x.CurveIndices.Count,y.CurveIndices.Count))continue;
                 int xi=x.Points.Count-1,yi=y.Points.Count-1;
@@ -88,7 +89,7 @@ public sealed class LaneMergeDetector
                 if(y.CurveStartPointIndices.Count==y.CurveIndices.Count)yi=y.CurveStartPointIndices[^common];
                 var xp=new LanePolyline(x.Points);var yp=new LanePolyline(y.Points);
                 double xa=xp.Along[xi],ya=yp.Along[yi];
-                var direction=NativeMergeContinuity.Read(x,y,common,continuity.GetValueOrDefault(x.PrefabUid),allPaths);
+                var direction=NativeMergeContinuity.Read(x,y,common,continuity.GetValueOrDefault(x.PrefabUid),edge.LanePaths);
                 if(direction is null)continue;
                 bool xEnds=direction.FirstEnds??true;
                 var ending=xEnds?x:y;var main=xEnds?y:x;int ei=xEnds?xi:yi,mi=xEnds?yi:xi;

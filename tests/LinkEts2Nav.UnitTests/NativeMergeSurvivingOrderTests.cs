@@ -65,12 +65,15 @@ public sealed class NativeMergeSurvivingOrderTests
     [Fact]
     public void LocallyAllDeadDoesNotKillAnUnrelatedUnchangedLane()
     {
-        var g=Geometry(true,Untouched());var a=Path(g,0,[0,2]);var b=Path(g,1,[1,2]);var c=Path(g,2,[3],exitLane:1);
-        var result=Read(g,a,b,c);Assert.True(result.AllDead);Assert.Null(result.FirstEnds);Assert.Null(result.MoveLeft);
+        var g=Geometry(true,Untouched(),Curve(4,new(-100,0,12),new(100,0,12),[],[]));
+        var a=Path(g,0,[0,2],count:4);var b=Path(g,1,[1,2],count:4);var c=Path(g,2,[3],count:4,exitLane:1);
+        var otherOutlet=Path(g,3,[4],count:4,exitLane:1,exit:30);
+        var result=Read(g,a,b,c,otherOutlet);Assert.True(result.AllDead);Assert.Null(result.FirstEnds);Assert.Null(result.MoveLeft);
         Assert.Equal([2],result.SurvivingOrders);
         var edge=new DirectedRoad("prefab:2A:0:1",10,20,a.Points){LanePaths=[a,b,c]};
+        var otherEdge=new DirectedRoad("prefab:2A:0:2",10,30,otherOutlet.Points){LanePaths=[otherOutlet]};
         var road=new DirectedRoad("road",5,10,[new(-700,0,0),new(-100,0,0)]);
-        var observed=Assert.Single(new LaneMergeDetector().Find([edge],[road,edge],new([new(edge.Id,a,0)],[],true,null)));
+        var observed=Assert.Single(new LaneMergeDetector().Find([edge],[road,edge,otherEdge],new([new(edge.Id,a,0)],[],true,null)));
         Assert.False(observed.AllIncomingLanesDie);Assert.Null(observed.MoveLeft);Assert.Equal([2],observed.SurvivingEntryOrders);
     }
     [Fact]

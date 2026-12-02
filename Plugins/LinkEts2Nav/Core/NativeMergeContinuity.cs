@@ -6,7 +6,7 @@ internal sealed record NativeMergeContinuity(bool? FirstEnds,bool? MoveLeft,bool
 {
     internal bool AllIncomingLanesDie {get;init;}
     internal static NativeMergeContinuity? Read(PrefabLanePath first,PrefabLanePath second,int common,
-        LaneContinuityResult? analysis,IReadOnlyList<PrefabLanePath> all)
+        LaneContinuityResult? analysis,IReadOnlyList<PrefabLanePath> entryToExitPaths)
     {
         if(analysis is null||analysis.MapIssue is not null)
             return new(null,null,false,[],analysis?.MapIssue?.Reason??"Native lane geometry is missing, so lane termination and continuation are unresolved");
@@ -48,7 +48,7 @@ internal sealed record NativeMergeContinuity(bool? FirstEnds,bool? MoveLeft,bool
         }
         // All lanes continuing along this carriageway matter, including lanes
         // untouched by this particular merge. Another outlet is a different choice.
-        var groups=all.Where(p=>p.PrefabUid==first.PrefabUid&&p.EntryNodeUid==first.EntryNodeUid&&p.ExitNodeUid==first.ExitNodeUid
+        var groups=entryToExitPaths.Where(p=>p.PrefabUid==first.PrefabUid&&p.EntryNodeUid==first.EntryNodeUid&&p.ExitNodeUid==first.ExitNodeUid
                 &&p.EntryLaneCount==first.EntryLaneCount&&p.EntryOrder>=0&&p.EntryOrder<first.EntryLaneCount)
             .Select(p=>(p.EntryOrder,Evidence:Continuation(p))).GroupBy(p=>p.EntryOrder).ToArray();
         var kept=groups.Where(g=>g.Any(p=>p.Evidence.Survives)).Select(g=>g.Key).Order().ToArray();

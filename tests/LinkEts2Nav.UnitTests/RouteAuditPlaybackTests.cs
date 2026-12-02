@@ -65,6 +65,8 @@ public sealed class RouteAuditPlaybackTests
             var counts = replay.RootElement.GetProperty("counts");
             Assert.Equal(1, counts.GetProperty("whole").GetInt32());
             Assert.Equal(38, counts.GetProperty("fragments").GetInt32());
+            Assert.Equal(0, counts.GetProperty("hybrid").GetInt32());
+            Assert.Equal(0d, replay.RootElement.GetProperty("ratios").GetProperty("hybrid").GetDouble());
         }
         finally { Directory.Delete(root, recursive: true); }
     }

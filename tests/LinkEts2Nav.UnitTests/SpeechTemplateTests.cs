@@ -241,6 +241,52 @@ public sealed class SpeechTemplateTests : IDisposable
         Assert.True(File.Exists(existing.Path));
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ReplayCountsHybridPlaybackAndContinuesToTheNextCue(int repetitions)
+    {
+        string model = Environment.GetEnvironmentVariable("ETS2NAV_TEST_KOKORO_MODEL") ?? "";
+        Assert.SkipUnless(Directory.Exists(model), "Set ETS2NAV_TEST_KOKORO_MODEL to a local Kokoro model directory.");
+
+        var cue = Wire.SpeechTemplates.ActionAtDistance.Instance.Create(
+            new Wire.SpeechValues.MeterAdvance("两百五十"), Wire.Spoken.Left.Instance);
+        Assert.Equal("两百五十米后，左转。", cue.Text);
+        const string next = "右转。";
+        string pack = Path.Combine(root, "pack");
+        await Build(pack, [Wire.Spoken.Left.Instance.AudioKey, next], 9);
+        await File.WriteAllTextAsync(Path.Combine(pack, "context-provenance.json"), "[]", Token);
+        string routes = Path.Combine(root, "routes.json");
+        string output = Path.Combine(root, "report.json");
+        string listening = Path.Combine(root, "listening");
+        var cues = Enumerable.Repeat(cue, repetitions).Append(new(next))
+            .Select((utterance, index) => new { text = utterance.Text, content = utterance.Content, triggerId = "cue-" + index });
+        await File.WriteAllTextAsync(routes, JsonSerializer.Serialize(new
+        {
+            seed = 432917, speechRoutes = new[] { new { attempt = 1, played = cues } }
+        }), Token);
+
+        Assert.Equal(0, V1SpeechReplay.Run(["--replay-speech-v1", "--routes", routes, "--output", output,
+            "--listening-dir", listening, "--model-dir", model, "--pack-dir", pack, "--cache-dir", Path.Combine(root, "cache")]));
+        using var report = JsonDocument.Parse(await File.ReadAllTextAsync(output, Token));
+        var replay = report.RootElement;
+        var played = replay.GetProperty("played").EnumerateArray().ToArray();
+        Assert.Equal(repetitions + 1, replay.GetProperty("total").GetInt32());
+        Assert.Equal(repetitions + 1, played.Length);
+        Assert.All(played[..repetitions], item =>
+        {
+            Assert.Equal(cue.Text, item.GetProperty("spokenText").GetString());
+            Assert.Equal("Hybrid", item.GetProperty("audioSource").GetString());
+            Assert.Equal("hybrid", item.GetProperty("category").GetString());
+        });
+        Assert.Equal(next, played[^1].GetProperty("spokenText").GetString());
+        Assert.Equal("whole", played[^1].GetProperty("category").GetString());
+        Assert.Equal(repetitions, replay.GetProperty("counts").GetProperty("hybrid").GetInt32());
+        Assert.Equal((double)repetitions / (repetitions + 1), replay.GetProperty("ratios").GetProperty("hybrid").GetDouble());
+        Assert.Empty(replay.GetProperty("auditions").EnumerateObject());
+        Assert.False(Directory.Exists(listening));
+    }
+
     private static Task Build(string folder, string[] keys, byte sample) => SpeechPackBuilder.BuildAsync(folder,
         "test", "voice", keys, (_, _) => Task.FromResult(new byte[] { sample, 1 }),
         reuseCachedAudio: false, cancellationToken: Token);

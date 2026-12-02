@@ -28,7 +28,7 @@ internal static class V1SpeechReplay
         var recordedTexts = listening is null ? [] : RecordedTexts(options.PackDirectory);
         var counts = new Dictionary<string,long>(StringComparer.Ordinal)
         {
-            ["whole"] = 0, ["fragments"] = 0, ["fallback"] = 0, ["dynamic"] = 0, ["tone"] = 0
+            ["whole"] = 0, ["fragments"] = 0, ["hybrid"] = 0, ["fallback"] = 0, ["dynamic"] = 0, ["tone"] = 0
         };
         KokoroSynthesis? synthesis = null;
         try
@@ -48,6 +48,7 @@ internal static class V1SpeechReplay
                             {
                                 SpeechAudioSource.Recording => "whole",
                                 SpeechAudioSource.RecordedFragments => "fragments",
+                                SpeechAudioSource.Hybrid => "hybrid",
                                 SpeechAudioSource.RecordedFallback => "fallback",
                                 SpeechAudioSource.LocalSynthesis => "dynamic",
                                 _ => throw new InvalidDataException("Unexpected V1 playback audio source.")

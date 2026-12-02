@@ -44,6 +44,7 @@ public sealed class GuidanceCoordinator
     private readonly Dictionary<string,string> lastQueued=new(StringComparer.Ordinal);
     private readonly HashSet<(string Source,string Id)> notifications=[];
     private const string SignalSource="position-signal";
+    private static readonly SpeechUtterance WeakSignal = SpeechTemplates.WeakSignal.Instance.Create();
     public GuidanceTimeline Timeline { get; }=new();
     public SpeechTriggerScheduler Scheduler { get; }=new();
     public event Action<QueuedGuidanceSpeech>? Queued;
@@ -98,6 +99,9 @@ public sealed class GuidanceCoordinator
     public void PrepareNotifications(string source,IReadOnlyList<string> texts)
         =>cache?.UpdatePlan("notification-preparation:"+source,texts,5);
     public bool IsPrepared(string text)=>cache?.IsReady(text)==true;
+    internal void PrepareNotification(string source, SpeechUtterance cue)
+        => cache?.UpdateRequests("notification-preparation:" + source, [new(cue.Text, cue, false, 5, null, 0)]);
+    internal bool IsPrepared(SpeechUtterance cue) => cache?.GetResult(cue).Audio is not null;
     public void Publish(GuidanceSourcePlan plan)
     {
         EnsureSession(plan.SessionId);playback?.BeginUpdate();
@@ -232,10 +236,11 @@ public sealed class GuidanceCoordinator
         playback?.SetPositionIndependentPlayback(knownRunning);
         // This notice is about missing placement data, so it must not require a usable placement.
         if(data.PositionSignal.IsWeak&&knownRunning)
-            Notify(SignalSource,data.SessionId,new("weak:"+data.PositionSignal.Episode,PositionSignalTracker.Text)
-                {AllowsStalePosition=true});
+            Notify(SignalSource,data.SessionId,new("weak:"+data.PositionSignal.Episode, WeakSignal.Text)
+                {AllowsStalePosition=true, Content = WeakSignal.Content});
         else if(!data.PositionSignal.IsWeak)WithdrawNotifications(SignalSource);
-        if(knownRunning && AnalysisAudioReady is null)cache?.UpdatePlan(SignalSource,[PositionSignalTracker.Text],-5);
+        if (knownRunning && AnalysisAudioReady is null)
+            cache?.UpdateRequests(SignalSource, [new(WeakSignal.Text, WeakSignal, false, -5, null, 0)]);
         else cache?.ClearPlan(SignalSource);
         var route = RouteFor(data);
         // Playback is released only after the whole trigger batch has been applied.

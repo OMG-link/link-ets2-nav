@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using LinkEts2Nav.Runtime;
+using LinkEts2Nav.Core;
 
-namespace LinkEts2Nav.Probe;
+namespace LinkEts2Nav.Runtime;
 
 /// <summary>Completes prepared audio without a device, with the same playback coverage and withdrawals as driving.</summary>
 internal sealed class AuditSpeechPlayback : IDisposable
@@ -53,10 +53,10 @@ internal sealed class AuditSpeechPlayback : IDisposable
         WaitUntil(() => cache.GetResult(utterance) is { Audio: not null } or { Unavailable: not null });
     }
 
-    internal void PrepareText(string text)
+    internal void PrepareCue(SpeechUtterance cue)
     {
-        cache.UpdatePlan("audit-fixed", [text], -20);
-        WaitUntil(() => cache.IsReady(text));
+        cache.UpdateRequests("audit-fixed", [new(cue.Text, cue, false, -20, null, 0)]);
+        WaitUntil(() => cache.GetResult(cue).Audio is not null);
     }
 
     public void FinishBatch()

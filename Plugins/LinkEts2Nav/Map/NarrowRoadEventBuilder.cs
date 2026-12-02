@@ -33,7 +33,7 @@ public static class NarrowRoadEventBuilder
                 entry=geometry;seen.Add(entry.Id);
             }
             string id=string.Create(CultureInfo.InvariantCulture,$"narrow-road:{entry.Id}:{entry.StartNodeUid:X16}:{entry.EndNodeUid:X16}:{entryAlong:F1}");
-            result.Add(new(id,Kind,entryAlong,along,Text));first=null;
+            result.Add(new(id, Kind, entryAlong, along, Text) { Speech = meters => Utterance(meters).Content });first=null;
         }
         foreach(var edge in route)
         {
@@ -48,6 +48,9 @@ public static class NarrowRoadEventBuilder
         }
         Finish();return result;
     }
-    public static string Text(int meters)=>meters<50?"即将进入窄路，请减速观察。":
-        NavigationPrompts.AtDistance(ManeuverKind.Straight,meters,0,"进入窄路，请减速观察");
+    public static string Text(int meters) => Utterance(meters).Text;
+    private static SpeechUtterance Utterance(int meters) => meters < 50
+        ? SpeechTemplates.NarrowRoadSoon.Instance.Create()
+        : SpeechTemplates.NarrowRoadAtDistance.Instance.Create(
+            new SpeechValues.MeterAdvance(NavigationPrompts.Distance(meters, round: false)[..^1]));
 }

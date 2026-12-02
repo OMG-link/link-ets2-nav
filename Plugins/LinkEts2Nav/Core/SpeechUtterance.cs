@@ -7,12 +7,20 @@ namespace LinkEts2Nav.Core;
 /// <summary>Rendered wording and the original content needed to assemble its audio.</summary>
 public sealed record SpeechUtterance(string Text, SpeechContent? Content = null)
 {
+    internal SpeechUtterance Or(SpeechUtterance alternative)
+    {
+        if (Content?.Template is null || alternative.Content?.Template is not { } fallback)
+            throw new InvalidOperationException("Name fallback requires two speech template instances.");
+        return this with { Content = Content with { TemplateFallback = fallback } };
+    }
+
     internal SpeechUtterance AudioKey => Content?.Journey is {} journey
         ? this with{Content=Content with{Journey=journey with{WorldMeters=0,RealSeconds=0}}}
         : this;
 }
 
-public sealed record SpeechContent(NamedSpeech? Names = null, JourneySpeech? Journey = null, CameraSpeech? Camera = null);
+public sealed record SpeechContent(NamedSpeech? Names = null, JourneySpeech? Journey = null, CameraSpeech? Camera = null,
+    SpeechTemplateUse? Template = null, SpeechTemplateUse? TemplateFallback = null);
 
 public sealed record NamedSpeech(string Prefix, string First, string Suffix, string GenericText,
     string? Bridge = null, string? Second = null)

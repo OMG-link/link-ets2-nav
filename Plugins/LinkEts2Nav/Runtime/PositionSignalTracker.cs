@@ -8,7 +8,7 @@ public sealed record PositionSignalStatus(bool IsWeak,long Episode)
 /// <summary>Counts elapsed unpaused time without a progressing telemetry sample.</summary>
 public sealed class PositionSignalTracker
 {
-    public const string Text="卫星定位信号弱，位置更新可能不及时";
+    public const string Text = Core.Spoken.WeakSignal.Wording + "，" + Core.Spoken.PositionUpdatesDelayed.Wording;
     private DateTimeOffset? observedAt;
     private bool active,paused,weak;
     private TimeSpan elapsed;

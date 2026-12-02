@@ -40,14 +40,15 @@ public sealed class JourneySpeechPackTests : IDisposable
         var token = TestContext.Current.CancellationToken;
         var utterance = NavigationJourneyPrompts.Utterance(NavigationJourneyNoticeKind.Start, 1200, 100);
         Assert.Equal(Example, utterance.Text);
-        string first = (await worker.PrepareAsync(utterance, token)).File;
+        var legacy = utterance with { Content = utterance.Content! with { Template = null } };
+        string first = (await worker.PrepareAsync(legacy, token)).File;
         Assert.StartsWith("journey-", Path.GetFileName(first));
         Assert.False(worker.LastCacheHit);
         Assert.Equal(new byte[] { 1, 0, 80, 0, 81, 0 }, PcmAudio.Read(first));
-        Assert.Equal(first, (await worker.PrepareAsync(utterance, token)).File);
+        Assert.Equal(first, (await worker.PrepareAsync(legacy, token)).File);
         Assert.True(worker.LastCacheHit);
         Save(root, Write(root, utterance.Text, 99));
-        Assert.Equal(new byte[] { 99, 0 }, PcmAudio.Read((await worker.PrepareAsync(utterance, token)).File));
+        Assert.Equal(new byte[] { 99, 0 }, PcmAudio.Read((await worker.PrepareAsync(legacy, token)).File));
     }
 
     private void InstallLegacySettings()

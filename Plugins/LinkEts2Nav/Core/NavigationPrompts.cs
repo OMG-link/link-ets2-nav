@@ -5,20 +5,20 @@ namespace LinkEts2Nav.Core;
 public static class NavigationPrompts
 {
     public const int MaximumPreviewDistanceMeters=1000;
-    public const string TollApproachText = "前方收费站。";
+    public const string TollApproachText = Spoken.Toll.Wording + "。";
     public static string Action(ManeuverKind kind) => kind switch
     {
-        ManeuverKind.TurnLeft => "左转", ManeuverKind.TurnRight => "右转",
-        ManeuverKind.KeepLeft => "向左前方行驶", ManeuverKind.KeepRight => "向右前方行驶",
-        ManeuverKind.RearLeft=>"向左后方行驶",ManeuverKind.RearRight=>"向右后方行驶",
-        ManeuverKind.MergeLeft => "向左前方进入主路", ManeuverKind.MergeRight => "向右前方进入主路",
-        ManeuverKind.EnterRoundabout => "进入环岛", ManeuverKind.ExitRoundabout => "驶出环岛", ManeuverKind.PassRoundaboutExit => "经过出口",
-        ManeuverKind.Straight => "直行", ManeuverKind.UTurn => "掉头",
-        ManeuverKind.Merge => "汇入主路",
-        ManeuverKind.ChooseLanes => "按指定车道行驶",
-        ManeuverKind.Destination => "到达目的地",
-        ManeuverKind.BoardFerry => "进入码头",
-        ManeuverKind.ApproachTollGate => "有收费站",
+        ManeuverKind.TurnLeft => Spoken.Left.Wording, ManeuverKind.TurnRight => Spoken.Right.Wording,
+        ManeuverKind.KeepLeft => Spoken.BearLeft.Wording, ManeuverKind.KeepRight => Spoken.BearRight.Wording,
+        ManeuverKind.RearLeft=> Spoken.RearLeft.Wording,ManeuverKind.RearRight=> Spoken.RearRight.Wording,
+        ManeuverKind.MergeLeft => Spoken.MergeLeft.Wording, ManeuverKind.MergeRight => Spoken.MergeRight.Wording,
+        ManeuverKind.EnterRoundabout => Spoken.RoundaboutEnter.Wording, ManeuverKind.ExitRoundabout => Spoken.RoundaboutExit.Wording, ManeuverKind.PassRoundaboutExit => Spoken.PassExit.Wording,
+        ManeuverKind.Straight => Spoken.Straight.Wording, ManeuverKind.UTurn => Spoken.UTurn.Wording,
+        ManeuverKind.Merge => Spoken.Merge.Wording,
+        ManeuverKind.ChooseLanes => Spoken.ChooseLanes.Wording,
+        ManeuverKind.Destination => Spoken.Destination.Wording,
+        ManeuverKind.BoardFerry => Spoken.BoardFerry.Wording,
+        ManeuverKind.ApproachTollGate => Spoken.Toll.Wording,
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
@@ -69,9 +69,17 @@ public static class NavigationPrompts
         return (meters >= 50 ? Distance(meters,round:false) + "后，" : "") + JunctionAction(kind, instruction, junctionOrdinal) + "。";
     }
 
-    public static string Continue(double distance)
-        => "沿当前道路，继续行驶" + Distance(distance) + "。";
-    public static string Continue() => "在听到下一条语音提示前，请沿当前道路行驶。";
+    public static string Continue(double distance) => ContinueUtterance(distance).Text;
+
+    internal static SpeechUtterance ContinueUtterance(double distance)
+    {
+        string formatted = Distance(distance);
+        return formatted.EndsWith("公里", StringComparison.Ordinal)
+            ? SpeechTemplates.ContinueKilometers.Instance.Create(new SpeechValues.KilometerDistance(formatted[..^2]))
+            : SpeechTemplates.ContinueMeters.Instance.Create(new SpeechValues.MeterDistance(formatted[..^1]));
+    }
+
+    public static string Continue() => SpeechTemplates.ContinueUntilPrompt.Instance.Example;
 
     private static string JunctionAction(ManeuverKind kind, string? instruction, int ordinal)
     {
@@ -96,7 +104,7 @@ public static class NavigationPrompts
 
     private static string MeterNumber(int value) => Number(value).Replace("二百", "两百", StringComparison.Ordinal);
 
-    private static string Distance(double distance, bool round = true)
+    internal static string Distance(double distance, bool round = true)
     {
         if (!double.IsFinite(distance) || distance < 50) throw new ArgumentOutOfRangeException(nameof(distance));
         double meters = round ? RoundDistance(distance) : distance;

@@ -80,6 +80,8 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
         }
 
         var content=utterance.Content;
+        if (content?.Template is { } use)
+            return RenderTemplate(utterance, use, pack, local);
         if (directory is not null && RenderV1Fragments(utterance) is {} v1)
             return Audio(v1, SpeechAudioSource.RecordedFragments);
         var printed=content?.Journey is {} estimate
@@ -132,6 +134,94 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
 
         Rendered Audio((string Path,bool CacheHit) sample,SpeechAudioSource source)
             =>new(sample.Path,sample.CacheHit,text,source);
+    }
+
+    internal bool CanSpeakNames(SpeechUtterance utterance, Func<string, bool> canSynthesize)
+    {
+        if (utterance.Content?.Template is not { } use) return true;
+        var manifest = directory is null ? null : NavigationSpeechPack.Read(directory);
+        if (HasRecording(manifest, utterance.Text)) return true;
+        return use.Resolve().OfType<PlaceSpeechValue>().All(part =>
+            ReadTemplateClip(manifest, directory, part.AudioKey) is not null || canSynthesize(part.Text));
+
+        bool HasRecording(PackManifest? pack, string text)
+        {
+            if (directory is null || pack?.Entries.SingleOrDefault(entry => entry.Text == text) is not { } entry) return false;
+            try { SpeechPackFormat.ValidateEntry(directory, entry); return true; }
+            catch (Exception error) when (SpeechPackFormat.IsReadFailure(error)) { return false; }
+        }
+    }
+
+    // PCM16 at 24 kHz, with one silent interval for each template comma.
+    internal const int TemplateCommaMilliseconds = 150;
+
+    private Rendered RenderTemplate(SpeechUtterance utterance, SpeechTemplateUse use, PackManifest? root,
+        Func<string, (string Path, bool CacheHit)> local)
+    {
+        var template = use.Template;
+        var parts = use.Resolve();
+        if (template.Render(parts) != utterance.Text) throw new InvalidDataException("Wording does not match its speech template.");
+
+        string? navigation = directory is null ? null : Path.Combine(directory, NavigationSpeechPack.DirectoryName);
+        var scoped = navigation is null ? null : NavigationSpeechPack.Read(navigation);
+        var samples = new byte[]?[parts.Count];
+        for (int i = 0; i < parts.Count; i++)
+        {
+            if (parts[i] is not FixedSpeechText fixedText) continue;
+            samples[i] = template.IsSingleFixed ? null : template.Variable[i]
+                ? ReadTemplateClip(root, directory, fixedText.AudioKey)
+                : ReadTemplateClip(scoped, navigation, template.ClipKey(i));
+            if (samples[i] is null)
+            {
+                var entire = local(utterance.Text);
+                return new(entire.Path, entire.CacheHit, utterance.Text, SpeechAudioSource.LocalSynthesis);
+            }
+        }
+
+        bool synthesized = false, pause = false;
+        using var joined = new MemoryStream();
+        for (int i = 0; i < parts.Count; i++)
+        {
+            byte[] audio;
+            switch (parts[i])
+            {
+                case SpeechComma:
+                    pause = true;
+                    continue;
+                case VariableSpeech value:
+                    var recording = ReadTemplateClip(root, directory, value.AudioKey);
+                    if (recording is null)
+                    {
+                        synthesized = true;
+                        recording = PcmAudio.Read(local(value.Text).Path);
+                    }
+                    audio = recording;
+                    break;
+                case FixedSpeechText:
+                    audio = samples[i]!;
+                    break;
+                default:
+                    throw new InvalidDataException("Unrecognized speech template part.");
+            }
+            if (pause && !NavigationSpeechPack.CompletePause(joined, audio, 24 * TemplateCommaMilliseconds) ||
+                !NavigationSpeechPack.Append(joined, audio))
+                throw new InvalidDataException("Speech template audio exceeds the WAV size limit.");
+            pause = false;
+        }
+
+        var result = NavigationSpeechPack.Save(cacheDirectory, "template", joined.ToArray());
+        var source = synthesized
+            ? parts.Any(part => part is FixedSpeechText) ? SpeechAudioSource.Hybrid : SpeechAudioSource.LocalSynthesis
+            : SpeechAudioSource.RecordedFragments;
+        return new(result.Path, result.CacheHit, utterance.Text, source);
+    }
+
+    private static byte[]? ReadTemplateClip(PackManifest? manifest, string? folder, string key)
+    {
+        if (folder is null || manifest?.Entries.SingleOrDefault(entry =>
+            entry.Text == key && !entry.ExactOnly && !entry.Composed) is not { } found) return null;
+        try { return ReadVerified(found, folder); }
+        catch (Exception error) when (SpeechPackFormat.IsReadFailure(error)) { return null; }
     }
 
     private static string SpokenNumber(string text)

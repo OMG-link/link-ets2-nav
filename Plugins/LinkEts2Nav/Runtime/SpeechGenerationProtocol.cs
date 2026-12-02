@@ -10,7 +10,7 @@ internal sealed record GenerationCandidate(string Text, long PlayedCount, double
 internal sealed record GenerationJob(string Endpoint, string Model, string Voice, string? ApiKey, string RequestTemplate,
     string AuthHeader, string AuthPrefix, GenerationCandidate[] Candidates, string OutputDirectory, string HostDirectory,
     long Budget, string? LocalModelDirectory = null, int LocalThreads = 2, bool UseQwen = false,
-    string? ExistingMode = null, bool AllowUnknown = false, bool Preview = false)
+    string? ExistingMode = null, bool AllowUnknown = false, bool Preview = false, bool TemplateMode = false)
 {
     public const string Mode = "--pack-generation-worker";
     public const string QwenModel = "qwen-audio-3.1-tts-flash";
@@ -27,6 +27,9 @@ internal sealed record GenerationJob(string Endpoint, string Model, string Voice
 
     public override string ToString() => nameof(GenerationJob);
 }
+internal sealed record TemplateHeat(string Text, SpeechTemplateUse Use, long Count);
+internal sealed record SpeechSampleBatch(int Routes, TemplateHeat[] Heat);
+
 internal sealed record GenerationReply(string Kind, int Completed = 0, string? Code = null, int? HttpStatus = null,
     int Total = 0, long Budget = 0, long IssuedUnits = 0, int WholeCount = 0, int ComposedCount = 0, string? Fragment = null,
     string? Directory = null, bool HasPack = false, bool HasUnknown = false, long PlannedUnits = 0);

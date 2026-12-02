@@ -35,10 +35,25 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparat
     public async Task<string> SynthesizeAsync(string text,CancellationToken cancellationToken)
         => (await SendAsync(new(text),false,cancellationToken).ConfigureAwait(false)).File;
 
-    public Task<PreparedSpeechAudio> PrepareAsync(SpeechUtterance utterance,CancellationToken cancellationToken)
-        => SendAsync(utterance,true,cancellationToken);
+    public async Task<PreparedSpeechAudio> PrepareAsync(SpeechUtterance utterance, CancellationToken cancellationToken)
+    {
+        if (utterance.Content?.TemplateFallback is not { } fallback)
+            return await SendAsync(utterance, true, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var named = utterance with { Content = utterance.Content with { TemplateFallback = null } };
+            return await SendAsync(named, true, cancellationToken, checkNames: true).ConfigureAwait(false);
+        }
+        catch (SpeechNameUnavailableException)
+        {
+            var generic = new SpeechUtterance(fallback.Template.Render(fallback.Resolve()), new(Template: fallback));
+            return await SendAsync(generic, true, cancellationToken).ConfigureAwait(false);
+        }
+    }
 
-    private async Task<PreparedSpeechAudio> SendAsync(SpeechUtterance utterance,bool structured,CancellationToken cancellationToken)
+    private sealed class SpeechNameUnavailableException : Exception;
+
+    private async Task<PreparedSpeechAudio> SendAsync(SpeechUtterance utterance,bool structured,CancellationToken cancellationToken, bool checkNames = false)
     {
         LastCacheHit=null;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -53,7 +68,7 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparat
             string? line;
             try
             {
-                await process!.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { id, text=utterance.Text, structured, content=utterance.Content }, JsonSerializerOptions.Web).AsMemory(), deadline.Token);
+                await process!.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { id, text=utterance.Text, structured, content=utterance.Content, checkNames }, JsonSerializerOptions.Web).AsMemory(), deadline.Token);
                 await process.StandardInput.FlushAsync(deadline.Token);
                 line = await process.StandardOutput.ReadLineAsync(deadline.Token);
             }
@@ -73,6 +88,11 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparat
             var root = response.RootElement;
             if (root.GetProperty("id").GetString() != id) throw new IOException("Speech worker response ID mismatch.");
             hasResponded = true;
+            if (checkNames && root.TryGetProperty("nameUnavailable", out var unavailable) && unavailable.ValueKind == JsonValueKind.True)
+            {
+                completed = true;
+                throw new SpeechNameUnavailableException();
+            }
             if (root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
             {
                 if (options.PreparedSpeechOnly && root.TryGetProperty("preparedSpeechUnavailable", out var recording)

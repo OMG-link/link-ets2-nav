@@ -46,7 +46,7 @@ public static class ContextualSpeech
         return plan;
     }
 
-    public static ContextSlice Locate(ContextFragment fragment,ContextTimestamps timestamps,byte[] pcm)
+    public static ContextSlice Locate(ContextFragment fragment,ContextTimestamps timestamps,byte[] pcm, bool voicedOnly = false)
     {
         if(timestamps.Schema!=1||timestamps.SourceText!=fragment.CarrierText||timestamps.PcmSha256!=SpeechPack.Hash(pcm)
             ||timestamps.Events is null)throw new InvalidDataException("Carrier audio/timestamp provenance mismatch.");
@@ -57,6 +57,7 @@ public static class ContextualSpeech
             throw new InvalidDataException("Provider carrier text differs from requested text.");
         var sentence=output.GetProperty("sentence");
         if(sentence.GetProperty("index").GetInt32()!=0)throw new InvalidDataException("Unsupported carrier sentence index.");
+        if (voicedOnly) return LocateVoiced(fragment, sentence, pcm.Length / 2);
         var covered=new bool[fragment.CarrierText.Length];
         int? first=null,last=null;int previousIndex=0,previousTime=0,textCursor=0;
         foreach(var word in sentence.GetProperty("words").EnumerateArray())
@@ -83,6 +84,41 @@ public static class ContextualSpeech
         int start=fragment.StartChar==0?0:first.Value,endSample=fragment.EndChar==fragment.CarrierText.Length?pcm.Length/2:last.Value;
         if(start<0||endSample<=start||endSample>pcm.Length/2)throw new InvalidDataException("Word timestamps exceed source PCM duration.");
         return new(start,endSample,"qwen-word-timestamps");
+    }
+
+    private static ContextSlice LocateVoiced(ContextFragment fragment, JsonElement sentence, int sampleCount)
+    {
+        // Timestamp text can omit punctuation or attach it to an adjoining word.
+        // Match all sounded characters against the original positions before using a boundary.
+        static bool HasVoice(char c) => !char.IsWhiteSpace(c) && !char.IsPunctuation(c);
+        var expected = fragment.CarrierText.Select((character, index) => (character, index))
+            .Where(value => HasVoice(value.character)).ToArray();
+        int offset = 0, previousEnd = 0;
+        int? first = null, last = null;
+        foreach (var word in sentence.GetProperty("words").EnumerateArray())
+        {
+            var voiced = (word.GetProperty("text").GetString() ?? "").Where(HasVoice).ToArray();
+            if (voiced.Length == 0) continue;
+            int begin = checked(word.GetProperty("begin_time").GetInt32() * 24);
+            int end = checked(word.GetProperty("end_time").GetInt32() * 24);
+            if (begin < previousEnd || end <= begin || end > sampleCount ||
+                voiced.Length > expected.Length - offset)
+                throw new InvalidDataException("Invalid voiced word timing.");
+            int startChar = expected[offset].index;
+            foreach (char character in voiced)
+                if (expected[offset++].character != character)
+                    throw new InvalidDataException("Timed words do not match the carrier text.");
+            int lastChar = expected[offset - 1].index;
+            previousEnd = end;
+            if (lastChar < fragment.StartChar || startChar >= fragment.EndChar) continue;
+            if (startChar < fragment.StartChar || lastChar >= fragment.EndChar)
+                throw new InvalidDataException("Fragment boundary would split a timed word.");
+            first ??= begin;
+            last = end;
+        }
+        if (offset != expected.Length || first is null || last is null)
+            throw new InvalidDataException("Incomplete voiced word alignment.");
+        return new(first.Value, last.Value, "qwen-word-timestamps");
     }
 
     public static async Task<int> RunAsync(string[] args)

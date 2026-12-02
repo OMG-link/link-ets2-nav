@@ -60,7 +60,13 @@ try
                     throw new InvalidDataException("Text must contain 1-2048 characters.");
                 string text=request.Structured?request.Text:request.Text.Trim().Normalize(NormalizationForm.FormC);
                 var content=request.Structured?request.Content:SpeechPack.LegacyContent(text);
-                var result=pack.Render(new(text,content),Local,options.PreparedSpeechOnly);
+                var utterance = new SpeechUtterance(text, content);
+                if (request.CheckNames && !pack.CanSpeakNames(utterance, CanSynthesize))
+                {
+                    Write(new Response(id, null, false, null, NameUnavailable: true));
+                    continue;
+                }
+                var result = pack.Render(utterance, Local, options.PreparedSpeechOnly);
                 Write(new Response(id,result.Path,result.CacheHit,null,SpokenText:result.SpokenText,AudioSource:result.Source));
             }
             catch (PreparedSpeechUnavailableException ex)
@@ -77,6 +83,13 @@ try
                 Console.Error.WriteLine("Speech request failed: " + ex.Message);
                 Write(new Response(id, null, false, ex.Message));
             }
+        }
+
+        bool CanSynthesize(string text)
+        {
+            if (options.PreparedSpeechOnly) return false;
+            try { return (synthesis ??= new(options)).CanSpeak(text); }
+            catch (UnavailableModelResource) { return false; }
         }
 
         (string Path, bool CacheHit) Local(string text)
@@ -100,10 +113,11 @@ void Write(Response response)
     Console.Out.Flush();
 }
 
-internal sealed record Request(string Id, string Text, bool Structured=false, SpeechContent? Content=null);
+internal sealed record Request(string Id, string Text, bool Structured=false, SpeechContent? Content=null, bool CheckNames=false);
 internal sealed record Response(string? Id, string? Path, bool CacheHit, string? Error,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MissingModelResource = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? ModelResourceUnreadable = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PreparedSpeechUnavailable = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SpokenText = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SpeechAudioSource? AudioSource = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SpeechAudioSource? AudioSource = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? NameUnavailable = null);

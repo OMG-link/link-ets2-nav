@@ -1,5 +1,6 @@
 using System.Numerics;
 using LinkEts2Nav.Core;
+using LinkEts2Nav.Core.Guidance;
 using LinkEts2Nav.Map;
 using LinkEts2Nav.Runtime;
 using TruckLib.ScsMap;
@@ -391,7 +392,10 @@ public sealed class NavigationRuntimeTests
             if (!initiallyReady)
             {
                 var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                queue.CacheChanged += () => { if(queue.IsReady(text))ready.TrySetResult(); };
+                queue.CacheChanged += () =>
+                {
+                    if (queue.GetResult(NavigationAudioWording.Bind(text)).Audio is not null) ready.TrySetResult();
+                };
                 Assert.Null(runtime.Process(data,scene.Map,Now).LastSpoken);
                 Assert.Empty(queued);
                 var preparation = runtime.Coordinator.Scheduler.Prepare(runtime.Coordinator.Timeline, Now);

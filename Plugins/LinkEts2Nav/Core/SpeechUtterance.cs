@@ -14,6 +14,9 @@ public sealed record SpeechUtterance(string Text, SpeechContent? Content = null)
         return this with { Content = Content with { TemplateFallback = fallback } };
     }
 
+    internal bool HasYardName => Content?.Names?.YardNames().Any() == true ||
+        Content?.Template?.Resolve().Any(part => part is SpeechValues.CompanyName) == true;
+
     internal SpeechUtterance AudioKey => Content?.Journey is {} journey
         ? this with{Content=Content with{Journey=journey with{WorldMeters=0,RealSeconds=0}}}
         : this;
@@ -27,6 +30,14 @@ public sealed record NamedSpeech(string Prefix, string First, string Suffix, str
 {
     public NamedSpeech? Following { get; init; }
     public bool AllowRecordedFallback { get; init; }
+
+    internal IEnumerable<SpeechValues.CompanyName> YardNames()
+    {
+        // Legacy speech stores the bare name separately from the yard suffix.
+        for (NamedSpeech? names = this; names is not null; names = names.Following)
+            if (names.Suffix.StartsWith("货场", StringComparison.Ordinal))
+                yield return new SpeechValues.CompanyName(names.First);
+    }
 
     internal IEnumerable<(string Text,bool IsName)> Parts()
     {

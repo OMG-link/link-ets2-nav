@@ -158,13 +158,20 @@ public sealed class SpeechAnnouncementQueue : IAsyncDisposable
     // Caller holds gate. Deleted files are eligible for preparation again.
     private PreparedSpeechAudio? FindAudio(SpeechUtterance utterance)
     {
-        if (recordings.TryGetValue(utterance.Text,out var recording) && File.Exists(recording))
+        if (DirectRecording(utterance) is { } recording)
             return new(recording,utterance.Text,composedRecordings?.Contains(utterance.Text) == true
                 ? SpeechAudioSource.RecordedFragments : SpeechAudioSource.Recording);
         if (!ready.TryGetValue(utterance.AudioKey,out var audio)) return null;
         if (File.Exists(audio.File)) return audio;
         ready.Remove(utterance.AudioKey);
         return null;
+    }
+
+    private string? DirectRecording(SpeechUtterance utterance)
+    {
+        if (!recordings.TryGetValue(utterance.Text, out var file) || !File.Exists(file)) return null;
+        // The structured worker must perform the same yard-name check as offline replay.
+        return synthesizer is ISpeechPreparationSynthesizer && utterance.HasYardName ? null : file;
     }
 
     internal Task? StartPlayback(SpeechPreparationResult result, Func<Task> start)
@@ -201,7 +208,7 @@ public sealed class SpeechAnnouncementQueue : IAsyncDisposable
         .Select(request => request.Utterance)
         .FirstOrDefault(utterance => !ready.ContainsKey(utterance.AudioKey)
             && !unavailable.ContainsKey(utterance.AudioKey)
-            && !(recordings.TryGetValue(utterance.Text,out var file)&&File.Exists(file)));
+            && DirectRecording(utterance) is null);
 
     private async Task PrepareAsync()
     {

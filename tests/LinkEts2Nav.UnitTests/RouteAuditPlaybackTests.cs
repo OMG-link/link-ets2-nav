@@ -63,10 +63,10 @@ public sealed class RouteAuditPlaybackTests
                 "--pack-dir", pack, "--cache-dir", options.CacheDirectory, "--prepared-only"]));
             using var replay = JsonDocument.Parse(File.ReadAllText(output));
             var counts = replay.RootElement.GetProperty("counts");
-            Assert.Equal(1, counts.GetProperty("whole").GetInt32());
-            Assert.Equal(38, counts.GetProperty("fragments").GetInt32());
-            Assert.Equal(0, counts.GetProperty("hybrid").GetInt32());
-            Assert.Equal(0d, replay.RootElement.GetProperty("ratios").GetProperty("hybrid").GetDouble());
+            Assert.Equal(1, counts.GetProperty("recording").GetInt32());
+            Assert.Equal(38, counts.GetProperty("assembly").GetInt32());
+            Assert.Equal(0, counts.GetProperty("tts").GetInt32());
+            Assert.Equal(0d, replay.RootElement.GetProperty("ratios").GetProperty("tts").GetDouble());
         }
         finally { Directory.Delete(root, recursive: true); }
     }
@@ -159,11 +159,12 @@ public sealed class RouteAuditPlaybackTests
             Assert.Equal(0, V1SpeechReplay.Run(["--replay-speech-v1", "--routes", routes, "--output", output,
                 "--pack-dir", root, "--cache-dir", Path.Combine(root, "cache"), "--prepared-only"]));
             using var replay = JsonDocument.Parse(File.ReadAllText(output));
-            Assert.Equal(1, replay.RootElement.GetProperty("counts").GetProperty("fragments").GetInt32());
-            Assert.Equal(1, replay.RootElement.GetProperty("counts").GetProperty("fallback").GetInt32());
-            var reportedFallback = replay.RootElement.GetProperty("played")[1];
-            Assert.Equal(generic, reportedFallback.GetProperty("spokenText").GetString());
-            Assert.Equal(missing.Text, reportedFallback.GetProperty("original").GetProperty("Text").GetString());
+            Assert.Equal(1, replay.RootElement.GetProperty("counts").GetProperty("assembly").GetInt32());
+            Assert.Equal(1, replay.RootElement.GetProperty("counts").GetProperty("failure").GetInt32());
+            var replayFailure = replay.RootElement.GetProperty("played")[1];
+            Assert.False(replayFailure.GetProperty("playable").GetBoolean());
+            Assert.Equal("MissingRecording", replayFailure.GetProperty("failureReason").GetString());
+            Assert.Equal(missing.Text, replayFailure.GetProperty("original").GetProperty("Text").GetString());
         }
         finally { Directory.Delete(root, recursive: true); }
     }

@@ -41,7 +41,8 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
     internal sealed record Rendered(string Path,bool CacheHit,string SpokenText,SpeechAudioSource Source);
 
     internal Rendered Render(SpeechUtterance utterance, Func<string,(string Path,bool CacheHit)> local,
-        bool preparedOnly, bool asFragment = false, bool legacy = false)
+        bool preparedOnly, bool asFragment = false, bool legacy = false,
+        Func<string, bool>? canSpeak = null, bool originalOnly = false)
     {
         string text = utterance.Text;
         if(preparedOnly)local = _ => throw new PreparedSpeechUnavailableException();
@@ -81,7 +82,7 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
 
         var content=utterance.Content;
         if (content?.Template is { } use)
-            return RenderTemplate(utterance, use, pack, local);
+            return RenderTemplate(utterance, use, pack, local, canSpeak);
         if (directory is not null && RenderV1Fragments(utterance) is {} v1)
             return Audio(v1, SpeechAudioSource.RecordedFragments);
         var printed=content?.Journey is {} estimate
@@ -99,7 +100,7 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
         if((!preparedOnly||content?.Names is null)&&navigation?.Render(text) is {} recorded)
             return Audio(NavigationSpeechPack.Save(cacheDirectory,"navigation",recorded),SpeechAudioSource.RecordedFragments);
 
-        if(content?.Names is {} names)return RenderNames(utterance,names,local,pack,preparedOnly,legacy);
+        if(content?.Names is {} names)return RenderNames(utterance, names, local, pack, preparedOnly, legacy, canSpeak, originalOnly);
         if(preparedOnly)throw new PreparedSpeechUnavailableException();
         if (!legacy) return Audio(local(text),SpeechAudioSource.LocalSynthesis);
         if(brief is not null&&printed is not null&&(brief.Distance is null)!=(brief.Time is null))
@@ -136,31 +137,21 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
             =>new(sample.Path,sample.CacheHit,text,source);
     }
 
-    internal bool CanSpeakNames(SpeechUtterance utterance, Func<string, bool> canSynthesize)
-    {
-        if (utterance.Content?.Template is not { } use) return true;
-        var manifest = directory is null ? null : NavigationSpeechPack.Read(directory);
-        if (HasRecording(manifest, utterance.Text)) return true;
-        return use.Resolve().OfType<PlaceSpeechValue>().All(part =>
-            ReadTemplateClip(manifest, directory, part.AudioKey) is not null || canSynthesize(part.Text));
-
-        bool HasRecording(PackManifest? pack, string text)
-        {
-            if (directory is null || pack?.Entries.SingleOrDefault(entry => entry.Text == text) is not { } entry) return false;
-            try { SpeechPackFormat.ValidateEntry(directory, entry); return true; }
-            catch (Exception error) when (SpeechPackFormat.IsReadFailure(error)) { return false; }
-        }
-    }
+    private PlaceSpeechValue? FindUnavailableName(IEnumerable<PlaceSpeechValue> names, PackManifest? pack, Func<string, bool> canSpeak)
+        => names.FirstOrDefault(name =>
+            ReadTemplateClip(pack, directory, name.AudioKey) is null && !canSpeak(name.Text));
 
     // PCM16 at 24 kHz, with one silent interval for each template comma.
     internal const int TemplateCommaMilliseconds = 150;
 
     private Rendered RenderTemplate(SpeechUtterance utterance, SpeechTemplateUse use, PackManifest? root,
-        Func<string, (string Path, bool CacheHit)> local)
+        Func<string, (string Path, bool CacheHit)> local, Func<string, bool>? canSpeak)
     {
         var template = use.Template;
         var parts = use.Resolve();
         if (template.Render(parts) != utterance.Text) throw new InvalidDataException("Wording does not match its speech template.");
+        if (canSpeak is not null && FindUnavailableName(parts.OfType<PlaceSpeechValue>(), root, canSpeak) is { } unavailable)
+            throw new SpeechNameUnavailableException(unavailable.Text);
 
         string? navigation = directory is null ? null : Path.Combine(directory, NavigationSpeechPack.DirectoryName);
         var scoped = navigation is null ? null : NavigationSpeechPack.Read(navigation);
@@ -211,7 +202,7 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
 
         var result = NavigationSpeechPack.Save(cacheDirectory, "template", joined.ToArray());
         var source = synthesized
-            ? parts.Any(part => part is FixedSpeechText) ? SpeechAudioSource.Hybrid : SpeechAudioSource.LocalSynthesis
+            ? parts.Count > 1 ? SpeechAudioSource.Hybrid : SpeechAudioSource.LocalSynthesis
             : SpeechAudioSource.RecordedFragments;
         return new(result.Path, result.CacheHit, utterance.Text, source);
     }
@@ -229,7 +220,8 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
             ? JourneySpeechText.SpokenNumber(number) : text;
 
     private Rendered RenderNames(SpeechUtterance utterance,NamedSpeech names,
-        Func<string,(string Path,bool CacheHit)> local,PackManifest? fixedPack,bool preparedOnly,bool legacy)
+        Func<string,(string Path,bool CacheHit)> local, PackManifest? fixedPack, bool preparedOnly, bool legacy,
+        Func<string, bool>? canSpeak, bool originalOnly)
     {
         var parts=names.Parts().Where(part=>part.Text.Length>0).ToArray();
         var nameKeys=parts.Where(part=>part.IsName).Select(part=>part.Text).Distinct(StringComparer.Ordinal).ToArray();
@@ -238,8 +230,9 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
             throw new InvalidDataException("Place-name wording does not match its preparation parts.");
         Rendered Generic()
         {
-            if (legacy) return Render(new(names.GenericText),local,preparedOnly,legacy:true);
-            if (names.AllowRecordedFallback && SpeechFallbackCatalog.Texts.Contains(names.GenericText, StringComparer.Ordinal)
+            var unavailable = canSpeak is null ? null : FindUnavailableName(names.YardNames(), fixedPack, canSpeak);
+            if (!originalOnly && legacy) return Render(new(names.GenericText),local,preparedOnly,legacy:true);
+            if (!originalOnly && names.AllowRecordedFallback && SpeechFallbackCatalog.Texts.Contains(names.GenericText, StringComparer.Ordinal)
                 && !parts.Any(part => !part.IsName && part.Text.Any(c => char.IsDigit(c) || JourneySpeechText.NumberSounds.Contains(c)))
                 && fixedPack?.Entries.SingleOrDefault(e => e.Text == names.GenericText && !e.Composed) is {} entry)
             {
@@ -253,6 +246,7 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
                     return new(path, hit, names.GenericText, SpeechAudioSource.RecordedFallback);
                 }
             }
+            if (unavailable is not null) throw new SpeechNameUnavailableException(unavailable.Text);
             if (preparedOnly) throw new PreparedSpeechUnavailableException();
             var generated = local(utterance.Text);
             return new(generated.Path, generated.CacheHit, utterance.Text, SpeechAudioSource.LocalSynthesis);

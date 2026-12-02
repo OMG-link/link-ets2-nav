@@ -50,7 +50,14 @@ dotnet run --project tools/LinkEts2Nav.Probe -- --game-path GAME_DIR --x X --z Z
 dotnet run --project tools/LinkEts2Nav.Speech -- --replay-speech-v1 --routes artifacts/speech/v1/routes.json --output artifacts/speech/v1/replay.json --pack-dir artifacts/speech/v1/pack --cache-dir artifacts/speech/v1/replay-cache --model-dir MODEL_DIR
 ```
 
-回放按实际处理结果给出全文、拼接、降级、本地生成和提示音的数量及占比，并逐条记录原始结构、实际文字和音频来源。用另一采样种子生成回放输入，在 `--output` 参数之后追加 `--listening-dir DIR`，可导出未作为原句录制过的拼接 WAV。试听时，逐条对照原句清单，选择录制中未用过的名称、数值和组合，确认读音完整且接缝自然。片段应取自完整真实句子，并区分句中和句末等语法位置。调整原句和切点后须重新试听。
+回放逐条用路线报告里的原始文案和结构化参数准备音频，沿用正式导航的音频校验，无须通过声卡播放。每条记录包含原始播报 `original`、是否可播 `playable`、结果类别 `category` 和失败原因 `failureReason`。同一文案出现多次时，每条记录各计一次。报告汇总四类数量及占比。
+
+- 预合成 `recording`。命中原始播报的整句录音。
+- 拼接 `assembly`。命中已有拼接成品，或由片段拼出完整播报，含 TTS 片段的拼接也归入此类。
+- TTS `tts`。本地 TTS 生成完整播报，已有整句合成缓存也归入此类。
+- 失败 `failure`。原始播报的音频无法准备或未通过校验。货场名播报使用和正式导航相同的可用性判断，名称不可用时记为失败。通用文案、替代播报和提示音均不参与回放。
+
+用另一采样种子生成回放输入，在 `--output` 参数之后追加 `--listening-dir DIR`，可导出未作为原句录制过、完全由录音片段拼出的 WAV。试听时，逐条对照原句清单，选择录制中未用过的名称、数值和组合，确认读音完整且接缝自然。片段应取自完整真实句子，并区分句中和句末等语法位置。调整原句和切点后须重新试听。
 
 ## 设置页的常用语音生成 V1.3.2
 

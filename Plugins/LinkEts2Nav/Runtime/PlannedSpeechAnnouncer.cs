@@ -36,11 +36,18 @@ public sealed class PlannedSpeechAnnouncer : IWarningPlanner, IAsyncDisposable
 
     internal static SpeechUtterance DistanceUtterance(int meters,int? speedLimitKph,CameraWarningKind kind)
     {
-        if(kind==CameraWarningKind.UncalibratedProximity)return new(UncalibratedText);
+        if(kind==CameraWarningKind.UncalibratedProximity)return SpeechTemplates.CameraUncalibrated.Instance.Create();
         string? distance=meters>0?NavigationPrompts.Number(meters).Replace("二百","两百",StringComparison.Ordinal):null;
         string? speed=speedLimitKph is >0 and <=300?Number(speedLimitKph.Value):null;
         string carrier=(distance is null?"":"米处，")+"有测速照相"+(speed is null?"。":"，限速");
-        return new(distance+carrier+(speed is null?"":speed+"。"),new(Camera:new(carrier,distance,speed,speedLimitKph)));
+        var utterance = (distance, speed) switch
+        {
+            (null, null) => SpeechTemplates.CameraClose.Instance.Create(),
+            (null, not null) => SpeechTemplates.CameraWithLimit.Instance.Create(new SpeechValues.CameraLimit(speed)),
+            (not null, null) => SpeechTemplates.CameraAtDistance.Instance.Create(new SpeechValues.CameraDistance(distance)),
+            _ => SpeechTemplates.CameraAtDistanceWithLimit.Instance.Create(new SpeechValues.CameraDistance(distance), new SpeechValues.CameraLimit(speed))
+        };
+        return utterance with { Content = utterance.Content! with { Camera = new(carrier, distance, speed, speedLimitKph) } };
     }
 
     public static string Number(int value)

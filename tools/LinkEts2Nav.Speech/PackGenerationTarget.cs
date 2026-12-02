@@ -47,7 +47,7 @@ internal sealed class PackGenerationTarget
         target.ReadProvenance(token);
         foreach (string part in Parts) target.ReadPart(part, token);
         if (target.clips.Keys.Except(target.Entries("Navigation")
-                .Where(entry => entry.Text.StartsWith(SpeechFragment.KeyPrefix, StringComparison.Ordinal)).Select(entry => entry.Text)).Any())
+                .Where(entry => HasCutProof(entry.Text)).Select(entry => entry.Text)).Any())
             target.HasUnknown = true;
         return target;
     }
@@ -135,7 +135,7 @@ internal sealed class PackGenerationTarget
                 try
                 {
                     CheckLink(new FileInfo(SpeechPackFormat.EntryPath(folder, entry)));
-                    if (part == "Navigation" && entry.Text.StartsWith(SpeechFragment.KeyPrefix, StringComparison.Ordinal))
+                    if (part == "Navigation" && HasCutProof(entry.Text))
                     {
                         var samples = SpeechPackFormat.ReadEntry(folder, entry);
                         string? origin = entry.VoiceProfile ?? pack.ApiProfile;
@@ -159,6 +159,9 @@ internal sealed class PackGenerationTarget
         }
         catch (Exception error) when (SpeechPackFormat.IsReadFailure(error)) { HasUnknown = true; }
     }
+
+    internal static bool HasCutProof(string key) =>
+        key.StartsWith(SpeechFragment.KeyPrefix, StringComparison.Ordinal) || TemplateSpeechJobs.IsCut(key);
 
     private static bool Hash(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
 
@@ -274,7 +277,7 @@ internal sealed class PackGenerationTarget
             }
             if (previous is not null) File.WriteAllText(outputManifest, JsonSerializer.Serialize(previous, Json));
         }
-        var clipKeys = Entries("Navigation").Where(entry => entry.Text.StartsWith(SpeechFragment.KeyPrefix, StringComparison.Ordinal))
+        var clipKeys = Entries("Navigation").Where(entry => HasCutProof(entry.Text))
             .Select(entry => entry.Text).Concat(proofs.Keys).ToHashSet(StringComparer.Ordinal);
         var retainedProofs = clips.Values.Where(clip => clipKeys.Contains(clip.Key)).ToArray();
         if (retainedProofs.Length > 0)

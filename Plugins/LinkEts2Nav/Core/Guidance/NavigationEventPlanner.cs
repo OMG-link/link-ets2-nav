@@ -41,8 +41,11 @@ public sealed class NavigationEventPlanner(string source = "navigation")
             if(scheduler.IsConsumed(source,SpeechSequence.EndTriggerId(sequence)))continue;
             if(m.AnnouncementMode==NavigationAnnouncementMode.DistancePreview)
             {
-                environmentEvents.Add(new(state.Id,"lane-reduction",state.Along,state.EndAlong,
-                    meters=>meters>0?NavigationPrompts.AtDistance(m.Kind,meters,0,m.Instruction):NavigationPrompts.Execute(m.Kind,m.Instruction)));
+                SpeechUtterance Wording(int meters) => NavigationAudioWording.Bind(meters > 0
+                    ? NavigationPrompts.AtDistance(m.Kind, meters, 0, m.Instruction)
+                    : NavigationPrompts.Execute(m.Kind, m.Instruction), null, m.Instruction);
+                environmentEvents.Add(new(state.Id, "lane-reduction", state.Along, state.EndAlong, meters => Wording(meters).Text)
+                    { Speech = meters => Wording(meters).Content });
                 continue;
             }
             events.Add(new(state.Id,state.Along,m.Instruction??NavigationPrompts.Action(m.Kind)){SpeechSequenceId=sequence});
@@ -101,7 +104,7 @@ public sealed class NavigationEventPlanner(string source = "navigation")
             {
                 sequences[id]=(finish,false);
                 events.Add(new(id,start,"Continue on the current road"));
-                triggers.Add(new(id+":overview",id,SpeechTriggerKind.Overview,start,NavigationPrompts.Continue()){Enabled=active});
+                triggers.Add(new(id+":overview",id,SpeechTriggerKind.Overview,start,NavigationPrompts.Continue()){Content=SpeechTemplates.ContinueUntilPrompt.Instance.Create().Content,Enabled=active});
             }
         }
         var dense=JunctionSpeechPlanner.Dense(sites,counted,active,initialBoundaryAlong).ToArray();

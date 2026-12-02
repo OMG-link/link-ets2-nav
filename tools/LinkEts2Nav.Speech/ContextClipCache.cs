@@ -57,7 +57,8 @@ internal sealed class ContextClipCache(string directory, string model, string vo
                 fragment.CarrierText[fragment.StartChar..fragment.EndChar] != fragment.Text)
                 throw new InvalidDataException("The target must match a proper fragment of its registered source.");
             var slice = ContextualSpeech.Locate(fragment, timing ??
-                throw new InvalidDataException("The dedicated recording returned no word alignment."), carrier);
+                throw new InvalidDataException("The dedicated recording returned no word alignment."), carrier,
+                voicedOnly: TemplateSpeechJobs.IsCut(key));
             return new(carrier[(slice.StartSample * 2)..(slice.EndSample * 2)],
                 new(key, fragment, planId, model, voice, slice, carrier.Length / 2, timing.PcmSha256));
         }

@@ -33,9 +33,17 @@ public static class NavigationJourneyPrompts
         if(worldMeters>0)minutes=Math.Max(1,minutes);
         string duration=minutes==2?"两":Chinese(minutes);
         string heading=kind==NavigationJourneyNoticeKind.Start?JourneySpeechText.Start:JourneySpeechText.Replan;
-        var clauses=new JourneySpeechText(heading,distance,kilometersUnit,duration);
-        return new(heading+clauses.DistanceClause+clauses.TimeClause,
-            new(Journey:new(heading,distance,kilometersUnit,duration,worldMeters,realSeconds)));
+        SpeechTemplate template = (kind, kilometersUnit) switch
+        {
+            (NavigationJourneyNoticeKind.Start, true) => SpeechTemplates.StartJourneyKilometers.Instance,
+            (NavigationJourneyNoticeKind.Start, false) => SpeechTemplates.StartJourneyMeters.Instance,
+            (_, true) => SpeechTemplates.ReplanJourneyKilometers.Instance,
+            _ => SpeechTemplates.ReplanJourneyMeters.Instance
+        };
+        VariableSpeech distancePart = kilometersUnit ? new SpeechValues.JourneyKilometers(distance) : new SpeechValues.JourneyMeters(distance);
+        var utterance = template.Create(distancePart, new SpeechValues.JourneyDuration(duration));
+        return utterance with { Content = utterance.Content! with
+            { Journey = new(heading, distance, kilometersUnit, duration, worldMeters, realSeconds) } };
     }
     private static string Chinese(int n)=>JourneySpeechText.FormattedNumber(n);
 }

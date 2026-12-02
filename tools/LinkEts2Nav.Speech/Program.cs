@@ -8,7 +8,7 @@ Console.InputEncoding = new UTF8Encoding(false);
 Console.OutputEncoding = new UTF8Encoding(false);
 if (args.Contains("--help", StringComparer.Ordinal))
 {
-    Console.WriteLine("Replay V1: --replay-speech-v1 --routes JSON --output JSON [--listening-dir DIR] followed by worker options.");
+    Console.WriteLine("语音回放统计：--replay-speech-v1 --routes JSON --output JSON [--listening-dir DIR]，后接语音工作进程参数。");
     Console.WriteLine("Usage: LinkEts2Nav.Speech (--model-dir DIR | --prepared-only) --cache-dir DIR [--voice zf_067] [--threads 2] [--pack-dir DIR]");
     Console.WriteLine("Reads UTF-8 JSON lines {\"id\":\"request-id\",\"text\":\"完整短句\"} from stdin, in order.");
     Console.WriteLine("Writes {id,path,cacheHit,error} JSON lines. Unavailable model inputs return missingModelResource and read failures also set modelResourceUnreadable.");
@@ -40,52 +40,45 @@ try
     if (args.Length > 0 && args[0] is "--export-jobs" or "--import-pack") return await SpeechPackCommands.RunAsync(args);
     if (args.Length > 0 && args[0] is "--generate-pack" or "--generate-city-names") return await QwenPackGenerator.RunAsync(args);
     var options = WorkerOptions.Parse(args);
-    var pack = new SpeechPack(options.PackDirectory, options.CacheDirectory);
-    KokoroSynthesis? synthesis = null;
-    try
+    using var preparation = new SpeechPreparation(options);
+    while (true)
     {
-        while (true)
+        string? id = null;
+        try
         {
-            string? id = null;
-            try
-            {
-                var line = Protocol.ReadLine(Console.In);
-                if (line is null) break;
-                var request = JsonSerializer.Deserialize<Request>(line, json)
-                    ?? throw new InvalidDataException("Request must be a JSON object.");
-                id = request.Id;
-                if (string.IsNullOrWhiteSpace(id) || id.Length > 128 || id.Any(char.IsControl))
-                    throw new InvalidDataException("Request id must contain 1-128 printable characters.");
-                if (string.IsNullOrWhiteSpace(request.Text) || request.Text.Length > 2048)
-                    throw new InvalidDataException("Text must contain 1-2048 characters.");
-                string text=request.Structured?request.Text:request.Text.Trim().Normalize(NormalizationForm.FormC);
-                var content=request.Structured?request.Content:SpeechPack.LegacyContent(text);
-                var result=pack.Render(new(text,content),Local,options.PreparedSpeechOnly);
-                Write(new Response(id,result.Path,result.CacheHit,null,SpokenText:result.SpokenText,AudioSource:result.Source));
-            }
-            catch (PreparedSpeechUnavailableException ex)
-            {
-                Write(new Response(id, null, false, ex.Message, PreparedSpeechUnavailable: true));
-            }
-            catch (UnavailableModelResource ex)
-            {
-                // Older plugins recognize this path and keep playing recordings and warning tones.
-                Write(new Response(id, null, false, ex.Message, ex.ResourcePath, ex.InnerException is null ? null : true));
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                Console.Error.WriteLine("Speech request failed: " + ex.Message);
-                Write(new Response(id, null, false, ex.Message));
-            }
+            var line = Protocol.ReadLine(Console.In);
+            if (line is null) break;
+            var request = JsonSerializer.Deserialize<Request>(line, json)
+                ?? throw new InvalidDataException("Request must be a JSON object.");
+            id = request.Id;
+            if (string.IsNullOrWhiteSpace(id) || id.Length > 128 || id.Any(char.IsControl))
+                throw new InvalidDataException("Request id must contain 1-128 printable characters.");
+            if (string.IsNullOrWhiteSpace(request.Text) || request.Text.Length > 2048)
+                throw new InvalidDataException("Text must contain 1-2048 characters.");
+            string text = request.Structured ? request.Text : request.Text.Trim().Normalize(NormalizationForm.FormC);
+            var content = request.Structured ? request.Content : SpeechPack.LegacyContent(text);
+            var result = preparation.Prepare(new(text, content));
+            Write(new Response(id, result.Path, result.CacheHit, null, SpokenText: result.SpokenText, AudioSource: result.Source));
         }
-
-        (string Path, bool CacheHit) Local(string text)
+        catch (SpeechNameUnavailableException ex)
         {
-            if (options.PreparedSpeechOnly) throw new PreparedSpeechUnavailableException();
-            return (synthesis ??= new(options)).Generate(text);
+            Write(new Response(id, null, false, ex.Message, NameUnavailable: true));
+        }
+        catch (PreparedSpeechUnavailableException ex)
+        {
+            Write(new Response(id, null, false, ex.Message, PreparedSpeechUnavailable: true));
+        }
+        catch (UnavailableModelResource ex)
+        {
+            // Older plugins recognize this path and keep playing recordings and warning tones.
+            Write(new Response(id, null, false, ex.Message, ex.ResourcePath, ex.InnerException is null ? null : true));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Console.Error.WriteLine("Speech request failed: " + ex.Message);
+            Write(new Response(id, null, false, ex.Message));
         }
     }
-    finally { synthesis?.Dispose(); }
     return 0;
 }
 catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -100,10 +93,11 @@ void Write(Response response)
     Console.Out.Flush();
 }
 
-internal sealed record Request(string Id, string Text, bool Structured=false, SpeechContent? Content=null);
+internal sealed record Request(string Id, string Text, bool Structured=false, SpeechContent? Content=null, bool CheckNames=false);
 internal sealed record Response(string? Id, string? Path, bool CacheHit, string? Error,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MissingModelResource = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? ModelResourceUnreadable = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PreparedSpeechUnavailable = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SpokenText = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SpeechAudioSource? AudioSource = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SpeechAudioSource? AudioSource = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? NameUnavailable = null);

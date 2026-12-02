@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -18,6 +19,8 @@ internal sealed class KokoroSynthesis : IDisposable
     private readonly WorkerOptions options;
     private readonly string fingerprint;
     private OfflineTts? model;
+    private HashSet<string>? englishWords;
+    private HashSet<string>? chineseCharacters;
     internal string Fingerprint => fingerprint;
 
     public KokoroSynthesis(WorkerOptions options)
@@ -71,10 +74,18 @@ internal sealed class KokoroSynthesis : IDisposable
         try
         {
             var samples = audio.Samples;
-            if (audio.SampleRate <= 0 || samples.Length == 0 || samples.Any(sample => !float.IsFinite(sample)))
+            if (audio.SampleRate != 24000 || samples.Length is 0 or > (PcmAudio.MaximumWaveBytes - 44) / 2)
                 throw new InvalidDataException("Synthesizer returned invalid audio samples.");
-            if (!audio.SaveToWaveFile(temporary)) throw new IOException("Unable to save synthesized WAV.");
-            SpeechPackFormat.ValidateWave(temporary);
+            // Write through .NET so Windows long paths work for both dotnet and the bundled launcher.
+            var pcm = new byte[samples.Length * 2];
+            for (int i = 0; i < samples.Length; i++)
+            {
+                float sample = samples[i];
+                if (!float.IsFinite(sample)) throw new InvalidDataException("Synthesizer returned a non-finite audio sample.");
+                short quantized = (short)(Math.Clamp(sample, -1f, 1f) * short.MaxValue);
+                BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(i * 2, 2), quantized);
+            }
+            PcmAudio.Write(temporary, pcm);
             var entry = new CacheEntry(key, fingerprint, text, options.Voice, 36, SpeechPackFormat.HashFile(temporary));
             File.WriteAllText(temporaryMetadata, JsonSerializer.Serialize(entry), new UTF8Encoding(false));
             File.Move(temporary, path, overwrite: true);
@@ -89,6 +100,35 @@ internal sealed class KokoroSynthesis : IDisposable
             if (File.Exists(temporaryMetadata)) File.Delete(temporaryMetadata);
         }
     }
+
+    internal bool CanSpeak(string text)
+    {
+        if (FindCached(text) is not null) return true;
+        if (englishWords is null || chineseCharacters is null)
+        {
+            var phones = File.ReadLines(Resource("tokens.txt"))
+                .Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                .Where(fields => fields.Length == 2).Select(fields => fields[0]).ToHashSet(StringComparer.Ordinal);
+            englishWords = Lexicon("lexicon-us-en.txt", phones);
+            chineseCharacters = Lexicon("lexicon-zh.txt", phones);
+        }
+        string normalized = text.Normalize(NormalizationForm.FormC).ToLowerInvariant();
+        foreach (var unit in System.Text.RegularExpressions.Regex.EnumerateMatches(
+            normalized, @"[a-z]+(?:'[a-z]+)*|[0-9]+|\S"))
+        {
+            var word = normalized.Substring(unit.Index, unit.Length);
+            if (word.All(char.IsAsciiDigit) || englishWords.Contains(word) || chineseCharacters.Contains(word)) continue;
+            if (word.Length == 1 && word[0] is '-' or '·' or '、' or '.' or '\'') continue;
+            return false;
+        }
+        return true;
+    }
+
+    private HashSet<string> Lexicon(string name, HashSet<string> phones) => File.ReadLines(Resource(name))
+        .Select(line => line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        .Where(fields => fields.Length > 1 && fields.Skip(1).All(phones.Contains))
+        .Select(fields => fields[0].ToLowerInvariant())
+        .ToHashSet(StringComparer.Ordinal);
 
     internal string? FindCached(string text)
     {

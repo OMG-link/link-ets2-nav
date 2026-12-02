@@ -188,8 +188,9 @@ public sealed class TrafficLightReminderPolicy
 
 public sealed class TrafficLightReminderRuntime
 {
-    public const string Text="红灯即将变绿。";
+    public const string Text = Core.Spoken.GreenLight.Wording + "。";
     public const string Source="traffic-light";
+    internal static readonly Core.SpeechUtterance Cue = Core.SpeechTemplates.GreenLight.Instance.Create();
     private readonly TrafficSignalBinder binder=new();
     private readonly TrafficLightReminderPolicy policy=new();
     private readonly GuidanceCoordinator guidance;
@@ -197,16 +198,16 @@ public sealed class TrafficLightReminderRuntime
     public TrafficLightReminderRuntime(GuidanceCoordinator guidance,TrafficLightReminderOptions options)
     {
         this.guidance=guidance;enabled=options.Enabled;
-        if(enabled)guidance.PrepareNotifications(Source,[Text]);
+        if(enabled)guidance.PrepareNotification(Source, Cue);
     }
     public TrafficLightDiagnostic Process(GameDataSnapshot data,NearbyMapSnapshot map,NavigationDiagnostic navigation,DateTimeOffset now)
     {
         if(!enabled){guidance.WithdrawNotifications(Source);return new("Experimental reminder disabled");}
         string reason="Waiting for vehicle and signal group data";
         var selected=data.IsVehicleUsable?binder.Match(data,map,navigation,out reason):null;
-        var decision=policy.Update(data,selected,now,reason,guidance.IsPrepared(Text));
+        var decision=policy.Update(data,selected,now,reason,guidance.IsPrepared(Cue));
         // A preparation notice expires when the binding, red phase or waiting condition no longer applies.
-        if(decision.NoticeId is {} id)guidance.Notify(Source,data.SessionId,new(id,Text));
+        if(decision.NoticeId is {} id)guidance.Notify(Source, data.SessionId, new(id, Cue.Text) { Content = Cue.Content });
         else if(decision.Diagnostic.State!="This red phase has already been announced")guidance.WithdrawNotifications(Source);
         return decision.Diagnostic;
     }

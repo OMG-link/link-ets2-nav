@@ -4,6 +4,22 @@
 
 仓库保存文本和工具，不保存生成的 WAV、模型或 API 密钥。默认中文清单位于 `tools/LinkEts2Nav.Speech/Texts/zh-CN.txt`，它同时是工具嵌入的默认清单；修改后需要重新构建工具。
 
+## 语音预合成 V2
+
+设置页使用当前车辆的位置回放模拟路线。进入游戏并等待地图和位置就绪后，在「生成语音包」中检查保存目录，再选择生成。设置页使用 2500 米采样半径和种子 432917。命令行可指定采样中心、半径和种子，也可只生成路线及预算报告。
+
+```powershell
+dotnet run --project tools/LinkEts2Nav.Probe -- --game-path GAME_DIR --x X --z Z --radius 2500 --seed 432917 --speech-v2-budget 10000 --output artifacts/speech/v2/routes.json
+```
+
+追加 `--speech-v2-pack default` 或指定保存目录即可制包。`--speech-v2-config`、`--speech-v2-host`、`--speech-v2-keys`、`--speech-v2-confirm`、`--speech-v2-existing` 和 `--speech-v2-overwrite-unknown` 的用法与下文对应的参数相同。需要生成新的裁切片段时，选择提供可验证字级时间戳的 Qwen。Kokoro 或返回 WAV 的自定义 API 可生成整句和独立片段，也可复用目标包中已校验的裁切片段。
+
+设置页与命令行按同一模板目录准备录音。单段固定模板保存整句。其余模板中的不可变片段使用所在模板的示例原句录制并裁切。用于裁切的完整原句在本次任务内使用。语音包保存校验后的切片及其在 `context-provenance.json` 中的记录。设置的预算按实际送去合成的汉字、单词和完整阿拉伯数字计量。回放从空包开始，依次新增 100、200、400、800 条路线。动态整句和可变片段分别累计热度，分配预算时跳过已有有效录音。下一项超预算时结束分配。
+
+播放优先使用匹配的整句录音。缺少固定段时，将完整文案交给本地合成。固定段齐全时，按模板顺序播放录音并合成缺失的可变片段。无法完整朗读名称时，导航会改用无名模板，原有距离和其他数值保持不变。
+
+以下章节也保留旧语音包和 V1 命令的用法。
+
 ## 语音资源预生成 V1.2
 
 正式导航按全文预录、完整预录拼接、登记的预录降级句、本地动态合成、提示音依次选择。降级只用于带地点名称的少量无数值提示，例如缺少入城名称片段时可播放“即将进入城区，请注意减速慢行”。带距离、限速或时长的提示继续保留原文和数值。
@@ -34,7 +50,14 @@ dotnet run --project tools/LinkEts2Nav.Probe -- --game-path GAME_DIR --x X --z Z
 dotnet run --project tools/LinkEts2Nav.Speech -- --replay-speech-v1 --routes artifacts/speech/v1/routes.json --output artifacts/speech/v1/replay.json --pack-dir artifacts/speech/v1/pack --cache-dir artifacts/speech/v1/replay-cache --model-dir MODEL_DIR
 ```
 
-回放按实际处理结果给出全文、拼接、降级、本地生成和提示音的数量及占比，并逐条记录原始结构、实际文字和音频来源。用另一采样种子生成回放输入，在 `--output` 参数之后追加 `--listening-dir DIR`，可导出未作为原句录制过的拼接 WAV。试听时，逐条对照原句清单，选择录制中未用过的名称、数值和组合，确认读音完整且接缝自然。片段应取自完整真实句子，并区分句中和句末等语法位置。调整原句和切点后须重新试听。
+回放逐条用路线报告里的原始文案和结构化参数准备音频，沿用正式导航的音频校验，无须通过声卡播放。每条记录包含原始播报 `original`、是否可播 `playable`、结果类别 `category` 和失败原因 `failureReason`。同一文案出现多次时，每条记录各计一次。报告汇总四类数量及占比。
+
+- 预合成 `recording`。命中原始播报的整句录音。
+- 拼接 `assembly`。命中已有拼接成品，或由片段拼出完整播报，含 TTS 片段的拼接也归入此类。
+- TTS `tts`。本地 TTS 生成完整播报，已有整句合成缓存也归入此类。
+- 失败 `failure`。原始播报的音频无法准备或未通过校验。货场名播报使用和正式导航相同的可用性判断，名称不可用时记为失败。通用文案、替代播报和提示音均不参与回放。
+
+用另一采样种子生成回放输入，在 `--output` 参数之后追加 `--listening-dir DIR`，可导出未作为原句录制过、完全由录音片段拼出的 WAV。试听时，逐条对照原句清单，选择录制中未用过的名称、数值和组合，确认读音完整且接缝自然。片段应取自完整真实句子，并区分句中和句末等语法位置。调整原句和切点后须重新试听。
 
 ## 设置页的常用语音生成 V1.3.2
 

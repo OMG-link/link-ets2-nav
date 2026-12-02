@@ -189,6 +189,7 @@ public sealed class NavPlugin : Plugin
             if (mapScanner is not { } previousScanner) return false;
 
             hostSession.UnloadMap(previousScanner);
+            SpeechRouteSimulation.Current = null;
             mapScanner = null;
             installation = null;
             installationMap = null;
@@ -313,6 +314,8 @@ public sealed class NavPlugin : Plugin
                             PublishStatus(now, reason, data);
                         continue;
                     }
+                    SpeechRouteSimulation.Current = new(currentInstallation.Path, gameLog,
+                        new((float)vehicle.X, (float)vehicle.Y, (float)vehicle.Z));
                     // Announce after startup/session resets, before waiting for the nearby map scan.
                     hostSession.Observe(data, now, mapScanner);
                     logOutput.Change("scan-coverage", data.RouteAvailability == RouteAvailability.Available
@@ -399,6 +402,7 @@ public sealed class NavPlugin : Plugin
             {
                 try
                 {
+                    SpeechRouteSimulation.Current = null;
                     if (motionTrace is not null) ReplayCapture.Detach(motionTrace);
                     logOutput.Event("Background scanning stopped.", DateTimeOffset.UtcNow);
                 }

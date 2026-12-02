@@ -17,7 +17,11 @@ internal static class PopularSpeechPack
             var line = await Console.In.ReadLineAsync();
             var job = JsonSerializer.Deserialize<GenerationJob>(line ?? "") ?? throw new PackGenerationException("request");
             // The parent holds stdin open for this job. EOF also stops requests if the host exits.
-            _ = Task.Run(() => { try { Console.In.ReadLine(); } finally { try { stop.Cancel(); } catch (ObjectDisposedException) { } } });
+            void WatchEof() => _ = Task.Run(() =>
+            {
+                try { Console.In.ReadLine(); }
+                finally { try { stop.Cancel(); } catch (ObjectDisposedException) { } }
+            });
             status = status with { Budget = job.Budget };
             if (job.Preview)
             {
@@ -25,7 +29,23 @@ internal static class PopularSpeechPack
                 Send(SpeechPackPublication.Preview(job, source.Profile, stop.Token));
                 return 0;
             }
-            await GenerateAsync(job, update => { status = update; Send(update); }, stop.Token);
+            if (!job.TemplateMode) WatchEof();
+            if (job.TemplateMode)
+            {
+                await GenerateTemplatesAsync(job, update => { status = update; Send(update); }, planner =>
+                {
+                    while (!planner.SamplingFinished)
+                    {
+                        Send(new("sample", Total: planner.TemplateRouteTarget, Budget: job.Budget));
+                        var batch = Console.In.ReadLine() ?? throw new OperationCanceledException(stop.Token);
+                        planner.AddTemplateBatch(JsonSerializer.Deserialize<SpeechSampleBatch>(batch)
+                            ?? throw new PackGenerationException("sample"), stop.Token);
+                    }
+                    WatchEof();
+                    return true;
+                }, stop.Token);
+            }
+            else await GenerateAsync(job, update => { status = update; Send(update); }, stop.Token);
             Send(status with { Kind = "done" });
             return 0;
         }
@@ -46,6 +66,14 @@ internal static class PopularSpeechPack
             Send(status with { Kind = "error", Code = code, HttpStatus = http, Fragment = e.Data["SpeechFragment"] as string });
             return 2;
         }
+    }
+
+    internal static async Task GenerateTemplatesAsync(GenerationJob job, Action<GenerationReply> progress,
+        Func<V1SpeechGeneration, bool> sample, CancellationToken token)
+    {
+        using var audio = new BudgetSpeechSource(job);
+        await SpeechPackPublication.RunAsync(job, audio.Profile, audio.SupportsCuts, audio.SynthesizeAsync, sample,
+            seed: 0, fixedJobs: null, progress, token);
     }
 
     private static async Task GenerateAsync(GenerationJob job, Action<GenerationReply> progress, CancellationToken token)

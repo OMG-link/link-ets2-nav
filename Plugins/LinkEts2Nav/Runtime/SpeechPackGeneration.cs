@@ -39,11 +39,12 @@ public sealed class SpeechPackGeneration
 {
     public const string DefaultRequestTemplate = """{"model":"{{model}}","voice":"{{voice}}","input":"{{text}}","response_format":"wav"}""";
     public static SpeechPackGeneration Current { get; } = new(AppContext.BaseDirectory, SpeechPackSettings.Current,
-        () => SpeechUsageReports.Current?.Collector.Capture());
+        () => SpeechUsageReports.Current?.Collector.Capture(), templateMode: true);
     private readonly string host;
     private readonly SpeechPackSettings settings;
     private readonly Func<SpeechUsageSnapshot?> liveUsage;
     private readonly string worker;
+    private readonly bool templateMode;
     private readonly object gate = new();
     private readonly SemaphoreSlim selectionWriter = new(1, 1);
     private string? reservedDirectory;
@@ -53,10 +54,12 @@ public sealed class SpeechPackGeneration
     private SpeechPackGenerationStatus status = new(SpeechPackGenerationPhase.Idle, 0, 0, "", null);
     public SpeechPackGenerationStatus Status { get { lock (gate) return status; } }
 
-    internal SpeechPackGeneration(string host, SpeechPackSettings settings, Func<SpeechUsageSnapshot?> liveUsage, string? worker = null)
+    internal SpeechPackGeneration(string host, SpeechPackSettings settings, Func<SpeechUsageSnapshot?> liveUsage, string? worker = null,
+        bool templateMode = false)
     {
         this.host = Path.GetFullPath(host); this.settings = settings; this.liveUsage = liveUsage;
         this.worker = worker ?? SpeechWorker.AssemblyPath(this.host);
+        this.templateMode = templateMode;
     }
 
     public bool TryStart(SpeechPackGenerationRequest request)
@@ -67,7 +70,7 @@ public sealed class SpeechPackGeneration
             if (active is not null) return false;
             var stop = active = new();
             applying = false;
-            status = new(SpeechPackGenerationPhase.Running, 0, 0, "正在读取语音播放统计。", null, request.Budget);
+            status = new(SpeechPackGenerationPhase.Running, 0, 0, templateMode ? "正在准备模拟路线。" : "正在读取语音播放统计。", null, request.Budget);
             jobTask = Task.Run(() => GenerateAsync(request, stop));
             return true;
         }
@@ -129,7 +132,7 @@ public sealed class SpeechPackGeneration
         {
             if (request.ValidationError() is { } invalid) throw new Failure("Invalid speech pack generation request.", invalid);
             RequireWorker();
-            var candidates = await ReadCandidatesAsync(token);
+            var candidates = templateMode ? [] : await ReadCandidatesAsync(token);
             var job = CreateJob(request, candidates);
             var preview = await RunWorkerAsync(job with { Preview = true }, token);
             string output = preview.Directory ?? throw new Failure("The generation worker did not return an output directory.", "生成工具未返回保存目录。");
@@ -186,7 +189,7 @@ public sealed class SpeechPackGeneration
         var options = request.Source == "local" ? SpeechOptions.LoadForGeneration(host) : null;
         var job = new GenerationJob(request.Endpoint, request.Model, request.Voice, request.ApiKey, template,
             request.AuthHeader, request.AuthPrefix, candidates, request.OutputDirectory ?? "", host, request.Budget,
-            ExistingMode: request.ExistingMode, AllowUnknown: request.AllowUnknown);
+            ExistingMode: request.ExistingMode, AllowUnknown: request.AllowUnknown, TemplateMode: templateMode);
         return job.ConfigureSource(request.Source, options?.ModelDirectory, options?.Voice, options?.Threads ?? 2);
     }
 
@@ -248,7 +251,7 @@ public sealed class SpeechPackGeneration
                 throw new Failure(SpeechWorker.StartFailureMessage(worker, error.Message), SpeechWorker.StartFailurePlayerMessage(worker));
             }
             using var cancelInput = token.Register(() => { try { child.StandardInput.Close(); } catch (IOException) { } });
-            progress = ReadProgressAsync(child.StandardOutput, job);
+            progress = ReadProgressAsync(child.StandardOutput, input, job, token);
             var result = await progress;
             await child.WaitForExitAsync();
             if (child.ExitCode != 0 || result is null)
@@ -270,15 +273,17 @@ public sealed class SpeechPackGeneration
             if (token.IsCancellationRequested && progress is not null)
             {
                 try { await progress; }
-                catch (Exception ex) when (ex is Failure or IOException or JsonException) { }
+                catch (Exception ex) when (ex is Failure or IOException or JsonException or OperationCanceledException) { }
             }
         }
     }
 
-    private async Task<GenerationReply?> ReadProgressAsync(StreamReader output, GenerationJob job)
+    private async Task<GenerationReply?> ReadProgressAsync(StreamReader output, Stream input, GenerationJob job, CancellationToken token)
     {
+        await using var simulation = job.TemplateMode && !job.Preview && SpeechRouteSimulation.Current is { } start
+            ? new SpeechRouteSimulation(start, token) : null;
         GenerationReply? done = null;
-        long maximumItems = job.Candidates.Sum(candidate =>
+        long maximumItems = job.TemplateMode ? long.MaxValue : job.Candidates.Sum(candidate =>
             1L + LinkEts2Nav.Core.SpeechFragmentPlan.Resolve(new(candidate.Text, candidate.Content)).Count);
         while (await output.ReadLineAsync() is { } line)
         {
@@ -287,6 +292,22 @@ public sealed class SpeechPackGeneration
             {
                 string http = reply.HttpStatus is { } code ? $" (HTTP {code})" : "";
                 throw new Failure($"Speech generation worker reported {reply.Code ?? "an unknown error"}{http}.", Describe(reply));
+            }
+            if (job.TemplateMode && !job.Preview && done is null && reply is { Kind: "sample", Total: > 0 } && reply.Budget == job.Budget)
+            {
+                if (simulation is null) throw new Failure("No game position is available for speech simulation.",
+                    "请进入游戏并等待地图和车辆位置就绪，再生成语音包。");
+                lock (gate) status = status with { Message = $"正在回放模拟路线，目标 {reply.Total} 条。" };
+                SpeechSampleBatch sample;
+                try { sample = await simulation.SampleAsync(reply.Total, token); }
+                catch (System.Threading.Channels.ChannelClosedException error)
+                {
+                    throw new Failure(error.InnerException?.Message ?? error.Message, "模拟路线回放未能完成，请查看导航日志。");
+                }
+                await JsonSerializer.SerializeAsync(input, sample, cancellationToken: token);
+                await input.WriteAsync("\n"u8.ToArray(), token);
+                await input.FlushAsync(token);
+                continue;
             }
             var prior = Status;
             if (job.Preview && reply is { Kind: "preview", Directory: not null } && done is null)
@@ -301,7 +322,7 @@ public sealed class SpeechPackGeneration
                 || reply.Completed > reply.Total || reply.Total > maximumItems || reply.Kind == "done" && (reply.Total == 0 || reply.Completed != reply.Total))
                 throw new Failure("The speech generation worker reported invalid progress.", "语音生成工具返回了无效的进度。");
             if (reply.Kind == "done") done = reply;
-            lock (gate) status = status with { Completed = reply.Completed, Total = reply.Total, IssuedUnits = reply.IssuedUnits,
+            lock (gate) status = status with { Message = "正在生成语音包。", Completed = reply.Completed, Total = reply.Total, IssuedUnits = reply.IssuedUnits,
                 WholeCount = reply.WholeCount, ComposedCount = reply.ComposedCount, PlannedUnits = reply.PlannedUnits };
         }
         return done;
@@ -315,6 +336,8 @@ public sealed class SpeechPackGeneration
         "template" => "请求模板须为 JSON 对象，并包含值为 {{text}} 的字符串。",
         "auth" => "请检查 API 密钥、认证请求头和前缀。",
         "wav" => "API 返回的音频须为 24 kHz、单声道、16 位 PCM WAV。",
+        "timestamps" => "待裁切的模板需要带有可验证时间戳的合成来源，请选择 Qwen。",
+        "sample" => "模拟路线回放结果无效。",
         "fragment" => $"无法验证片段的切点：{reply.Fragment}。",
         "http" when reply.HttpStatus is >= 100 and <= 599 => $"语音 API 返回 HTTP {reply.HttpStatus}。",
         "http" => "无法连接语音 API，或响应超过音频大小上限。",

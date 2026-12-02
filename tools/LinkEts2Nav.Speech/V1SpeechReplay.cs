@@ -5,12 +5,15 @@ namespace LinkEts2Nav.Speech;
 
 internal static class V1SpeechReplay
 {
-    private sealed record Outcome(string Category, string? SpokenText, SpeechAudioSource? AudioSource, string? UnavailableReason);
+    private sealed record Outcome(string Category, string? FailureReason = null)
+    {
+        internal bool Playable => FailureReason is null;
+    }
 
     internal static int Run(string[] arguments)
     {
         if (arguments.Length < 7 || arguments[1] != "--routes" || arguments[3] != "--output")
-            throw new ArgumentException("Use --replay-speech-v1 --routes ROUTES --output REPORT with worker options.");
+            throw new ArgumentException("请使用 --replay-speech-v1 --routes 路线报告 --output 统计报告，并附上语音工作进程参数。");
         string? listening = null;
         int workerStart = 5;
         if (arguments.Length > 6 && arguments[5] == "--listening-dir")
@@ -21,59 +24,34 @@ internal static class V1SpeechReplay
         var options = WorkerOptions.Parse(arguments[workerStart..]);
         using var input = File.OpenRead(arguments[2]);
         using var tree = JsonDocument.Parse(input);
-        var pack = new SpeechPack(options.PackDirectory, options.CacheDirectory);
-        var outcomes = new Dictionary<SpeechUtterance, Outcome>();
+        using var preparation = new SpeechPreparation(options);
         var played = new List<object>();
         var auditions = new Dictionary<string, string>(StringComparer.Ordinal);
         var recordedTexts = listening is null ? [] : RecordedTexts(options.PackDirectory);
         var counts = new Dictionary<string,long>(StringComparer.Ordinal)
         {
-            ["whole"] = 0, ["fragments"] = 0, ["fallback"] = 0, ["dynamic"] = 0, ["tone"] = 0
+            ["recording"] = 0, ["assembly"] = 0, ["tts"] = 0, ["failure"] = 0
         };
-        KokoroSynthesis? synthesis = null;
-        try
-        {
-            foreach (var route in tree.RootElement.GetProperty("speechRoutes").EnumerateArray())
-                foreach (var cue in route.GetProperty("played").EnumerateArray())
+        foreach (var route in tree.RootElement.GetProperty("speechRoutes").EnumerateArray())
+            foreach (var cue in route.GetProperty("played").EnumerateArray())
+            {
+                var text = cue.GetProperty("text").GetString() ?? throw new InvalidDataException("Missing replay wording.");
+                var content = cue.GetProperty("content").Deserialize<SpeechContent>();
+                var original = new SpeechUtterance(text, content);
+                var (result, outcome) = Prepare(preparation, original);
+                if (listening is not null && result?.Source == SpeechAudioSource.RecordedFragments &&
+                    !recordedTexts.Contains(text) && !auditions.ContainsKey(text))
                 {
-                    var text = cue.GetProperty("text").GetString() ?? throw new InvalidDataException("Missing replay wording.");
-                    var content = cue.GetProperty("content").Deserialize<SpeechContent>();
-                    var utterance = new SpeechUtterance(text, content).AudioKey;
-                    if (!outcomes.TryGetValue(utterance, out var outcome))
-                    {
-                        try
-                        {
-                            var result = pack.Render(utterance, value => (synthesis ??= new(options)).Generate(value), options.PreparedSpeechOnly);
-                            string category = result.Source switch
-                            {
-                                SpeechAudioSource.Recording => "whole",
-                                SpeechAudioSource.RecordedFragments => "fragments",
-                                SpeechAudioSource.RecordedFallback => "fallback",
-                                SpeechAudioSource.LocalSynthesis => "dynamic",
-                                _ => throw new InvalidDataException("Unexpected V1 playback audio source.")
-                            };
-                            outcome = new(category, result.SpokenText, result.Source, null);
-                            if (listening is not null && category == "fragments" && !recordedTexts.Contains(text)
-                                && !auditions.ContainsKey(text))
-                            {
-                                Directory.CreateDirectory(listening);
-                                string name = SpeechPack.FileName(text);
-                                File.Copy(result.Path, Path.Combine(listening, name), overwrite: true);
-                                auditions.Add(text, name);
-                            }
-                        }
-                        catch (Exception ex) when (ex is UnavailableModelResource or PreparedSpeechUnavailableException)
-                        { outcome = new("tone", null, null, ex is UnavailableModelResource ? "MissingModel" : "MissingRecording"); }
-                        outcomes.Add(utterance, outcome);
-                    }
-                    counts[outcome.Category]++;
-                    played.Add(new { attempt = route.GetProperty("attempt").GetInt32(),
-                        triggerId = cue.GetProperty("triggerId").GetString(), original = new SpeechUtterance(text, content),
-                        spokenText = outcome.SpokenText, audioSource = outcome.AudioSource?.ToString(),
-                        category = outcome.Category, unavailableReason = outcome.UnavailableReason });
+                    Directory.CreateDirectory(listening);
+                    string name = SpeechPack.FileName(text);
+                    File.Copy(result.Path, Path.Combine(listening, name), overwrite: true);
+                    auditions.Add(text, name);
                 }
-        }
-        finally { synthesis?.Dispose(); }
+                counts[outcome.Category]++;
+                played.Add(new { attempt = route.GetProperty("attempt").GetInt32(),
+                    triggerId = cue.GetProperty("triggerId").GetString(), original,
+                    playable = outcome.Playable, category = outcome.Category, failureReason = outcome.FailureReason });
+            }
 
         long total = counts.Values.Sum();
         var report = new { seed = tree.RootElement.GetProperty("seed").GetInt32(), total, counts, auditions, played,
@@ -84,13 +62,45 @@ internal static class V1SpeechReplay
         return 0;
     }
 
+    private static (SpeechPack.Rendered? Audio, Outcome Outcome) Prepare(SpeechPreparation preparation, SpeechUtterance original)
+    {
+        try
+        {
+            var audio = preparation.Prepare(original, originalOnly: true);
+            string category = audio.Source switch
+            {
+                SpeechAudioSource.Recording => "recording",
+                SpeechAudioSource.RecordedFragments or SpeechAudioSource.Hybrid => "assembly",
+                SpeechAudioSource.LocalSynthesis => "tts",
+                _ => throw new InvalidDataException("Unexpected audio source for the original announcement.")
+            };
+            return (audio, new(category));
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            string reason = error switch
+            {
+                SpeechNameUnavailableException => "NameUnavailable",
+                UnavailableModelResource { InnerException: not null } => "UnreadableModel",
+                UnavailableModelResource => "MissingModel",
+                PreparedSpeechUnavailableException => "MissingRecording",
+                InvalidDataException => "InvalidAudioOrWording",
+                IOException or UnauthorizedAccessException => "AudioReadOrWriteError",
+                _ => "PreparationError"
+            };
+            return (null, new("failure", reason));
+        }
+    }
+
     private static HashSet<string> RecordedTexts(string? directory)
     {
-        if (directory is null) throw new ArgumentException("A V1 pack directory is required for listening exports.");
+        if (directory is null) throw new ArgumentException("导出试听文件时，请指定语音包目录。");
         var texts = new HashSet<string>(StringComparer.Ordinal);
         var root = NavigationSpeechPack.Read(directory);
         if (root is not null) texts.UnionWith(root.Entries.Select(entry => entry.Text));
-        using var provenance = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "context-provenance.json")));
+        string path = Path.Combine(directory, "context-provenance.json");
+        if (!File.Exists(path)) return texts;
+        using var provenance = JsonDocument.Parse(File.ReadAllText(path));
         foreach (var item in provenance.RootElement.EnumerateArray())
             texts.Add(item.GetProperty("Fragment").GetProperty("CarrierText").GetString() ??
                 throw new InvalidDataException("Missing carrier text in context provenance."));

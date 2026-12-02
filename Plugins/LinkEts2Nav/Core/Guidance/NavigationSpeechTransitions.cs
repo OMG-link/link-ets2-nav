@@ -33,10 +33,11 @@ internal static class NavigationSpeechTransitions
             var following=passages.FirstOrDefault(p=>p.Event.AlongMeters>state.Along
                 &&p.Event.AlongMeters<nextAction&&p.Event.AlongMeters-state.Along<100);
             if(following.Event is null)return t;
-            string alone=NavigationPrompts.Execute(state.Maneuver.Kind,state.Maneuver.ExecutionInstruction??NavigationSpeechStages.Instruction(state.Maneuver,0));
+            string? instruction = state.Maneuver.ExecutionInstruction ?? NavigationSpeechStages.Instruction(state.Maneuver, 0);
+            string alone = NavigationPrompts.Execute(state.Maneuver.Kind, instruction);
             string text=NavigationPrompts.Then(alone,ManeuverKind.Straight,
                 following.Event.AlongMeters-state.Along,following.Trigger.Text.TrimEnd('\u3002'));
-            return t with{Text=text,Content=NavigationSpeechStages.Content(state.Maneuver,text),
+            return t with{Text=text,Content=NavigationAudioWording.Bind(text, NavigationSpeechStages.Content(state.Maneuver, text), instruction, following.Trigger.Text).Content,
                 FollowOn=new(following.Sequence.Id,following.Trigger.Id,text[alone.TrimEnd('。').Length..])};
         })).ToArray();
     }
@@ -45,8 +46,10 @@ internal static class NavigationSpeechTransitions
     {for(int i=start;i<list.Count;i++)if(NavigationEventPlanner.IsNavigationAction(list[i].Maneuver))return i;return -1;}
     private static SpeechUtterance Execution(IReadOnlyList<NavigationActionVisit> list,int i,double playerAlong)
     {
-        var m=list[i].Maneuver;string text=NavigationPrompts.Execute(m.Kind,m.ExecutionInstruction??NavigationSpeechStages.Instruction(m,0));
-        var main=new SpeechUtterance(text,NavigationSpeechStages.Content(m,text,allowRecordedFallback:true));
+        var m = list[i].Maneuver;
+        string? instruction = m.ExecutionInstruction ?? NavigationSpeechStages.Instruction(m, 0);
+        string text = NavigationPrompts.Execute(m.Kind, instruction);
+        var main = NavigationAudioWording.Bind(text, NavigationSpeechStages.Content(m, text, allowRecordedFallback: true), instruction);
         if(m.ExecutionOnly||m.Kind is ManeuverKind.EnterRoundabout or ManeuverKind.ApproachTollGate||m.AnnouncementMode!=NavigationAnnouncementMode.Normal)return main;
         int next=ActionIndex(list,i+1);if(next<0||list[next].Maneuver.ExecutionOnly||list[next].Maneuver.JunctionId==m.JunctionId)return main;
         var current = list[i];
@@ -82,6 +85,6 @@ internal static class NavigationSpeechTransitions
                 });
             }
         }
-        return new(combined,content);
+        return NavigationAudioWording.Bind(combined, content, instruction, nextInstruction);
     }
 }

@@ -6,6 +6,8 @@ namespace LinkEts2Nav.Speech;
 public sealed record V1SpeechJob(string Key, string Text, ContextFragment? Fragment)
 {
     public string Input => Fragment?.CarrierText ?? Text;
+    public string? CarrierGroup { get; init; }
+    internal string Group => CarrierGroup ?? Input;
 }
 public sealed record V1SpeechBatch(int Routes, int TotalRoutes, long? MinimumHeat, int DynamicCount);
 public sealed record V1SpeechSelection(V1SpeechJob Job, long Heat, long Units)
@@ -36,6 +38,7 @@ public sealed class V1SpeechGeneration
     private readonly string model;
     private readonly string voice;
     private readonly bool supportsCuts;
+    private readonly bool templateMode;
     private readonly PackGenerationTarget? target;
     private readonly string? profile;
     private readonly List<V1IssuedRequest> issued = [];
@@ -59,7 +62,8 @@ public sealed class V1SpeechGeneration
             QwenPackGenerator.Model, QwenPackGenerator.Voice, true, fixedJobs) { }
 
     internal V1SpeechGeneration(int seed, long budget, string cache, string model, string voice, bool supportsCuts,
-        IEnumerable<V1SpeechJob> fixedJobs, PackGenerationTarget? target = null, string? profile = null)
+        IEnumerable<V1SpeechJob> fixedJobs, PackGenerationTarget? target = null, string? profile = null,
+        bool templateMode = false)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(budget);
         this.seed = seed;
@@ -68,6 +72,7 @@ public sealed class V1SpeechGeneration
         this.model = model;
         this.voice = voice;
         this.supportsCuts = supportsCuts;
+        this.templateMode = templateMode;
         this.target = target;
         this.profile = profile;
         clipCache = new(Path.Combine(cache, "fragments"), model, voice);
@@ -90,13 +95,61 @@ public sealed class V1SpeechGeneration
         Count(whole);
     }
 
-    private void Count(V1SpeechJob job)
+    internal void AddTemplateCue(string text, SpeechTemplateUse use, long repetitions = 1)
+    {
+        if (finished) throw new InvalidOperationException("Speech sampling has finished.");
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(repetitions);
+        foreach (var job in TemplateSpeechJobs.Dynamic(text, use))
+            Count(job, repetitions);
+    }
+
+    private bool PlanTemplateHeat(CancellationToken token)
+    {
+        var ranked = heat.Values.OrderByDescending(candidate => candidate.Heat);
+        selection = Select(fixedJobs.Select(job => new Candidate(job, 0)).Concat(ranked).ToArray(), token, out bool fixedOverflow);
+        var dynamic = selection.Where(item => item.Heat > 0).ToArray();
+        long? minimum = dynamic.Length == 0 ? null : dynamic[^1].Heat;
+        return minimum >= 3 || fixedOverflow || (minimum is null && heat.Count > 0);
+    }
+
+    private void Count(V1SpeechJob job, long repetitions = 1)
     {
         string key = Key(job);
         if (fixedKeys.Contains(key)) return;
         heat[key] = heat.TryGetValue(key, out var prior)
-            ? prior with { Heat = checked(prior.Heat + 1) }
-            : new(job, 1);
+            ? prior with { Heat = checked(prior.Heat + repetitions) }
+            : new(job, repetitions);
+    }
+
+    internal int CompleteTemplateRoute(CancellationToken token)
+    {
+        if (finished) throw new InvalidOperationException("Speech sampling has finished.");
+        routes++;
+        if (routes == TemplateRouteTarget) FinishTemplateBatch(token);
+        return finished ? routes : TemplateRouteTarget;
+    }
+
+    internal int TemplateRouteTarget => checked((batches.Count == 0 ? 0 : batches[^1].TotalRoutes) + batchSize);
+    internal bool SamplingFinished => finished;
+
+    internal void AddTemplateBatch(SpeechSampleBatch sample, CancellationToken token)
+    {
+        if (finished || sample.Routes != batchSize || sample.Heat is null) throw new PackGenerationException("sample");
+        foreach (var cue in sample.Heat)
+        {
+            token.ThrowIfCancellationRequested();
+            AddTemplateCue(cue.Text, cue.Use, cue.Count);
+        }
+        routes = TemplateRouteTarget;
+        FinishTemplateBatch(token);
+    }
+
+    private void FinishTemplateBatch(CancellationToken token)
+    {
+        finished = PlanTemplateHeat(token);
+        var dynamic = selection.Where(item => item.Heat > 0).ToArray();
+        batches.Add(new(batchSize, routes, dynamic.Length == 0 ? null : dynamic[^1].Heat, dynamic.Length));
+        if (!finished) batchSize = checked(batchSize * 2);
     }
 
     public int CompleteRoute(CancellationToken token = default)
@@ -119,6 +172,7 @@ public sealed class V1SpeechGeneration
 
     private V1SpeechSelection[] Select(IReadOnlyList<Candidate> candidates, CancellationToken token, out bool fixedOverflow)
     {
+        if (templateMode) return SelectTemplates(candidates, token, out fixedOverflow);
         fixedOverflow = false;
         var covered = new HashSet<string>(StringComparer.Ordinal);
         var cannotCompose = new HashSet<string>(StringComparer.Ordinal);
@@ -182,11 +236,48 @@ public sealed class V1SpeechGeneration
         return chosen.ToArray();
     }
 
+    private V1SpeechSelection[] SelectTemplates(IReadOnlyList<Candidate> candidates, CancellationToken token, out bool fixedOverflow)
+    {
+        var plans = candidates.Select(row => row.Job).Where(job => job.Fragment is not null)
+            .GroupBy(job => job.Group, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => new V1RecordingPlan(group.First().Input, group.ToArray()), StringComparer.Ordinal);
+        var charged = new HashSet<string>(StringComparer.Ordinal);
+        var chosen = new List<V1SpeechSelection>();
+        long left = budget;
+        fixedOverflow = false;
+        foreach (var row in candidates.DistinctBy(row => Key(row.Job)))
+        {
+            token.ThrowIfCancellationRequested();
+            var job = row.Job;
+            var plan = job.Fragment is null ? null : plans[job.Group];
+            bool covered = plan is null ? HasWhole(job.Key) : ReadProof(job) is not null;
+            if (row.Heat > 0 && covered) continue;
+            long cost = covered || plan is not null && charged.Contains(plan.Id) ? 0 : SpeechBudgetUnits.Count(job.Input);
+            if (cost > left)
+            {
+                fixedOverflow = row.Heat == 0;
+                break;
+            }
+            if (cost > 0 && plan is not null) charged.Add(plan.Id);
+            left -= cost;
+            chosen.Add(new(job, row.Heat, cost) { RecordingPlan = plan });
+        }
+        return chosen.ToArray();
+    }
+
     private static string RequestKey(string input, V1RecordingPlan? plan) => plan is null ? SpeechPack.FileName(input) : plan.Id;
     private bool HasWhole(string input) => target?.HasWhole(input) ?? (ReadWhole(input) is not null);
 
-    private ContextClipProvenance? ReadProof(V1SpeechJob job) => target is null
-        ? ReadClip(job)?.Provenance : target.ClipProof(job.Key, job.Text);
+    private ContextClipProvenance? ReadProof(V1SpeechJob job)
+    {
+        var proof = target is null ? ReadClip(job)?.Provenance : target.ClipProof(job.Key, job.Text);
+        if (!templateMode || proof is null || job.Fragment is null) return proof;
+        var prior = proof.Fragment;
+        var expected = job.Fragment;
+        return prior.CarrierText == expected.CarrierText && prior.StartChar == expected.StartChar &&
+            prior.EndChar == expected.EndChar && prior.FilledWords.SequenceEqual(expected.FilledWords, StringComparer.Ordinal)
+            ? proof : null;
+    }
 
     private ContextClip? ReadClip(V1SpeechJob job) => target is null ? clipCache.Read(job.Key, job.Fragment!) : null;
 
@@ -264,7 +355,7 @@ public sealed class V1SpeechGeneration
                 token.ThrowIfCancellationRequested();
                 var job = row.Job;
                 if (fragments.ContainsKey(job.Key) || prepared.ContainsKey(job.Key) ||
-                    target?.HasClip(job.Key, job.Text) == true) continue;
+                    (target is not null && ReadProof(job) is not null)) continue;
                 if (ReadClip(job) is {} cached) prepared.Add(job.Key, cached);
                 else missing.Add(job);
             }
@@ -288,7 +379,7 @@ public sealed class V1SpeechGeneration
             {
                 token.ThrowIfCancellationRequested();
                 var job = row.Job;
-                if (row.RecordingPlan is not null && target?.HasClip(job.Key, job.Text) == true)
+                if (row.RecordingPlan is not null && (target is not null && ReadProof(job) is not null))
                     reusedComposed++;
                 else if (row.RecordingPlan is {} recordingPlan)
                 {
@@ -297,7 +388,11 @@ public sealed class V1SpeechGeneration
                         clip = ReadClip(job);
                         if (clip is null)
                         {
-                            if (!supportsCuts) continue;
+                            if (!supportsCuts)
+                            {
+                                if (templateMode) throw new PackGenerationException("timestamps");
+                                continue;
+                            }
                             if (!await FillMissing(recordingPlan)) break;
                             clip = prepared[job.Key];
                             prepared.Remove(job.Key);
@@ -305,14 +400,14 @@ public sealed class V1SpeechGeneration
                     }
                     fragments.Add(job.Key, clip);
                 }
-                else if (target?.HasWhole(job.Input) == true)
+                else if (target?.HasWhole(job.Key) == true)
                 {
-                    if (target.IsComposed(job.Input)) reusedComposed++;
+                    if (target.IsComposed(job.Key)) reusedComposed++;
                     else reusedWhole++;
                 }
                 else
                 {
-                    var samples = ReadWhole(job.Input);
+                    var samples = ReadWhole(job.Key);
                     if (samples is null)
                     {
                         if (Acquire(job.Input, null) is not {} request) break;
@@ -320,7 +415,7 @@ public sealed class V1SpeechGeneration
                         token.ThrowIfCancellationRequested();
                         if (target is null)
                         {
-                            string path = WholePath(job.Input);
+                            string path = WholePath(job.Key);
                             PcmAudio.Write(path, samples);
                             File.WriteAllText(path + ".sha256", SpeechPackFormat.HashFile(path));
                         }

@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Text.Json;
 using LinkEts2Nav.Map;
 using LinkEts2Nav.Probe;
+using LinkEts2Nav.Runtime;
 using TruckLib.Sii;
 
 if (args.FirstOrDefault() == "replay")
@@ -30,6 +31,7 @@ if (args.Length == 0 || args.Contains("--help"))
     Console.WriteLine("Mileage target definitions only: --game-path <directory> --export-mileage-targets <output directory> [--game-log <game.log.txt>].");
     Console.WriteLine("SVG: --game-path <ETS2 directory> --prefab-svg <virtual .ppd path> --output <file.svg> [--game-log <game.log.txt>]");
     Console.WriteLine("Navigation: --game-path <directory> --x <world X> --z <world Z> --check-routes <count> --seed <integer> --output <report.json> [--radius 2500]");
+    Console.WriteLine("语音预合成 V2：--speech-v2-budget 字或单词数 [--speech-v2-pack DIR|default --speech-v2-host DIR --speech-v2-config FILE --speech-v2-keys FILE --speech-v2-confirm yes --speech-v2-existing reuse|replace --speech-v2-overwrite-unknown yes]。");
     Console.WriteLine("Speech V1: --speech-v1-budget <max characters/words> [--speech-v1-pack DIR|default --speech-v1-host DIR --speech-v1-config FILE --speech-v1-keys FILE --speech-v1-confirm yes --speech-v1-existing reuse|replace --speech-v1-overwrite-unknown yes].");
     Console.WriteLine("Replay regression fixtures: replay --help");
     Console.WriteLine("Official map junction lane audit: audit-junction-lanes --help");
@@ -46,9 +48,14 @@ try
     var options = new Dictionary<string, string>(StringComparer.Ordinal);
     var archives = new List<string>();
     bool noSignCache = false;
+    bool speechV2 = args.Any(arg => arg.StartsWith("--speech-v2-", StringComparison.Ordinal));
+    if (speechV2 && args.Any(arg => arg.StartsWith("--speech-v1-", StringComparison.Ordinal)))
+        throw new ArgumentException("Use one speech generation version per invocation.");
     for (int i = 0; i < args.Length;)
     {
         string option = args[i++];
+        if (option.StartsWith("--speech-v2-", StringComparison.Ordinal))
+            option = "--speech-v1-" + option["--speech-v2-".Length..];
         if (option == "--no-sign-cache")
         {
             if (noSignCache) throw new ArgumentException($"Repeated option {option}");
@@ -110,7 +117,7 @@ try
     {
         int seed = int.Parse(Required("--seed"), CultureInfo.InvariantCulture);
         using var data = CreateScanData();
-        if (speechV1) return SpeechV1Audit.Run(new NearbyCameraScanner(data), new(x, 0, z), radius, seed, Required("--output"), options);
+        if (speechV1) return SpeechV1Audit.Run(new NearbyCameraScanner(data), new(x, 0, z), radius, seed, Required("--output"), options, speechV2);
         int count = int.Parse(routeCount!, CultureInfo.InvariantCulture);
         if (count <= 0) throw new ArgumentException("--check-routes must be positive.");
         return RandomRouteAudit.Run(new NearbyCameraScanner(data), new(x, 0, z), radius, count, seed, Required("--output"));

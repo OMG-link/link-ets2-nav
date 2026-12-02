@@ -20,8 +20,10 @@ internal static class SpeechV1Audit
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     internal static int Run(NearbyCameraScanner scanner, System.Numerics.Vector3 center, float radius, int seed,
-        string output, IReadOnlyDictionary<string, string> options)
+        string output, IReadOnlyDictionary<string, string> options, bool templateMode = false)
     {
+        string Display(string option) => templateMode
+            ? option.Replace("--speech-v1-", "--speech-v2-", StringComparison.Ordinal) : option;
         long budget = long.Parse(options["--speech-v1-budget"], CultureInfo.InvariantCulture);
         V1SpeechGeneration? generation = null;
         using var cancellation = new CancellationTokenSource();
@@ -30,8 +32,8 @@ internal static class SpeechV1Audit
         bool Confirm(string option, string prompt)
         {
             if (options.TryGetValue(option, out var value))
-                return value switch { "yes" => true, "no" => false, _ => throw new CommandFailure($"{option} requires yes or no.", $"{option} 须为 yes 或 no。") };
-            if (Console.IsInputRedirected) throw new CommandFailure($"Non-interactive execution requires {option} yes.", $"{prompt} 非交互运行请明确指定 {option} yes。");
+                return value switch { "yes" => true, "no" => false, _ => throw new CommandFailure($"{option} requires yes or no.", $"{Display(option)} 须为 yes 或 no。") };
+            if (Console.IsInputRedirected) throw new CommandFailure($"Non-interactive execution requires {option} yes.", $"{prompt} 非交互运行请明确指定 {Display(option)} yes。");
             Console.WriteLine(prompt + " [y/N]");
             return string.Equals(Console.ReadLine(), "y", StringComparison.OrdinalIgnoreCase);
         }
@@ -42,8 +44,23 @@ internal static class SpeechV1Audit
             bool Sample(V1SpeechGeneration planner)
             {
                 generation = planner;
+                var missing = new HashSet<string>(StringComparer.Ordinal);
                 result = RandomRouteAudit.Run(scanner, center, radius, 100, seed, output, cues =>
                 {
+                    if (templateMode)
+                    {
+                        foreach (var cue in cues)
+                        {
+                            if (cue.Content?.Template is not { } template || template.Resolve().OfType<MoreSpeechValues.CustomInstruction>().Any())
+                            {
+                                missing.Add(cue.Text);
+                                continue;
+                            }
+                            var use = new SpeechTool::LinkEts2Nav.SpeechProtocol.SpeechTemplateUse(template.TemplateId, template.Arguments);
+                            planner.AddTemplateCue(cue.Text, use);
+                        }
+                        return planner.CompleteTemplateRoute(cancellation.Token);
+                    }
                     foreach (var cue in cues)
                     {
                         var parts = SpeechFragmentPlan.Resolve(cue);
@@ -59,6 +76,13 @@ internal static class SpeechV1Audit
                         throw;
                     }
                 }, cancellation.Token);
+                if (missing.Count != 0)
+                {
+                    failure = "Unregistered simulated announcements: " + string.Join(" / ", missing.Order(StringComparer.Ordinal));
+                    Console.Error.WriteLine(failure);
+                    result = 2;
+                    return false;
+                }
                 return result == 0;
             }
 
@@ -75,7 +99,7 @@ internal static class SpeechV1Audit
                 var local = config.Source == "local" ? SpeechOptions.LoadForGeneration(host) : null;
                 var job = new GenerationJob(config.Endpoint, config.Model, config.Voice, config.ApiKey,
                     string.IsNullOrWhiteSpace(config.RequestTemplate) ? SpeechPackGeneration.DefaultRequestTemplate : config.RequestTemplate,
-                    config.AuthHeader, config.AuthPrefix, [], pack == "default" ? "" : pack, host, budget);
+                    config.AuthHeader, config.AuthPrefix, [], pack == "default" ? "" : pack, host, budget, TemplateMode: templateMode);
                 job = job.ConfigureSource(config.Source, local?.ModelDirectory, local?.Voice, local?.Threads ?? 2);
 
                 using var source = new BudgetSpeechSource(job, () =>
@@ -91,7 +115,7 @@ internal static class SpeechV1Audit
                 string? mode = options.GetValueOrDefault("--speech-v1-existing");
                 if (preview.HasPack && mode is null)
                 {
-                    if (Console.IsInputRedirected) throw new CommandFailure("Non-interactive execution requires an existing-pack mode.", "请用 --speech-v1-existing reuse|replace 确认复用方式。");
+                    if (Console.IsInputRedirected) throw new CommandFailure("Non-interactive execution requires an existing-pack mode.", $"请用 {Display("--speech-v1-existing")} reuse|replace 确认复用方式。");
                     Console.WriteLine("1 复用已有音频    2 重新生成并替换    其他输入取消");
                     mode = Console.ReadLine() switch { "1" => "reuse", "2" => "replace", _ => null };
                     if (mode is null) return 1;
@@ -109,8 +133,9 @@ internal static class SpeechV1Audit
             else
             {
                 Sample(new V1SpeechGeneration(seed, budget, "", GenerationJob.QwenModel,
-                    GenerationJob.QwenVoice, true, V1SpeechGeneration.DefaultFixedJobs(), target:
-                    PackGenerationTarget.Empty()));
+                    GenerationJob.QwenVoice, true,
+                    templateMode ? TemplateSpeechJobs.Catalog() : V1SpeechGeneration.DefaultFixedJobs(),
+                    target: PackGenerationTarget.Empty(), templateMode: templateMode));
             }
             return result;
         }
@@ -131,6 +156,7 @@ internal static class SpeechV1Audit
             failure = $"Speech pack generation failed: {error.Code}.";
             string playerMessage = error.Code switch
             {
+                "timestamps" => "待裁切的模板需要带有可验证时间戳的合成来源，请选择 Qwen。",
                 "budget" => "当前字／单词预算不足以生成下一项。",
                 "confirm" or "mode" => "请选择复用已有音频或重新生成并替换。",
                 "unknown" => PackGenerationTarget.UnknownPrompt,
@@ -148,7 +174,7 @@ internal static class SpeechV1Audit
         finally
         {
             Console.CancelKeyPress -= Cancel;
-            string report = Path.ChangeExtension(Path.GetFullPath(output), ".speech-v1.json");
+            string report = Path.ChangeExtension(Path.GetFullPath(output), (templateMode ? ".speech-v2.json" : ".speech-v1.json"));
             if (generation is not null)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(report)!);

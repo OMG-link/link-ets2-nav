@@ -42,7 +42,7 @@ internal static class JunctionSpeechPlanner
         string id=actionId+":through:"+site.Id;
         return new(id,new RouteSpeechEnd(end),[new(id,site.Along,text)],
             [new(id+":execute",id,SpeechTriggerKind.ActionAssist,point,text)
-                {Enabled=enabled,StrictCrossing=strict&&point==earliest,
+                {Content=NavigationAudioWording.Bind(text).Content,Enabled=enabled,StrictCrossing=strict&&point==earliest,
                     Window=new(earliest,context=>context.DistanceToEventMeters<=Math.Max(0,context.SpeedMetersPerSecond)*2,strict)}]);
     }
 
@@ -73,7 +73,7 @@ internal static class JunctionSpeechPlanner
         // This one-time summary belongs to its fixed 200m point; discovering
         // the third member later does not turn it into an immediate reminder.
         SpeechTrigger[] triggers=chain[2].DiscoveredAlong>point||previousAction&&(previousEnd is null||previousEnd>point)?[]:
-            [new(id+":overview",id,SpeechTriggerKind.ActionAssist,point,text){Enabled=enabled,StrictCrossing=previousAction&&previousEnd==point}];
+            [new(id+":overview",id,SpeechTriggerKind.ActionAssist,point,text){Content=SpeechTemplates.MultipleJunctions.Instance.Create().Content,Enabled=enabled,StrictCrossing=previousAction&&previousEnd==point}];
         return new(id,new RouteSpeechEnd(end),[new(id,chain[0].Along,text)],triggers);
     }
 }

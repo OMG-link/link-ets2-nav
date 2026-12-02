@@ -9,6 +9,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../LinkEts2Nav.Probe/ProbeCrashHandling.cs" Link="CrashHandling.cs" />
+    <ProjectReference Include="../LinkEts2Nav.SpeechGenerator/LinkEts2Nav.SpeechGenerator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <Compile Include="../../Plugins/LinkEts2Nav/Core/Speech/**/*.cs" Link="Speech/%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="../../Plugins/LinkEts2Nav/Core/SpeechUtterance.cs" Link="SpeechUtterance.cs" />
     <Compile Include="../../Plugins/LinkEts2Nav/Core/SpeechFragmentPlan.cs" Link="SpeechFragmentPlan.cs" />
     <Compile Include="../../Plugins/LinkEts2Nav/Core/JourneySpeechText.cs" Link="JourneySpeechText.cs" />

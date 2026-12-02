@@ -40,9 +40,12 @@ internal static class SpeechPackPublication
             Directory.CreateDirectory(stage);
             target.Prepare(stage, job.ExistingMode == "reuse", token);
             var generator = new V1SpeechGeneration(seed, job.Budget, temporary, job.Model, job.Voice, supportsCuts,
-                fixedJobs ?? V1SpeechGeneration.DefaultFixedJobs(), target: target, profile: profile);
+                fixedJobs ?? (job.TemplateMode ? TemplateSpeechJobs.Catalog() : V1SpeechGeneration.DefaultFixedJobs()),
+                target: target, profile: profile, templateMode: job.TemplateMode);
             if (!plan(generator)) return null;
             var planned = generator.Report();
+            if (job.TemplateMode && !supportsCuts && planned.Selection.Any(item => item.RecordingPlan is not null && item.Units > 0))
+                throw new PackGenerationException("timestamps");
             int count = 0;
             void Report(long units, int whole, int fragments)
             {

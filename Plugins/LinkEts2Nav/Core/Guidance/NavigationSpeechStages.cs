@@ -27,17 +27,17 @@ internal static class NavigationSpeechStages
         if(!m.ExecutionOnly&&initial is >=50)
         {
             int rounded=preview.SpokenMeters!.Value;
-            string text=initial>Stages[0]?NavigationPrompts.Continue(initial.Value)
-                :NavigationPrompts.AtDistance(m.Kind,rounded,firstStage==countStage?ordinal:0,Instruction(m,firstStage??rounded));
-            triggers.Add(new(overviewId,state.Id,SpeechTriggerKind.Overview,state.BriefingAlong!.Value,text)
-                {Content=Content(m,text),Enabled=active,DistanceStageMeters=firstStage,StrictCrossing=state.BriefingStrict,SequenceOrder=-initial.Value,Silent=silent,SkipAtSpeedKph=firstStage==100?60:null});
+            var utterance = initial > Stages[0] ? NavigationPrompts.ContinueUtterance(initial.Value)
+                : AtDistance(m, rounded, firstStage == countStage ? ordinal : 0, Instruction(m, firstStage ?? rounded));
+            triggers.Add(new(overviewId,state.Id,SpeechTriggerKind.Overview,state.BriefingAlong!.Value,utterance.Text)
+                {Content=utterance.Content,Enabled=active,DistanceStageMeters=firstStage,StrictCrossing=state.BriefingStrict,SequenceOrder=-initial.Value,Silent=silent,SkipAtSpeedKph=firstStage==100?60:null});
         }
         foreach(int stage in Stages)
         {
             if(m.ExecutionOnly||initial is null||!DistancePreviewStages.Includes(initial.Value,stage,Stages))continue;
-            string text=NavigationPrompts.AtDistance(m.Kind,stage,stage==countStage?ordinal:0,Instruction(m,stage));
-            triggers.Add(new(state.Id+":"+stage,state.Id,SpeechTriggerKind.Advance,state.Along-stage,text)
-                {Content=Content(m,text),Enabled=active,DistanceStageMeters=stage,Silent=silent,SequenceOrder=-stage,SkipAtSpeedKph=stage==100?60:null});
+            var utterance = AtDistance(m, stage, stage == countStage ? ordinal : 0, Instruction(m, stage));
+            triggers.Add(new(state.Id+":"+stage,state.Id,SpeechTriggerKind.Advance,state.Along-stage,utterance.Text)
+                {Content=utterance.Content,Enabled=active,DistanceStageMeters=stage,Silent=silent,SequenceOrder=-stage,SkipAtSpeedKph=stage==100?60:null});
         }
         if(state.BriefingAlong is {} start)
         {
@@ -46,11 +46,18 @@ internal static class NavigationSpeechStages
             // A preceding action can leave no part of this action's interval
             // available. Its normal end still closes the series; do not cue it late.
             if(state.EndAlong is {} finish&&(executionAlong>finish||executionAlong==finish&&strict))return;
-            string execution=NavigationPrompts.Execute(m.Kind,m.ExecutionInstruction??Instruction(m,0));
+            string? executionInstruction = m.ExecutionInstruction ?? Instruction(m, 0);
+            string execution = NavigationPrompts.Execute(m.Kind, executionInstruction);
             triggers.Add(new(state.Id+":execute",state.Id,SpeechTriggerKind.Execution,executionAlong,execution)
-                {Content=Content(m,execution),Enabled=active,StrictCrossing=strict,Silent=silent,Priority=0,SequenceOrder=m.ExecutionOnly?m.SpeechSequenceOrder:0,
+                {Content=NavigationAudioWording.Bind(execution, Content(m, execution), executionInstruction).Content,Enabled=active,StrictCrossing=strict,Silent=silent,Priority=0,SequenceOrder=m.ExecutionOnly?m.SpeechSequenceOrder:0,
                     Window=new(start,ExecutionDue,state.BriefingStrict)});
         }
+    }
+
+    private static SpeechUtterance AtDistance(NavigationManeuver maneuver, int meters, int ordinal, string? instruction)
+    {
+        string text = NavigationPrompts.AtDistance(maneuver.Kind, meters, ordinal, instruction);
+        return NavigationAudioWording.Bind(text, Content(maneuver, text), instruction);
     }
 
     internal static SpeechContent? Content(NavigationManeuver maneuver,string text,bool allowRecordedFallback=false)

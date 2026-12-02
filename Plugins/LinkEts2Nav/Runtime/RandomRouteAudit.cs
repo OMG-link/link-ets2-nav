@@ -2,10 +2,9 @@ using System.Numerics;
 using System.Text.Json;
 using LinkEts2Nav.Core;
 using LinkEts2Nav.Map;
-using LinkEts2Nav.Runtime;
 using TruckLib.ScsMap;
 
-namespace LinkEts2Nav.Probe;
+namespace LinkEts2Nav.Runtime;
 
 internal static class RandomRouteAudit
 {
@@ -14,8 +13,9 @@ internal static class RandomRouteAudit
     private sealed record Step(ulong Owner, ulong From, ulong To, int Entry, int Exit, int Inputs, int Outputs,
         double Meters, Road? Road, PrefabLanePath? Lane);
 
-    public static int Run(NearbyCameraScanner scanner, Vector3 center, float radius, int count, int seed, string output,
-        Func<IReadOnlyList<SpeechUtterance>, int>? sampleSpeech = null, CancellationToken token = default)
+    public static int Run(NearbyCameraScanner scanner, Vector3 center, float radius, int count, int seed, string? output,
+        Func<IReadOnlyList<SpeechUtterance>, int>? sampleSpeech = null, CancellationToken token = default,
+        Action<string>? log = null)
     {
         var random = new Random(seed);
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -29,7 +29,7 @@ internal static class RandomRouteAudit
         string stage = "map scan";
         try
         {
-            scanner.Data.PrepareSignAssociations(token, Console.Error.WriteLine);
+            scanner.Data.PrepareSignAssociations(token, log ?? Console.Error.WriteLine);
             var map = scanner.ReadNearby(center, radius, token);
             stage = "route generation";
             var data = scanner.Data;
@@ -95,7 +95,7 @@ internal static class RandomRouteAudit
                     if (matched) matchedRoutes++;
                     else unmatched.Add(new { attempt = attempts, nodes = key, state = lastState, steps = walk.Select(Witness) });
                     if (!planned) unplanned.Add(new { attempt = attempts, nodes = key, steps = walk.Select(Witness) });
-                    speechRoutes.Add(new { attempt = attempts, nodes = key,
+                    if (output is not null) speechRoutes.Add(new { attempt = attempts, nodes = key,
                         steps = traversed.Select(s => new { owner = s.Owner.ToString("X16"), from = s.From.ToString("X16"), to = s.To.ToString("X16"),
                             type = s.Road is null ? "prefab" : "road", entry = s.Entry, exit = s.Exit, inputs = s.Inputs, outputs = s.Outputs }).ToArray(), reroutes, played });
                     finished++;
@@ -125,15 +125,18 @@ internal static class RandomRouteAudit
             failures.Add(new { stage, error = error.ToString() });
         }
 
-        var report = new { x = center.X, z = center.Z, radius, seed, requested = count, attempts,
-            generated = seen.Count, finished, plannedRoutes = finished - unplanned.Count, matchedRoutes, routesWithPrefabs,
-            prefabStarts, prefabSeams, frames, matchedFrames, completeLaneFrames, audioMode = "silent-sampling",
-            journeyEstimate = sampleSpeech is null ? "navigation-map" : "simulated-physical-route",
-            failures, unplanned, unmatched, unmatchedSamples, speechRoutes };
-        var path = Path.GetFullPath(output);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
-        Console.WriteLine($"Seed {seed}: generated {seen.Count}/{count}, finished {finished}, unplanned {unplanned.Count}, matched {matchedRoutes}, failures {failures.Count}. {path}");
+        if (output is not null)
+        {
+            var report = new { x = center.X, z = center.Z, radius, seed, requested = count, attempts,
+                generated = seen.Count, finished, plannedRoutes = finished - unplanned.Count, matchedRoutes, routesWithPrefabs,
+                prefabStarts, prefabSeams, frames, matchedFrames, completeLaneFrames, audioMode = "silent-sampling",
+                journeyEstimate = sampleSpeech is null ? "navigation-map" : "simulated-physical-route",
+                failures, unplanned, unmatched, unmatchedSamples, speechRoutes };
+            var path = Path.GetFullPath(output);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
+            Console.WriteLine($"Seed {seed}: generated {seen.Count}/{count}, finished {finished}, unplanned {unplanned.Count}, matched {matchedRoutes}, failures {failures.Count}. {path}");
+        }
         if (finished != count || failures.Count != 0 || unplanned.Count != 0) return 1;
         return unmatched.Count == 0 ? 0 : 2;
     }
@@ -174,7 +177,7 @@ internal static class RandomRouteAudit
                 .SelectMany(control => control.Lamps).Distinct()
                 .Select((lamp, index) => new TrafficSignalObservation(index, lamp.Position, lamp.Rotation, SignalPhase.Red, 2)).ToArray()
             : [];
-        if (lamps.Length != 0) speech.PrepareText(TrafficLightReminderRuntime.Text);
+        if (lamps.Length != 0) speech.PrepareCue(TrafficLightReminderRuntime.Cue);
         double dwell = 0;
         double driven = 0;
         try

@@ -56,7 +56,8 @@ internal sealed class NavigationSpeechPack
     {
         foreach (var e in manifest.Entries)
         {
-            if (e.Text.StartsWith(SpeechFragment.KeyPrefix, StringComparison.Ordinal)) continue;
+            if (e.Text.StartsWith(SpeechFragment.KeyPrefix, StringComparison.Ordinal) ||
+                e.Text.StartsWith("v2/", StringComparison.Ordinal)) continue;
             if (e is null || string.IsNullOrEmpty(e.Text) || e.Text.Length > 2048 || e.Text.Any(char.IsControl) || !InVoice(e, manifest)) continue;
             if (numbersOnly && !e.Text.All(JourneySpeechText.NumberSounds.Contains)) continue;
             string word = Pronunciation(e.Text).Trim('，','。','；','、','！','？');
@@ -155,7 +156,7 @@ internal sealed class NavigationSpeechPack
         }
     }
 
-    private static bool CompletePause(MemoryStream output, byte[] incoming, int wanted)
+    internal static bool CompletePause(MemoryStream output, byte[] incoming, int wanted)
     {
         if (output.Length == 0) return true;
         int tail = (int)output.Length - 2, head = 0;

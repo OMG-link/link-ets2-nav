@@ -443,7 +443,7 @@ dotnet run --project tools/LinkEts2Nav.Speech -- --generate-city-names --keys .a
 
 ### 统一游戏数据查询
 
-每个启用的地图数据集由一个 `GameDataManager` 管理。后台启用阶段调用 `Prepare`，准备通用定义、限速定义、标牌目录、货场名、国家及轮渡索引，不依赖玩家位置。区块和模型几何仍按附近区域及导航走廊补读。
+每个启用的地图数据集由一个 [GameDataManager（GDM）](game-data-manager.md) 管理。后台启用阶段调用 `Prepare`，准备通用定义、限速定义、标牌目录、货场名、国家及轮渡索引，不依赖玩家位置。区块和模型几何仍按附近区域及导航走廊补读。
 
 功能按对象查询，不选择数据来源：
 

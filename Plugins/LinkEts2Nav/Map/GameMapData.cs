@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Numerics;
 using TruckLib.ScsMap;
@@ -17,12 +18,16 @@ public sealed class GameMapData
     private readonly NativeNodeConnections connections = new();
     private readonly UnresolvedItemReferenceCounts hostReferenceCounts = UnresolvedItemReferenceCounts.Empty;
     private readonly Dictionary<ulong, int> extraReferenceCounts = [];
-    private IReadOnlyDictionary<SectorCoordinate,Sector> extraSectors=new Dictionary<SectorCoordinate,Sector>();
-    private IReadOnlyDictionary<ulong,MapItem> extraItems=new Dictionary<ulong,MapItem>();
-    private IReadOnlyDictionary<ulong,INode> extraNodes=new Dictionary<ulong,INode>();
+    private readonly IReadOnlyDictionary<ulong, Sign> hostSigns;
+    private ImmutableDictionary<ulong, Sign> extraSigns = ImmutableDictionary<ulong, Sign>.Empty;
+    private ImmutableHashSet<ulong> discardedItems = ImmutableHashSet<ulong>.Empty;
+    private ImmutableDictionary<SectorCoordinate,Sector> extraSectors=ImmutableDictionary<SectorCoordinate,Sector>.Empty;
+    private ImmutableDictionary<ulong,MapItem> extraItems=ImmutableDictionary<ulong,MapItem>.Empty;
+    private ImmutableDictionary<ulong,INode> extraNodes=ImmutableDictionary<ulong,INode>.Empty;
     private readonly Dictionary<Type,IReadOnlyList<MapItem>> baseTypes=[];
     private readonly Dictionary<Type,object> typed=[];
     private readonly object gate=new();
+    private PublishedMapObjects? publishedObjects;
     internal NativeMap? NativeBase=>basis;
     public GameMapHeader? Header {get;private set;}
     public IReadOnlyDictionary<ulong,MapItem> Items {get;}
@@ -33,6 +38,7 @@ public sealed class GameMapData
     {
         basis=map;
         this.retainSupplementHistory=retainSupplementHistory;
+        hostSigns = map is null ? ReadOnlyDictionary<ulong, Sign>.Empty : NestedSigns(map).ToDictionary(sign => sign.Uid);
         if(map is not null)
         {
             var unresolvedItems = new List<ulong>();
@@ -48,8 +54,28 @@ public sealed class GameMapData
         Nodes=new OverlayDictionary<ulong,INode>(map is null?new Dictionary<ulong,INode>():new ReadOnlyDictionary<ulong,INode>(map.Nodes),()=>extraNodes);
         Sectors=new OverlayDictionary<SectorCoordinate,Sector>(map?.Sectors??[],()=>extraSectors);
     }
-    public T? GetItem<T>(ulong uid) where T:MapItem=>Items.GetValueOrDefault(uid) as T;
-    public MapItem? GetItem(ulong uid)=>Items.GetValueOrDefault(uid);
+    public T? GetItem<T>(ulong uid) where T:MapItem=>GetItem(uid) as T;
+    public MapItem? GetItem(ulong uid)=>Items.GetValueOrDefault(uid) ?? hostSigns.GetValueOrDefault(uid) ?? extraSigns.GetValueOrDefault(uid);
+
+    internal PublishedMapObjects CaptureObjects()
+    {
+        lock (gate)
+        {
+            if (publishedObjects is not null) return publishedObjects;
+            var items = extraItems;
+            var nodes = extraNodes;
+            var signs = extraSigns;
+            return publishedObjects = new PublishedMapObjects(
+                uid => basis?.MapItems.GetValueOrDefault(uid) ?? items.GetValueOrDefault(uid) ??
+                    hostSigns.GetValueOrDefault(uid) ?? signs.GetValueOrDefault(uid),
+                uid => basis?.Nodes.TryGetValue(uid, out var node) == true ? node : nodes.GetValueOrDefault(uid),
+                discardedItems);
+        }
+    }
+
+    private static IEnumerable<Sign> NestedSigns(NativeMap map) =>
+        LoadedMapItems.Enumerate(map.MapItems.Values.OfType<Compound>()).OfType<Sign>()
+            .Where(sign => !map.MapItems.ContainsKey(sign.Uid));
     public INode? GetNode(ulong uid)=>Nodes.GetValueOrDefault(uid);
 
     /// <summary>Gets the opposite side of a validated native connection. Success with a null value means an open end.</summary>
@@ -82,7 +108,7 @@ public sealed class GameMapData
         }
     }
     internal void MergeInto(NativeMap map,IEnumerable<SectorCoordinate> sectors)=>view?.MergeInto(map,sectors);
-    internal void Publish(NativeMap map)
+    internal void Publish(NativeMap map, IEnumerable<ulong>? discarded = null)
     {
         lock(gate)
         {
@@ -105,9 +131,7 @@ public sealed class GameMapData
 
             connections.Validate(map.Nodes.Values,map.MapItems.Values,NodeAt,ItemAt,retainMissingHistory:retainSupplementHistory);
             Header??=new(map.NormalScale,map.CityScale,map.StartPosition,map.StartRotation,map.EuropeMapUiCorrections,map.EditorMapId);
-            // Standalone navigation can recover native objects by UID from its sector index.
-            // Its local data is needed only in the current window.
-            var items=retainSupplementHistory?extraItems.ToDictionary():new Dictionary<ulong,MapItem>();
+            var items=(retainSupplementHistory?extraItems:ImmutableDictionary<ulong,MapItem>.Empty).ToBuilder();
             if(!retainSupplementHistory)extraReferenceCounts.Clear();
             foreach (var (uid, item) in map.MapItems)
             {
@@ -115,7 +139,7 @@ public sealed class GameMapData
                     items[uid] = item;
                 extraReferenceCounts.Remove(uid);
             }
-            var nodes=retainSupplementHistory?extraNodes.ToDictionary():new Dictionary<ulong,INode>();
+            var nodes=(retainSupplementHistory?extraNodes:ImmutableDictionary<ulong,INode>.Empty).ToBuilder();
             foreach (var (uid, node) in map.Nodes)
             {
                 if (basis?.Nodes.ContainsKey(uid) == true)
@@ -124,12 +148,19 @@ public sealed class GameMapData
                     RecordExtraReferences(node,items);
                 nodes[uid] = node;
             }
-            var sectors=retainSupplementHistory?extraSectors.ToDictionary():new Dictionary<SectorCoordinate,Sector>();
+            var sectors=(retainSupplementHistory?extraSectors:ImmutableDictionary<SectorCoordinate,Sector>.Empty).ToBuilder();
             foreach(var p in map.Sectors)if(basis?.Sectors.ContainsKey(p.Key)!=true)sectors[p.Key]=p.Value;
-            extraItems=new ReadOnlyDictionary<ulong,MapItem>(items);
-            extraNodes=new ReadOnlyDictionary<ulong,INode>(nodes);
-            extraSectors=new ReadOnlyDictionary<SectorCoordinate,Sector>(sectors);
+            extraItems=items.ToImmutable();
+            extraNodes=nodes.ToImmutable();
+            extraSectors=sectors.ToImmutable();
+            var nested = (retainSupplementHistory ? extraSigns : ImmutableDictionary<ulong, Sign>.Empty).ToBuilder();
+            foreach (var sign in NestedSigns(map))
+                nested.TryAdd(sign.Uid, sign);
+            extraSigns = nested.ToImmutable();
+            if (!retainSupplementHistory) discardedItems = ImmutableHashSet<ulong>.Empty;
+            if (discarded is not null) discardedItems = discardedItems.Union(discarded);
             typed.Clear();
+            publishedObjects = null;
         }
 
         INode? NodeAt(ulong uid)
@@ -142,7 +173,7 @@ public sealed class GameMapData
         MapItem? ItemAt(ulong uid)
             => basis?.MapItems.GetValueOrDefault(uid) ?? map.MapItems.GetValueOrDefault(uid) ?? extraItems.GetValueOrDefault(uid);
 
-        void RecordExtraReferences(INode raw,Dictionary<ulong,MapItem> items)
+        void RecordExtraReferences(INode raw,ImmutableDictionary<ulong,MapItem>.Builder items)
         {
             if (raw is not Node node)
                 return;
@@ -153,7 +184,7 @@ public sealed class GameMapData
                 RecordReference(forwardUid,items);
         }
 
-        void RecordReference(ulong uid,Dictionary<ulong,MapItem> items)
+        void RecordReference(ulong uid,ImmutableDictionary<ulong,MapItem>.Builder items)
         {
             if (items.ContainsKey(uid)||basis?.MapItems.ContainsKey(uid)==true)
                 return;

@@ -104,6 +104,16 @@ public sealed class MapRetryCoordinator:IMapRetryScheduler
         }
         return Lease<T>(entry,default);
     }
+    internal void UpdateWait<T>(string key, MissingMapObjects missing, T localValue)
+    {
+        AssertMissing(current!, missing);
+        var entry = entries[(key, typeof(T))];
+        entry.Missing = missing;
+        entry.Result = new MapQueryResult<T>(localValue, missing);
+        entry.Revision = entry.LastAttempt = current!.Revision;
+        entry.Finished = false;
+    }
+
     private void DrainReleased()
     {
         while(released.TryDequeue(out var release))

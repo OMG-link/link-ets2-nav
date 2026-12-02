@@ -69,6 +69,46 @@ public sealed class MainLoopMapRetryTests
     }
 #endif
     [Fact]
+    public void SignWaitsReleaseDepartedComponentsAndReevaluationRegistersAfterReset()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var coordinator = new MapRetryCoordinator();
+        var waits = new SignProjectionWaits(coordinator);
+        const ulong owner = 11;
+        const string key = "sign-projection:000000000000000B";
+        var source = Window();
+        source.Map.MapItems.Add(owner, new Road { Uid = owner });
+        source = source with
+        {
+            PendingSignProjections = new Dictionary<ulong, MissingMapObjects>
+            {
+                [owner] = new([new MapObjectKey(MapObjectKind.PublishedItem, 21)], "neighbor sign")
+            }
+        };
+
+        waits.BeforeAdopt(source);
+        coordinator.Adopt(source, 1);
+        waits.AfterAdopt(source);
+        using var prior = coordinator.Query<SpeedLimitData>(key,
+            _ => throw new InvalidOperationException("Expected a registered sign wait."), token).Retry!;
+
+        coordinator.Reset(clearWindow: false);
+        Assert.False(prior.Capture().Active);
+        waits.AfterAdopt(source);
+        using (var renewed = coordinator.Query<SpeedLimitData>(key,
+            _ => throw new InvalidOperationException("Expected a replacement sign wait."), token).Retry!)
+            Assert.True(renewed.Capture().Active);
+
+        var departed = Window();
+        waits.BeforeAdopt(departed);
+        coordinator.Adopt(departed, 2);
+        waits.AfterAdopt(departed);
+        var fresh = coordinator.Query(key, _ => MapQueryResult<SpeedLimitData>.Ready(departed.SpeedLimits), token);
+        Assert.Null(fresh.Retry);
+        Assert.Same(departed.SpeedLimits, fresh.Result.Value);
+    }
+
+    [Fact]
     public void ARealRoadQueryRetainsItsLocalPathThenConsumesTheNewWindowResultAsAWhole()
     {
         var full=new TruckLib.ScsMap.Map();var a=Road.Add(full,Vector3.Zero,new(100,0,0),default);var b=a.Append(new(200,0,0));

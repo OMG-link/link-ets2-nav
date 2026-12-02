@@ -228,53 +228,50 @@ internal static class SignAssociationAudit
     {
         var token = CancellationToken.None;
         var associations = data.PrepareSignAssociations(token);
-        int mapEvents = 0, locatorEvents = 0, comparedEdges = 0, crossSector = 0, reorderedSectors = 0;
+        // The oracle uses complete native geometry. Production projections below
+        // consume only records published by normal window loads.
+        var full = SignAssociationMap.Read(data, token).Native;
+        var allSigns = LoadedMapItems.Enumerate(full.MapItems.Values).OfType<Sign>().ToDictionary(sign => sign.Uid);
+        int mapEvents = 0, locatorEvents = 0, comparedEdges = 0, crossSector = 0, awaited = 0, stillPending = 0;
         foreach (var center in new Vector3[] { new(-39890, 0, -11755), new(23090, 0, -9245), new(0, 0, 0), new(-102, 0, 6537) })
         {
             var sectors = NearbyCameraScanner.SectorsNear(center, 1300);
-            var snapshot = new NearbyCameraScanner(data).ReadNearby(center, 1200, token,
-                MapScanCoverage.FromRecordedSectors(center, sectors));
+            var coverage = MapScanCoverage.FromRecordedSectors(center, sectors);
+            var initial = new NearbyCameraScanner(data).ReadNearby(center, 1200, token, coverage);
+            awaited += initial.PendingSignProjections.Count;
+            var middle = NativeMap.GetSectorOfCoordinate(center);
+            var neighbors = Enumerable.Range(-2, 5).SelectMany(x => Enumerable.Range(-2, 5)
+                .Select(z => new SectorCoordinate(middle.X + x, middle.Z + z))).Except(sectors);
+            data.ReadWindow(neighbors);
+            var snapshot = new NearbyCameraScanner(data).ReadNearby(center, 1200, token, coverage);
+            stillPending += snapshot.PendingSignProjections.Count;
             var current = snapshot.Map.MapItems.Values.Where(item => item is Road or Prefab).Select(item => item.Uid).ToHashSet();
             var ids = current.SelectMany(associations.Signs).Distinct().Order().ToArray();
             if (ids.Length == 0) continue;
             var owners = ids.SelectMany(associations.Components).Concat(current).ToHashSet();
-            var source = data.ReadSignInputs(owners.Order(), ids, token);
             crossSector += owners.Count(uid => !current.Contains(uid));
-            if (source.Sectors.Count > 1 && reorderedSectors == 0)
-            {
-                var reversedReads = data.ReadSignInputs(owners.OrderDescending(), ids.Reverse(), token);
-                if (!source.Sectors.Keys.SequenceEqual(reversedReads.Sectors.Keys))
-                {
-                    foreach (var item in source.MapItems.Values)
-                    {
-                        var reorderedItem = reversedReads.MapItems.GetValueOrDefault(item.Uid);
-                        Require(reorderedItem is not null && reorderedItem.GetType() == item.GetType()
-                            && HostMapView.NodesOf(item).Select(node => (node.Uid, node.Position, node.Rotation))
-                                .SequenceEqual(HostMapView.NodesOf(reorderedItem).Select(node => (node.Uid, node.Position, node.Rotation))),
-                            $"Sector read order changed the placement for {item.Uid:X16}.");
-                    }
-                    reorderedSectors = source.Sectors.Count;
-                }
-            }
-            var prefabPaths = AssociatedSignProjection.BuildPrefabPaths(data, source, owners, token).ToArray();
-            var mapSigns = LoadedMapItems.Enumerate(source.MapItems.Values).OfType<Sign>().OrderBy(sign => sign.Uid)
+            var prefabPaths = AssociatedSignProjection.BuildPrefabPaths(data, full, owners, token).ToArray();
+            var mapSigns = ids.Where(id => id.Locator < 0).Select(id => allSigns[id.Uid])
                 .Select(data.SpeedLimits.ReadSign).OfType<LimitSign>().ToArray();
-            var legacyData = data.SpeedLimits.Build(source, mapSigns, token, null, []);
-            legacyData = legacyData with { Roads = legacyData.Roads.OrderBy(pair => pair.Key).ToDictionary() };
+            var reference = new NativeMap();
+            foreach (ulong uid in owners.Order())
+                if (full.MapItems.GetValueOrDefault(uid) is Road road) reference.MapItems.Add(uid, road);
+            var legacyData = data.SpeedLimits.Build(reference, mapSigns, token, null, []);
             var legacy = ProjectedSignBuilder.Build(legacyData, prefabPaths.OrderBy(edge => edge.Id, StringComparer.Ordinal).ToArray(), token);
             var legacyPaths = prefabPaths.ToDictionary(LimitEdgeKey.Of);
             var expectedSignIds = mapSigns.Select(sign => sign.Id).ToHashSet(StringComparer.Ordinal);
-            var legacyDiagnostics = legacy.Diagnostics.Order(StringComparer.Ordinal);
-            var nativeMapDiagnostics = snapshot.SpeedLimits.Diagnostics.Where(line => expectedSignIds.Contains(line[(line.LastIndexOf(' ') + 1)..]))
-                .Order(StringComparer.Ordinal);
-            Require(legacyDiagnostics.SequenceEqual(nativeMapDiagnostics), "Native map sign diagnostics differ from the legacy projection.");
+            var published = snapshot.PublishedObjects!;
             var reversed = new NativeMap();
             foreach (var item in snapshot.Map.MapItems.Values.Reverse()) reversed.MapItems.Add(item.Uid, item);
-            var reordered = new AssociatedSignProjection.Window(data, reversed, token).Build(snapshot.PrefabPaths.Reverse().ToArray(), [], token);
+            long reads = data.Statistics.ResourceReads;
+            var reordered = new AssociatedSignProjection.Window(data, reversed, published, token)
+                .Build(snapshot.PrefabPaths.Reverse().ToArray(), [], token);
+            Require(data.Statistics.ResourceReads == reads, "Projection over published data opened a resource.");
             Require(snapshot.SpeedLimits.Diagnostics.SequenceEqual(reordered.Diagnostics), "Window order changed sign diagnostics.");
 
             using var navigation = new RoadPathSource(snapshot);
-            var edges = navigation.GetNavigationGraph().Where(edge => current.Contains(ProjectedSignBuilder.ComponentOf(edge))).ToArray();
+            var edges = navigation.GetNavigationGraph().Where(edge =>
+                current.Contains(ProjectedSignBuilder.ComponentOf(edge)) && snapshot.SpeedLimits.SignProjections!.Contains(edge));
             foreach (var edge in edges)
             {
                 CompareEdge(snapshot.SpeedLimits, reordered, edge, _ => true);
@@ -287,21 +284,11 @@ internal static class SignAssociationAudit
                     else mapEvents++;
                 }
             }
-            foreach (var edge in edges.Where(edge => snapshot.SpeedLimits.SignProjections!.On(edge).Count != 0)
-                .DistinctBy(ProjectedSignBuilder.ComponentOf).Take(3))
-            {
-                ulong component = ProjectedSignBuilder.ComponentOf(edge);
-                var minimal = new NativeMap();
-                minimal.MapItems.Add(component, snapshot.Map.MapItems[component]);
-                var result = new AssociatedSignProjection.Window(data, minimal, token).Build(
-                    snapshot.PrefabPaths.Where(path => ProjectedSignBuilder.ComponentOf(path) == component).ToArray(), [], token);
-                CompareEdge(snapshot.SpeedLimits, result, edge, _ => true);
-            }
         }
-        Require(mapEvents > 0 && locatorEvents > 0 && comparedEdges > 0 && crossSector > 0 && reorderedSectors > 1,
-            "The mounted-map fixtures did not exercise map signs, PPD signs and cross-sector competitors.");
-        Console.WriteLine($"Native projection: {comparedEdges} edges, {mapEvents} map sign events, " +
-            $"{locatorEvents} PPD events, {crossSector} supplemental competitors, {reorderedSectors} sectors read in different orders.");
+        Require(mapEvents > 0 && locatorEvents > 0 && comparedEdges > 0 && crossSector > 0 && awaited > 0,
+            "The mounted-map fixtures did not exercise map signs, PPD signs and pending cross-sector competitors.");
+        Console.WriteLine($"Native projection: {comparedEdges} ready edges, {mapEvents} map sign events, " +
+            $"{locatorEvents} PPD events, {crossSector} cross-sector competitors, {awaited} initially pending components, {stillPending} pending after neighbor loads.");
     }
 
     private static void CompareEdge(SpeedLimitData expected, SpeedLimitData actual, RouteEdge edge, Func<string, bool> include,

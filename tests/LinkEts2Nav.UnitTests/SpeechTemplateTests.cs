@@ -33,9 +33,6 @@ public sealed class SpeechTemplateTests : IDisposable
         Assert.Equal("第一、第三", ordinal.Value);
         var cruise = NavigationAudioWording.Bind(Core.NavigationPrompts.Continue(4500));
         Assert.Contains(cruise.Content!.Template!.Resolve(), part => part.Text == "四点五公里");
-        var toll = NavigationAudioWording.Bind(Core.NavigationPrompts.AtDistance(Core.ManeuverKind.ApproachTollGate, 200));
-        Assert.Equal("两百米后，到达收费站。", toll.Text);
-        Assert.False(toll.Content!.Template!.Template.Variable[2]);
 
         const string text = "两百米后，到达IKEA货场。";
         var legacy = Core.NamedSpeechWording.Bind(text, "到达", "IKEA", "货场", "到达目的地");
@@ -43,6 +40,29 @@ public sealed class SpeechTemplateTests : IDisposable
         Assert.Contains(destination.Content!.Template!.Resolve(), part => part.Text == "IKEA货场");
         var generic = destination.Content.TemplateFallback!;
         Assert.Equal("两百米后，到达目的地。", generic.Template.Render(generic.Resolve()));
+    }
+
+    [Theory]
+    [InlineData(0, "到达收费站。")]
+    [InlineData(200, "两百米后，到达收费站。")]
+    [InlineData(1000, "一公里后，到达收费站。")]
+    public void TollAnnouncementsUseTheSameTemplateAsTurns(int meters, string expected)
+    {
+        Core.SpeechTemplateUse TemplateFor(Core.ManeuverKind kind) => NavigationAudioWording.Bind(
+            meters == 0 ? Core.NavigationPrompts.Execute(kind) : Core.NavigationPrompts.AtDistance(kind, meters))
+            .Content!.Template!;
+
+        var toll = TemplateFor(Core.ManeuverKind.ApproachTollGate);
+        Assert.Same(TemplateFor(Core.ManeuverKind.TurnLeft).Template, toll.Template);
+        Assert.True(toll.Template.Variable[^1]);
+        var parts = toll.Resolve();
+        Assert.Same(Core.Spoken.Toll.Instance, parts[^1]);
+        Assert.Equal(expected, toll.Template.Render(parts));
+
+        var recorded = Assert.Single(TemplateSpeechJobs.Catalog(), job => job.Text.Contains("收费站", StringComparison.Ordinal));
+        Assert.Equal(Wire.Spoken.Toll.Instance.AudioKey, recorded.Key);
+        Assert.Equal("到达收费站", recorded.Input);
+        Assert.Null(recorded.Fragment);
     }
 
     [Fact]

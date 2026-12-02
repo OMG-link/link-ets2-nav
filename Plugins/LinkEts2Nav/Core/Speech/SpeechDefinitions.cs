@@ -484,14 +484,6 @@ internal static class SpeechValues
 
 internal static class SpeechTemplates
 {
-    internal sealed class ArriveAtToll : SpeechTemplate
-    {
-        internal static ArriveAtToll Instance { get; } = new();
-        private ArriveAtToll() : base(
-            [Spoken.Toll.Instance],
-            [false]) { }
-    }
-
     internal sealed class Arrived : SpeechTemplate
     {
         internal static Arrived Instance { get; } = new();
@@ -602,22 +594,6 @@ internal static class SpeechTemplates
         private ActionThenAdjacent() : base(
             [Spoken.Left.Instance, SpeechComma.Instance, Spoken.Then.Instance, Spoken.Destination.Instance],
             [true, false, false, true]) { }
-    }
-
-    internal sealed class TollAtDistance : SpeechTemplate
-    {
-        internal static TollAtDistance Instance { get; } = new();
-        private TollAtDistance() : base(
-            [new SpeechValues.MeterAdvance("两百"), SpeechComma.Instance, Spoken.Toll.Instance],
-            [true, false, false]) { }
-    }
-
-    internal sealed class TollAtKilometers : SpeechTemplate
-    {
-        internal static TollAtKilometers Instance { get; } = new();
-        private TollAtKilometers() : base(
-            [new SpeechValues.KilometerAdvance("一"), SpeechComma.Instance, Spoken.Toll.Instance],
-            [true, false, false]) { }
     }
 
     internal sealed class ContinueKilometers : SpeechTemplate

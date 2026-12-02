@@ -115,8 +115,6 @@ internal static class NavigationAudioWording
             [SpeechValues.KilometerAdvance, SpeechComma, Spoken.LaneMerge, SpeechComma, MoreSpoken.ChangeEarly, _] =>
                 NavigationSpeechTemplates.LaneMergeSelectionAtKilometers.Instance,
             [Spoken.LaneMerge, SpeechComma, MoreSpoken.ChangeEarly, _] => NavigationSpeechTemplates.LaneMergeSelection.Instance,
-            [SpeechValues.MeterAdvance, SpeechComma, Spoken.Toll] => SpeechTemplates.TollAtDistance.Instance,
-            [SpeechValues.KilometerAdvance, SpeechComma, Spoken.Toll] => SpeechTemplates.TollAtKilometers.Instance,
             [SpeechValues.MeterAdvance, SpeechComma, FixedSpeechText] => SpeechTemplates.ActionAtDistance.Instance,
             [SpeechValues.KilometerAdvance, SpeechComma, FixedSpeechText] => SpeechTemplates.ActionAtKilometers.Instance,
             [Spoken.CurrentRoad, SpeechComma, Spoken.ContinueDriving, SpeechValues.KilometerDistance] => SpeechTemplates.ContinueKilometers.Instance,

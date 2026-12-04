@@ -10,7 +10,7 @@ internal static class SignProjector
     internal const float InterfaceToleranceMeters=2;
     private static readonly PrefabLanePath?[] RoadReference=[null];
     private sealed record Binding(int Edge,PrefabLanePath? Lane,double At,Vector3 Position,float Error,float Dot,bool AtEntry,bool AtExit);
-    public static SignProjection Build(SpeedLimitData data, DirectedRoad[] graph, CancellationToken token,
+    public static SignProjection Build(SpeedLimitData data, RouteEdge[] graph, CancellationToken token,
         Func<LimitSign, IEnumerable<int>>? candidatesFor = null)
     {
         var events=graph.Select(edge=>new DirectedSignEvents(edge.LanePaths, candidatesFor is not null)).ToArray();
@@ -77,7 +77,7 @@ internal static class SignProjector
 
         return new(events,warnings.ToArray());
     }
-    private static bool CompetingCorridors(IReadOnlyList<DirectedRoad> candidates)
+    private static bool CompetingCorridors(IReadOnlyList<RouteEdge> candidates)
     {
         if(candidates.Count<2)return false;
         var reached=new HashSet<int>{0};var queue=new Queue<int>();queue.Enqueue(0);
@@ -95,5 +95,5 @@ internal static class SignProjector
         return reached.Count!=candidates.Count;
     }
 
-    private static string? Prefab(DirectedRoad edge)=>edge.Id.StartsWith("prefab:")?edge.Id.Split(':')[1]:null;
+    private static string? Prefab(RouteEdge edge)=>edge.Id.StartsWith("prefab:")?edge.Id.Split(':')[1]:null;
 }

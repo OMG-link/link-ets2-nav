@@ -10,7 +10,7 @@ namespace LinkEts2Nav.UnitTests;
 public sealed class NavigationDestinationTests
 {
     private static readonly DateTimeOffset Now=DateTimeOffset.Parse("2026-11-13T00:00:00Z");
-    private static readonly DirectedRoad Road=new("road",10,20,[Vector3.Zero,new(0,0,100),new(100,0,100)]);
+    private static readonly RouteEdge Road=new("road",10,20,[Vector3.Zero,new(0,0,100),new(100,0,100)]);
     private static RouteSnapshot Route()=>RouteSnapshot.Parse([new(10,3800,60),new(20,0,0)],Now);
 
     [Fact]

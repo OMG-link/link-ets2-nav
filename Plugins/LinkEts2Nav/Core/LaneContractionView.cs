@@ -5,14 +5,14 @@ namespace LinkEts2Nav.Core;
 public sealed class LaneContractionView
 {
     private sealed record Required(LaneMergeObservation Merge,AuxiliaryLaneCorridor Corridor);
-    private readonly IReadOnlyList<DirectedRoad> route;
+    private readonly IReadOnlyList<RouteEdge> route;
     private readonly AuxiliaryLaneIndex auxiliaries;
     private readonly Required[] required;
     private readonly double[] offsets;
-    private LaneContractionView(IReadOnlyList<DirectedRoad> route,AuxiliaryLaneIndex auxiliaries,Required[] required,double[] offsets)
+    private LaneContractionView(IReadOnlyList<RouteEdge> route,AuxiliaryLaneIndex auxiliaries,Required[] required,double[] offsets)
     {this.route=route;this.auxiliaries=auxiliaries;this.required=required;this.offsets=offsets;}
 
-    public static LaneContractionView Build(IReadOnlyList<DirectedRoad> route,AuxiliaryLaneIndex auxiliaries)
+    public static LaneContractionView Build(IReadOnlyList<RouteEdge> route,AuxiliaryLaneIndex auxiliaries)
     {
         double[] offsets=new double[route.Count+1];for(int i=0;i<route.Count;i++)offsets[i+1]=offsets[i]+RouteGeometry.Length(route[i]);
         var result=new List<Required>();

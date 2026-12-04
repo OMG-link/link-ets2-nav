@@ -248,6 +248,6 @@ public sealed class NativeLaneSeamTests
     private static PrefabLanePath Path(ulong uid, ulong from, ulong to, int input, int output, int inputOrder, int outputOrder,
         Vector3 start, Vector3 end, NativeLaneSeamIndex seams)
         => new(uid, from, to, input, output, inputOrder, outputOrder, 2, 2, [0], [start, end], Vector3.Distance(start, end)) { LaneSeams = seams };
-    private static DirectedRoad Edge(PrefabLanePath path) => new($"prefab:{path.PrefabUid:X16}:{path.EntryNodeUid}:{path.ExitNodeUid}",
+    private static RouteEdge Edge(PrefabLanePath path) => new($"prefab:{path.PrefabUid:X16}:{path.EntryNodeUid}:{path.ExitNodeUid}",
         path.EntryNodeUid, path.ExitNodeUid, path.Points) { LanePaths = [path] };
 }

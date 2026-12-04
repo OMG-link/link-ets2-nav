@@ -8,7 +8,7 @@ public sealed record DedicatedLaneProof(LaneActionInterval Interval,ForkSignal? 
 /// <summary>Compatibility query over the same physical index used by production; no route-dependent tracing.</summary>
 public static class DedicatedLaneOpening
 {
-    public static DedicatedLaneProof? Find(IReadOnlyList<DirectedRoad> route,IReadOnlyList<DirectedRoad> graph,
+    public static DedicatedLaneProof? Find(IReadOnlyList<RouteEdge> route,IReadOnlyList<RouteEdge> graph,
         double[] offsets,int fork,IReadOnlyList<int> dedicatedOrders,Action<string>? diagnostic=null)
     {
         var index=AuxiliaryLaneIndex.Build(new NativeLaneGraph(graph));

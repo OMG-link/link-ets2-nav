@@ -4,7 +4,7 @@ namespace LinkEts2Nav.Core;
 public static class AuxiliaryLaneGuidance
 {
     public static IReadOnlyList<NavigationManeuver> Apply(IReadOnlyList<NavigationManeuver> actions,
-        IReadOnlyList<DirectedRoad> route,LaneNavigationPlan lanes,AuxiliaryLaneIndex index)
+        IReadOnlyList<RouteEdge> route,LaneNavigationPlan lanes,AuxiliaryLaneIndex index)
     {
         var result=actions.ToList();double[] offsets=new double[route.Count+1];
         for(int i=0;i<route.Count;i++)offsets[i+1]=offsets[i]+RouteGeometry.Length(route[i]);
@@ -77,7 +77,7 @@ public static class AuxiliaryLaneGuidance
             }
         }
         return result.DistinctBy(a=>a.Id).OrderBy(a=>a.DistanceMeters).ToArray();
-        int Find(DirectedRoad edge)
+        int Find(RouteEdge edge)
         {
             var key=NativeRoadKey.Of(edge);for(int i=0;i<route.Count;i++)if(NativeRoadKey.Of(route[i])==key)return i;return -1;
         }

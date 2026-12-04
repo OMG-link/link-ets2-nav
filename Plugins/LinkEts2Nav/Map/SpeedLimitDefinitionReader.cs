@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Collections;
 using System.Globalization;
 using System.Numerics;
@@ -20,6 +21,7 @@ public sealed class SpeedLimitDefinitionReader
     private readonly Dictionary<string,bool?> lanePlayerAccess=new(StringComparer.Ordinal);
     private readonly PlayerAccessRules playerAccess;
     private readonly Dictionary<string,string> laneClasses=new(StringComparer.Ordinal);
+    private readonly HashSet<string> speedClasses=new(StringComparer.Ordinal);
     private readonly Dictionary<string,TruckSpeedLimit> limits=new(StringComparer.Ordinal);
     private readonly Dictionary<string,Unit> rules=new(StringComparer.Ordinal);
     private readonly Dictionary<byte,string> countryNames=new();
@@ -41,7 +43,9 @@ public sealed class SpeedLimitDefinitionReader
         foreach(var u in Files("/def/world/","traffic_rules"))rules[u.Name]=u;
         foreach(var u in Files("/def/world/","traffic_lane").Where(u=>u.Class=="traffic_lane_data"))
         {
-            laneClasses[u.Name]=Text(u,"speed_class");
+            string speedClass = Text(u,"speed_class");
+            laneClasses[u.Name]=speedClass;
+            if (speedClass.Length > 0) speedClasses.Add(speedClass);
             if(Values(u,"traffic_rules").Select(Link).Any(name=>HasSingleTrackRule(name,[])))singleTrackLanes.Add(u.Name);
             lanePlayerAccess[u.Name]=playerAccess.Read(Values(u,"traffic_rules").Select(Link));
             if(lanePlayerAccess[u.Name]==false)playerForbiddenLanes.Add(u.Name);
@@ -105,10 +109,19 @@ public sealed class SpeedLimitDefinitionReader
 
     private SpeedLimitResult RoadCategoryLimit(Road road,bool forward,RoadCountryIndex countries)
     {
-        var result=countries.QueryCountry(road.Uid);
+        var result = countries.QueryCountry(road.Uid);
+        return CategoryLimit(result, RoadClass(road, forward ? road.LeftHandTraffic : !road.LeftHandTraffic));
+    }
+
+    internal bool KnowsRoadLook(Road road) => roadLooks.ContainsKey(road.RoadType.ToString());
+
+    internal SpeedLimitResult RoadCategoryLimit(RoadNavigationData road, bool forward)
+        => CategoryLimit(road.QueryCountry(), road.Direction(forward).SpeedClass);
+
+    private SpeedLimitResult CategoryLimit(MapQueryResult<string> result, string? speedClass)
+    {
         if(result.Issue is {} issue&&issue is not UndeterminedRoadCountry)return new(null,issue.Reason){MapIssue=issue};
         string? country=result.Value;
-        string? speedClass=RoadClass(road,forward?road.LeftHandTraffic:!road.LeftHandTraffic);
         if(speedClass is null)return new(null,"The road class or variant is unknown");
         if(!TruckSpeedLimitRules.TryGet(limits,country,speedClass,out var rule,out bool usedDefault)||rule.Rural<=0)
             return new(null,"Missing truck speed limit for country and road class: "+country+"/"+speedClass);
@@ -124,12 +137,18 @@ public sealed class SpeedLimitDefinitionReader
             cancellationToken, hostMap, regionsOverride);
 
     internal SpeedLimitData Build(TruckLib.ScsMap.Map map, IEnumerable<LimitSign> placedSigns,
-        CancellationToken cancellationToken, TruckLib.ScsMap.Map? hostMap, IReadOnlyList<LimitRegion>? regionsOverride)
+        CancellationToken cancellationToken, TruckLib.ScsMap.Map? hostMap, IReadOnlyList<LimitRegion>? regionsOverride,
+        GameDataManager? dataset = null)
     {
-        var roads=new Dictionary<ulong,LimitRoad>();
+        var roads=new Dictionary<ulong,RoadSpeedContext>();
         foreach(var road in map.MapItems.Values.OfType<Road>().Where(r=>r.Node is Node&&r.ForwardNode is Node))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (dataset?.RoadNavigationForWindow(road) is {} navigation)
+            {
+                roads.Add(road.Uid, navigation.SpeedContext);
+                continue;
+            }
             var points=SampleRoadReference(road);
             var left=RoadClass(road,true);var right=RoadClass(road,false);
             string? cls=left==right?left:left??right;
@@ -139,10 +158,14 @@ public sealed class SpeedLimitDefinitionReader
               ForwardTraffic=HasLanes(road,road.LeftHandTraffic),ReverseTraffic=HasLanes(road,!road.LeftHandTraffic) };
         }
         var regions=regionsOverride??ReadRegions(map);
-        PrepareHost(hostMap, cancellationToken);
-        var countryIndex=RoadCountryIndex.Build(map,countryNames,cancellationToken);
-        foreach(ulong uid in roads.Keys.ToArray())
-            roads[uid]=roads[uid] with{CountryQuery=()=>countryIndex.QueryCountry(uid)};
+        if (dataset is null) PrepareHost(hostMap, cancellationToken);
+        var uncached = roads.Where(pair => pair.Value.Navigation is null).Select(pair => pair.Key).ToArray();
+        if (uncached.Length > 0)
+        {
+            var countryIndex=RoadCountryIndex.Build(map,countryNames,cancellationToken);
+            foreach(ulong uid in uncached)
+                roads[uid]=roads[uid] with{CountryQuery=()=>countryIndex.QueryCountry(uid)};
+        }
         return new(roads,placedSigns.ToArray(),regions,limits,null);
     }
     internal static Vector3[] SampleRoadReference(Road road)
@@ -312,6 +335,139 @@ public sealed class SpeedLimitDefinitionReader
         }
         return configurations.ToArray();
     }
+
+    private const double BaseLaneWidth = 4.5;
+    internal const double LaneWidthAgreementMeters = 0.01;
+    private readonly record struct RoadSideLayout(string? SpeedClass, double[] Centers, RoadLaneSource Source, bool OffsetFallback);
+
+    internal RoadNavigationData ReadNavigation(Road road)
+    {
+        if (!roadLooks.TryGetValue(road.RoadType.ToString(), out var look))
+            throw InvalidRoad(road, $"missing road look {road.RoadType}");
+
+        var left = ResolveRoadSide(road, look, left: true);
+        var right = ResolveRoadSide(road, look, left: false);
+        var l = Layout(left, left.Lanes.Length, right.Lanes.Length, leftSide: true);
+        var r = Layout(right, left.Lanes.Length, right.Lanes.Length, leftSide: false);
+        double? lw = SideWidth(l.Centers), rw = SideWidth(r.Centers);
+        if (lw.HasValue && rw.HasValue && Math.Abs(lw.Value - rw.Value) > LaneWidthAgreementMeters)
+            throw InvalidRoad(road, $"directional lane widths differ ({lw:G9} m and {rw:G9} m)");
+        double width = lw.HasValue && rw.HasValue ? (lw.Value + rw.Value) / 2 :
+            lw ?? rw ?? (l.Centers.Length == 1 && r.Centers.Length == 1 ? Math.Abs(l.Centers[0] - r.Centers[0]) : BaseLaneWidth);
+        if (!double.IsFinite(width) || width <= 0)
+            throw InvalidRoad(road, $"invalid estimated lane width {width:G9}");
+
+        var points = Array.AsReadOnly(SampleRoadReference(road));
+        var reverse = new ReversePointView(points);
+        var forwardLayout = road.LeftHandTraffic ? l : r;
+        var backwardLayout = road.LeftHandTraffic ? r : l;
+        bool singleTrack = SingleTrack(left.Lanes) && SingleTrack(right.Lanes);
+        return new(road, points, width, Direction(forwardLayout, points), Direction(backwardLayout, reverse),
+            RoadCountryIndex.CaptureCountry(road, countryNames), singleTrack);
+
+        bool SingleTrack(object[] lanes) => lanes.Length > 0 && lanes.All(lane => singleTrackLanes.Contains(Link(lane)));
+
+        DirectedRoad Direction(RoadSideLayout side, IReadOnlyList<Vector3> view)
+        {
+            RoadLaneRange? range = side.Centers.Length > 0
+                ? new(side.Centers.Min() - width / 2, side.Centers.Max() + width / 2)
+                : l.Centers.Length + r.Centers.Length == 0 ? new(0, 0) : null;
+            return new(side.SpeedClass, view, side.Centers, range, side.Source, side.OffsetFallback);
+        }
+
+        RoadSideLayout Layout(ResolvedRoadSide side, int leftCount, int rightCount, bool leftSide)
+        {
+            string offsetKey = leftSide ? "lane_offsets_left" : "lane_offsets_right";
+            var offsets = Values(DefinitionFor(side.Variant, offsetKey), offsetKey).ToArray();
+            int count = side.Lanes.Length;
+            bool fallback = offsets.Length != 0 && offsets.Length != count;
+            if (count == 0) return new(side.SpeedClass, [], side.Source, fallback);
+
+            var offsetDefinition = DefinitionFor(side.Variant, "road_offset");
+            double roadOffset = Value(offsetDefinition, "road_offset") is {} rawOffset ? Number(rawOffset, "road_offset") : 0;
+            int sign = leftSide ? -1 : 1;
+            int total = leftCount + rightCount;
+            // The native template shifts asymmetric paired roads with an odd total.
+            // A one-sided template positions its first lane using the lane-count parity.
+            double origin = leftCount > 0 && rightCount > 0
+                ? (total % 2 == 1 ? (leftCount - rightCount) * BaseLaneWidth : 0) + sign * BaseLaneWidth / 2
+                : count == 1 ? sign * BaseLaneWidth / 2
+                : count % 2 == 1 ? -sign * BaseLaneWidth / 2 : -sign * (count - 1) * BaseLaneWidth / 2;
+            var centers = new double[count];
+            for (int i = 0; i < count; i++)
+            {
+                double offset = 0;
+                if (!fallback && offsets.Length != 0)
+                    offset = offsets[i] switch
+                    {
+                        Vector2 vector => Number(vector.X, offsetKey),
+                        ITuple { Length: 2 } tuple when tuple[0] is {} lateral => Number(lateral, offsetKey),
+                        _ => throw InvalidRoad(road, $"invalid {offsetKey} tuple")
+                    };
+                centers[i] = origin + sign * (i * BaseLaneWidth + roadOffset + offset);
+            }
+            if (centers.Any(center => !double.IsFinite(center)))
+                throw InvalidRoad(road, $"nonfinite lane center from {offsetKey}");
+            return new(side.SpeedClass, centers, side.Source, fallback);
+        }
+
+        Unit DefinitionFor(Unit? variant, string key) => variant?.Attributes.ContainsKey(key) == true ? variant : look;
+
+        double Number(object raw, string key)
+            => double.TryParse(Link(raw), NumberStyles.Float, CultureInfo.InvariantCulture, out double result)
+                && double.IsFinite(result) ? result : throw InvalidRoad(road, $"invalid {key} number");
+    }
+
+    private static double? SideWidth(double[] centers)
+        => centers.Length < 2 ? null : (centers.Max() - centers.Min()) / (centers.Length - 1);
+
+    private readonly record struct ResolvedRoadSide(object[] Lanes, Unit? Variant, string? SpeedClass, RoadLaneSource Source);
+
+    private ResolvedRoadSide ResolveRoadSide(Road road, Unit look, bool left)
+    {
+        var side = left ? road.Left : road.Right;
+        string key = left ? "lanes_left" : "lanes_right";
+        string rule = side.TrafficRule.ToString();
+        string defaultVariant = Text(look, "lane_variant_default");
+        string selected = rule.Length > 0 ? rule : defaultVariant;
+        var variants = Values(look, "lane_variants").Select(Link).Select(id =>
+            roadUnits.GetValueOrDefault(id) ?? throw InvalidRoad(road, $"missing road template variant {id}"))
+            .Where(variant => Text(variant, "lane_variant") == selected).ToArray();
+        var baseLanes = Values(look, key).ToArray();
+        if (variants.Length == 0)
+        {
+            if (rule.Length > 0 && speedClasses.Contains(rule))
+                return new(baseLanes, null, rule, RoadLaneSource.SpeedClassCompatibility);
+            var source = rule.Length == 0 ? RoadLaneSource.Base : RoadLaneSource.UndeclaredVariant;
+            return new(baseLanes, null, LaneClass(baseLanes), source);
+        }
+
+        string model = side.Variant.ToString();
+        var applicable = variants.Select(unit => (Unit: unit, Models: Values(unit, "model_variants").Select(Link).ToArray()))
+            .Where(item => item.Models.Length == 0 || item.Models.Contains(model, StringComparer.Ordinal)).ToArray();
+        if (applicable.Any(item => item.Models.Length != 0))
+            applicable = applicable.Where(item => item.Models.Length != 0).ToArray();
+        if (applicable.Length == 0)
+            return selected == defaultVariant
+                ? new(baseLanes, null, LaneClass(baseLanes), RoadLaneSource.Base)
+                : new(baseLanes, null, null, RoadLaneSource.ModelMismatch);
+
+        var first = applicable[0].Unit;
+        var lanes = SelectedLanes(first);
+        if (applicable.Skip(1).Any(item => !SelectedLanes(item.Unit).Select(Link).SequenceEqual(lanes.Select(Link))
+            || !SameOffsets(item.Unit, first)))
+            throw InvalidRoad(road, $"ambiguous road template variant {selected} for model {model}");
+        return new(lanes, first, LaneClass(lanes), RoadLaneSource.TemplateVariant);
+
+        object[] SelectedLanes(Unit unit) => unit.Attributes.ContainsKey(key) ? Values(unit, key).ToArray() : baseLanes;
+
+        bool SameOffsets(Unit a, Unit b) => new[] { "road_offset", left ? "lane_offsets_left" : "lane_offsets_right" }
+            .All(field => Values(a.Attributes.ContainsKey(field) ? a : look, field)
+                .SequenceEqual(Values(b.Attributes.ContainsKey(field) ? b : look, field)));
+    }
+
+    private static NavigationContractException InvalidRoad(Road road, string detail)
+        => new($"Road {road.Uid:X16} ({road.RoadType}): {detail}.");
 
     private string? LaneClass(IEnumerable<object> values)
     {

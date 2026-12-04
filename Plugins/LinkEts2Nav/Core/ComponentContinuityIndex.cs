@@ -33,7 +33,7 @@ public sealed class ComponentContinuityIndex
         return new(entries,exits,issues);
     }
 
-    private static DirectedRoad Reverse(DirectedRoad edge,Dictionary<NativeLaneGeometry,NativeLaneGeometry> geometry)
+    private static RouteEdge Reverse(RouteEdge edge,Dictionary<NativeLaneGeometry,NativeLaneGeometry> geometry)
     {
         NativeLaneGeometry? Reversed(NativeLaneGeometry? original)
         {
@@ -68,7 +68,7 @@ public sealed class ComponentContinuityIndex
     }
 
     private static ComponentBoundary? Restore(ComponentBoundary? point,
-        IReadOnlyDictionary<NativeRoadKey,DirectedRoad> originals)
+        IReadOnlyDictionary<NativeRoadKey,RouteEdge> originals)
     {
         if(point is null)return null;
         var edge=originals[new(point.EdgeId,point.EndNodeUid,point.StartNodeUid)];
@@ -96,11 +96,11 @@ public sealed class ComponentContinuityIndex
         private readonly bool reverse;
         private readonly CancellationToken token;
         private readonly Dictionary<ulong,LaneContinuityResult> continuity=[];
-        private readonly Dictionary<ulong,IReadOnlyList<DirectedRoad>> prefabs;
-        private readonly Dictionary<ulong,IReadOnlyList<DirectedRoad>> starts;
+        private readonly Dictionary<ulong,IReadOnlyList<RouteEdge>> prefabs;
+        private readonly Dictionary<ulong,IReadOnlyList<RouteEdge>> starts;
         public List<MapQueryIssue> Issues {get;}=[];
-        private sealed record Segment(DirectedRoad Edge,PrefabLanePath? Lane,double Start,double Length);
-        private sealed record Local(DirectedRoad Edge,PrefabLanePath Lane,LaneContinuityBranch? Death,
+        private sealed record Segment(RouteEdge Edge,PrefabLanePath? Lane,double Start,double Length);
+        private sealed record Local(RouteEdge Edge,PrefabLanePath Lane,LaneContinuityBranch? Death,
             LaneContinuityPoint? Merge,bool IdentityPreserved,MapQueryIssue? Issue)
         {
             public int? NoMainSplitIndex {get;init;}
@@ -113,8 +113,8 @@ public sealed class ComponentContinuityIndex
         {
             this.graph=graph;this.missing=missing;this.reverse=reverse;this.token=token;
             prefabs=graph.Edges.SelectMany(e=>e.LanePaths.Select(p=>(p.PrefabUid,Edge:e))).GroupBy(p=>p.PrefabUid)
-                .ToDictionary(g=>g.Key,g=>(IReadOnlyList<DirectedRoad>)g.Select(p=>p.Edge).DistinctBy(e=>e.Id).ToArray());
-            starts=graph.Edges.GroupBy(e=>e.StartNodeUid).ToDictionary(g=>g.Key,g=>(IReadOnlyList<DirectedRoad>)g.ToArray());
+                .ToDictionary(g=>g.Key,g=>(IReadOnlyList<RouteEdge>)g.Select(p=>p.Edge).DistinctBy(e=>e.Id).ToArray());
+            starts=graph.Edges.GroupBy(e=>e.StartNodeUid).ToDictionary(g=>g.Key,g=>(IReadOnlyList<RouteEdge>)g.ToArray());
             foreach(var family in graph.Edges.SelectMany(e=>e.LanePaths).Where(p=>p.NativeGeometry is not null).GroupBy(p=>p.PrefabUid))
                 continuity[family.Key]=LaneContinuity.Analyze(family.First().NativeGeometry!);
         }
@@ -241,9 +241,9 @@ public sealed class ComponentContinuityIndex
             return result;
         }
 
-        private ComponentLaneOutcome OutletLane(DirectedRoad edge,PrefabLanePath path,
+        private ComponentLaneOutcome OutletLane(RouteEdge edge,PrefabLanePath path,
             (int Index,LaneContinuityPoint Point,LaneContinuityBranch Branch)? split,ComponentLaneOutcome? origin,
-            DirectedRoad? mainPassage,IReadOnlyDictionary<NativeRoadKey,DirectedRoad> originals)
+            RouteEdge? mainPassage,IReadOnlyDictionary<NativeRoadKey,RouteEdge> originals)
         {
             double length=Length(path);
             var entry=At(edge,path,0);var midpoint=At(edge,path,length/2);var exit=At(edge,path,length);
@@ -277,7 +277,7 @@ public sealed class ComponentContinuityIndex
                 SoftActionDistanceFromExitMeters=-origin.SoftActionDistanceFromExitMeters,StructuralConstraintId=origin.StructuralConstraintId};
         }
 
-        private static (ComponentTurn? Turn,MapQueryIssue? Issue) SoftOutletTurn(DirectedRoad main,DirectedRoad side)
+        private static (ComponentTurn? Turn,MapQueryIssue? Issue) SoftOutletTurn(RouteEdge main,RouteEdge side)
         {
             var mainPort=main.ExitInterface;
             var sidePort=side.ExitInterface;
@@ -295,7 +295,7 @@ public sealed class ComponentContinuityIndex
             return (new(cross>0?NavigationSide.Right:NavigationSide.Left,ComponentTurnKind.Forward),null);
         }
 
-        private ComponentPassageContinuity IncompletePriority(DirectedRoad edge,MapQueryIssue issue)
+        private ComponentPassageContinuity IncompletePriority(RouteEdge edge,MapQueryIssue issue)
         {
             issue=issue with{QueryAnchor=edge.Points.FirstOrDefault()};Issues.Add(issue);
             var kind=issue is MissingMapObjects?ComponentContinuityKind.NeedsMapObjects:ComponentContinuityKind.Unknown;
@@ -305,7 +305,7 @@ public sealed class ComponentContinuityIndex
                 edge.LanePaths.Max(p=>p.ExitLaneCount),0,null,[],issue);
         }
 
-        private Local Inspect(DirectedRoad edge,PrefabLanePath path)
+        private Local Inspect(RouteEdge edge,PrefabLanePath path)
         {
             if(!continuity.TryGetValue(path.PrefabUid,out var facts))
                 return new(edge,path,null,null,false,new MapQueryFailure(MapQueryFailureKind.DefinitionUnavailable,"The component lacks valid native curve geometry"));
@@ -338,7 +338,7 @@ public sealed class ComponentContinuityIndex
             return new(edge,path,null,null,true,null);
         }
 
-        private MapQueryResult<ComponentLaneOutcome> Walk(DirectedRoad initial,int order,Local[] mains,bool mainEntrance)
+        private MapQueryResult<ComponentLaneOutcome> Walk(RouteEdge initial,int order,Local[] mains,bool mainEntrance)
         {
             var family=prefabs[initial.LanePaths[0].PrefabUid].Where(e=>e.StartNodeUid==initial.StartNodeUid)
                 .SelectMany(e=>e.LanePaths.Where(p=>p.EntryOrder==order).Select(p=>Inspect(e,p))).ToArray();
@@ -347,7 +347,7 @@ public sealed class ComponentContinuityIndex
                 initialIssue:family.Select(p=>p.Issue).OfType<MapQueryIssue>().FirstOrDefault());
         }
 
-        private MapQueryResult<ComponentLaneOutcome> Trace(DirectedRoad initial,PrefabLanePath path,Local? chosen,Local[] mains,bool mainEntrance,
+        private MapQueryResult<ComponentLaneOutcome> Trace(RouteEdge initial,PrefabLanePath path,Local? chosen,Local[] mains,bool mainEntrance,
             IReadOnlyList<int>? upstreamReferenceOrders=null,MapQueryIssue? initialIssue=null)
         {
             double initialLength=Length(path);var originEdge=chosen?.Edge??initial;
@@ -528,7 +528,7 @@ public sealed class ComponentContinuityIndex
             return options.Length==1?options[0]:null;
         }
         private static double Length(PrefabLanePath path)=>LaneTraceDistance.Positive(new LanePolyline(path.Points).Length,$"Native lane {path.PrefabUid:X16}:{path.EntryOrder}->{path.ExitOrder}");
-        private static ComponentBoundary At(DirectedRoad edge,PrefabLanePath? lane,double distance)
+        private static ComponentBoundary At(RouteEdge edge,PrefabLanePath? lane,double distance)
         {
             var line=new LanePolyline(lane?.Points??edge.Points);var point=line.At(distance);
             var endpoint=distance==0?ComponentBoundaryInterface.Start:distance==line.Length?ComponentBoundaryInterface.End:ComponentBoundaryInterface.None;
@@ -568,7 +568,7 @@ public sealed class ComponentContinuityIndex
             =>new LanePolyline(lane.Points).Along[lane.CurveStartPointIndices[index]];
         // Remove this check once map loading validates native lane analysis.
         [System.Diagnostics.Conditional("DEBUG")]
-        private static void ValidateLaneAnalysis(DirectedRoad edge,PrefabLanePath lane,MapQueryIssue? issue,
+        private static void ValidateLaneAnalysis(RouteEdge edge,PrefabLanePath lane,MapQueryIssue? issue,
             int? curve=null,bool roleKnown=true)
         {
             if(issue is null&&roleKnown)return;

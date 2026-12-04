@@ -20,7 +20,7 @@ public sealed record LaneMergeOriginDecision(LaneMergeKind Kind,ulong? SourcePre
 public sealed class LaneMergeOriginClassifier
 {
     private readonly Func<ulong,MapQueryIssue>? missingConnection;
-    private readonly IReadOnlyDictionary<ulong,DirectedRoad[]> roads;
+    private readonly IReadOnlyDictionary<ulong,RouteEdge[]> roads;
     private readonly IReadOnlyDictionary<ulong,PrefabLanePath[]> lanes;
     private readonly IReadOnlyDictionary<(ulong Prefab,ulong Entry),PrefabLanePath[]> entries;
     private readonly IReadOnlySet<(ulong Prefab,ulong Exit)> joins;

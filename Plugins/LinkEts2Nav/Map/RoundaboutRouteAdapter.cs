@@ -9,12 +9,12 @@ public static class RoundaboutRouteAdapter
     private const double FullTurn=2*Math.PI;
     private const double BearingTolerance=1e-6;
 
-    public static IReadOnlyList<RoundaboutRouteRange> Build(IReadOnlyList<DirectedRoad> route,
+    public static IReadOnlyList<RoundaboutRouteRange> Build(IReadOnlyList<RouteEdge> route,
         IReadOnlyDictionary<ulong, RoundaboutStructure> annotations,IReadOnlyList<int> sourceNodeIndices,
         Func<ulong,Vector3?>? mapNodePosition=null)
         => Build(route, annotations, sourceNodeIndices, 0, mapNodePosition);
 
-    internal static IReadOnlyList<RoundaboutRouteRange> Build(IReadOnlyList<DirectedRoad> route,
+    internal static IReadOnlyList<RoundaboutRouteRange> Build(IReadOnlyList<RouteEdge> route,
         IReadOnlyDictionary<ulong,RoundaboutStructure> annotations,IReadOnlyList<int> sourceNodeIndices,
         long firstNodeOrdinal,Func<ulong,Vector3?>? mapNodePosition)
     {
@@ -36,7 +36,7 @@ public static class RoundaboutRouteAdapter
         return result;
     }
 
-    private static RoundaboutRouteRange BuildRange(IReadOnlyList<DirectedRoad> route, RoundaboutStructure ring,
+    private static RoundaboutRouteRange BuildRange(IReadOnlyList<RouteEdge> route, RoundaboutStructure ring,
         int first, int last, long sourceNodeIndex, double startMeters, double endMeters, Func<ulong,Vector3?>? mapNodePosition)
     {
         ulong firstNode=route[first].StartNodeUid;
@@ -139,13 +139,13 @@ public static class RoundaboutRouteAdapter
         return sweep;
     }
     [System.Diagnostics.Conditional("DEBUG")]
-    private static void ValidateSourceNodes(IReadOnlyList<DirectedRoad> route,IReadOnlyList<int> sourceNodeIndices)
+    private static void ValidateSourceNodes(IReadOnlyList<RouteEdge> route,IReadOnlyList<int> sourceNodeIndices)
     {
         if(sourceNodeIndices.Count!=route.Count||sourceNodeIndices.Any(i=>i<0)||sourceNodeIndices.Distinct().Count()!=route.Count)
             throw new NavigationContractException("Each raw route visit requires its unique original SDK source-node index.");
     }
-    private static IReadOnlyList<NavigationManeuver> BuildActions(string ringId,long sourceNodeIndex,DirectedRoad entry,
-        DirectedRoad exit,double start,double end,int? exitNumber,IReadOnlyList<(int Number,double AlongMeters)> passed,double? departure,bool startsInside)
+    private static IReadOnlyList<NavigationManeuver> BuildActions(string ringId,long sourceNodeIndex,RouteEdge entry,
+        RouteEdge exit,double start,double end,int? exitNumber,IReadOnlyList<(int Number,double AlongMeters)> passed,double? departure,bool startsInside)
     {
         // Use the complete SDK route occurrence, not this active component's
         // local visit index, which changes when earlier map geometry unloads.
@@ -174,7 +174,7 @@ public static class RoundaboutRouteAdapter
     // A target exit must use the actual selected native branch, not another lane
     // ring's spatially close departure near the entrance. Mileage follows the
     // selected polyline; metadata records indices, not a second route geometry.
-    private static double? NativeDeparture(RoundaboutExitPort port,IEnumerable<DirectedRoad> route)
+    private static double? NativeDeparture(RoundaboutExitPort port,IEnumerable<RouteEdge> route)
     {
         double offset=0;double? first=null;
         foreach(var edge in route)
@@ -220,7 +220,7 @@ public static class RoundaboutRouteAdapter
             throw new InvalidDataException($"Roundabout departure has no projection onto a usable route segment in [{minimum}, {maximum}].");
         return bestAlong;
     }
-    private static bool TryOwner(DirectedRoad road, out ulong uid)
+    private static bool TryOwner(RouteEdge road, out ulong uid)
     {
         var parts = road.Id.Split(':');
         return ulong.TryParse(parts.Length == 4 && parts[0] == "prefab" ? parts[1] : road.Id,

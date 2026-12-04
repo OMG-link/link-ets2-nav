@@ -24,12 +24,12 @@ public sealed class NativeReturnPassageTests
             new PrefabDescriptor{Nodes=[new(){Position=Vector3.Zero,Direction=-Vector3.UnitZ,InputLines=[0],OutputLines=[2]}],
                 NavCurves=[first,middle,last]});
     }
-    private static DirectedRoad Return()
+    private static RouteEdge Return()
     {
         var (prefab,descriptor)=NativeReturn();return Assert.Single(PrefabPathGeometry.Build(prefab,descriptor));
     }
 
-    internal static DirectedRoad ServiceLanes(bool sameInterface,bool detour=false,bool sharedSuffix=false,int longitudinalScale=1)
+    internal static RouteEdge ServiceLanes(bool sameInterface,bool detour=false,bool sharedSuffix=false,int longitudinalScale=1)
     {
         var entry=new Node{Uid=10,Position=Vector3.Zero,Rotation=Quaternion.Identity};
         var exit=new Node{Uid=11,Position=new(0,0,-40*longitudinalScale),Rotation=Quaternion.Identity};
@@ -63,9 +63,9 @@ public sealed class NativeReturnPassageTests
     [InlineData(false)]
     public void ParallelServiceLanesUsePhysicalMileageBetweenTheirOwnPorts(bool sameInterface)
     {
-        var passage=ServiceLanes(sameInterface);var approach=new DirectedRoad("approach",5,10,[new(32,0,10),new(32,0,0)]);
-        var onward=new DirectedRoad("onward",passage.EndNodeUid,20,[new(32,0,-40),new(32,0,-70)]);
-        DirectedRoad[] route=[approach,passage,onward];var matcher=new DirectedPathMatcher();
+        var passage=ServiceLanes(sameInterface);var approach=new RouteEdge("approach",5,10,[new(32,0,10),new(32,0,0)]);
+        var onward=new RouteEdge("onward",passage.EndNodeUid,20,[new(32,0,-40),new(32,0,-70)]);
+        RouteEdge[] route=[approach,passage,onward];var matcher=new DirectedPathMatcher();
         Assert.Equal(40,RouteGeometry.Length(passage),4);
         Assert.Equal(0,passage.NativeCurveSpans[0].PointIndex);
         foreach(var lane in passage.LanePaths)
@@ -104,7 +104,7 @@ public sealed class NativeReturnPassageTests
     public void APhysicalReturnChoiceKeepsItsGeometryAndFutureDistanceThroughTheSharedExit()
     {
         var passage=ServiceLanes(true,detour:true,sharedSuffix:true);
-        var onward=new DirectedRoad("prefab:99:0:1",10,20,[new(2,0,-40),new(42,0,-40)]);
+        var onward=new RouteEdge("prefab:99:0:1",10,20,[new(2,0,-40),new(42,0,-40)]);
         using var source=new RoadPathSource(new TruckLib.ScsMap.Map(),[passage,onward]);
         var sdk=RouteSnapshot.Parse([new(10,1000,50),new(10,400,20),new(20,0,0)],DateTimeOffset.UnixEpoch);
         var baseline=Assert.Single(source.GetRouteComponents(sdk));
@@ -152,7 +152,7 @@ public sealed class NativeReturnPassageTests
     public void AnAmbiguousComponentDoesNotRememberTheObservedBranch()
     {
         var passage=ServiceLanes(true,detour:true,sharedSuffix:true);
-        var distant=new DirectedRoad("prefab:99:0:1",90,91,[new(200,0,0),new(200,0,-50)]);
+        var distant=new RouteEdge("prefab:99:0:1",90,91,[new(200,0,0),new(200,0,-50)]);
         using var source=new RoadPathSource(new TruckLib.ScsMap.Map(),[passage,distant]);
         var sdk=RouteSnapshot.Parse([new(10,600,60),new(10,500,50),new(90,400,40),
             new(91,300,30),new(10,200,20),new(10,0,0)],DateTimeOffset.UnixEpoch);
@@ -170,7 +170,7 @@ public sealed class NativeReturnPassageTests
     public void ACollinearApproachCannotSelectAFuturePassageBeforeTheTruckReachesIt()
     {
         var passage=ServiceLanes(true,detour:true,sharedSuffix:true);
-        var approach=new DirectedRoad("prefab:99:0:1",90,10,[new(32,0,10),new(32,0,-10)]);
+        var approach=new RouteEdge("prefab:99:0:1",90,10,[new(32,0,10),new(32,0,-10)]);
         using var source=new RoadPathSource(new TruckLib.ScsMap.Map(),[approach,passage]);
         var sdk=RouteSnapshot.Parse([new(90,200,20),new(10,100,10),new(10,0,0)],DateTimeOffset.UnixEpoch);
         source.MatchRoutePosition(new(32,0,-5),-Vector3.UnitZ,sdk);
@@ -184,7 +184,7 @@ public sealed class NativeReturnPassageTests
     public void ObservedLaneVariantsShareVisitRangesAfterSwitchingLanesAndRebuildingTheCache()
     {
         var passage=ServiceLanes(true,detour:true,sharedSuffix:true);
-        var onward=new DirectedRoad("prefab:99:0:1",10,20,[new(2,0,-40),new(42,0,-40)]);
+        var onward=new RouteEdge("prefab:99:0:1",10,20,[new(2,0,-40),new(42,0,-40)]);
         using var source=new RoadPathSource(new TruckLib.ScsMap.Map(),[passage,onward]);
         var sdk=RouteSnapshot.Parse([new(10,1000,50),new(10,400,20),new(20,0,0)],DateTimeOffset.UnixEpoch);
         var baseline=Assert.Single(source.GetRouteComponents(sdk));
@@ -315,8 +315,8 @@ public sealed class NativeReturnPassageTests
     [Fact]
     public void OrdinaryGraphViewExcludesReturnsWithoutDiscardingRouteGeometry()
     {
-        var straight=new DirectedRoad("prefab:1:0:1",10,20,[Vector3.Zero,Vector3.UnitX]);
-        var returning=new DirectedRoad("prefab:1:0:0",10,10,[Vector3.Zero,Vector3.UnitX,Vector3.Zero]);
+        var straight=new RouteEdge("prefab:1:0:1",10,20,[Vector3.Zero,Vector3.UnitX]);
+        var returning=new RouteEdge("prefab:1:0:0",10,10,[Vector3.Zero,Vector3.UnitX,Vector3.Zero]);
         var graph=new NativeLaneGraph([straight,returning]);
         Assert.Equal(2,graph.Edges.Count);Assert.Same(straight,Assert.Single(graph.ThroughTraffic.Edges));
         Assert.Same(graph.ThroughTraffic,graph.ThroughTraffic);Assert.Same(graph.ThroughTraffic,graph.ThroughTraffic.ThroughTraffic);
@@ -366,8 +366,8 @@ public sealed class NativeReturnPassageTests
     public void ExplicitRepeatedUidConnectsThroughReturnWhileUnroutedContinuationIgnoresIt()
     {
         var returning=Return();
-        var approach=new DirectedRoad("prefab:11:0:1",9,10,[new(0,0,10),Vector3.Zero]);
-        var onward=new DirectedRoad("prefab:12:0:1",10,11,[Vector3.Zero,new(0,0,-20)]);
+        var approach=new RouteEdge("prefab:11:0:1",9,10,[new(0,0,10),Vector3.Zero]);
+        var onward=new RouteEdge("prefab:12:0:1",10,11,[Vector3.Zero,new(0,0,-20)]);
         var source=new RoadPathSource(new TruckLib.ScsMap.Map(),[approach,returning,onward]);
         var sdk=RouteSnapshot.Parse([new(9,100,10),new(10,80,8),new(10,40,4),new(11,0,0)],DateTimeOffset.UtcNow);
         Assert.Equal(new[]{approach,returning,onward},Assert.Single(source.GetRouteComponents(sdk)));
@@ -378,9 +378,9 @@ public sealed class NativeReturnPassageTests
     [Fact]
     public void OppositeHeadingsDistinguishApproachingFromReturningAlongTheSameRoad()
     {
-        var returning=Return();var approach=new DirectedRoad("road",9,10,[new(0,0,10),Vector3.Zero]);
+        var returning=Return();var approach=new RouteEdge("road",9,10,[new(0,0,10),Vector3.Zero]);
         var reverse=approach with{StartNodeUid=10,EndNodeUid=9,Points=approach.Points.Reverse().ToArray()};
-        var matcher=new DirectedPathMatcher();DirectedRoad[] route=[approach,returning,reverse];
+        var matcher=new DirectedPathMatcher();RouteEdge[] route=[approach,returning,reverse];
         Assert.Equal(5,matcher.ProjectDistance(new(0,0,5),-Vector3.UnitZ,route)!.Value,3);
         Assert.Equal(10+RouteGeometry.Length(returning)+5,matcher.ProjectDistance(new(0,0,5),Vector3.UnitZ,route)!.Value,3);
     }

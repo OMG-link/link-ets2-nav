@@ -7,10 +7,10 @@ namespace LinkEts2Nav.UnitTests;
 
 public sealed class CityEntryEventBuilderTests
 {
-    private static readonly DirectedRoad Road=new("000000000000000A",1,2,[new(0,0,0),new(1500,0,0)]);
+    private static readonly RouteEdge Road=new("000000000000000A",1,2,[new(0,0,0),new(1500,0,0)]);
     private static LimitSign Sign(string id,float x,bool urban=true,bool reverse=false)
         =>new(id,new(x,0,-2),reverse?-Vector3.UnitX:Vector3.UnitX,false,new(Urban:urban));
-    private static SpeedLimitData Data(params LimitSign[] signs)=>new(new Dictionary<ulong,LimitRoad>{{10,new(Road,"local_road")}},
+    private static SpeedLimitData Data(params LimitSign[] signs)=>new(new Dictionary<ulong,RoadSpeedContext>{{10,new(Road,"local_road")}},
         signs,[],new Dictionary<string,TruckSpeedLimit>(),null);
     private static IReadOnlyList<EnvironmentPreviewEvent> Events(SpeedLimitData data,double player=0)
         =>new CityEntryEventBuilder().Build([Road],player,ProjectedSignBuilder.Build(data,[],TestContext.Current.CancellationToken));
@@ -26,9 +26,9 @@ public sealed class CityEntryEventBuilderTests
     {
         var now=DateTimeOffset.UnixEpoch;
         var passage=NativeReturnPassageTests.ServiceLanes(true,detour:true,sharedSuffix:true,longitudinalScale:40);
-        DirectedRoad approach=new("prefab:99:0:1",5,10,[new(2,0,500),new(2,0,0)]);
-        DirectedRoad onward=new("prefab:98:0:1",10,20,[new(2,0,-1600),new(2,0,-1750)]);
-        DirectedRoad[] edges=[approach,passage,onward];
+        RouteEdge approach=new("prefab:99:0:1",5,10,[new(2,0,500),new(2,0,0)]);
+        RouteEdge onward=new("prefab:98:0:1",10,20,[new(2,0,-1600),new(2,0,-1750)]);
+        RouteEdge[] edges=[approach,passage,onward];
         var sdk=RouteSnapshot.Parse([new(5,3000,100),new(10,2500,80),new(10,300,10),new(20,0,0)],now);
         var sign=new LimitSign("outer-city",new(34,0,announceBeforeFork?-300:-720),-Vector3.UnitZ,false,new(Urban:true));
         var inner=new LimitSign("inner-city",new(0,0,-720),-Vector3.UnitZ,false,new(Urban:true)){CityName="内城"};
@@ -109,7 +109,7 @@ public sealed class CityEntryEventBuilderTests
         var next=Road with{Id="5080B5AD1D1D0001",StartNodeUid=2,EndNodeUid=3,Points=[new(900,0,0),new(3000,0,0)]};
         var signs=new[]{Sign("5CE81E83899D0001",600),Sign("5CEC8396A01D0002",2400)}
             .Select(s=>s with{CityName="JYVÄSKYLÄ"}).ToArray();
-        var data=Data(signs) with{Roads=new Dictionary<ulong,LimitRoad>{
+        var data=Data(signs) with{Roads=new Dictionary<ulong,RoadSpeedContext>{
             [0x48290EB806960000]=new(first,"local_road"),[0x5080B5AD1D1D0001]=new(next,"local_road")}};
         var builder=new CityEntryEventBuilder();var full=ProjectedSignBuilder.Build(data,[],TestContext.Current.CancellationToken);
         var both=builder.Build([first,next],0,full);
@@ -155,15 +155,15 @@ public sealed class CityEntryEventBuilderTests
     [Fact] public void FallbackProjectionRebuildsWhenPrefabGeometryChangesOnTheSameData()
     {
         var builder=new CityEntryEventBuilder();var data=Data(Sign("entry",600));
-        IReadOnlyList<DirectedRoad> empty=[];
+        IReadOnlyList<RouteEdge> empty=[];
         Assert.Single(builder.Build([Road],0,data,0,empty));
-        DirectedRoad[] competing=[new("prefab:ABC:0:1",3,4,[new(0,0,.2f),new(1500,0,.2f)])];
+        RouteEdge[] competing=[new("prefab:ABC:0:1",3,4,[new(0,0,.2f),new(1500,0,.2f)])];
         Assert.Empty(builder.Build([Road],0,data,0,competing));
     }
     [Fact] public void CachedWorldPointIsReprojectedForDifferentRouteSampling()
     {
         var coarse=Road with{Points=[new(0,0,0),new(500,0,100),new(1500,0,100)]};
-        var data=new SpeedLimitData(new Dictionary<ulong,LimitRoad>{{10,new(coarse,"local_road")}},
+        var data=new SpeedLimitData(new Dictionary<ulong,RoadSpeedContext>{{10,new(coarse,"local_road")}},
             [new("entry",new(500,0,102),Vector3.UnitX,false,new(Urban:true))],[],new Dictionary<string,TruckSpeedLimit>(),null);
         data=ProjectedSignBuilder.Build(data,[],TestContext.Current.CancellationToken);
         var dense=coarse with{Points=[new(0,0,0),new(250,0,90),new(500,0,100),new(1500,0,100)]};
@@ -177,9 +177,9 @@ public sealed class CityEntryEventBuilderTests
 
     [Fact] public void TrimmedRoutePrefixKeepsTheSameCanonicalLandmark()
     {
-        var first=new DirectedRoad("000000000000000B",1,2,[new(0,0,0),new(500,0,0)]);
-        var second=new DirectedRoad("000000000000000C",2,3,[new(500,0,0),new(1500,0,0)]);
-        var data=new SpeedLimitData(new Dictionary<ulong,LimitRoad>{{11,new(first,"local_road")},{12,new(second,"local_road")}},
+        var first=new RouteEdge("000000000000000B",1,2,[new(0,0,0),new(500,0,0)]);
+        var second=new RouteEdge("000000000000000C",2,3,[new(500,0,0),new(1500,0,0)]);
+        var data=new SpeedLimitData(new Dictionary<ulong,RoadSpeedContext>{{11,new(first,"local_road")},{12,new(second,"local_road")}},
             [Sign("entry",600)],[],new Dictionary<string,TruckSpeedLimit>(),null);
         data=ProjectedSignBuilder.Build(data,[],TestContext.Current.CancellationToken);var builder=new CityEntryEventBuilder();
         var full=Assert.Single(builder.Build([first,second],350,data));

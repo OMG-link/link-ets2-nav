@@ -151,11 +151,11 @@ internal static class SignAssociationAudit
 
     private static void VerifyProjectionRules()
     {
-        var a = new DirectedRoad("0000000000000001", 1, 2, [new(0, 0, 0), new(30, 0, 0)]);
-        var b = new DirectedRoad("0000000000000002", 3, 4, [new(0, 0, 2), new(30, 0, 2)]);
-        var p = new DirectedRoad("prefab:0000000000000003:0:1", 5, 6, [new(40, 0, 0), new(55, 0, 0), new(65, 0, 1)]);
-        var q = new DirectedRoad("prefab:0000000000000003:0:2", 5, 7, [new(40, 0, 0), new(55, 0, 0), new(65, 0, -1)]);
-        PrefabLanePath Lane(DirectedRoad path) => new(3, path.StartNodeUid, path.EndNodeUid,
+        var a = new RouteEdge("0000000000000001", 1, 2, [new(0, 0, 0), new(30, 0, 0)]);
+        var b = new RouteEdge("0000000000000002", 3, 4, [new(0, 0, 2), new(30, 0, 2)]);
+        var p = new RouteEdge("prefab:0000000000000003:0:1", 5, 6, [new(40, 0, 0), new(55, 0, 0), new(65, 0, 1)]);
+        var q = new RouteEdge("prefab:0000000000000003:0:2", 5, 7, [new(40, 0, 0), new(55, 0, 0), new(65, 0, -1)]);
+        PrefabLanePath Lane(RouteEdge path) => new(3, path.StartNodeUid, path.EndNodeUid,
             0, 0, 0, 0, 1, 1, [0], path.Points, RouteGeometry.Length(path));
         p = p with { LanePaths = [Lane(p)] };
         q = q with { LanePaths = [Lane(q)] };
@@ -165,7 +165,7 @@ internal static class SignAssociationAudit
             new("0000000000000100", new(10, 0, 1), Vector3.UnitX, false, new(SetKph: 50)),
             new("0000000000000101", new(50, 0, 0), Vector3.UnitX, false, new(Reset: true))
         };
-        var limits = new SpeedLimitData(new Dictionary<ulong, LimitRoad>
+        var limits = new SpeedLimitData(new Dictionary<ulong, RoadSpeedContext>
         {
             [1] = new(a, null) { ReverseTraffic = false },
             [2] = new(b, null) { ReverseTraffic = false }
@@ -304,8 +304,8 @@ internal static class SignAssociationAudit
             $"{locatorEvents} PPD events, {crossSector} supplemental competitors, {reorderedSectors} sectors read in different orders.");
     }
 
-    private static void CompareEdge(SpeedLimitData expected, SpeedLimitData actual, DirectedRoad edge, Func<string, bool> include,
-        DirectedRoad? expectedEdge = null)
+    private static void CompareEdge(SpeedLimitData expected, SpeedLimitData actual, RouteEdge edge, Func<string, bool> include,
+        RouteEdge? expectedEdge = null)
     {
         expectedEdge ??= edge;
         Check(expectedEdge, edge);
@@ -317,7 +317,7 @@ internal static class SignAssociationAudit
             if (expectedLane is not null)
                 Check(expectedEdge with { ObservedLane = expectedLane }, edge with { ObservedLane = lane });
         }
-        void Check(DirectedRoad reference, DirectedRoad visit)
+        void Check(RouteEdge reference, RouteEdge visit)
         {
             var a = expected.SignProjections!.On(reference).Where(sign => include(sign.SignId));
             var b = actual.SignProjections!.On(visit).Where(sign => include(sign.SignId));

@@ -85,7 +85,7 @@ public sealed class FerryJourneyIndex
             if(Vector3.Dot(tangent,ferry.Node.Position-node.Position)<0)tangent=-tangent;
             int count=Math.Clamp((int)Math.Ceiling(road.Length/8),16,256);
             var points=Enumerable.Range(0,count+1).Select(i=>road.InterpolateCurve(forward?(float)i/count:1-(float)i/count).Position).ToArray();
-            var approach=new DirectedRoad(road.Uid.ToString("X16"),forward?road.Node.Uid:road.ForwardNode.Uid,node.Uid,points);
+            var approach=new RouteEdge(road.Uid.ToString("X16"),forward?road.Node.Uid:road.ForwardNode.Uid,node.Uid,points);
             result[node.Uid]=new(node.Position,tangent,width(road)!.Value,approach);
         }
         return result;

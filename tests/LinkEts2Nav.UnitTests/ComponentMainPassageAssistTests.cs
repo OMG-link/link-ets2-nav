@@ -5,14 +5,14 @@ using Xunit;
 
 public sealed class ComponentMainPassageAssistTests
 {
-    private sealed record Scene(DirectedRoad Main,ComponentPassageContinuity MainFact,ComponentPassageContinuity SideFact,NavigationManeuver Straight);
+    private sealed record Scene(RouteEdge Main,ComponentPassageContinuity MainFact,ComponentPassageContinuity SideFact,NavigationManeuver Straight);
     private static Scene Fixture()
     {
         NativeLaneCurve C(int id,Vector3 a,Vector3 b,int[] next,int[] previous)=>new(id,a,b,b-a,b-a,next,previous);
         var native=new NativeLaneGeometry(42,[C(0,Vector3.Zero,new(0,0,50),[1,2],[]),
             C(1,new(0,0,50),new(0,0,100),[],[0]),C(2,new(0,0,50),new(-50,0,100),[],[0])])
             {InputCurveIndices=[0],OutputCurveIndices=[1,2]};
-        DirectedRoad Edge(int last,ulong output)
+        RouteEdge Edge(int last,ulong output)
         {
             var points=new List<Vector3>();var starts=new List<int>();
             foreach(int id in new[]{0,last})
@@ -22,7 +22,7 @@ public sealed class ComponentMainPassageAssistTests
             return new($"prefab:000000000000002A:10:{output}",10,output,points)
                 {LanePaths=[lane],SplitPriority=new(20,[],[],8,"cached main outlet")};
         }
-        var main=Edge(1,20);var side=Edge(2,30);DirectedRoad[] graph=[main,side];
+        var main=Edge(1,20);var side=Edge(2,30);RouteEdge[] graph=[main,side];
         var index=ComponentContinuityIndex.Build(new(graph));
         var mainFact=index.ForExit(main.Id)!;var sideFact=index.ForExit(side.Id)!;
         Assert.Equal(ComponentContinuityKind.Main,mainFact.Kind);

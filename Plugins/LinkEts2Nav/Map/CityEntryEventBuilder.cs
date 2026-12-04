@@ -19,7 +19,7 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null)
     }
     private string? diagnosticSignature;
     private SpeedLimitData? projectionSource,cachedProjection;
-    private IReadOnlyList<DirectedRoad>? projectionGeometry;
+    private IReadOnlyList<RouteEdge>? projectionGeometry;
     private Landmark[] currentLandmarks=[];
 
     public void Reset()
@@ -32,14 +32,14 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null)
     /// kept stable when trimming a driven prefix.</param>
     /// <param name="projectionPrefabPaths">Full cached snapshot PPD paths, used only if
     /// the data has no existing sign index. Production scanner output already has one.</param>
-    public IReadOnlyList<EnvironmentPreviewEvent> Build(IReadOnlyList<DirectedRoad> route,
+    public IReadOnlyList<EnvironmentPreviewEvent> Build(IReadOnlyList<RouteEdge> route,
         double playerAlongMeters,SpeedLimitData data,double routeOriginAlongMeters=0,
-        IReadOnlyList<DirectedRoad>? projectionPrefabPaths=null)
+        IReadOnlyList<RouteEdge>? projectionPrefabPaths=null)
         =>Build(route,playerAlongMeters,data,routeOriginAlongMeters,projectionPrefabPaths,null,out _);
 
-    internal IReadOnlyList<EnvironmentPreviewEvent> Build(IReadOnlyList<DirectedRoad> route,
+    internal IReadOnlyList<EnvironmentPreviewEvent> Build(IReadOnlyList<RouteEdge> route,
         double playerAlongMeters,SpeedLimitData data,double routeOriginAlongMeters,
-        IReadOnlyList<DirectedRoad>? projectionPrefabPaths,IReadOnlyList<DirectedRoad>? previousVisits,out IReadOnlyList<string> removed)
+        IReadOnlyList<RouteEdge>? projectionPrefabPaths,IReadOnlyList<RouteEdge>? previousVisits,out IReadOnlyList<string> removed)
     {
         if(!double.IsFinite(playerAlongMeters)||!double.IsFinite(routeOriginAlongMeters))
             throw new ArgumentOutOfRangeException(nameof(playerAlongMeters));
@@ -131,7 +131,7 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null)
         return Math.Abs(left-right)>tolerance&&Math.Min(left,right)<=tolerance&&Math.Max(left,right)>=-tolerance;
     }
 
-    private IReadOnlyList<string> ReconcileObservedVisits(IReadOnlyList<DirectedRoad> previous,IReadOnlyList<DirectedRoad> route,
+    private IReadOnlyList<string> ReconcileObservedVisits(IReadOnlyList<RouteEdge> previous,IReadOnlyList<RouteEdge> route,
         List<Landmark> landmarks,ProjectedSignIndex signs,double playerAlong)
     {
         var removed=new List<string>();
@@ -148,7 +148,7 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null)
         return removed;
     }
 
-    private SpeedLimitData Projection(SpeedLimitData data,IReadOnlyList<DirectedRoad> geometry)
+    private SpeedLimitData Projection(SpeedLimitData data,IReadOnlyList<RouteEdge> geometry)
     {
         if(data.SignProjections is not null)return data;
         if(!ReferenceEquals(data,projectionSource)||!ReferenceEquals(geometry,projectionGeometry))

@@ -10,8 +10,8 @@ public sealed class SpeedLimitResolver
     private readonly SpeedLimitData data;
     private readonly RoadPathSource paths;
     private readonly DirectedPathMatcher matcher=new();
-    private readonly Func<DirectedRoad,MapQueryIssue>? missingProjection;
-    public SpeedLimitResolver(SpeedLimitData data,RoadPathSource paths,Func<DirectedRoad,MapQueryIssue>? missingProjection=null)
+    private readonly Func<RouteEdge,MapQueryIssue>? missingProjection;
+    public SpeedLimitResolver(SpeedLimitData data,RoadPathSource paths,Func<RouteEdge,MapQueryIssue>? missingProjection=null)
     {
         this.paths=paths;
         this.missingProjection=missingProjection;
@@ -26,7 +26,7 @@ public sealed class SpeedLimitResolver
         return ResolveOnPath(position,vehicle.ForwardDirection,vehicle.CurrentSpeedLimitKph,camera,route);
     }
     public SpeedLimitResult ResolveOnPath(Vector3 position,Vector3 heading,double? currentSdkKph,
-        MonitoredCamera camera,IReadOnlyList<DirectedRoad> route)
+        MonitoredCamera camera,IReadOnlyList<RouteEdge> route)
     {
         if(data.Error is not null)return Unavailable(data.Error,MapQueryFailureKind.DefinitionUnavailable,camera.MonitoringPosition);
         if(route.Count==0||route.Zip(route.Skip(1)).Any(p=>p.First.EndNodeUid!=p.Second.StartNodeUid))
@@ -85,7 +85,7 @@ public sealed class SpeedLimitResolver
         paths.ReportMapIssue(problem);
         return new(null,reason){MapIssue=problem};
     }
-    private SpeedLimitResult Compose(IReadOnlyList<DirectedRoad> route,RoutePoint? source,RoutePoint target,
+    private SpeedLimitResult Compose(IReadOnlyList<RouteEdge> route,RoutePoint? source,RoutePoint target,
         int? temporary,bool? urbanOverride,bool? motorway,string reason)
     {
         var position=target.Position;var road=route[target.Visit];
@@ -120,7 +120,7 @@ public sealed class SpeedLimitResolver
         return new(value,"Experimental estimate: "+reason+"; "+country+"/"+speedClass);
     }
 
-    private bool SameEnvironment(IReadOnlyList<DirectedRoad> route,RoutePoint source,RoutePoint target,
+    private bool SameEnvironment(IReadOnlyList<RouteEdge> route,RoutePoint source,RoutePoint target,
         string country,string speedClass,bool urban,bool? urbanOverride,bool? motorway)
     {
         var regions=data.RegionIndex!;

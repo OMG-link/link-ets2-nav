@@ -22,7 +22,7 @@ public sealed record NearbyMapSnapshot(ScsMap Map, IReadOnlyList<CameraObservati
     public Func<ulong,MapQueryIssue>? MissingConnection {get;init;}
     public IMapRetryScheduler? Retries {get;init;}
     public IReadOnlyList<MapQueryIssue> MapIssues {get;init;}=[];
-    public IReadOnlyList<DirectedRoad> PrefabPaths { get; init; } = [];
+    public IReadOnlyList<RouteEdge> PrefabPaths { get; init; } = [];
     public AuxiliaryLaneIndex? AuxiliaryLanes {get;init;}
     public NativeLaneGraph? NativeGraph {get;init;}
     public ComponentContinuityIndex? Components {get;init;}
@@ -46,14 +46,13 @@ public sealed class NearbyCameraScanner
     private readonly RoundaboutMapIndex roundaboutIndex = new();
     private readonly GameDataManager data;
     public GameDataManager Data=>data;
-    private IReadOnlyList<DirectedRoad> junctionGeometry = [];
+    private IReadOnlyList<RouteEdge> junctionGeometry = [];
     private NativeLaneGraph? nativeGraph;
     private ComponentContinuityIndex? components;
     private IReadOnlyList<FreeNavigationArea> freeNavigationAreas = [];
     private TrafficSignalMap trafficSignals=TrafficSignalMap.Empty;
     private TollGateMap tollGates = TollGateMap.Empty;
     private string[] junctionDiagnostics = [];
-    private Dictionary<(ulong Uid,string Access), (IReadOnlyList<DirectedRoad> Paths, NativeLaneGeometry? Geometry, IReadOnlyList<FreeNavigationArea> Areas)> geometryCache = [];
     private ScsMap? map;
     private SectorCoordinate[] loadedSectors = [];
     private IReadOnlyList<SectorCoordinate> emptySectors=[];
@@ -95,7 +94,7 @@ public sealed class NearbyCameraScanner
             Func<ulong,MapQueryIssue> need=uid=>data.DescribeMissingConnection(nextMap,uid);
             companies=data.Companies.Build(nextMap);
             cancellationToken.ThrowIfCancellationRequested();
-            var junctions = new List<DirectedRoad>();
+            var junctions = new List<RouteEdge>();
             var nativeGeometries = new List<NativeLaneGeometry>();
             var signalPrefabs = new List<(PrefabSignalResolution Signals, PrefabPlayerProjection Access)>();
             var gates = new List<(ulong Prefab, TollGate Gate)>();
@@ -112,7 +111,7 @@ public sealed class NearbyCameraScanner
             }
             var areas = new List<FreeNavigationArea>();
             var issues = new List<string>();
-            var nextGeometry = new Dictionary<(ulong Uid,string Access), (IReadOnlyList<DirectedRoad> Paths, NativeLaneGeometry? Geometry, IReadOnlyList<FreeNavigationArea> Areas)>();
+            var nextGeometry = new Dictionary<ulong, PrefabNavigationData>();
             var prefabSources=new List<PrefabPermissionSource>();var prefabResources=new Dictionary<ulong,string>();
             foreach(var prefab in nextMap.MapItems.Values.OfType<Prefab>())
             {
@@ -136,20 +135,15 @@ public sealed class NearbyCameraScanner
             foreach(var source in prefabSources)
             {
                 cancellationToken.ThrowIfCancellationRequested();var prefab=source.Prefab;string resource=prefabResources[prefab.Uid];
-                var access=AccessFor(prefab.Uid);var key=(prefab.Uid,access.CacheKey);
+                var access=AccessFor(prefab.Uid);
                 if (masksReady || !prefab.CustomSemaphores)
                     signalPrefabs.Add((data.ResolvePrefabSignals(prefab, resource, speedReader.CountryNames, knownMasks), access));
                 gates.AddRange(TollGateMap.Build(prefab, resource, access, data.World.SemaphoreProfiles, IsRemoved)
                     .Select(gate => (prefab.Uid, gate)));
                 roundaboutIndex.AddPrefab(prefab,access,resource);
-                if(!geometryCache.TryGetValue(key,out var geometry))
-                {
-                    var continuity=PrefabNavigationOverrides.ContinuityFor(prefab,resource,source.Descriptor);
-                    var navigationGeometry = PrefabPathGeometry.BuildNavigation(prefab, access.Descriptor, continuity);
-                    geometry=(navigationGeometry.Paths,navigationGeometry.Geometry,FreeNavigationArea.Build(prefab,source.Descriptor));
-                }
-                nextGeometry[key] = geometry;
-                areas.AddRange(geometry.Areas);
+                var geometry = data.GetPrefabNavigation(prefab, resource, source.Descriptor, access.Descriptor, access.CacheKey);
+                nextGeometry.Add(prefab.Uid, geometry);
+                areas.AddRange(geometry.FreeNavigationAreas);
                 if (geometry.Geometry is { } nativeGeometry) nativeGeometries.Add(nativeGeometry);
             }
 
@@ -162,12 +156,12 @@ public sealed class NearbyCameraScanner
                 data.Map.ConnectedItems,node=>GameDataManager.DescribeMissingNativeObjects(nextMap,node),
                 roundaboutMembers,uid=>prefabResources[uid],data.MapVersion);
 
-            IEnumerable<DirectedRoad> WithJunctionLanes(Prefab prefab, TruckLib.Models.Ppd.PrefabDescriptor descriptor,
-                string resource, IReadOnlyList<DirectedRoad> paths)
+            IEnumerable<RouteEdge> WithJunctionLanes(Prefab prefab, TruckLib.Models.Ppd.PrefabDescriptor descriptor,
+                string resource, IReadOnlyList<RouteEdge> paths)
             {
                 if (paths.Count == 0) return paths;
                 (PrefabJunctionInfo Junction, JunctionLaneAnalyzer? Analyzer)? analysis = null;
-                var result = new List<DirectedRoad>(paths.Count);
+                var result = new List<RouteEdge>(paths.Count);
                 foreach (var approach in paths.GroupBy(path => path.StartNodeUid))
                 {
                     var dependencies = new List<MapObjectKey>();
@@ -216,7 +210,7 @@ public sealed class NearbyCameraScanner
                 cancellationToken.ThrowIfCancellationRequested();
                 var prefab = source.Prefab;
                 var access = AccessFor(prefab.Uid);
-                var paths = nextGeometry[(prefab.Uid, access.CacheKey)].Paths.Select(edge => edge with
+                var paths = nextGeometry[prefab.Uid].Passages.Values.Select(edge => edge with
                 {
                     LanePaths = edge.LanePaths.Select(path => path with { LaneSeams = seams }).ToArray()
                 }).ToArray();
@@ -232,7 +226,8 @@ public sealed class NearbyCameraScanner
             var builtSignals = TrafficSignalMap.ForPlayer(signalPrefabs);
             tollGates = new(gates);
             // One annotated geometry graph per map version, shared with navigation consumers.
-            var navigation=new RoadPathSource(nextMap,junctions,playerAccess:speedReader.RoadPlayerAccess,roadHalfWidth:speedReader.ReferenceHalfWidth,missingConnection:need,reportMapIssue:typedIssues.Add);
+            var navigation=new RoadPathSource(nextMap,junctions,playerAccess:speedReader.RoadPlayerAccess,roadHalfWidth:data.RoadReferenceHalfWidth,missingConnection:need,reportMapIssue:typedIssues.Add)
+                { RoadNavigation = data.RoadNavigationForWindow };
             var builtGraph=new NativeLaneGraph(navigation.GetNavigationGraph(), nativeGeometries);
             var builtComponents=ComponentContinuityIndex.Build(builtGraph,need,cancellationToken:cancellationToken);
             typedIssues.AddRange(navigation.MapIssues);
@@ -241,7 +236,6 @@ public sealed class NearbyCameraScanner
             cancellationToken.ThrowIfCancellationRequested();
             var builtRoadNames = new RoadNameIndex(nextMap.MapItems.Values);
             var builtRoadStructures = roundaboutIndex.RoadAnnotations;
-            geometryCache = nextGeometry;
             junctionGeometry = junctions;
             freeNavigationAreas = areas;
             junctionDiagnostics = issues.Distinct().ToArray();

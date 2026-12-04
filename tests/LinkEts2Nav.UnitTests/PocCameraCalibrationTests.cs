@@ -74,7 +74,7 @@ public sealed class PocCameraCalibrationTests
     public void SeVariantMatchesTheForwardRoadAndRejectsOppositeTravel(int distance)
     {
         var camera=Profile().Apply(SeVariant());
-        var road=new DirectedRoad("se-road",1,2,
+        var road=new RouteEdge("se-road",1,2,
             [camera.MonitoredPosition-camera.TravelDirection*800,camera.MonitoredPosition+camera.TravelDirection*100]);
         var target=new MonitoredCamera(camera.Id,camera.MonitoredPosition,camera.TravelDirection);
         var position=camera.MonitoredPosition-camera.TravelDirection*distance;
@@ -100,7 +100,7 @@ public sealed class PocCameraCalibrationTests
     public void SameProfileSupportsMatchingTravelWithoutWarningOppositeTravel(int distance)
     {
         var camera=Profile().Apply(Positive());
-        var road=new DirectedRoad("test",1,2,
+        var road=new RouteEdge("test",1,2,
             [camera.MonitoredPosition-camera.TravelDirection*800,camera.MonitoredPosition+camera.TravelDirection*100]);
         var matcher=new DirectedPathMatcher();
         var target=new MonitoredCamera(camera.Id,camera.MonitoredPosition,camera.TravelDirection);

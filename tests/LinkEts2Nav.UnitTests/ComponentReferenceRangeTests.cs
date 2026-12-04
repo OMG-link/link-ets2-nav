@@ -8,7 +8,7 @@ public sealed class ComponentReferenceRangeTests
 {
     private static NativeLaneCurve Curve(int index,Vector3 start,Vector3 end,int[] next,int[] previous)
         =>new(index,start,end,end-start,end-start,next,previous);
-    private static DirectedRoad Passage(ulong prefab,ulong from,ulong to,int entry,int exit,int[] chain,
+    private static RouteEdge Passage(ulong prefab,ulong from,ulong to,int entry,int exit,int[] chain,
         NativeLaneGeometry geometry,int inputs=2,int outputs=2,RoadJoinPriority? priority=null)
     {
         var points=new List<Vector3>();var starts=new List<int>();
@@ -17,7 +17,7 @@ public sealed class ComponentReferenceRangeTests
             {NativeGeometry=geometry,CurveStartPointIndices=starts};
         return new($"prefab:{prefab:X16}:{from}:{to}",from,to,points){LanePaths=[path],JoinPriority=priority??new(10,[],[],8,"fixture known main")};
     }
-    private static (DirectedRoad[] Graph,DirectedRoad Side) Initial(bool twoMain=false)
+    private static (RouteEdge[] Graph,RouteEdge Side) Initial(bool twoMain=false)
     {
         var geometry=NativeLaneFixture.WithInterfaces(1,[Curve(0,Vector3.Zero,new(100,0,0),[],[]),
             Curve(1,new(0,0,4),new(100,0,4),[],[]),Curve(2,new(0,0,8),new(100,0,8),[],[])]);
@@ -26,10 +26,10 @@ public sealed class ComponentReferenceRangeTests
         if(twoMain)main=main with{LanePaths=[main.LanePaths[0],Passage(1,10,30,1,1,[1],geometry,2,count).LanePaths[0]]};
         int order=twoMain?2:1;
         var side=Passage(1,20,30,0,order,[order],geometry,1,count);
-        var road=new DirectedRoad("road:parallel",30,40,[new(100,0,0),new(150,0,0)]);
+        var road=new RouteEdge("road:parallel",30,40,[new(100,0,0),new(150,0,0)]);
         return([main,side,road],side);
     }
-    private static DirectedRoad[] Ending(bool bothDie=false)
+    private static RouteEdge[] Ending(bool bothDie=false)
     {
         var a=bothDie?new Vector3(150,0,-3):new Vector3(150,0,0);
         var b=bothDie?new Vector3(150,0,3):new Vector3(150,0,4);
@@ -78,7 +78,7 @@ public sealed class ComponentReferenceRangeTests
             Curve(2,new(150,0,8),new(250,0,8),[3],[]),Curve(3,new(250,0,8),new(260,0,8),[],[0,2])]);
         var before=Passage(2,40,50,0,0,[0,3],b,3,2);
         before=before with{LanePaths=[before.LanePaths[0],Passage(2,40,50,1,1,[1],b,3,2).LanePaths[0],Passage(2,40,50,2,0,[2,3],b,3,2).LanePaths[0]]};
-        var road=new DirectedRoad("road:after",50,60,[new(260,0,0),new(310,0,0)]);
+        var road=new RouteEdge("road:after",50,60,[new(260,0,0),new(310,0,0)]);
         var c=NativeLaneFixture.WithInterfaces(3,[
             new(0,new(310,0,8),new(400,0,4),new(90,0,60),new(90,0,60),[2],[]),
             Curve(1,new(310,0,4),new(400,0,4),[2],[]),Curve(2,new(400,0,4),new(410,0,4),[],[0,1])]);

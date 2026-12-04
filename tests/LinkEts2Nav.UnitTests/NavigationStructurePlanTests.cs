@@ -16,7 +16,7 @@ public sealed class NavigationStructurePlanTests
         var incoming=Road.Add(map,new(0,0,0),new(0,0,700),default);
         var right=Road.Add(map,new(-30,0,730),new(-600,0,730),default);
         var straight=Road.Add(map,new(0,0,760),new(0,0,1300),default);
-        DirectedRoad[] links=[new("prefab:ABC:0:1",incoming.ForwardNode.Uid,right.Node.Uid,
+        RouteEdge[] links=[new("prefab:ABC:0:1",incoming.ForwardNode.Uid,right.Node.Uid,
             [new(0,0,700),new(0,0,710),new(-10,0,725),new(-30,0,730)])
             {Junction=new(2,2,1),NativeEntryTangent=Vector3.UnitZ,NativeExitTangent=-Vector3.UnitX},
             new("prefab:ABC:0:2",incoming.ForwardNode.Uid,straight.Node.Uid,[new(0,0,700),new(0,0,760)])
@@ -174,7 +174,7 @@ public sealed class NavigationStructurePlanTests
     [Fact]
     public void ExplicitSegmentBreakPreservesMileageAndPositionProjection()
     {
-        DirectedRoad collapsed=new("ring",1,3,[new(0,0,0),new(0,0,10),new(0,0,15),new(0,0,25)]){SegmentStarts=[2]};
+        RouteEdge collapsed=new("ring",1,3,[new(0,0,0),new(0,0,10),new(0,0,15),new(0,0,25)]){SegmentStarts=[2]};
         Assert.Equal(20,RouteGeometry.Length(collapsed));
         Assert.Equal(15,new DirectedPathMatcher().ProjectDistance(new(0,0,20),Vector3.UnitZ,[collapsed]));
     }

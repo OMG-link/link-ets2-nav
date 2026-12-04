@@ -6,9 +6,9 @@ public sealed class LaneMergeOriginTests
 {
     private static PrefabLanePath Lane(ulong prefab,ulong entry,ulong exit,int input,int output,double length=20)
         =>new(prefab,entry,exit,input,output,input,output,2,2,[input],[Vector3.Zero,new(0,0,(float)length)],length);
-    private static DirectedRoad Edge(string id,params PrefabLanePath[] paths)
+    private static RouteEdge Edge(string id,params PrefabLanePath[] paths)
         =>new(id,paths[0].EntryNodeUid,paths[0].ExitNodeUid,paths[0].Points){LanePaths=paths};
-    private static DirectedRoad Road(double length)=>new("road",30,10,[Vector3.Zero,new(0,0,(float)length)]);
+    private static RouteEdge Road(double length)=>new("road",30,10,[Vector3.Zero,new(0,0,(float)length)]);
 
     [Fact]
     public void SameEntranceContinuesToAnOlderDifferentSourceWithinTheSingleBudget()
@@ -82,7 +82,7 @@ public sealed class LaneMergeOriginTests
         var ending=Lane(42,10,20,1,0);var main=Lane(42,10,20,0,0);
         var a=Lane(43,100,30,1,1);var b=Lane(43,100,30,0,0);
         var farA=Lane(44,300,200,0,1);var farB=Lane(44,400,200,0,0);
-        var fartherRoad=new DirectedRoad("second-road",200,100,[Vector3.Zero,new(0,0,300)]);
+        var fartherRoad=new RouteEdge("second-road",200,100,[Vector3.Zero,new(0,0,300)]);
         var graph=SourceGeometryFixture.Graph([Edge("prefab:42:0:1",ending,main),Road(200),
             Edge("prefab:43:0:1",a,b),fartherRoad,Edge("prefab:44:0:1",farA),Edge("prefab:44:2:1",farB)]);
         var result=new LaneMergeOriginClassifier(graph).Classify(ending,20,main,20);
@@ -101,7 +101,7 @@ public sealed class LaneMergeOriginTests
         var other=P(43,200,30,0,0,1,4);
         var older=new[]{P(44,300,50,0,1,2,3),P(44,300,50,1,2,2,3)};
         var olderOther=P(44,400,50,0,0,1,3);
-        DirectedRoad[] graph=[Edge("prefab:42:0:1",all),Road(50),Edge("prefab:43:0:1",near),Edge("prefab:43:2:1",other),
+        RouteEdge[] graph=[Edge("prefab:42:0:1",all),Road(50),Edge("prefab:43:0:1",near),Edge("prefab:43:2:1",other),
             new("middle",50,100,[Vector3.Zero,new(0,0,50)]),Edge("prefab:44:0:1",older),Edge("prefab:44:2:1",olderOther),
             new("long",500,300,[Vector3.Zero,new(0,0,600)])];
         var result=new LaneMergeOriginClassifier(SourceGeometryFixture.Graph(graph)).Classify(a,20,b,20);
@@ -139,7 +139,7 @@ public sealed class LaneMergeOriginTests
 // birth/death; actual competing merge qualification has separate tests.
 internal static class SourceGeometryFixture
 {
-    public static NativeLaneGraph Graph(IReadOnlyList<DirectedRoad> source)
+    public static NativeLaneGraph Graph(IReadOnlyList<RouteEdge> source)
     {
         var replacements=new Dictionary<PrefabLanePath,PrefabLanePath>(ReferenceEqualityComparer.Instance);
         foreach(var family in source.SelectMany(e=>e.LanePaths).GroupBy(p=>p.PrefabUid))

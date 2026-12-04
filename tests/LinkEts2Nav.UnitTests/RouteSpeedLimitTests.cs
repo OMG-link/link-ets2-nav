@@ -7,15 +7,15 @@ namespace LinkEts2Nav.UnitTests;
 public sealed class RouteSpeedLimitTests
 {
     private static Vector3 P(float x,float z=0)=>new(x,0,z);
-    private static DirectedRoad R(ulong id,ulong start,ulong end,params Vector3[] ps)=>new(id.ToString("X16"),start,end,ps);
-    private static readonly DirectedRoad Road=R(1,10,11,P(0),P(1000));
+    private static RouteEdge R(ulong id,ulong start,ulong end,params Vector3[] ps)=>new(id.ToString("X16"),start,end,ps);
+    private static readonly RouteEdge Road=R(1,10,11,P(0),P(1000));
     private static LimitSign Sign(string id,float x,LimitAction action)=>new(id,P(x,5),Vector3.UnitX,false,action);
-    private static SpeedLimitData Source(DirectedRoad[] roads,params LimitSign[] signs)=>new(
-        roads.ToDictionary(r=>Convert.ToUInt64(r.Id,16),r=>new LimitRoad(r,"local_road"){Country="test"}),signs,[],
+    private static SpeedLimitData Source(RouteEdge[] roads,params LimitSign[] signs)=>new(
+        roads.ToDictionary(r=>Convert.ToUInt64(r.Id,16),r=>new RoadSpeedContext(r,"local_road"){Country="test"}),signs,[],
         new Dictionary<string,TruckSpeedLimit>{{"test/local_road",new(80,50,120)}},"test");
-    private static SpeedLimitData Build(SpeedLimitData data,params DirectedRoad[] prefabs)
+    private static SpeedLimitData Build(SpeedLimitData data,params RouteEdge[] prefabs)
         =>ProjectedSignBuilder.Build(data,prefabs,TestContext.Current.CancellationToken);
-    private static SpeedLimitResult Sim(SpeedLimitData data,DirectedRoad[] path,Vector3? start=null,
+    private static SpeedLimitResult Sim(SpeedLimitData data,RouteEdge[] path,Vector3? start=null,
         Vector3? target=null,double? seed=80,Vector3? heading=null)
         =>new SpeedLimitResolver(data,new RoadPathSource(new TruckLib.ScsMap.Map())).ResolveOnPath(start??P(0),
             heading??Vector3.UnitX,seed,new("camera",target??P(900),Vector3.UnitX),path);
@@ -109,7 +109,7 @@ public sealed class RouteSpeedLimitTests
     public void NativePrefabSignsAreReadInTheChosenRouteOrder()
     {
         var a=R(1,10,11,P(0),P(100));var b=R(2,12,13,P(200),P(400));
-        DirectedRoad bridge=new("prefab:ABC:0:1",11,12,[P(100),P(200)]);
+        RouteEdge bridge=new("prefab:ABC:0:1",11,12,[P(100),P(200)]);
         var data=Build(Source([a,b],Sign("60",150,new(SetKph:60))),bridge);
         Assert.Equal(60,Sim(data,[a,bridge,b],target:P(350)).Kph);
     }
@@ -164,7 +164,7 @@ public sealed class RouteSpeedLimitTests
         Assert.Empty(index.On(otherSnapshot));
     }
 
-    private static DirectedRoad ReturnBranches(int farZ)
+    private static RouteEdge ReturnBranches(int farZ)
     {
         static PrefabLanePath Lane(int slot,int z)
         {
@@ -179,7 +179,7 @@ public sealed class RouteSpeedLimitTests
     public void ASignAtAContinuousPrefabInterfaceIsNotCompetingOwnership()
     {
         var a=R(1,10,11,P(-100),P(0));var b=R(2,14,15,P(120),P(300));
-        DirectedRoad p=new("prefab:ABC:0:1",11,12,[P(0),P(100)]),q=new("prefab:DEF:0:1",12,14,[P(100),P(120)]);
+        RouteEdge p=new("prefab:ABC:0:1",11,12,[P(0),P(100)]),q=new("prefab:DEF:0:1",12,14,[P(100),P(120)]);
         var data=Build(Source([a,b],Sign("60",100,new(SetKph:60))),p,q);
         Assert.Equal(60,Sim(data,[a,p,q,b],start:P(-50),target:P(250)).Kph);
     }

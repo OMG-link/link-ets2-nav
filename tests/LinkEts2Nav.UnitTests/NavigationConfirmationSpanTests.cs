@@ -9,10 +9,10 @@ public sealed class NavigationConfirmationSpanTests
 {
     private static (NavigationStructurePlan Plan,NavigationManeuverDetector Detector) Scene()
     {
-        DirectedRoad Road(string id,ulong a,ulong b,float from,float to)=>new(id,a,b,[new(0,0,from),new(0,0,to)]);
+        RouteEdge Road(string id,ulong a,ulong b,float from,float to)=>new(id,a,b,[new(0,0,from),new(0,0,to)]);
         var first=Road("prefab:A:0:1",2,3,100,140);var second=Road("prefab:B:0:1",4,5,300,340);
-        DirectedRoad[] route=[Road("before",1,2,0,100),first,Road("between",3,4,140,300),second,Road("after",5,6,340,1000)];
-        DirectedRoad[] graph=[..route,Road("prefab:A:0:2",2,99,100,140),Road("prefab:B:0:2",4,98,300,340)];
+        RouteEdge[] route=[Road("before",1,2,0,100),first,Road("between",3,4,140,300),second,Road("after",5,6,340,1000)];
+        RouteEdge[] graph=[..route,Road("prefab:A:0:2",2,99,100,140),Road("prefab:B:0:2",4,98,300,340)];
         var detector=new NavigationManeuverDetector();
         var actions=detector.FindSequence(route,0,graph,out double end,out bool unknown,out double firstUnknown);
         var plan=new NavigationStructurePlan(route,actions,new([],[],true,null),[],[],end,unknown,firstUnknown)

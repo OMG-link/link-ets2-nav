@@ -45,7 +45,7 @@ public sealed class FinlandCalibrationTests
         var camera = Profile().Apply(Observation());
         var monitor = new MonitoredCamera(camera.Id, camera.MonitoredPosition, camera.TravelDirection);
         var direction = camera.TravelDirection;
-        DirectedRoad road = new("test-road", 1, 2,
+        RouteEdge road = new("test-road", 1, 2,
             [camera.MonitoredPosition - direction * 800, camera.MonitoredPosition + direction * 100]);
         foreach (int distance in new[] { 500, 200 })
         {

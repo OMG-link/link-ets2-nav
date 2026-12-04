@@ -238,7 +238,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
 
     // Missing map tails are normal. A failure inside the already constructed
     // continuous graph is different: retain the physical edge identities for replay diagnosis.
-    private void ReportConnectionFailure(IReadOnlyList<DirectedRoad> route,double confirmedUntil,
+    private void ReportConnectionFailure(IReadOnlyList<RouteEdge> route,double confirmedUntil,
         bool unresolved,double unresolvedAlong)
     {
         double total=route.Sum(r=>RouteGeometry.Length(r));
@@ -246,7 +246,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         if(unresolved||confirmedUntil<total-.01)
         {
             double at=unresolved?Math.Min(confirmedUntil,unresolvedAlong):confirmedUntil;
-            double offset=0;DirectedRoad? edge=null;
+            double offset=0;RouteEdge? edge=null;
             foreach(var candidate in route)
             {
                 double end=offset+RouteGeometry.Length(candidate);

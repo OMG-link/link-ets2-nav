@@ -29,18 +29,18 @@ public sealed class LaneExitApproachTests
     private static PrefabLanePath Lane(ulong uid,ulong from,ulong to,int input,int output,int inputs,int outputs,
         int[] curves,Vector3[] points,int[] starts)=>new(uid,from,to,input,output,input,output,inputs,outputs,curves,points,100)
             {CurveStartPointIndices=starts,NativeBranchSignal=outputs>inputs&&output==outputs-1?ForkSignal.Right:ForkSignal.None};
-    private static (DirectedRoad[] Route,DirectedRoad[] Graph,NavigationManeuver Action) Scene()
+    private static (RouteEdge[] Route,RouteEdge[] Graph,NavigationManeuver Action) Scene()
     {
         Vector3[] points=[new(0,0,0),new(20,0,0),new(100,0,0)];
         var added=Lane(1,10,11,1,2,2,3,[1,2],points,[0,1]);
         var kept=Lane(1,10,11,1,1,2,3,[1,3],points,[0,1]);
-        DirectedRoad addition=new("prefab:1:0:1",10,11,points){LanePaths=[added,kept]};
-        DirectedRoad road=new("road",11,20,[new(100,0,0),new(300,0,0)]);
+        RouteEdge addition=new("prefab:1:0:1",10,11,points){LanePaths=[added,kept]};
+        RouteEdge road=new("road",11,20,[new(100,0,0),new(300,0,0)]);
         var exit=Lane(2,20,21,2,0,3,1,[5,6],[new(300,0,0),new(350,0,20)],[0,1]);
-        DirectedRoad fork=new("prefab:2:0:1",20,21,[new(300,0,0),new(350,0,20)]){LanePaths=[exit]};
-        DirectedRoad main=new("prefab:2:0:2",20,22,[new(300,0,0),new(400,0,0)])
+        RouteEdge fork=new("prefab:2:0:1",20,21,[new(300,0,0),new(350,0,20)]){LanePaths=[exit]};
+        RouteEdge main=new("prefab:2:0:2",20,22,[new(300,0,0),new(400,0,0)])
             {LanePaths=[Lane(2,20,22,0,0,3,2,[7],points,[0]),Lane(2,20,22,1,1,3,2,[8],points,[0])]};
-        DirectedRoad[] route=[addition,road,fork];
+        RouteEdge[] route=[addition,road,fork];
         return(route,[..route,main],new("exit",ManeuverKind.KeepRight,300,"in","out"){JunctionId="prefab:2"});
     }
     [Fact]
@@ -103,7 +103,7 @@ public sealed class LaneExitApproachTests
     {
         var s=Scene();var invalid=s.Route[0] with{LanePaths=s.Route[0].LanePaths.Select(p=>p with{CurveStartPointIndices=[]}).ToArray()};
         Assert.Equal(300,Assert.Single(new LaneExitApproach().Apply([s.Action],[invalid,..s.Route.Skip(1)],[invalid,..s.Graph.Skip(1)],0)).DistanceMeters);
-        DirectedRoad side=new("prefab:1:0:2",10,99,[Vector3.Zero,Vector3.UnitZ]);
+        RouteEdge side=new("prefab:1:0:2",10,99,[Vector3.Zero,Vector3.UnitZ]);
         Assert.Equal(300,Assert.Single(new LaneExitApproach().Apply([s.Action],s.Route,[..s.Graph,side],0)).DistanceMeters);
     }
 
@@ -142,7 +142,7 @@ public sealed class LaneExitApproachTests
         var s=Scene();var own=s.Route[0] with{LaneConnections=[new(10,0,11,0),new(10,1,11,1),new(99,0,11,2)],
             JoinPriority=new(10,[],[],20,"complete test priority"),LanePaths=[Lane(1,10,11,0,0,2,3,[1],s.Route[0].Points.ToArray(),[0]),
             Lane(1,10,11,1,1,2,3,[2],s.Route[0].Points.ToArray(),[0])]};
-        DirectedRoad side=new("prefab:1:2:1",99,11,[new(100,0,20),new(100,0,0)])
+        RouteEdge side=new("prefab:1:2:1",99,11,[new(100,0,20),new(100,0,0)])
             {LanePaths=[Lane(1,99,11,0,2,1,3,[3],s.Route[0].Points.ToArray(),[0])]};
         var route=new[]{own,s.Route[1],s.Route[2]};
         var moved=Assert.Single(new LaneExitApproach().Apply([s.Action],route,[own,s.Route[1],s.Route[2],s.Graph[^1],side],0));
@@ -208,7 +208,7 @@ public sealed class LaneExitApproachTests
     {
         var s=Scene();var own=s.Route[0] with{LanePaths=[Lane(1,10,11,0,0,2,3,[1],s.Route[0].Points.ToArray(),[0]),
             Lane(1,10,11,1,1,2,3,[2],s.Route[0].Points.ToArray(),[0])]};
-        DirectedRoad unrelated=new("prefab:99:2:1",99,11,[new(100,0,20),new(100,0,0)])
+        RouteEdge unrelated=new("prefab:99:2:1",99,11,[new(100,0,20),new(100,0,0)])
             {LanePaths=[Lane(99,99,11,0,2,1,3,[3],s.Route[0].Points.ToArray(),[0])]};
         var result=Assert.Single(new LaneExitApproach().Apply([s.Action],[own,..s.Route.Skip(1)],
             [own,..s.Route.Skip(1),s.Graph[^1],unrelated],0));

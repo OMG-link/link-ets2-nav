@@ -60,7 +60,7 @@ public static class ComponentContinuity
     public const double WindowMeters=500;
     public const double AdvanceMeters=200;
 
-    public static ComponentPassageContinuity Aggregate(DirectedRoad edge,bool isMain,
+    public static ComponentPassageContinuity Aggregate(RouteEdge edge,bool isMain,
         IReadOnlyList<ComponentLaneOutcome> lanes,int legalExitCount)
     {
         ulong uid=edge.LanePaths.FirstOrDefault()?.PrefabUid??0;
@@ -116,7 +116,7 @@ public static class ComponentContinuity
             lanes.MaxBy(l=>l.LifecycleDistanceFromExitMeters)!.InitialExit);
     }
 
-    public static ComponentPassageContinuity AggregateOutlet(DirectedRoad edge,bool isMain,
+    public static ComponentPassageContinuity AggregateOutlet(RouteEdge edge,bool isMain,
         IReadOnlyList<ComponentLaneOutcome> lanes,int legalExitCount)
     {
         var path=edge.LanePaths[0];

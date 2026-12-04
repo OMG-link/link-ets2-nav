@@ -23,6 +23,19 @@ public sealed class RoadCountryIndex
         if(confirmed.TryGetValue(roadUid,out var known))return MapQueryResult<string>.Ready(known);
         if(!unresolved.TryGetValue(roadUid,out var road))
             return MapQueryResult<string>.Unavailable(new MapQueryFailure(MapQueryFailureKind.UnresolvedReference,$"Road {roadUid:X16} has no retained native country evidence."));
+        return QueryEvidence(roadUid, road, names, missingConnection);
+    }
+
+    internal static Func<MapQueryResult<string>> CaptureCountry(Road road, IReadOnlyDictionary<byte,string> names)
+    {
+        var evidence = new Evidence(Snapshot(road.Node), Snapshot(road.ForwardNode));
+        ulong uid = road.Uid;
+        return () => QueryEvidence(uid, evidence, names, null);
+    }
+
+    private static MapQueryResult<string> QueryEvidence(ulong roadUid, Evidence road,
+        IReadOnlyDictionary<byte,string> names, Func<ulong,MapQueryIssue>? missingConnection)
+    {
         foreach(var endpoint in new[]{road.Start,road.End})
         {
             if(endpoint.Uid is null)throw new InvalidDataException($"Road {roadUid:X16}: serialized endpoint reference is null.");
@@ -54,13 +67,14 @@ public sealed class RoadCountryIndex
         return (backward||forward)&&(!backward||!forward||endpoint.BackwardCountry==endpoint.ForwardCountry);
     }
 
+    private static Endpoint Snapshot(INode? input) => input is Node node
+        ? new(node.Uid, true, node.BackwardItem?.Uid ?? 0, node.ForwardItem?.Uid ?? 0, node.BackwardCountry, node.ForwardCountry)
+        : new(input?.Uid, false, 0, 0, 0, 0);
+
     public static RoadCountryIndex Build(GameMap map,IReadOnlyDictionary<byte,string> countryNames,CancellationToken token=default)
     {
         ArgumentNullException.ThrowIfNull(map);ArgumentNullException.ThrowIfNull(countryNames);
         token.ThrowIfCancellationRequested();
-        Endpoint Snapshot(INode? input)=>input is Node node
-            ?new(node.Uid,true,node.BackwardItem?.Uid??0,node.ForwardItem?.Uid??0,node.BackwardCountry,node.ForwardCountry)
-            :new(input?.Uid,false,0,0,0,0);
         var names=new Dictionary<byte,string>(countryNames);
         var confirmed=new Dictionary<ulong,string>();
         var unresolved=new Dictionary<ulong,Evidence>();

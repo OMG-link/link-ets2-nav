@@ -18,7 +18,7 @@ public sealed class RoundaboutSeriesTests
     [Fact]
     public void DetectorUsesOneSeriesFromEntranceThroughAllDepartures()
     {
-        var road=new DirectedRoad("ring",10,20,[Vector3.Zero,new(200,0,0)]);
+        var road=new RouteEdge("ring",10,20,[Vector3.Zero,new(200,0,0)]);
         var range=RoundaboutNavigationTests.FixtureRange(road,[50,100,150]);
         var actions=RoundaboutNavigationTests.Detect([road],[range]);
         Assert.Single(actions.Select(m=>m.SpeechSequenceId).Distinct());

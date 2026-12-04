@@ -24,7 +24,7 @@ internal sealed class TollRoutePassage
         FromEntryMeters = fromEntryMeters;
     }
 
-    public static TollRoutePassage? Build(DirectedRoad edge, TollGateMap gates)
+    public static TollRoutePassage? Build(RouteEdge edge, TollGateMap gates)
     {
         var geometry = edge.LanePaths.FirstOrDefault()?.NativeGeometry;
         if (geometry is null) return null;

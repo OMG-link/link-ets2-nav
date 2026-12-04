@@ -4,14 +4,14 @@ namespace LinkEts2Nav.Core;
 /// <summary>One component index per immutable graph. Lane selection only projects existing facts onto route visits.</summary>
 public sealed class ComponentManeuverPlanner
 {
-    private IReadOnlyList<DirectedRoad>? graph;
+    private IReadOnlyList<RouteEdge>? graph;
     private ComponentContinuityIndex? index;
-    public void UseIndex(IReadOnlyList<DirectedRoad> source,ComponentContinuityIndex prepared)
+    public void UseIndex(IReadOnlyList<RouteEdge> source,ComponentContinuityIndex prepared)
     {graph=source;index=prepared;}
     public IReadOnlyList<MapQueryIssue> Issues {get;private set;}=[];
     public IReadOnlyList<NavigationUnresolvedSpan> Unresolved {get;private set;}=[];
-    public IReadOnlyDictionary<int,IReadOnlyList<NavigationManeuver>> Build(IReadOnlyList<DirectedRoad> route,
-        IReadOnlyList<DirectedRoad> source,LaneNavigationPlan? selected=null,Func<ulong,MapQueryIssue>? missing=null,Func<int,bool>? excludeVisit=null)
+    public IReadOnlyDictionary<int,IReadOnlyList<NavigationManeuver>> Build(IReadOnlyList<RouteEdge> route,
+        IReadOnlyList<RouteEdge> source,LaneNavigationPlan? selected=null,Func<ulong,MapQueryIssue>? missing=null,Func<int,bool>? excludeVisit=null)
     {
         var result=new Dictionary<int,IReadOnlyList<NavigationManeuver>>();var issues=new List<MapQueryIssue>();var unresolved=new List<NavigationUnresolvedSpan>();
         var selections=(selected?.Sections??[]).ToDictionary(s=>s.SourceVisitIndex,s=>s.Path);

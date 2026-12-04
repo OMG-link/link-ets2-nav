@@ -20,13 +20,13 @@ internal sealed class PrefabLanePositionIndex
     internal const float LaneSeparation = .5f;
     private readonly Dictionary<(int X, int Z), List<Curve>> cells = [];
     private readonly Lazy<(ILookup<ulong, PrefabLanePath> Inputs, ILookup<ulong, PrefabLanePath> Outputs)> ports;
-    private readonly ConditionalWeakTable<IReadOnlyList<DirectedRoad>, RouteLaneVisits> routeVisits = new();
-    private static readonly ConditionalWeakTable<IReadOnlyList<DirectedRoad>, PrefabLanePositionIndex> snapshots = new();
+    private readonly ConditionalWeakTable<IReadOnlyList<RouteEdge>, RouteLaneVisits> routeVisits = new();
+    private static readonly ConditionalWeakTable<IReadOnlyList<RouteEdge>, PrefabLanePositionIndex> snapshots = new();
 
-    public static PrefabLanePositionIndex For(IReadOnlyList<DirectedRoad> edges)
+    public static PrefabLanePositionIndex For(IReadOnlyList<RouteEdge> edges)
         => snapshots.GetValue(edges, static mapEdges => new(mapEdges));
 
-    private PrefabLanePositionIndex(IReadOnlyList<DirectedRoad> edges)
+    private PrefabLanePositionIndex(IReadOnlyList<RouteEdge> edges)
     {
         ports = new(() =>
         {
@@ -108,7 +108,7 @@ internal sealed class PrefabLanePositionIndex
     public ILookup<ulong, PrefabLanePath> Ports(bool inputs) => inputs ? ports.Value.Inputs : ports.Value.Outputs;
 
     public (double OnRoute, double OffRoute, float SamplingError) Errors(Vector3 position, Vector3 heading,
-        IReadOnlyList<DirectedRoad> path, int firstVisit, DirectedPathMatcher matcher)
+        IReadOnlyList<RouteEdge> path, int firstVisit, DirectedPathMatcher matcher)
     {
         var absent = (double.PositiveInfinity,double.PositiveInfinity,0f);
         if (!cells.TryGetValue((Cell(position.X), Cell(position.Z)), out var nearby)) return absent;
@@ -176,17 +176,17 @@ internal sealed class PrefabLanePositionIndex
 
     private sealed class RouteLaneVisits
     {
-        private readonly DirectedRoad[] edges;
+        private readonly RouteEdge[] edges;
         private readonly Dictionary<PrefabLanePath,int> last = new(ReferenceEqualityComparer.Instance);
 
-        public RouteLaneVisits(IReadOnlyList<DirectedRoad> route)
+        public RouteLaneVisits(IReadOnlyList<RouteEdge> route)
         {
             edges = route.ToArray();
             for (int i = 0; i < edges.Length; i++)
             foreach (var lane in edges[i].LanePaths) last[lane] = i;
         }
 
-        public bool Matches(IReadOnlyList<DirectedRoad> route)
+        public bool Matches(IReadOnlyList<RouteEdge> route)
         {
             if (edges.Length != route.Count) return false;
             for (int i = 0; i < edges.Length; i++)

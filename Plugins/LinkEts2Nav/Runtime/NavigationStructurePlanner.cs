@@ -5,7 +5,7 @@ using LinkEts2Nav.Map;
 namespace LinkEts2Nav.Runtime;
 
 /// <summary>Immutable route facts in one component-local coordinate system. No vehicle progress is stored here.</summary>
-internal sealed record NavigationStructurePlan(IReadOnlyList<DirectedRoad> Route,
+internal sealed record NavigationStructurePlan(IReadOnlyList<RouteEdge> Route,
     IReadOnlyList<NavigationManeuver> Actions,LaneNavigationPlan Lanes,IReadOnlyList<LaneMergeObservation> Merges,
     IReadOnlyList<RoadForkDiagnostic> Forks,double ConfirmedUntil,bool Unresolved,double UnresolvedAlong)
 {
@@ -25,7 +25,7 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
     private readonly NavigationManeuverDetector detector=new();
     private readonly LaneMergeDetector mergeDetector=new();
 
-    public NavigationStructurePlan Build(IReadOnlyList<DirectedRoad> route,RouteSnapshot sdkRoute,NearbyMapSnapshot nearby,RoadPathSource paths,LaneNavigationPlan lanes,IReadOnlyList<int> sourceNodeIndices,AuxiliaryLaneIndex? auxiliaries=null,long firstNodeOrdinal=0)
+    public NavigationStructurePlan Build(IReadOnlyList<RouteEdge> route,RouteSnapshot sdkRoute,NearbyMapSnapshot nearby,RoadPathSource paths,LaneNavigationPlan lanes,IReadOnlyList<int> sourceNodeIndices,AuxiliaryLaneIndex? auxiliaries=null,long firstNodeOrdinal=0)
     {
         var ranges=RoundaboutRouteAdapter.Build(route,nearby.RoadStructures,sourceNodeIndices,firstNodeOrdinal,
             uid=>nearby.Map.Nodes.TryGetValue(uid,out var node)&&node is TruckLib.ScsMap.Node?node.Position:null);

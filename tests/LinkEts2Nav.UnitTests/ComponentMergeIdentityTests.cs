@@ -14,7 +14,7 @@ public sealed class ComponentMergeIdentityTests
             new(1,new(0,0,-4),origin,new(50,0,4),new(50,0,4),[2,3],[]),
             new(2,origin,new(100,0,30),new(50,0,0),new(50,0,120),[],[0,1]),
             new(3,origin,new(100,0,0),new(50,0,0),new(50,0,0),[],[0,1])]);
-        DirectedRoad Edge(ulong entry,ulong exit,int first,int last)
+        RouteEdge Edge(ulong entry,ulong exit,int first,int last)
         {
             var points=new List<Vector3>();var starts=new List<int>();
             foreach(int id in new[]{first,last}){starts.Add(points.Count);var c=geometry.Curves.Single(c=>c.Index==id);points.AddRange(Enumerable.Range(0,33).Select(i=>c.Position(i/32f)));}

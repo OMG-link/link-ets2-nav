@@ -15,11 +15,11 @@ public sealed class BranchContractionJoinTests
         var priority=RoadJoinPriorityScorer.Evaluate([new(1,3,0,0,0),new(2,2,4,0,15)]);
         Assert.Equal(1UL,priority.MainEntry);
         Assert.Equal(RoadJoinRole.Continuing,RoadJoinClassifier.Classify(lanes,1,4,priority).Role);
-        var selected=new DirectedRoad("prefab:42:2:1",2,4,[new(10,0,100),new(10,0,101),new(0,0,139),new(0,0,140)])
+        var selected=new RouteEdge("prefab:42:2:1",2,4,[new(10,0,100),new(10,0,101),new(0,0,139),new(0,0,140)])
             {LaneConnections=lanes,JoinPriority=priority,NativeEntryTangent=Vector3.UnitZ,NativeExitTangent=Vector3.UnitZ};
         var main=selected with{Id="prefab:42:0:1",StartNodeUid=1};
-        var before=new DirectedRoad("before",10,2,[new(10,0,0),new(10,0,100)]);
-        var after=new DirectedRoad("after",4,20,[new(0,0,140),new(0,0,500)]);
+        var before=new RouteEdge("before",10,2,[new(10,0,0),new(10,0,100)]);
+        var after=new RouteEdge("after",4,20,[new(0,0,140),new(0,0,500)]);
         var result=new NavigationManeuverDetector().FindSequence([before,selected,after],0,[before,selected,main,after],out _,out bool unknown);
         // LaneConnections establishes independent output groups, but this
         // fixture intentionally has no native curves. New component tools must

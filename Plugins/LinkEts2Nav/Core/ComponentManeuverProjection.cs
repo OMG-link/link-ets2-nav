@@ -10,7 +10,7 @@ public sealed record ComponentManeuverProjectionResult(IReadOnlyList<NavigationM
 public static class ComponentManeuverProjection
 {
     /// <summary>Direction-bearing actions require the actual selected lane outcome. Main and Natural actions do not consume a turn.</summary>
-    public static ComponentManeuverProjectionResult Build(IReadOnlyList<DirectedRoad> route,int visit,
+    public static ComponentManeuverProjectionResult Build(IReadOnlyList<RouteEdge> route,int visit,
         IReadOnlyList<ComponentPassageContinuity> entryFacts,IReadOnlyList<ComponentPassageContinuity> exitFacts,PrefabLanePath? selectedPath=null)
     {
         var actions=new List<NavigationManeuver>();var issues=new List<MapQueryIssue>();var unresolved=new List<NavigationUnresolvedSpan>();

@@ -6,12 +6,12 @@ namespace LinkEts2Nav.UnitTests;
 
 public sealed class ComponentMapDemandTests
 {
-    private static DirectedRoad[] Family(ulong prefab,ulong first,float x)
+    private static RouteEdge[] Family(ulong prefab,ulong first,float x)
     {
         Vector3 start=new(x,0,0),side=new(x+10,0,0),join=new(x,0,30),end=new(x,0,50);
         var geometry=new NativeLaneGeometry(prefab,[new(0,start,join,join-start,join-start,[2],[]),
             new(1,side,join,join-side,join-side,[2],[]),new(2,join,end,end-join,end-join,[],[0,1])]);
-        DirectedRoad Edge(int curve,ulong input)
+        RouteEdge Edge(int curve,ulong input)
         {
             Vector3[] points=[geometry.Curves[curve].Start,join,end];
             var lane=new PrefabLanePath(prefab,input,first+2,0,0,0,0,1,1,[curve,2],points,50)

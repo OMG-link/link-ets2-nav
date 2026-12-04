@@ -5,12 +5,12 @@ namespace LinkEts2Nav.Core;
 /// <summary>A side entrance joins an existing lane inside this prefab, without an added parallel lane.</summary>
 public static class DirectJunctionJoin
 {
-    public sealed record Decision(DirectedRoad Main, NavigationSide TrafficSide);
+    public sealed record Decision(RouteEdge Main, NavigationSide TrafficSide);
 
-    public static Decision? Find(DirectedRoad side,IReadOnlyList<DirectedRoad> alternatives)
+    public static Decision? Find(RouteEdge side,IReadOnlyList<RouteEdge> alternatives)
     {
         if(side.ReturnsToEntry||side.LanePaths.Count==0)return null;
-        var proven=new List<DirectedRoad>();
+        var proven=new List<RouteEdge>();
         foreach(var main in alternatives.Where(e=>e.StartNodeUid!=side.StartNodeUid&&e.EndNodeUid==side.EndNodeUid))
         {
             // Every usable side lane must enter an already existing native chain.

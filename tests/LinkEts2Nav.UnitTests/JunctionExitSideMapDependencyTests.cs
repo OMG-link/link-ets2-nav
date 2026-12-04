@@ -6,7 +6,7 @@ namespace LinkEts2Nav.UnitTests;
 
 public sealed class JunctionExitSideMapDependencyTests
 {
-    private static DirectedRoad Passage(ulong from,ulong to,int[] chain,NativeLaneGeometry geometry,
+    private static RouteEdge Passage(ulong from,ulong to,int[] chain,NativeLaneGeometry geometry,
         RoadJoinPriority? join=null,RoadJoinPriority? split=null,int entryOrder=0)
     {
         var points=new List<Vector3>();var starts=new List<int>();
@@ -40,7 +40,7 @@ public sealed class JunctionExitSideMapDependencyTests
         Assert.Empty(result.Actions);
         Assert.IsType<MissingMapObjects>(Assert.Single(result.Issues));
         Assert.Equal(new NavigationUnresolvedSpan(0,RouteGeometry.Length(main)),Assert.Single(result.Unresolved));
-        var planner=new ComponentManeuverPlanner();DirectedRoad[] graph=[main,side];
+        var planner=new ComponentManeuverPlanner();RouteEdge[] graph=[main,side];
         planner.UseIndex(graph,index);
         Assert.Empty(planner.Build([main],graph)[0]);
         Assert.IsType<MissingMapObjects>(Assert.Single(planner.Issues));
@@ -56,7 +56,7 @@ public sealed class JunctionExitSideMapDependencyTests
              Curve(3,new(60,0,0),new(100,0,0),[],[2]),Curve(4,new(60,0,0),new(100,0,25),[],[2])]);
         var missing=new MissingMapObjects([new(MapObjectKind.Item,34)],"outlet scoring window seam");
         var join=new RoadJoinPriority(10,[],[],8,"known main entrance");
-        DirectedRoad[] graph=[Passage(10,20,[0,2,3],geometry,join) with{SplitPriorityDependency=missing},
+        RouteEdge[] graph=[Passage(10,20,[0,2,3],geometry,join) with{SplitPriorityDependency=missing},
             Passage(10,30,[0,2,4],geometry,join) with{SplitPriorityDependency=missing},
             Passage(11,20,[1,2,3],geometry,join) with{SplitPriorityDependency=missing},
             Passage(11,30,[1,2,4],geometry,join) with{SplitPriorityDependency=missing}];
@@ -81,7 +81,7 @@ public sealed class JunctionExitSideMapDependencyTests
         var other=Passage(10,30,[0],geometry);
         var entryKey=new MapObjectKey(MapObjectKind.Item,34);
         var exitKey=new MapObjectKey(MapObjectKind.Node,35);
-        ComponentPassageContinuity Pending(DirectedRoad edge,MapObjectKey key)
+        ComponentPassageContinuity Pending(RouteEdge edge,MapObjectKey key)
             =>new(edge.Id,42,edge.StartNodeUid,edge.EndNodeUid,false,ComponentContinuityKind.NeedsMapObjects,
                 null,null,null,null,[],[],1,1,2,null,[],new MissingMapObjects([key],"test dependency"));
 

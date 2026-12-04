@@ -87,8 +87,8 @@ public sealed class StraightPassageSideTests
     }
 
     private static Vector3 P(float x,float z)=>new(x,0,z);
-    private static DirectedRoad Road(string id,ulong start,ulong end,Vector3 a,Vector3 b)=>new(id,start,end,[a,b]);
-    private static DirectedRoad Connection(string id,ulong start,ulong end,Vector3 outlet)=>
+    private static RouteEdge Road(string id,ulong start,ulong end,Vector3 a,Vector3 b)=>new(id,start,end,[a,b]);
+    private static RouteEdge Connection(string id,ulong start,ulong end,Vector3 outlet)=>
         Road("prefab:SIDE:"+id,start,end,P(0,0),outlet) with
         {Junction=new(2,2,1),NativeEntryTangent=-Vector3.UnitZ,NativeExitTangent=outlet};
 

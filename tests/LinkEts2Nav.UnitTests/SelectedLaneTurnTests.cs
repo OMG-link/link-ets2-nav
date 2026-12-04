@@ -5,7 +5,7 @@ public sealed class SelectedLaneTurnTests
 {
     private static readonly ComponentTurn Left=new(NavigationSide.Left,ComponentTurnKind.Forward);
     private static readonly ComponentTurn Right=new(NavigationSide.Right,ComponentTurnKind.Forward);
-    private static readonly DirectedRoad Edge=new("prefab:2A:1:2",1,2,[Vector3.Zero,new(0,0,100)]);
+    private static readonly RouteEdge Edge=new("prefab:2A:1:2",1,2,[Vector3.Zero,new(0,0,100)]);
     private static ComponentBoundary At(double at)=>new(Edge.Id,at,new(0,0,(float)at)){StartNodeUid=1,EndNodeUid=2};
     private static PrefabLanePath Selected(int order=0)=>new(42,1,2,order,order,order,order,2,2,[order],Edge.Points,100);
     private static ComponentPassageContinuity Fact(ComponentContinuityKind kind,ComponentTurn? laneTurn)=>new(Edge.Id,42,1,2,false,kind,
@@ -61,7 +61,7 @@ public sealed class SelectedLaneTurnTests
         var geometry=new NativeLaneGeometry(42,[Curve(0,Vector3.Zero,new(90,0,0),[2],[]),
             Curve(1,new(0,0,30),new(90,0,0),[2],[]),Curve(2,new(90,0,0),new(100,0,0),[],[0,1])])
             {InputCurveIndices=[0,1],OutputCurveIndices=[2]};
-        DirectedRoad Path(int first,ulong node)
+        RouteEdge Path(int first,ulong node)
         {
             Vector3[] points=[geometry.Curves[first].Start,new(90,0,0),new(100,0,0)];
             var lane=new PrefabLanePath(42,node,30,0,0,0,0,1,1,[first,2],points,new LanePolyline(points).Length)

@@ -13,13 +13,13 @@ public sealed record RoadSlopeWindow(double? AngleDegrees,double CoveredMeters,s
 
 /// <summary>Measures only native road and PPD geometry. Shared interface UIDs add no connector mileage.</summary>
 public sealed class RoadSlopeWindowSampler(IReadOnlyDictionary<ulong,List<Road>> incidentRoads,
-    IReadOnlyList<DirectedRoad>? prefabPaths=null,Func<ulong,MapQueryIssue>? missingConnection=null)
+    IReadOnlyList<RouteEdge>? prefabPaths=null,Func<ulong,MapQueryIssue>? missingConnection=null)
 {
     internal const double WindowMeters=20;
     private const double SampleStepMeters=.5,ParallelSlopeToleranceDegrees=.1,NearZeroHorizontalMeters=.000001;
     private readonly Dictionary<(ulong Node,bool Incoming,string? Exclude,bool Common),RoadSlopeWindow> cached=[];
-    private readonly ILookup<ulong,DirectedRoad> incomingPrefabs=(prefabPaths??[]).Where(e=>NativeLaneGraph.Prefab(e) is not null).ToLookup(e=>e.EndNodeUid);
-    private readonly ILookup<ulong,DirectedRoad> outgoingPrefabs=(prefabPaths??[]).Where(e=>NativeLaneGraph.Prefab(e) is not null).ToLookup(e=>e.StartNodeUid);
+    private readonly ILookup<ulong,RouteEdge> incomingPrefabs=(prefabPaths??[]).Where(e=>NativeLaneGraph.Prefab(e) is not null).ToLookup(e=>e.EndNodeUid);
+    private readonly ILookup<ulong,RouteEdge> outgoingPrefabs=(prefabPaths??[]).Where(e=>NativeLaneGraph.Prefab(e) is not null).ToLookup(e=>e.StartNodeUid);
     private readonly HashSet<(string Prefab,ulong Entry,ulong Exit)> rampPassages=RampPassages(prefabPaths??[]);
 
     public RoadSlopeWindow Sample(ulong node,bool incoming,string? excludePrefab=null,bool common=false)
@@ -142,7 +142,7 @@ public sealed class RoadSlopeWindowSampler(IReadOnlyDictionary<ulong,List<Road>>
             {Prefabs=windows.SelectMany(w=>w.Prefabs).Distinct().ToArray(),InconsistentLaneSlopes=inconsistent};
     }
 
-    private static HashSet<(string Prefab,ulong Entry,ulong Exit)> RampPassages(IReadOnlyList<DirectedRoad> edges)
+    private static HashSet<(string Prefab,ulong Entry,ulong Exit)> RampPassages(IReadOnlyList<RouteEdge> edges)
     {
         var result=new HashSet<(string,ulong,ulong)>();
         foreach(var prefab in edges.Where(e=>!e.ReturnsToEntry&&e.Junction?.IsJunction!=true)

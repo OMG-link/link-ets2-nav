@@ -6,7 +6,7 @@ using LinkEts2Nav.Runtime;
 namespace LinkEts2Nav.UnitTests;
 public sealed class RoundaboutNavigationTests
 {
-    private static IReadOnlyList<RoundaboutRouteRange> Build(IReadOnlyList<DirectedRoad> route,IReadOnlyDictionary<ulong,RoundaboutStructure> annotations)
+    private static IReadOnlyList<RoundaboutRouteRange> Build(IReadOnlyList<RouteEdge> route,IReadOnlyDictionary<ulong,RoundaboutStructure> annotations)
         =>RoundaboutRouteAdapter.Build(route,annotations,Enumerable.Range(0,route.Count).ToArray());
     private static RoundaboutStructure Ring(bool mirrored=false)
     {
@@ -35,7 +35,7 @@ public sealed class RoundaboutNavigationTests
     public void CountsPhysicalExitsFromSelectedEntryIncludingReturnToOriginalArm(int entry,int exit,int ordinal)
     {
         var ring=Ring();
-        var route=new[]{new DirectedRoad("prefab:1:0:1",(ulong)(10+entry),(ulong)(10+exit),[new(0,0,0),new(100,0,0)])};
+        var route=new[]{new RouteEdge("prefab:1:0:1",(ulong)(10+entry),(ulong)(10+exit),[new(0,0,0),new(100,0,0)])};
         var ranges=Build(route,new Dictionary<ulong,RoundaboutStructure>{{1,ring}});
         Assert.Equal(ordinal,Assert.Single(ranges).Actions[^1].SpeechSequenceOrder);
     }
@@ -44,7 +44,7 @@ public sealed class RoundaboutNavigationTests
     public void PolarOrderingUsesSeparatePhysicalEntryAndExitEndpoints(bool mirrored)
     {
         var ring=Ring(mirrored);
-        var road=new DirectedRoad("prefab:1:0:3",10,13,[Vector3.Zero,new(100,0,0)]);
+        var road=new RouteEdge("prefab:1:0:3",10,13,[Vector3.Zero,new(100,0,0)]);
         var range=Assert.Single(Build([road],new Dictionary<ulong,RoundaboutStructure>{{1,ring}}));
         Assert.Equal(3,range.Actions[^1].SpeechSequenceOrder);
         Assert.Equal(new double[]{1,2,3},range.Actions.Skip(1).Select(e=>e.SpeechSequenceOrder));
@@ -56,7 +56,7 @@ public sealed class RoundaboutNavigationTests
     public void CompositePassagePreservesActualGeometryAndUsesOnePhysicalDecision()
     {
         var ring=Ring() with{PrefabUids=[1,2]};
-        DirectedRoad[] route=[new("prefab:1:0:1",10,50,[new(40,0,0),new(20,0,0),new(0,0,-20)]),
+        RouteEdge[] route=[new("prefab:1:0:1",10,50,[new(40,0,0),new(20,0,0),new(0,0,-20)]),
             new("prefab:2:0:1",50,12,[new(0,0,-20),new(-20,0,0),new(-40,0,0)])];
         var originals=route.ToArray();var points=route.SelectMany(e=>e.Points).ToArray();
         var ranges=Build(route,new Dictionary<ulong,RoundaboutStructure>{{1,ring},{2,ring}});
@@ -81,7 +81,7 @@ public sealed class RoundaboutNavigationTests
         {
             DepartureBranches=[new(new(1,999),Vector3.Zero),new(new(1,7),new(80,0,5))]
         }:p).ToArray()};
-        var selected=new DirectedRoad("prefab:1:0:2",10,12,[Vector3.Zero,new(40,0,0),new(80,0,0),new(100,0,0)])
+        var selected=new RouteEdge("prefab:1:0:2",10,12,[Vector3.Zero,new(40,0,0),new(80,0,0),new(100,0,0)])
             {NativeCurveSpans=[new(4,0),new(7,2)]};
         var range=Assert.Single(Build([selected],new Dictionary<ulong,RoundaboutStructure>{{1,ring}}));
         Assert.Equal(80,range.Actions[^1].DistanceMeters);
@@ -103,7 +103,7 @@ public sealed class RoundaboutNavigationTests
     [Fact]
     public void UnknownPortLeavesExistingGeometryUnchanged()
     {
-        var ring=Ring();var edge=new DirectedRoad("prefab:1:0:1",999,12,[Vector3.Zero,Vector3.UnitX]);
+        var ring=Ring();var edge=new RouteEdge("prefab:1:0:1",999,12,[Vector3.Zero,Vector3.UnitX]);
         Assert.Throws<NotSupportedException>(()=>Build([edge],new Dictionary<ulong,RoundaboutStructure>{{1,ring}}));
     }
 
@@ -114,7 +114,7 @@ public sealed class RoundaboutNavigationTests
     {
         var tied=Exit(11,0,Polar(departureAhead?.2:-.2));
         var target=Exit(12,Math.PI/2,Polar(Math.PI/2));
-        var exit=new DirectedRoad("prefab:1:0:2",50,12,
+        var exit=new RouteEdge("prefab:1:0:2",50,12,
             [Polar(0),Polar(.2),Polar(.7),Polar(Math.PI/2),Polar(Math.PI/2)*2]);
         var ring=InternalStartRing(tied,target);
         var range=Assert.Single(RoundaboutRouteAdapter.Build([exit],new Dictionary<ulong,RoundaboutStructure>{{1,ring}},[0],
@@ -139,7 +139,7 @@ public sealed class RoundaboutNavigationTests
         var target=Exit(12,0,Polar(0));
         var ring=InternalStartRing(target,Exit(11,Math.PI/2,Polar(Math.PI/2)),Exit(13,-Math.PI/2,Polar(3*Math.PI/2)));
         var points=(circuit?Enumerable.Range(0,9).Select(i=>Polar(i*Math.PI/4)):[Polar(0)]).Append(Polar(0)*2).ToArray();
-        var exit=new DirectedRoad("prefab:1:0:2",50,12,points){NativeCurveSpans=[new(12,points.Length-2)]};
+        var exit=new RouteEdge("prefab:1:0:2",50,12,points){NativeCurveSpans=[new(12,points.Length-2)]};
         var range=Assert.Single(RoundaboutRouteAdapter.Build([exit],new Dictionary<ulong,RoundaboutStructure>{{1,ring}},[0],_=>Polar(0)));
         Assert.Equal(circuit?3:1,range.Actions.Count);
         Assert.Equal(ManeuverKind.ExitRoundabout,range.Actions[^1].Kind);
@@ -150,7 +150,7 @@ public sealed class RoundaboutNavigationTests
     public void AnInternalMapNodeCannotReplaceTheMissingPrefixOfALaterRouteFragment()
     {
         var ring=InternalStartRing(Exit(12,1,Polar(1)));
-        var exit=new DirectedRoad("prefab:1:0:2",50,12,[Polar(0),Polar(1)]);
+        var exit=new RouteEdge("prefab:1:0:2",50,12,[Polar(0),Polar(1)]);
         var range=Assert.Single(RoundaboutRouteAdapter.Build([exit],
             new Dictionary<ulong,RoundaboutStructure>{{1,ring}},[8],_=>Polar(0)));
         var action=Assert.Single(range.Actions);
@@ -167,7 +167,7 @@ public sealed class RoundaboutNavigationTests
     {
         var ring=Ring() with{InternalNodes=new HashSet<ulong>{50,51}};
         ulong from=startsInside?51ul:10ul;
-        var edge=new DirectedRoad("prefab:1:0:1",from,50,[Polar(0),Polar(.5)]);
+        var edge=new RouteEdge("prefab:1:0:1",from,50,[Polar(0),Polar(.5)]);
         var ranges=Build([edge],new Dictionary<ulong,RoundaboutStructure>{{1,ring}});
         var range=Assert.Single(ranges);
         Assert.True(range.EndsInside);
@@ -188,7 +188,7 @@ public sealed class RoundaboutNavigationTests
     public void InternalStartUsesTheMapBearingAndKeepsTheActiveSeriesExecutionWindow()
     {
         var ring=InternalStartRing(Exit(11,Math.PI/2,Polar(Math.PI/2)),Exit(12,Math.PI,Polar(Math.PI)));
-        var exit=new DirectedRoad("prefab:1:0:2",50,12,[Polar(Math.PI/4),Polar(Math.PI/2),Polar(Math.PI),Polar(Math.PI)*2]);
+        var exit=new RouteEdge("prefab:1:0:2",50,12,[Polar(Math.PI/4),Polar(Math.PI/2),Polar(Math.PI),Polar(Math.PI)*2]);
         var range=Assert.Single(RoundaboutRouteAdapter.Build([exit],new Dictionary<ulong,RoundaboutStructure>{{1,ring}},[0],_=>Polar(3*Math.PI/4)));
         var action=Assert.Single(range.Actions);
         Assert.Equal(1,action.SpeechSequenceOrder);
@@ -212,13 +212,13 @@ public sealed class RoundaboutNavigationTests
     {
         var ring=Ring();
         if(emptyCandidates)ring=ring with{ExitPorts=ring.ExitPorts.Select(p=>p.BoundaryNodeUid==12?p with{DepartureBranches=[]}:p).ToArray()};
-        var edge=new DirectedRoad("prefab:1:0:2",10,12,emptyCandidates?[Vector3.Zero,new(100,0,0)]:[Vector3.Zero,Vector3.Zero]);
+        var edge=new RouteEdge("prefab:1:0:2",10,12,emptyCandidates?[Vector3.Zero,new(100,0,0)]:[Vector3.Zero,Vector3.Zero]);
         Assert.Throws<InvalidDataException>(()=>Build([edge],new Dictionary<ulong,RoundaboutStructure>{{1,ring}}));
     }
     [Fact] public void IndistinguishableBearingsKeepTheSelectedDepartureWithoutNumberingExits()
     {
         var ring=Ring();ring=ring with{ExitPorts=ring.ExitPorts.Select(p=>p with{Bearing=0}).ToArray()};
-        var edge=new DirectedRoad("prefab:1:0:2",10,12,[Vector3.Zero,new(100,0,0)]);
+        var edge=new RouteEdge("prefab:1:0:2",10,12,[Vector3.Zero,new(100,0,0)]);
         var range=Assert.Single(Build([edge],new Dictionary<ulong,RoundaboutStructure>{{1,ring}}));
         Assert.Equal(new[]{ManeuverKind.EnterRoundabout,ManeuverKind.ExitRoundabout},range.Actions.Select(m=>m.Kind));
         Assert.Equal("进入环岛",range.Actions[0].NearInstruction);
@@ -242,7 +242,7 @@ public sealed class RoundaboutNavigationTests
     [Fact]
     public void ExitExecutionUsesRingDepartureRatherThanOuterPrefabBoundary()
     {
-        var edge=new DirectedRoad("ring",10,20,[Vector3.Zero,new(100,0,0)]);
+        var edge=new RouteEdge("ring",10,20,[Vector3.Zero,new(100,0,0)]);
         var range=FixtureRange(edge,[70]);
         var actions=Detect([edge],[range],50);
         var exit=Assert.Single(actions);
@@ -268,7 +268,7 @@ public sealed class RoundaboutNavigationTests
     public void EveryDepartureGetsItsOwnIndependentTwentyMeterCue()
     {
         var now=DateTimeOffset.UtcNow;var policy=new NavigationInstructionPolicy();
-        var edge=new DirectedRoad("ring",10,20,[Vector3.Zero,new(200,0,0)]);
+        var edge=new RouteEdge("ring",10,20,[Vector3.Zero,new(200,0,0)]);
         var range=FixtureRange(edge,[50,100,150]);
         var before=Detect([edge],[range]);
         var plan=policy.PlanSequence(before,"s",now,now,true);
@@ -287,7 +287,7 @@ public sealed class RoundaboutNavigationTests
     {
         Vector3 P(double angle)=>new((float)(20*Math.Cos(angle)),0,(float)(-20*Math.Sin(angle)));
         Vector3[] points=[new(40,0,0),P(Math.PI/4),P(Math.PI/2),P(3*Math.PI/4),P(Math.PI),new(-40,0,0)];
-        var road=new DirectedRoad("prefab:1:0:2",10,12,points);var ring=Ring();
+        var road=new RouteEdge("prefab:1:0:2",10,12,points);var ring=Ring();
         var range=Assert.Single(Build([road],new Dictionary<ulong,RoundaboutStructure>{{1,ring}}));
         var cues=range.Actions.Skip(1).ToArray();
         Assert.Equal(new double[]{1,2},cues.Select(c=>c.SpeechSequenceOrder));
@@ -299,9 +299,9 @@ public sealed class RoundaboutNavigationTests
     public void ConsecutiveVisitsOfTheSamePhysicalRingRemainSeparateRangesAndSeries()
     {
         var ring=Ring();
-        var edge=new DirectedRoad("prefab:1:0:0",10,10,[new(40,0,0),new(0,0,-30),new(-30,0,0),new(0,0,30),new(40,0,0)])
+        var edge=new RouteEdge("prefab:1:0:0",10,10,[new(40,0,0),new(0,0,-30),new(-30,0,0),new(0,0,30),new(40,0,0)])
             {NativeCurveSpans=[new(100,0)]};
-        DirectedRoad[] route=[edge,edge];
+        RouteEdge[] route=[edge,edge];
         var ranges=Build(route,new Dictionary<ulong,RoundaboutStructure>{{1,ring}});
         Assert.Equal(2,ranges.Count);Assert.Equal((0,1),(ranges[0].StartVisitIndex,ranges[0].EndVisitIndexExclusive));
         Assert.Equal((1,2),(ranges[1].StartVisitIndex,ranges[1].EndVisitIndexExclusive));
@@ -314,10 +314,10 @@ public sealed class RoundaboutNavigationTests
     [Fact]
     public void RangeActionsUseTheOriginalRouteOffsetsAndLeaveNativeSpansIntact()
     {
-        var ring=Ring();var prefix=new DirectedRoad("road",1,10,[Vector3.Zero,new(123,0,0)]);
-        var passage=new DirectedRoad("prefab:1:0:2",10,12,[new(123,0,0),new(203,0,0),new(223,0,0)])
+        var ring=Ring();var prefix=new RouteEdge("road",1,10,[Vector3.Zero,new(123,0,0)]);
+        var passage=new RouteEdge("prefab:1:0:2",10,12,[new(123,0,0),new(203,0,0),new(223,0,0)])
             {NativeCurveSpans=[new(100,0),new(102,1)]};
-        DirectedRoad[] route=[prefix,passage];var originalSpans=passage.NativeCurveSpans;
+        RouteEdge[] route=[prefix,passage];var originalSpans=passage.NativeCurveSpans;
         var range=Assert.Single(Build(route,new Dictionary<ulong,RoundaboutStructure>{{1,ring}}));
         Assert.Equal((1,2),(range.StartVisitIndex,range.EndVisitIndexExclusive));
         Assert.Equal(123,range.StartMeters);Assert.Equal(223,range.EndMeters);
@@ -331,7 +331,7 @@ public sealed class RoundaboutNavigationTests
     public void MarkedReturnPassageDoesNotAlsoGenerateAnOrdinaryUTurn()
     {
         var ring=Ring();
-        var edge=new DirectedRoad("prefab:1:0:0",10,10,[new(40,0,0),new(-40,0,0),new(40,0,0)])
+        var edge=new RouteEdge("prefab:1:0:0",10,10,[new(40,0,0),new(-40,0,0),new(40,0,0)])
             {LanePaths=[new(1,10,10,0,0,0,0,1,1,[0],[new(40,0,0),new(-40,0,0),new(40,0,0)],160)]};
         var ranges=Build([edge],new Dictionary<ulong,RoundaboutStructure>{{1,ring}});
         var actions=Detect([edge],ranges);
@@ -347,7 +347,7 @@ public sealed class RoundaboutNavigationTests
         var geometry=new NativeLaneGeometry(42,
             [C(0,Vector3.Zero,new(90,0,0),[2],[]),C(1,new(0,0,30),new(90,0,0),[2],[]),C(2,new(90,0,0),new(100,0,0),[],[0,1])])
             {InputCurveIndices=[0,1],OutputCurveIndices=[2]};
-        DirectedRoad Passage(int branch,ulong start)
+        RouteEdge Passage(int branch,ulong start)
         {
             Vector3[] points=[geometry.Curves[branch].Start,new(90,0,0),new(100,0,0)];
             var lane=new PrefabLanePath(42,start,30,0,0,0,0,1,1,[branch,2],points,RouteGeometry.Length(new("measure",start,30,points)))
@@ -362,13 +362,13 @@ public sealed class RoundaboutNavigationTests
         Assert.Empty(detector.Components.Unresolved);Assert.Empty(detector.Components.Issues);
     }
 
-    internal static IReadOnlyList<NavigationManeuver> Detect(IReadOnlyList<DirectedRoad> route,
+    internal static IReadOnlyList<NavigationManeuver> Detect(IReadOnlyList<RouteEdge> route,
         IReadOnlyList<RoundaboutRouteRange> ranges,double player=0)
         =>new NavigationManeuverDetector().FindSequence(route,player,[],out _,out _,out _,roundaboutRanges:ranges);
 
     // These fixtures exercise already-marked action consumption, independently
     // of physical roundabout discovery and the geometry-based range builder.
-    internal static RoundaboutRouteRange FixtureRange(DirectedRoad road,double[] exits)
+    internal static RoundaboutRouteRange FixtureRange(RouteEdge road,double[] exits)
     {
         double end=RouteGeometry.Length(road);const string series="ring:fixture";
         var actions=new List<NavigationManeuver>

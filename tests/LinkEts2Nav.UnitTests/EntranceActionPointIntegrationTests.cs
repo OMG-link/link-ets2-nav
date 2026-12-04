@@ -9,7 +9,7 @@ public sealed class EntranceActionPointIntegrationTests
   var graph=ComponentContinuityTests.Soft();
   var terminal=graph[3] with{LanePaths=[..graph[3].LanePaths,..graph[4].LanePaths]};
   var native=new NativeLaneGraph([graph[0],graph[1],graph[2],terminal]);
-  DirectedRoad[] route=[graph[1],graph[2],terminal];
+  RouteEdge[] route=[graph[1],graph[2],terminal];
   var lanes=new LaneRoutePlanner().Build(route);
   var raw=Assert.Single(new ComponentManeuverPlanner().Build(route,native.Edges,lanes)[0],a=>a.ApproachInterval is not null);
   var priorEnd=raw.DistanceMeters+30;

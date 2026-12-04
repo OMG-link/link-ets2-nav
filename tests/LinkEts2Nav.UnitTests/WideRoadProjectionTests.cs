@@ -11,7 +11,7 @@ public sealed class WideRoadProjectionTests
     [Fact]
     public void DeclaredHalfWidthAdmitsARecordedOuterLaneWithoutRelaxingHeadingOrHeight()
     {
-        var road=new DirectedRoad("road",1,2,[Vector3.Zero,new(100,0,0)]){ReferenceHalfWidthMeters=13.5};
+        var road=new RouteEdge("road",1,2,[Vector3.Zero,new(100,0,0)]){ReferenceHalfWidthMeters=13.5};
         var matcher=new DirectedPathMatcher();
         Assert.Equal(50,matcher.ProjectDistance(new(50,0,13.38f),Vector3.UnitX,[road]));
         Assert.Null(matcher.ProjectDistance(new(50,0,13.51f),Vector3.UnitX,[road]));
@@ -24,7 +24,7 @@ public sealed class WideRoadProjectionTests
     [InlineData(double.NaN)] [InlineData(double.PositiveInfinity)] [InlineData(-1)]
     public void InvalidWidthsNeverExtendTheDefaultTolerance(double width)
     {
-        var road=new DirectedRoad("road",1,2,[Vector3.Zero,new(100,0,0)]){ReferenceHalfWidthMeters=width};
+        var road=new RouteEdge("road",1,2,[Vector3.Zero,new(100,0,0)]){ReferenceHalfWidthMeters=width};
         Assert.Null(new DirectedPathMatcher().ProjectDistance(new(50,0,13),Vector3.UnitX,[road]));
     }
 

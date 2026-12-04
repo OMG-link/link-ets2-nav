@@ -53,8 +53,8 @@ public sealed class NativeMergeGuidanceTests
         PrefabLanePath Path(NativeLaneCurve curve,int order)=>new(42,10,20,order,0,order,0,2,1,[curve.Index,2],
             [curve.Start,curve.End,tail.End],4){NativeGeometry=native,CurveStartPointIndices=[0,1]};
         var first=Path(a,0);var second=Path(b,1);
-        var edge=new DirectedRoad("prefab:000000000000002A:000000000000000A:0000000000000014",10,20,first.Points){LanePaths=[first,second]};
-        var road=new DirectedRoad("road:up",5,10,[new(-600,0,0),Vector3.Zero]);
+        var edge=new RouteEdge("prefab:000000000000002A:000000000000000A:0000000000000014",10,20,first.Points){LanePaths=[first,second]};
+        var road=new RouteEdge("road:up",5,10,[new(-600,0,0),Vector3.Zero]);
         var plan=new LaneNavigationPlan([new(edge.Id,second,0)],[],true,null);
         var observations=new LaneMergeDetector().Find([edge],[road,edge],plan);
         Assert.Contains(observations,m=>m.Kind==LaneMergeKind.LaneReduction);

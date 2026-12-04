@@ -23,7 +23,7 @@ public sealed class RoadPathSource:IDisposable
     private string? routeOperationKey;
     private long routeWaitScope=-1;
     private readonly Dictionary<(ulong, ulong), Road> links = new();
-    private readonly Dictionary<ulong, DirectedRoad> samples = new();
+    private readonly Dictionary<ulong, RouteEdge> samples = new();
     private readonly Dictionary<ulong, List<Road>> incidentRoads = new();
     private readonly HashSet<(ulong, ulong)> ambiguous = new();
     private readonly Road[] roads;
@@ -31,10 +31,10 @@ public sealed class RoadPathSource:IDisposable
     private readonly Func<Road,double?>? roadHalfWidth;
     internal Func<Road,bool,IReadOnlyList<bool?>?>? RoadLaneAccess { private get; init; }
     private AnchoredRoadLanes? anchoredLanes;
-    private readonly Dictionary<(ulong, ulong), DirectedRoad> junctionLinks = new();
+    private readonly Dictionary<(ulong, ulong), RouteEdge> junctionLinks = new();
     private readonly HashSet<ulong> boundaryNodes = new();
     private readonly DirectedPathMatcher matcher = new();
-    private readonly IReadOnlyList<DirectedRoad> prefabGeometry;
+    private readonly IReadOnlyList<RouteEdge> prefabGeometry;
     private PrefabLanePositionIndex? prefabPositions;
     private readonly Action<string>? diagnosticLog;
     private readonly Func<ulong,MapQueryIssue>? missingConnection;
@@ -72,8 +72,8 @@ public sealed class RoadPathSource:IDisposable
     private readonly IReadOnlyDictionary<ulong,RoundaboutStructure>? rings;
     public int RouteStructureBuildCount { get; private set; }
     private IReadOnlyList<RouteComponent> cachedChunks = [];
-    private IReadOnlyList<DirectedRoad>? navigationGraph;
-    private readonly IReadOnlyDictionary<NativeRoadKey,DirectedRoad>? preparedEdges;
+    private IReadOnlyList<RouteEdge>? navigationGraph;
+    private readonly IReadOnlyDictionary<NativeRoadKey,RouteEdge>? preparedEdges;
 
     internal RoadPathSource(NearbyMapSnapshot window,Action<string>? log=null,bool retry=true)
         :this(window.Map,window.PrefabPaths,log,window.NativeGraph,
@@ -84,11 +84,12 @@ public sealed class RoadPathSource:IDisposable
         if(window.Data is {} dataset)
         {
             RoadLaneAccess = dataset.SpeedLimits.RoadLanePlayerAccess;
+            RoadNavigation = dataset.RoadNavigationForWindow;
             validateMissingPrefabPassage=(entry,exit)=>dataset.ValidateMissingPrefabPassage(window.Map,window.Companies,entry,exit);
         }
     }
 
-    public RoadPathSource(GameMap map, IReadOnlyList<DirectedRoad>? junctions = null,Action<string>? log=null,NativeLaneGraph? native=null,Func<Road,bool,bool?>? playerAccess=null,Func<Road,double?>? roadHalfWidth=null,
+    public RoadPathSource(GameMap map, IReadOnlyList<RouteEdge>? junctions = null,Action<string>? log=null,NativeLaneGraph? native=null,Func<Road,bool,bool?>? playerAccess=null,Func<Road,double?>? roadHalfWidth=null,
         Func<ulong,MapQueryIssue>? missingConnection=null,Action<MapQueryIssue>? reportMapIssue=null,IMapRetryScheduler? retries=null,FerryJourneyIndex? ferries=null)
     {
         this.retries=retries;this.ferries=ferries;
@@ -135,7 +136,7 @@ public sealed class RoadPathSource:IDisposable
         if (!links.TryAdd(key, road)) ambiguous.Add(key);
     }
 
-    public IReadOnlyList<DirectedRoad> GetPath(Vector3 position, Vector3 heading, RouteSnapshot route,
+    public IReadOnlyList<RouteEdge> GetPath(Vector3 position, Vector3 heading, RouteSnapshot route,
         RouteAvailability availability,int currentNodeIndex=0)
     {
         if (availability == RouteAvailability.None) {ResetObservedLanes();return CurrentRoad(position, heading);}
@@ -195,11 +196,11 @@ public sealed class RoadPathSource:IDisposable
     }
 
     /// <summary>Nearby directed geometry, preserving the PPD's explicit junction connections.</summary>
-    public IReadOnlyList<DirectedRoad> GetNavigationGraph()
+    public IReadOnlyList<RouteEdge> GetNavigationGraph()
         => navigationGraph ??= roads.Where(r => r.Node is not null && r.ForwardNode is not null
                 && !ambiguous.Contains((r.Node.Uid, r.ForwardNode.Uid)))
-            .SelectMany(r => (CanUse(r,true)?new[]{Orient(r,r.Node.Uid)}:Array.Empty<DirectedRoad>())
-                .Concat(CanUse(r,false)?new[]{Orient(r,r.ForwardNode.Uid)}:Array.Empty<DirectedRoad>()))
+            .SelectMany(r => (CanUse(r,true)?new[]{Orient(r,r.Node.Uid)}:Array.Empty<RouteEdge>())
+                .Concat(CanUse(r,false)?new[]{Orient(r,r.ForwardNode.Uid)}:Array.Empty<RouteEdge>()))
             .Concat(junctionLinks.Values).ToArray();
     /// <summary>
     /// Road distance is available only within one continuous route chunk. Across an unknown
@@ -294,13 +295,13 @@ public sealed class RoadPathSource:IDisposable
         var ids=RouteStructureIdentity.Nodes(route);
         var meaning=(route.MayBeTruncated,route.ConfirmedGoalUid);
         if(cachedNodes is not null&&cachedNodes.SequenceEqual(ids)&&cachedRouteMeaning==meaning)return cachedChunks;
-        var chunks = new List<(List<DirectedRoad> Roads, List<(int Start, int End)> Ranges)>();
+        var chunks = new List<(List<RouteEdge> Roads, List<(int Start, int End)> Ranges)>();
         bool startChunk = true;
         for (int i = 1; i < ids.Length; i++)
         {
             int sdkStart=i-1;
             var key = (ids[i - 1], ids[i]);
-            DirectedRoad? directed = null;
+            RouteEdge? directed = null;
             if(ambiguous.Contains(key)&&reportedAmbiguities.Add(key))
                 diagnosticLog?.Invoke($"Route connection resolution failed: loaded objects have duplicate or conflicting connections, entrance={key.Item1:X16}, outlet={key.Item2:X16}.");
             if (!ambiguous.Contains(key))
@@ -383,10 +384,10 @@ public sealed class RoadPathSource:IDisposable
     public int FirstLiveVisit(RouteComponent component, int currentNodeIndex) => component.FirstLiveVisit(currentNodeIndex);
 
     /// <summary>Uses all nearby roads so a parallel non-route road cannot borrow route geometry.</summary>
-    public bool IsPositionOnPath(Vector3 position, IReadOnlyList<DirectedRoad> path)
+    public bool IsPositionOnPath(Vector3 position, IReadOnlyList<RouteEdge> path)
         => IsPositionOnPath(position, path, null, 0);
 
-    private bool IsPositionOnPath(Vector3 position, IReadOnlyList<DirectedRoad> path, Vector3? heading, int firstVisit)
+    private bool IsPositionOnPath(Vector3 position, IReadOnlyList<RouteEdge> path, Vector3? heading, int firstVisit)
     {
         if (firstVisit >= path.Count || !float.IsFinite(position.X) || !float.IsFinite(position.Y) || !float.IsFinite(position.Z))
             return false;
@@ -477,7 +478,7 @@ public sealed class RoadPathSource:IDisposable
         }
     }
 
-    private bool HasProjection(Vector3 position, DirectedRoad road)
+    private bool HasProjection(Vector3 position, RouteEdge road)
     {
         var nearest = road.Points.Zip(road.Points.Skip(1))
             .Where(p => Vector3.DistanceSquared(p.First, p.Second) > .000001f)
@@ -487,7 +488,7 @@ public sealed class RoadPathSource:IDisposable
             || matcher.ProjectDistance(position, -tangent, [road]).HasValue;
     }
 
-    private IReadOnlyList<DirectedRoad> CurrentRoad(Vector3 position, Vector3 heading)
+    private IReadOnlyList<RouteEdge> CurrentRoad(Vector3 position, Vector3 heading)
     {
         if(routeQuery is not null)
         {
@@ -543,9 +544,9 @@ public sealed class RoadPathSource:IDisposable
         return CanUse(candidate.Road,start==candidate.Road.Node.Uid)?Extend(Orient(candidate.Road,start),position):[];
     }
 
-    private IReadOnlyList<DirectedRoad> Extend(DirectedRoad current, Vector3 position)
+    private IReadOnlyList<RouteEdge> Extend(RouteEdge current, Vector3 position)
     {
-        var path = new List<DirectedRoad> { current };
+        var path = new List<RouteEdge> { current };
         var visited = new HashSet<ulong>();
         var visitedJunctions = new HashSet<string>(StringComparer.Ordinal);
         if (current.Id.StartsWith("prefab:", StringComparison.Ordinal)) visitedJunctions.Add(current.Id.Split(':')[1]);
@@ -600,10 +601,10 @@ public sealed class RoadPathSource:IDisposable
         return true;
     }
 
-    private static double PolylineLength(DirectedRoad road)
+    private static double PolylineLength(RouteEdge road)
         => road.Points.Zip(road.Points.Skip(1)).Sum(p => (double)Vector3.Distance(p.First, p.Second));
 
-    private static double DistanceToEnd(Vector3 position, DirectedRoad road)
+    private static double DistanceToEnd(Vector3 position, RouteEdge road)
     {
         double offset = 0, bestAlong = 0, bestError = double.PositiveInfinity;
         foreach (var (a, b) in road.Points.Zip(road.Points.Skip(1)))
@@ -622,10 +623,14 @@ public sealed class RoadPathSource:IDisposable
     private static bool Near(Road road, Vector3 position)
         => Vector3.Distance(road.Node.Position, position) <= 800 || Vector3.Distance(road.ForwardNode.Position, position) <= 800;
 
-    private DirectedRoad Orient(Road road, ulong start)
+    internal Func<Road, RoadNavigationData?>? RoadNavigation { get; init; }
+
+    private RouteEdge Orient(Road road, ulong start)
     {
         if(preparedEdges is not null&&preparedEdges.TryGetValue(new(road.Uid.ToString("X16"),start,
             start==road.Node.Uid?road.ForwardNode.Uid:road.Node.Uid),out var prepared))return prepared;
+        bool forward = start == road.Node.Uid;
+        if (RoadNavigation?.Invoke(road) is {} navigation) return navigation.Edge(forward);
         if (!samples.TryGetValue(road.Uid, out var sample))
         {
             int count = Math.Clamp((int)Math.Ceiling(road.Length / 8), 16, 256);
@@ -634,7 +639,7 @@ public sealed class RoadPathSource:IDisposable
             { RoadType = road.RoadType.ToString(),ReferenceHalfWidthMeters=roadHalfWidth?.Invoke(road) };
             samples.Add(road.Uid, sample);
         }
-        return start == sample.StartNodeUid ? sample : sample with { StartNodeUid = sample.EndNodeUid, EndNodeUid = sample.StartNodeUid, Points = sample.Points.Reverse().ToArray() };
+        return start == sample.StartNodeUid ? sample : sample with { StartNodeUid = sample.EndNodeUid, EndNodeUid = sample.StartNodeUid, Points = new ReversePointView(sample.Points) };
     }
 
     private double LateralTolerance(Road road)
@@ -643,7 +648,7 @@ public sealed class RoadPathSource:IDisposable
         return width is {} w&&double.IsFinite(w)&&w>0?Math.Max(12,w):12;
     }
 
-    private static double Distance(Vector3 point, IReadOnlyList<DirectedRoad> path)
+    private static double Distance(Vector3 point, IReadOnlyList<RouteEdge> path)
         => path.SelectMany(r => r.Points.Zip(r.Points.Skip(1))).Select(p => SegmentDistance(point, p.First, p.Second))
             .DefaultIfEmpty(double.PositiveInfinity).Min();
 

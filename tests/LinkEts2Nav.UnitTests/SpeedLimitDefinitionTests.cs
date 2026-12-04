@@ -171,6 +171,69 @@ public sealed class SpeedLimitDefinitionTests
             StartNodeUid=metadata.Geometry.EndNodeUid,EndNodeUid=metadata.Geometry.StartNodeUid }));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GameDataPublishesOneRoadCenterlineWithIndependentDirectedLayout(bool shown)
+    {
+        var fs = new Fs();
+        fs.Files["/def/world/traffic_lane.sii"] = """
+            SiiNunit {
+              traffic_lane_data : traffic_lane.local { speed_class: local_road }
+              traffic_lane_data : traffic_lane.fast { speed_class: motorway }
+            }
+            """;
+        fs.Files["/def/world/road_look.sii"] = """
+            SiiNunit {
+              road_look : road.un11 {
+                road_offset: 1
+                lanes_left[]: traffic_lane.local
+                lanes_right[]: traffic_lane.local
+                lane_offsets_right[]: (8, 0)
+                lane_offsets_right[]: (9, 0)
+              }
+            }
+            """;
+        var map = new TruckLib.ScsMap.Map();
+        var road = Road.Add(map, new(0, 0, 0), new(100, 0, 0), default);
+        road.RoadType = "un11";
+        road.ShowInUiMap = shown;
+        road.Right.TrafficRule = "motorway";
+        using var data = new GameDataManager(fs, map: map);
+
+        var navigation = Assert.IsType<RoadNavigationData>(data.GetRoadNavigation(road.Uid));
+        Assert.Same(navigation, data.GetRoadNavigation(road.Uid));
+        Assert.Same(road, navigation.Road);
+        Assert.Same(navigation.Points, navigation.Forward.Points);
+        Assert.Equal(navigation.Points.Reverse(), navigation.Backward.Points);
+        Assert.Equal("motorway", navigation.Forward.SpeedClass);
+        Assert.Equal("local_road", navigation.Backward.SpeedClass);
+        Assert.Equal(RoadLaneSource.SpeedClassCompatibility, navigation.Forward.LaneSource);
+        Assert.True(navigation.Forward.OffsetFallback);
+        Assert.Equal([3.25], navigation.Forward.LaneCenterOffsets);
+        Assert.Equal([-3.25], navigation.Backward.LaneCenterOffsets);
+        Assert.Equal(6.5, navigation.LaneWidth);
+        Assert.Equal(new RoadLaneRange(0, 6.5), navigation.Forward.Range);
+        Assert.Equal(new RoadLaneRange(-6.5, 0), navigation.Backward.Range);
+    }
+
+    [Fact]
+    public void DeclaredModelMismatchDoesNotUseItsTrafficRuleAsSpeedClass()
+    {
+        var map = new TruckLib.ScsMap.Map();
+        var road = Road.Add(map, new(0, 0, 0), new(100, 0, 0), default);
+        road.RoadType = "un11";
+        road.Right.TrafficRule = "motorway";
+        road.Right.Variant = "wrong_model";
+        var fs = VariantDefinitions();
+        fs.Files["/def/world/road_look.sii"] = fs.Files["/def/world/road_look.sii"]
+            .Replace("lane_variant: motorway lanes_left[]", "lane_variant: motorway model_variants[]: default lanes_left[]", StringComparison.Ordinal);
+        using var data = new GameDataManager(fs, map: map);
+        var direction = data.GetRoadNavigation(road.Uid)!.Forward;
+        Assert.Equal(RoadLaneSource.ModelMismatch, direction.LaneSource);
+        Assert.Null(direction.SpeedClass);
+    }
+
     [Fact]
     public void PreparedJourneyCategoryLimitUsesCountryRuralMaximumWithoutAreaOrSigns()
     {

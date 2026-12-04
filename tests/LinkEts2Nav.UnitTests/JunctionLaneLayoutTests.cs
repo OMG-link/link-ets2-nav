@@ -117,7 +117,7 @@ public class JunctionLaneLayoutTests
     {
         var layout = new JunctionLaneLayout(JunctionLaneBoundary.Conflict,
             [new(0, P(-4, 0), -4, new HashSet<ulong>()), new(1, P(0, 0), 0, new HashSet<ulong> { 12 })]);
-        var passage = new DirectedRoad("prefab:1:0:1", 11, 12, [P(0, 0), P(0, -40)])
+        var passage = new RouteEdge("prefab:1:0:1", 11, 12, [P(0, 0), P(0, -40)])
             { Junction = new(2, 2, 1), JunctionLanes = layout, NativeEntryTangent = Vector3.Zero };
         string? required = layout.Instruction(12);
         Assert.NotNull(JunctionLaneAudit.ActionFailure(required, null));
@@ -254,7 +254,7 @@ public class JunctionLaneLayoutTests
         var passages = PrefabPathGeometry.Build(prefab, descriptor).Select(passage => passage with
             { Junction = new(2, 2, 1), JunctionLanes = layout }).ToArray();
         var through = passages.Single(passage => passage.EndNodeUid == 12);
-        var approach = new DirectedRoad("approach", 1, 11, [through.Points[0] - Vector3.UnitZ * 500, through.Points[0]]);
+        var approach = new RouteEdge("approach", 1, 11, [through.Points[0] - Vector3.UnitZ * 500, through.Points[0]]);
         var action = Assert.Single(new NavigationManeuverDetector().FindSequence([approach, through], 0, [approach, .. passages]));
         Assert.Equal("直行，走左侧车道", action.JunctionLaneInstruction);
         var timeline = new GuidanceTimeline();
@@ -302,7 +302,7 @@ public class JunctionLaneLayoutTests
     {
         var key = new MapObjectKey(MapObjectKind.Item, 71);
         var dependency = new MissingMapObjects([key], "Need a junction boundary road.");
-        var passage = new DirectedRoad("prefab:1:0:1", 11, 12, [P(0, 0), P(0, -25)])
+        var passage = new RouteEdge("prefab:1:0:1", 11, 12, [P(0, 0), P(0, -25)])
         {
             Junction = new(2, 2, 1), JunctionLaneDependency = dependency
         };

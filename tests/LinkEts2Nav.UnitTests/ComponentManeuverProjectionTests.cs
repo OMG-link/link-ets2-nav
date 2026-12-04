@@ -4,13 +4,13 @@ namespace LinkEts2Nav.UnitTests;
 
 public sealed class ComponentManeuverProjectionTests
 {
-    private static DirectedRoad Edge(string id,float start=0,float end=100)=>new(id,1,2,[new(0,0,start),new(0,0,end)]);
-    private static ComponentBoundary At(DirectedRoad edge,double distance,Vector3 position)=>new(edge.Id,distance,position)
+    private static RouteEdge Edge(string id,float start=0,float end=100)=>new(id,1,2,[new(0,0,start),new(0,0,end)]);
+    private static ComponentBoundary At(RouteEdge edge,double distance,Vector3 position)=>new(edge.Id,distance,position)
         {StartNodeUid=edge.StartNodeUid,EndNodeUid=edge.EndNodeUid,
             Interface=distance==0?ComponentBoundaryInterface.Start:distance==RouteGeometry.Length(edge)?ComponentBoundaryInterface.End:ComponentBoundaryInterface.None};
-    private static PrefabLanePath Selected(DirectedRoad edge)=>new(42,edge.StartNodeUid,edge.EndNodeUid,
+    private static PrefabLanePath Selected(RouteEdge edge)=>new(42,edge.StartNodeUid,edge.EndNodeUid,
         0,0,0,0,2,3,[0],edge.Points,RouteGeometry.Length(edge));
-    private static ComponentPassageContinuity Fact(DirectedRoad edge,ComponentContinuityKind kind,
+    private static ComponentPassageContinuity Fact(RouteEdge edge,ComponentContinuityKind kind,
         ComponentTurn? turn=null,bool main=false)
     {
         var action=At(edge,50,new(0,0,50));var end=At(edge,100,new(0,0,100));

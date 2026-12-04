@@ -26,7 +26,7 @@ public sealed class JunctionNavigationTests
         var map = new TruckLib.ScsMap.Map();
         var incoming = Road.Add(map, new(0, 0, 0), new(0, 0, 200), default);
         var outgoing = Road.Add(map, new(0, 0, 200 + gap), new(0, 0, 800), default);
-        DirectedRoad[] links = [new("prefab:1:0:1", incoming.ForwardNode.Uid, outgoing.Node.Uid,
+        RouteEdge[] links = [new("prefab:1:0:1", incoming.ForwardNode.Uid, outgoing.Node.Uid,
             [new(0, 0, 200), new(0, 0, 200 + gap)])];
         var source = new RoadPathSource(map, links);
         var route = RouteSnapshot.Parse([new(incoming.Node.Uid, 800, 40), new(incoming.ForwardNode.Uid, 600, 30),
@@ -50,7 +50,7 @@ public sealed class JunctionNavigationTests
         var incoming = Road.Add(map, new(0, 0, 0), new(0, 0, 200), default);
         var outgoing = Road.Add(map, new(0, 0, 220), new(0, 0, 800), default);
         Road.Add(map, new(8, 0, 200), new(8, 0, 220), default);
-        DirectedRoad[] links = [new("prefab:1:0:1", incoming.ForwardNode.Uid, outgoing.Node.Uid,
+        RouteEdge[] links = [new("prefab:1:0:1", incoming.ForwardNode.Uid, outgoing.Node.Uid,
             [new(0, 0, 200), new(0, 0, 220)])];
         var source = new RoadPathSource(map, links);
         var route = RouteSnapshot.Parse([new(incoming.Node.Uid, 800, 40), new(incoming.ForwardNode.Uid, 600, 30),
@@ -108,7 +108,7 @@ public sealed class JunctionNavigationTests
         var incoming = Road.Add(map, new(0, 0, 0), new(0, 0, 200), default);
         var straight = Road.Add(map, new(0, 0, 240), new(0, 0, 800), default);
         var turn = Road.Add(map, new(40, 0, 200), new(500, 0, 200), default);
-        DirectedRoad[] links = [
+        RouteEdge[] links = [
             new("prefab:1:0:1", incoming.ForwardNode.Uid, straight.Node.Uid, [new(0,0,200),new(0,0,240)]),
             new("prefab:1:0:2", incoming.ForwardNode.Uid, turn.Node.Uid, [new(0,0,200),new(40,0,200)])];
         var source = new RoadPathSource(map, links);

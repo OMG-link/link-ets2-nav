@@ -174,9 +174,12 @@ public sealed class GameDataManagerTests
             Assert.Equal(new Vector3(2.25f, 0, 0), added.StartPosition);
             Assert.Equal(new Vector3(2.25f, 0, -15), added.EndPosition);
             Assert.Equal(15, added.Length);
-            var passages = PrefabPathGeometry.Build(prefab, effective);
-            var main = passages.Single(e => e.StartNodeUid == prefab.Nodes[0].Uid);
-            var ramp = passages.Single(e => e.StartNodeUid == prefab.Nodes[1].Uid);
+            var geometry = Assert.IsType<PrefabNavigationData>(data.GetPrefabNavigation(prefab.Uid));
+            Assert.Same(geometry, data.GetPrefabNavigation(prefab.Uid));
+            var main = geometry.Passages[(prefab.Nodes[0].Uid, prefab.Nodes[2].Uid)];
+            var ramp = geometry.Passages[(prefab.Nodes[1].Uid, prefab.Nodes[2].Uid)];
+            Assert.Equal(2, geometry.Passages.Count);
+            Assert.NotEmpty(main.LaneConnections!);
             Assert.Equal(new[] { 0, 3, 5 }, main.LanePaths.Single(l => l.EntryOrder == 0).CurveIndices);
             var right = main.LanePaths.Single(l => l.EntryOrder == 1);
             Assert.Equal(1, right.ExitOrder);

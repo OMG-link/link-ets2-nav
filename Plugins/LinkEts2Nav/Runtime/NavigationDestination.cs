@@ -6,7 +6,7 @@ namespace LinkEts2Nav.Runtime;
 /// <summary>Only a complete SDK route whose final node is the verified world's path end can supply a destination cue.</summary>
 public static class NavigationDestination
 {
-    public static NavigationManeuver? Find(RouteSnapshot sdkRoute,IReadOnlyList<DirectedRoad> path,
+    public static NavigationManeuver? Find(RouteSnapshot sdkRoute,IReadOnlyList<RouteEdge> path,
         double vehicleAlong,double confirmedUntil,bool unresolvedJoin)
     {
         if(sdkRoute.ConfirmedGoalUid is not {} goal || sdkRoute.Nodes.Count<2 || path.Count==0

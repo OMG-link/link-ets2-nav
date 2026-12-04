@@ -7,9 +7,9 @@ public sealed class LaneTraceLoopTests
 {
     private static PrefabLanePath Lane(ulong prefab,ulong entry,ulong exit,int order,double length=20)
         =>new(prefab,entry,exit,order,order,order,order,2,2,[order],[Vector3.Zero,new(0,0,(float)length)],length);
-    private static DirectedRoad Edge(string id,params PrefabLanePath[] paths)
+    private static RouteEdge Edge(string id,params PrefabLanePath[] paths)
         =>new(id,paths[0].EntryNodeUid,paths[0].ExitNodeUid,paths[0].Points){LanePaths=paths};
-    private static DirectedRoad Road(string id,ulong from,ulong to,double length)
+    private static RouteEdge Road(string id,ulong from,ulong to,double length)
         =>new(id,from,to,[Vector3.Zero,new(0,0,(float)length)]);
     [Fact]
     public void RepeatedNativePairIsActuallyTracedUntilTheSingleBudget()

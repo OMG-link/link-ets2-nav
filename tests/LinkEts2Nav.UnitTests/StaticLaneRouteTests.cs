@@ -10,13 +10,13 @@ namespace LinkEts2Nav.UnitTests;
 // recordings of a player or evidence of a particular game's map defect.
 public sealed class StaticLaneRouteTests
 {
-    private static DirectedRoad[] Join()
+    private static RouteEdge[] Join()
     {
         NativeLaneCurve C(int i,Vector3 a,Vector3 b,int[] next,int[] previous)=>new(i,a,b,b-a,b-a,next,previous);
         var native=new NativeLaneGeometry(42,[C(0,Vector3.Zero,new(90,0,0),[2],[]),
             C(1,new(0,0,30),new(90,0,0),[2],[]),C(2,new(90,0,0),new(100,0,0),[],[0,1])])
             {InputCurveIndices=[0,1],OutputCurveIndices=[2]};
-        DirectedRoad Edge(int curve,ulong start)
+        RouteEdge Edge(int curve,ulong start)
         {
             Vector3[] points=[native.Curves[curve].Start,new(90,0,0),new(100,0,0)];
             var lane=new PrefabLanePath(42,start,30,0,0,0,0,1,1,[curve,2],points,new LanePolyline(points).Length)
@@ -30,10 +30,10 @@ public sealed class StaticLaneRouteTests
     [Fact]
     public void CompleteLanePlanKeepsTheOriginOfAnActionThatExtendsDownstream()
     {
-        var group=Join();var road=new DirectedRoad("road",30,40,[new(100,0,0),new(200,0,0)]);
+        var group=Join();var road=new RouteEdge("road",30,40,[new(100,0,0),new(200,0,0)]);
         var lane=new PrefabLanePath(77,40,50,0,0,0,0,1,1,[0],[new(200,0,0),new(300,0,0)],100);
-        var tail=new DirectedRoad("prefab:4D:0:1",40,50,lane.Points){LanePaths=[lane]};
-        DirectedRoad[] route=[group[1],road,tail];
+        var tail=new RouteEdge("prefab:4D:0:1",40,50,lane.Points){LanePaths=[lane]};
+        RouteEdge[] route=[group[1],road,tail];
         var selected=new LaneRoutePlanner().Build(route);
         Assert.True(selected.Complete);
         Assert.Equal(new[]{0,2},selected.Sections.Select(s=>s.SourceVisitIndex));
@@ -44,10 +44,10 @@ public sealed class StaticLaneRouteTests
     [Fact]
     public void AMarkedRingLeavesEarlierRawVisitSelectionsIntact()
     {
-        var group=Join();var road=new DirectedRoad("road",30,40,[new(100,0,0),new(200,0,0)]);
+        var group=Join();var road=new RouteEdge("road",30,40,[new(100,0,0),new(200,0,0)]);
         var lane=new PrefabLanePath(77,40,50,0,0,0,0,1,1,[0],[new(200,0,0),new(300,0,0)],100);
-        var ringEdge=new DirectedRoad("prefab:4D:0:1",40,50,lane.Points){LanePaths=[lane]};
-        DirectedRoad[] route=[group[1],road,ringEdge];
+        var ringEdge=new RouteEdge("prefab:4D:0:1",40,50,lane.Points){LanePaths=[lane]};
+        RouteEdge[] route=[group[1],road,ringEdge];
         var selected=new LaneRoutePlanner().Build(route);
         var range=new RoundaboutRouteRange("ring",2,3,RouteGeometry.Length(group[1])+100,RouteGeometry.Length(group[1])+200,[]);
         var projected=new ComponentManeuverPlanner().Build(route,[..group,road,ringEdge],selected,
@@ -67,9 +67,9 @@ public sealed class StaticLaneRouteTests
         var leftLane=new PrefabLanePath(0xABC,incoming.ForwardNode.Uid,right.Node.Uid,0,0,0,0,2,1,[0],points,50);
         var rightLane=leftLane with{EntryLane=1,EntryOrder=1,CurveIndices=[1],LengthMeters=80,
             Points=[new(-3.5f,0,700),new(-3.5f,0,710),new(-10,0,725),new(-30,0,730)]};
-        var turn=new DirectedRoad("prefab:ABC:0:1",incoming.ForwardNode.Uid,right.Node.Uid,points)
+        var turn=new RouteEdge("prefab:ABC:0:1",incoming.ForwardNode.Uid,right.Node.Uid,points)
         {LanePaths=[leftLane,rightLane],Junction=new(2,2,1),NativeEntryTangent=Vector3.UnitZ,NativeExitTangent=-Vector3.UnitX};
-        var through=new DirectedRoad("prefab:ABC:0:2",incoming.ForwardNode.Uid,straight.Node.Uid,[new(0,0,700),new(0,0,760)])
+        var through=new RouteEdge("prefab:ABC:0:2",incoming.ForwardNode.Uid,straight.Node.Uid,[new(0,0,700),new(0,0,760)])
         {Junction=turn.Junction,NativeEntryTangent=Vector3.UnitZ,NativeExitTangent=Vector3.UnitZ};
         var nearby=new NearbyMapSnapshot(map,[],[],[]){PrefabPaths=[turn,through]};
         var sdk=RouteSnapshot.Parse([new(incoming.Node.Uid,1300,60),new(incoming.ForwardNode.Uid,600,30),

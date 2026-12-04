@@ -33,7 +33,7 @@ public sealed class JunctionStructureTests
     {
         var graph=SelectedStraightPassageTests.Fork();
         var main=graph[0] with{IsMinorStraight=minor};var side=graph[1];
-        DirectedRoad approach=new("road",1,10,[new(0,0,-100),Vector3.Zero]);
+        RouteEdge approach=new("road",1,10,[new(0,0,-100),Vector3.Zero]);
         var detector=new NavigationManeuverDetector();
         var straight=Assert.Single(detector.FindSequence([approach,main],0,[approach,main,side]));
         Assert.Equal(ManeuverKind.Straight,straight.Kind);Assert.Equal(NavigationJunctionKind.Ramp,straight.JunctionKind);
@@ -47,8 +47,8 @@ public sealed class JunctionStructureTests
     [Fact]
     public void SingleExitMainContinuationIsNotCountedAsAJunction()
     {
-        DirectedRoad approach=new("road",1,10,[Vector3.Zero,new(0,0,100)]);
-        DirectedRoad main=new("prefab:1:0:1",10,20,[new(0,0,100),new(0,0,150)])
+        RouteEdge approach=new("road",1,10,[Vector3.Zero,new(0,0,100)]);
+        RouteEdge main=new("prefab:1:0:1",10,20,[new(0,0,100),new(0,0,150)])
         {Junction=new(2,1,0){InterfaceCount=3},NativeEntryTangent=Vector3.UnitZ,NativeExitTangent=Vector3.UnitZ};
         Assert.Empty(new NavigationManeuverDetector().FindSequence([approach,main],0,[approach,main]));
     }
@@ -58,8 +58,8 @@ public sealed class JunctionStructureTests
     [InlineData(true)]
     public void SingleExitCurvedContinuationDoesNotInventAJunction(bool nativeTangents)
     {
-        DirectedRoad approach=new("road",1,10,[Vector3.Zero,new(0,0,100)]);
-        DirectedRoad main=new("prefab:1:0:1",10,20,[new(0,0,100),new(0,0,120),new(20,0,140),new(50,0,150)])
+        RouteEdge approach=new("road",1,10,[Vector3.Zero,new(0,0,100)]);
+        RouteEdge main=new("prefab:1:0:1",10,20,[new(0,0,100),new(0,0,120),new(20,0,140),new(50,0,150)])
         {Junction=new(2,1,0){InterfaceCount=3},
             NativeEntryTangent=nativeTangents?Vector3.UnitZ:null,
             NativeExitTangent=nativeTangents?Vector3.UnitX:null};
@@ -80,10 +80,10 @@ public sealed class JunctionStructureTests
     public void OppositeDirectionExitDoesNotTurnASingleReachableExitIntoAJunction(bool reverse)
     {
         var info=new PrefabJunctionInfo(2,2,0){InterfaceCount=3};
-        DirectedRoad forward=new("prefab:1:0:2",10,20,[new(0,0,100),new(0,0,150)]){Junction=info};
-        DirectedRoad backward=new("prefab:1:1:0",30,10,[new(0,0,150),new(0,0,100)]){Junction=info};
+        RouteEdge forward=new("prefab:1:0:2",10,20,[new(0,0,100),new(0,0,150)]){Junction=info};
+        RouteEdge backward=new("prefab:1:1:0",30,10,[new(0,0,150),new(0,0,100)]){Junction=info};
         var selected=reverse?backward:forward;
-        DirectedRoad approach=new("road",1,selected.StartNodeUid,[new(0,0,0),selected.Points[0]]);
+        RouteEdge approach=new("road",1,selected.StartNodeUid,[new(0,0,0),selected.Points[0]]);
         var actions=new NavigationManeuverDetector().FindSequence([approach,selected],0,[approach,forward,backward]);
         Assert.DoesNotContain(actions,a=>a.Kind==ManeuverKind.Straight);
     }
@@ -92,8 +92,8 @@ public sealed class JunctionStructureTests
     public void SeveralParallelLanePathsToOneInterfaceAreStillOneExit()
     {
         var info=new PrefabJunctionInfo(2,2,0){InterfaceCount=3};
-        DirectedRoad approach=new("road",1,10,[Vector3.Zero,new(0,0,100)]);
-        DirectedRoad first=new("prefab:1:0:1",10,20,[new(0,0,100),new(0,0,150)]){Junction=info};
+        RouteEdge approach=new("road",1,10,[Vector3.Zero,new(0,0,100)]);
+        RouteEdge first=new("prefab:1:0:1",10,20,[new(0,0,100),new(0,0,150)]){Junction=info};
         var second=first with{Id="prefab:1:2:3",Points=[new(3,0,100),new(3,0,150)]};
         Assert.DoesNotContain(new NavigationManeuverDetector().FindSequence([approach,first],0,[approach,first,second]),
             a=>a.Kind==ManeuverKind.Straight);
@@ -109,7 +109,7 @@ public sealed class JunctionStructureTests
         var chosen=graph[0] with{Id="prefab:2A:40:20",StartNodeUid=40,LanePaths=graph[0].LanePaths.Select(p=>p with{EntryNodeUid=40,NativeGeometry=native}).ToArray()};
         var branch=graph[1] with{Id="prefab:2A:40:30",StartNodeUid=40,LanePaths=graph[1].LanePaths.Select(p=>p with{EntryNodeUid=40,NativeGeometry=native}).ToArray()};
         var lane=new PrefabLanePath(42,10,20,0,0,0,0,1,1,[99],[solo.Start,solo.End],101){NativeGeometry=native,CurveStartPointIndices=[0]};
-        var single=new DirectedRoad("prefab:2A:10:20",10,20,lane.Points){LanePaths=[lane]};
+        var single=new RouteEdge("prefab:2A:10:20",10,20,lane.Points){LanePaths=[lane]};
         var detector=new NavigationManeuverDetector();
         var straight=Assert.Single(detector.FindSequence([chosen],0,[single,chosen,branch]),a=>a.Kind==ManeuverKind.Straight);
         Assert.Equal(NavigationJunctionKind.Ramp,straight.JunctionKind);
@@ -120,8 +120,8 @@ public sealed class JunctionStructureTests
     [Fact]
     public void CrossingJunctionIsNotNarrowedByTheRampExitRule()
     {
-        DirectedRoad approach=new("road",1,10,[Vector3.Zero,new(0,0,100)]);
-        DirectedRoad straight=new("prefab:1:0:1",10,20,[new(0,0,100),new(0,0,150)])
+        RouteEdge approach=new("road",1,10,[Vector3.Zero,new(0,0,100)]);
+        RouteEdge straight=new("prefab:1:0:1",10,20,[new(0,0,100),new(0,0,150)])
             {Junction=new(2,2,1){InterfaceCount=3}};
         var action=Assert.Single(new NavigationManeuverDetector().FindSequence([approach,straight],0,[approach,straight]));
         Assert.Equal(ManeuverKind.Straight,action.Kind);Assert.Equal(NavigationJunctionKind.Ordinary,action.JunctionKind);

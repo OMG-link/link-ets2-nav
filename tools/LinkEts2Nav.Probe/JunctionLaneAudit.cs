@@ -72,12 +72,12 @@ internal static class JunctionLaneAudit
                 .OfType<MapItem>().DistinctBy(item => item.Uid).ToArray()
             : [];
 
-        var roadCache = new Dictionary<ulong, DirectedRoad[]>();
-        DirectedRoad[] Directed(Road road)
+        var roadCache = new Dictionary<ulong, RouteEdge[]>();
+        RouteEdge[] Directed(Road road)
         {
             if (roadCache.TryGetValue(road.Uid, out var cached)) return cached;
             var points = Enumerable.Range(0, 17).Select(i => road.InterpolateCurve(i / 16f).Position).ToArray();
-            var roads = new List<DirectedRoad>(2);
+            var roads = new List<RouteEdge>(2);
             if (definitions.RoadPlayerAccess(road, true) != false)
                 roads.Add(new(road.Uid.ToString("X16"), road.Node.Uid, road.ForwardNode.Uid, points) { RoadType = road.RoadType.ToString() });
             if (definitions.RoadPlayerAccess(road, false) != false)
@@ -179,15 +179,15 @@ internal static class JunctionLaneAudit
                 catch (Exception exception) when (exception is NavigationContractException or InvalidDataException or IOException)
                 { instanceFailure = exception.Message; }
             }
-            IReadOnlyList<DirectedRoad>? geometry = null;
-            IReadOnlyList<DirectedRoad>? maskedGeometry = null;
+            IReadOnlyList<RouteEdge>? geometry = null;
+            IReadOnlyList<RouteEdge>? maskedGeometry = null;
             foreach (var approach in instance.Approaches)
             {
                 string? reason = instanceFailure;
                 string? category = null;
                 string? basis = null;
-                DirectedRoad[]? passages = null;
-                DirectedRoad[]? planningGraph = null;
+                RouteEdge[]? passages = null;
+                RouteEdge[]? planningGraph = null;
                 var detector = new NavigationManeuverDetector();
                 JunctionLaneLayout? layout = null;
                 if (approach.ControlCurves.Length > 0) signalCombinations += approach.Exits.Length;
@@ -364,7 +364,7 @@ internal static class JunctionLaneAudit
     }
 
     private static void VerifyNativePassage(PrefabDescriptor descriptor, ApproachEvidence approach,
-        InstanceEvidence instance, DirectedRoad passage)
+        InstanceEvidence instance, RouteEdge passage)
     {
         var prefab = instance.Prefab;
         int target = Enumerable.Range(0, prefab.Nodes.Count).Single(index => prefab.Nodes[index].Uid == passage.EndNodeUid);

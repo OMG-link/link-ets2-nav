@@ -36,7 +36,7 @@ public sealed record FerryTravelExpectation(FerryRouteLeg Leg,DateTimeOffset Ent
 }
 
 /// <summary>A finite interface plane, oriented by the native adjoining road endpoint tangent.</summary>
-public sealed record FerryEntrance(Vector3 Position,Vector3 Inward,double HalfWidth,DirectedRoad Approach)
+public sealed record FerryEntrance(Vector3 Position,Vector3 Inward,double HalfWidth,RouteEdge Approach)
 {
     private Vector3 Direction=>Vector3.Normalize(new(Inward.X,0,Inward.Z));
     private static Vector3 Point(VehicleSnapshot p)=>new((float)p.X,(float)p.Y,(float)p.Z);

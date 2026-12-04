@@ -7,7 +7,7 @@ namespace LinkEts2Nav.UnitTests;
 
 public sealed class RoadSlopePrefabWindowTests
 {
-    private static DirectedRoad Prefab(ulong id,ulong from,ulong to,Vector3 start,Vector3 end,int lanes=1)
+    private static RouteEdge Prefab(ulong id,ulong from,ulong to,Vector3 start,Vector3 end,int lanes=1)
         =>new($"prefab:{id:X16}:0:1",from,to,[start,end])
         {
             LanePaths=Enumerable.Range(0,lanes).Select(lane=>new PrefabLanePath(id,from,to,lane,lane,lane,lane,lanes,lanes,
@@ -16,7 +16,7 @@ public sealed class RoadSlopePrefabWindowTests
     private static Dictionary<ulong,List<Road>> Roads(params Road[] roads)
         =>roads.SelectMany(r=>new[]{(Node:r.Node.Uid,Road:r),(Node:r.ForwardNode.Uid,Road:r)})
             .GroupBy(p=>p.Node).ToDictionary(g=>g.Key,g=>g.Select(p=>p.Road).ToList());
-    private static DirectedRoad OtherPort(DirectedRoad edge,string id)=>edge with
+    private static RouteEdge OtherPort(RouteEdge edge,string id)=>edge with
         {Id=id,LanePaths=edge.LanePaths.Select(p=>p with{CurveIndices=[8]}).ToArray()};
 
     [Theory]

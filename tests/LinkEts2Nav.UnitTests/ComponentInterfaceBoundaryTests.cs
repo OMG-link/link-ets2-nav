@@ -3,11 +3,11 @@ using LinkEts2Nav.Core;
 namespace LinkEts2Nav.UnitTests;
 public sealed class ComponentInterfaceBoundaryTests
 {
-    private static DirectedRoad Edge(string id,ulong start,ulong end,float length)=>new(id,start,end,[Vector3.Zero,new(0,0,length)]);
-    private static readonly DirectedRoad Side=Edge("prefab:2A:1:3",1,3,100);
-    private static readonly DirectedRoad Main=Edge("prefab:2A:2:3",2,3,120);
-    private static readonly DirectedRoad Fork=Edge("prefab:2B:3:4",3,4,50);
-    private static ComponentBoundary Point(DirectedRoad e,double at,ComponentBoundaryInterface endpoint=ComponentBoundaryInterface.None)
+    private static RouteEdge Edge(string id,ulong start,ulong end,float length)=>new(id,start,end,[Vector3.Zero,new(0,0,length)]);
+    private static readonly RouteEdge Side=Edge("prefab:2A:1:3",1,3,100);
+    private static readonly RouteEdge Main=Edge("prefab:2A:2:3",2,3,120);
+    private static readonly RouteEdge Fork=Edge("prefab:2B:3:4",3,4,50);
+    private static ComponentBoundary Point(RouteEdge e,double at,ComponentBoundaryInterface endpoint=ComponentBoundaryInterface.None)
         =>new(e.Id,at,new(0,0,(float)at)){StartNodeUid=e.StartNodeUid,EndNodeUid=e.EndNodeUid,Interface=endpoint};
     private static readonly PrefabLanePath Selected=new(43,3,4,2,0,2,0,3,1,[0],Fork.Points,50);
     private static ComponentPassageContinuity Fact(ComponentBoundary start)

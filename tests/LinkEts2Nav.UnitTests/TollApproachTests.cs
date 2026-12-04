@@ -13,7 +13,7 @@ public sealed class TollApproachTests
     private const string TollAsset = "/prefab2/tollgate/plaza.ppd";
     private static Vector3 P(float x, float z = 0) => new(x, 0, z);
 
-    private static (DirectedRoad Edge, TollGateMap Map) Plaza(bool bypassRejoins, bool bypassHasGate = false)
+    private static (RouteEdge Edge, TollGateMap Map) Plaza(bool bypassRejoins, bool bypassHasGate = false)
     {
         NativeLaneCurve Curve(int index, Vector3 start, Vector3 end, params int[] next)
             => new(index, start, end, end - start, end - start, next, []);
@@ -35,7 +35,7 @@ public sealed class TollApproachTests
         // The representative intentionally omits the longer chain that can share its exact ports.
         var lane = new PrefabLanePath(45, 1, 2, 0, 0, 0, 0, 1, 1, [0, 1, 3], [P(0), P(20), P(60), P(100)], 100)
             { NativeGeometry = geometry };
-        var edge = new DirectedRoad("prefab:000000000000002D:0:1", 1, 2, lane.Points) { LanePaths = [lane] };
+        var edge = new RouteEdge("prefab:000000000000002D:0:1", 1, 2, lane.Points) { LanePaths = [lane] };
         var gates = new List<(ulong, TollGate)> { (45, new(1, 1, P(48, -2), TollBarrierKind.Manual)) };
         if (bypassHasGate) gates.Add((45, new(4, 9, P(49, 10), TollBarrierKind.Automatic)));
         return (edge, new(gates));
@@ -60,7 +60,7 @@ public sealed class TollApproachTests
     public void ACompleteTraversalOnlyQueuesWhenTheGatedBranchBecomesInevitable(bool useGate)
     {
         var (edge, map) = Plaza(bypassRejoins: true);
-        var approach = new DirectedRoad("approach", 9, 1, [P(-300), P(0)]);
+        var approach = new RouteEdge("approach", 9, 1, [P(-300), P(0)]);
         var component = new RouteComponent([approach, edge], [(0, 1), (1, 2)], 3);
         var sdk = RouteSnapshot.Parse([new(9, 400, 50), new(1, 100, 10), new(2, 0, 0)], Now);
         var coordinator = new GuidanceCoordinator();
@@ -148,7 +148,7 @@ public sealed class TollApproachTests
     public async Task PlaybackUsesNavigationStagesAcrossRefreshAndWithdrawsOnARouteChangeOrGatePassage()
     {
         var (toll, map) = Plaza(bypassRejoins: true, bypassHasGate: true);
-        var approach = new DirectedRoad("approach", 9, 1, [P(-1400), P(0)]);
+        var approach = new RouteEdge("approach", 9, 1, [P(-1400), P(0)]);
         RouteSnapshot Route(ulong end, int length, DateTimeOffset time)
             => RouteSnapshot.Parse([new(9, length + 100, 50), new(1, 100, 10), new(end, 0, 0)], time);
         var sdk = Route(2, 1400, Now);
@@ -205,7 +205,7 @@ public sealed class TollApproachTests
     public void FirstPreviewWaitsForThePrecedingRoundaboutExit()
     {
         var (toll, map) = Plaza(bypassRejoins: false);
-        var approach = new DirectedRoad("approach", 9, 1, [P(-500), P(0)]);
+        var approach = new RouteEdge("approach", 9, 1, [P(-500), P(0)]);
         var sdk = RouteSnapshot.Parse([new(9, 600, 60), new(1, 100, 10), new(2, 0, 0)], Now);
         var component = new RouteComponent([approach, toll], [(0, 1), (1, 2)], 3);
         var coordinator = new GuidanceCoordinator();

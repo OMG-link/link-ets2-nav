@@ -35,7 +35,7 @@ internal static class RandomRouteAudit
             var data = scanner.Data;
             double sdkScale = map.Map.NormalScale;
             if (!double.IsFinite(sdkScale) || sdkScale <= 0) throw new InvalidDataException("Invalid world-to-SDK distance scale.");
-            var estimator = scanner.JourneyEstimator ?? new RouteJourneyEstimator(data.Map, data.SpeedLimits.RoadCategoryLimit,
+            var estimator = scanner.JourneyEstimator ?? new RouteJourneyEstimator(data.Map, data.RoadCategoryLimit,
                 JourneyEstimationCalibration.PrefabDistanceFactor, scanner.Ferries, (p,a,b) => data.GetPrefabPassageLengths(p.Uid,a,b));
             var steps = Traversals(map, data).OrderBy(s => s.Owner).ThenBy(s => s.From).ThenBy(s => s.To)
                 .ThenBy(s => s.Entry).ThenBy(s => s.Exit).ToArray();

@@ -7,7 +7,7 @@ namespace LinkEts2Nav.UnitTests;
 public sealed class AuxiliaryLaneDirectionTests
 {
     private static IReadOnlyList<NavigationManeuver> Guidance(IReadOnlyList<NavigationManeuver> actions,
-        IReadOnlyList<DirectedRoad> route,LaneNavigationPlan lanes,AuxiliaryLaneIndex index)
+        IReadOnlyList<RouteEdge> route,LaneNavigationPlan lanes,AuxiliaryLaneIndex index)
     {
         if(lanes.Sections.Count==0)
             lanes=new LaneRoutePlanner().Build(route);
@@ -66,7 +66,7 @@ public sealed class AuxiliaryLaneDirectionTests
         Assert.Empty(index.Corridors);Assert.Single(index.ParallelCorridors);
         var side=scene.Graph.Single(e=>e.StartNodeUid==99);
         var main=scene.Graph.Single(e=>e.Id=="prefab:2:0:2");
-        DirectedRoad[] route=[side,scene.Route[1],main];
+        RouteEdge[] route=[side,scene.Route[1],main];
         var lanes=new LaneRoutePlanner().Build(route);
         Assert.Empty(LaneContractionView.Build(route,index).Select([],lanes));
         var kept=Assert.Single(Guidance([scene.Action],route,lanes,index));
@@ -92,7 +92,7 @@ public sealed class AuxiliaryLaneDirectionTests
         var scene=Corridor([0,1],[2],[2],length);
         var index=AuxiliaryLaneIndex.Build(new NativeLaneGraph(scene.Graph),TestContext.Current.CancellationToken);
         var side=scene.Graph.Single(e=>e.StartNodeUid==99);var main=scene.Graph.Single(e=>e.Id=="prefab:2:0:2");
-        DirectedRoad[] route=[side,scene.Route[1],main];
+        RouteEdge[] route=[side,scene.Route[1],main];
         var lanes=new LaneRoutePlanner().Build(route);
         var candidates=LaneContractionView.Build(route,index).Select([],lanes);
         Assert.Equal(expected,candidates.Count==1);
@@ -120,7 +120,7 @@ public sealed class AuxiliaryLaneDirectionTests
         Assert.Equal(turn,Assert.Single(Guidance([turn],scene.Route,new([],[],true,null),index)));
     }
 
-    private sealed record Scene(DirectedRoad[] Route,DirectedRoad[] Graph,NavigationManeuver Action,double[] Offsets);
+    private sealed record Scene(RouteEdge[] Route,RouteEdge[] Graph,NavigationManeuver Action,double[] Offsets);
     private static Scene Corridor(int[] mainOrders,int[] addedOrders,int[] exitOrders,float length=200)
     {
         int count=mainOrders.Concat(addedOrders).Max()+1;
@@ -130,21 +130,21 @@ public sealed class AuxiliaryLaneDirectionTests
                 {NativeBranchSignal=ForkSignal.None,CurveBlinkers=[LaneBlinker.NoBlinker],CurveStartPointIndices=[0]};
         var own=mainOrders.Select((order,i)=>Lane(1,10,11,i,order,mainOrders.Length,count,i,order)).ToArray();
         var side=addedOrders.Select((order,i)=>Lane(1,99,11,i,order,addedOrders.Length,count,i,order)).ToArray();
-        var birth=new DirectedRoad("prefab:1:0:1",10,11,[new(0,0,0),new(100,0,0)])
+        var birth=new RouteEdge("prefab:1:0:1",10,11,[new(0,0,0),new(100,0,0)])
         {
             LanePaths=own,
             LaneConnections=[..own.Select(p=>new LaneConnection(10,p.EntryLane,11,p.ExitLane)),
                 ..side.Select(p=>new LaneConnection(99,p.EntryLane,11,p.ExitLane))],
             JoinPriority=new(10,[],[],20,"fixture: selected road is the proven main entrance")
         };
-        var sideBirth=new DirectedRoad("prefab:1:2:1",99,11,[new(80,0,20),new(100,0,0)]){LanePaths=side};
-        var road=new DirectedRoad("corridor",11,20,[new(100,0,0),new(100+length,0,0)]);
+        var sideBirth=new RouteEdge("prefab:1:2:1",99,11,[new(80,0,20),new(100,0,0)]){LanePaths=side};
+        var road=new RouteEdge("corridor",11,20,[new(100,0,0),new(100+length,0,0)]);
         var otherOrders=Enumerable.Range(0,count).Except(exitOrders).ToArray();
         var info=new RoadForkInfo(20,count,
             [new(21,ForkSignal.None,exitOrders,exitOrders,[],true),new(22,ForkSignal.None,otherOrders,otherOrders,[],true)]);
-        var exit=new DirectedRoad("prefab:2:0:1",20,21,[new(100+length,0,0),new(150+length,0,20)])
+        var exit=new RouteEdge("prefab:2:0:1",20,21,[new(100+length,0,0),new(150+length,0,20)])
             {LanePaths=exitOrders.Select((order,i)=>Lane(2,20,21,order,i,count,exitOrders.Length,order,i)).ToArray(),ForkInfo=info};
-        var mainExit=new DirectedRoad("prefab:2:0:2",20,22,[new(100+length,0,0),new(200+length,0,0)])
+        var mainExit=new RouteEdge("prefab:2:0:2",20,22,[new(100+length,0,0),new(200+length,0,0)])
             {LanePaths=otherOrders.Select((order,i)=>Lane(2,20,22,order,i,count,otherOrders.Length,order,i)).ToArray(),ForkInfo=info};
         var instruction=RoadForkRules.Decide(info,21);
         return new([birth,road,exit],[birth,sideBirth,road,exit,mainExit],

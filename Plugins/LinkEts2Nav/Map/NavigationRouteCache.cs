@@ -73,7 +73,7 @@ internal sealed class NavigationRouteCache(GameDataManager data,string indexFile
         // A replan can supersede the route without restarting index construction.
         index??=NavigationSectorIndex.OpenOrBuild(files,data.MapPath,indexFile,stop.Token);
         ferries??=FerryJourneyIndex.Read(data,new GameMapData(NavigationRouteMap.ReadFerries(files,data.MapPath,index,stop.Token)),
-            stop.Token,data.SpeedLimits.ReferenceHalfWidth);
+            stop.Token,data.RoadReferenceHalfWidth);
         token.ThrowIfCancellationRequested();
         var map=NavigationRouteMap.ReadRoute(files,data.MapPath,index,route,token);
         var estimator=data.CreateRouteEstimator(map,ferries,route,token);

@@ -30,7 +30,7 @@ public sealed class TrafficSignalBinder
     public const float MaximumWaitingDistance=25;
     private TruckLib.ScsMap.Map? previousMap;
     private RoadPathSource? paths;
-    private IReadOnlyList<DirectedRoad>? previousPaths;
+    private IReadOnlyList<RouteEdge>? previousPaths;
     private NativeLaneGraph? throughTraffic;
 
     internal void Reset()

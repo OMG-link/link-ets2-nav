@@ -7,10 +7,10 @@ namespace LinkEts2Nav.Map;
 /// <summary>Preserves every reachable input/output lane pair and a compatible representative path.</summary>
 public static class PrefabPathGeometry
 {
-    public static IReadOnlyList<DirectedRoad> Build(Prefab prefab,PrefabDescriptor descriptor)
+    public static IReadOnlyList<RouteEdge> Build(Prefab prefab,PrefabDescriptor descriptor)
         => BuildNavigation(prefab, descriptor, []).Paths;
 
-    internal static (IReadOnlyList<DirectedRoad> Paths, NativeLaneGeometry? Geometry) BuildNavigation(
+    internal static (IReadOnlyList<RouteEdge> Paths, NativeLaneGeometry? Geometry) BuildNavigation(
         Prefab prefab, PrefabDescriptor descriptor, IReadOnlyList<NativeContinuationOverride> continuityOverrides)
     {
         int count=descriptor.Nodes.Count;
@@ -26,7 +26,7 @@ public static class PrefabPathGeometry
             .ToDictionary(i=>i,i=>PrefabCurvePathfinder.FindEach(descriptor,i,targets,prefab.Uid));
         var laneConnections=PrefabLaneTopology.Build(prefab,descriptor);
         var junction=PrefabJunctionClassifier.Analyze(descriptor);
-        var result=new List<DirectedRoad>();
+        var result=new List<RouteEdge>();
         Dictionary<int,int> Order(int node,bool input)
         {
             var lines=input?control[node].InputLines:control[node].OutputLines;
@@ -106,7 +106,7 @@ public static class PrefabPathGeometry
         return (result, nativeGeometry);
     }
 
-    internal static DirectedRoad WithObservedLane(DirectedRoad edge,PrefabLanePath lane)
+    internal static RouteEdge WithObservedLane(RouteEdge edge,PrefabLanePath lane)
     {
         var geometry=lane.NativeGeometry!;
         var entry=geometry.Curves.First(c=>c.Index==lane.CurveIndices[0]).StartTangent;

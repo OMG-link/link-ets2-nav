@@ -4,7 +4,7 @@ namespace LinkEts2Nav.Map;
 
 internal readonly record struct LimitEdgeKey(string Id,ulong Start,ulong End)
 {
-    public static LimitEdgeKey Of(DirectedRoad road)=>new(road.Id,road.StartNodeUid,road.EndNodeUid);
+    public static LimitEdgeKey Of(RouteEdge road)=>new(road.Id,road.StartNodeUid,road.EndNodeUid);
 }
 
 /// <summary>A sign projected onto one directed road/PPD connection, not a propagated speed interval.</summary>
@@ -47,12 +47,12 @@ internal sealed class DirectedSignEvents(IReadOnlyList<PrefabLanePath> lanes, bo
 public sealed class ProjectedSignIndex
 {
     private readonly IReadOnlyDictionary<LimitEdgeKey,DirectedSignEvents> events;
-    private readonly IReadOnlyDictionary<LimitEdgeKey,LimitRoad?> metadata;
+    private readonly IReadOnlyDictionary<LimitEdgeKey,RoadSpeedContext?> metadata;
     internal ProjectedSignIndex(IReadOnlyDictionary<LimitEdgeKey,DirectedSignEvents> events,
-        IReadOnlyDictionary<LimitEdgeKey,LimitRoad?> metadata)
+        IReadOnlyDictionary<LimitEdgeKey,RoadSpeedContext?> metadata)
     {this.events=events;this.metadata=metadata;}
-    public IReadOnlyList<ProjectedLimitSign> On(DirectedRoad road)=>events.GetValueOrDefault(LimitEdgeKey.Of(road))?.On(road.ObservedLane)??[];
-    internal bool ShareNativeStation(DirectedRoad road,string first,string second)
+    public IReadOnlyList<ProjectedLimitSign> On(RouteEdge road)=>events.GetValueOrDefault(LimitEdgeKey.Of(road))?.On(road.ObservedLane)??[];
+    internal bool ShareNativeStation(RouteEdge road,string first,string second)
     {
         if(road.ObservedLane is not null||road.LanePaths.Count<2)return true;
         if(!events.TryGetValue(LimitEdgeKey.Of(road),out var edge))return false;
@@ -65,6 +65,6 @@ public sealed class ProjectedSignIndex
         }
         return false;
     }
-    internal LimitRoad? Context(DirectedRoad road)=>metadata.GetValueOrDefault(LimitEdgeKey.Of(road));
-    internal bool Contains(DirectedRoad road)=>events.TryGetValue(LimitEdgeKey.Of(road),out var edge)&&edge.Contains(road.ObservedLane);
+    internal RoadSpeedContext? Context(RouteEdge road)=>metadata.GetValueOrDefault(LimitEdgeKey.Of(road));
+    internal bool Contains(RouteEdge road)=>events.TryGetValue(LimitEdgeKey.Of(road),out var edge)&&edge.Contains(road.ObservedLane);
 }

@@ -9,7 +9,7 @@ public sealed class LaneNavigationTests
 {
     private static PrefabLanePath Lane(ulong entry,ulong exit,int from,int to,int curve,double length=20)
         => new(1,entry,exit,from,to,from,to,3,3,[curve],[new(from,0,0),new(to,0,20)],length);
-    private static DirectedRoad Edge(string id,ulong entry,ulong exit,params PrefabLanePath[] paths)
+    private static RouteEdge Edge(string id,ulong entry,ulong exit,params PrefabLanePath[] paths)
         => new(id,entry,exit,[new(0,0,0),new(0,0,20)]){LanePaths=paths};
     [Fact]
     public void SelectsWholeRouteToKeepTheRequiredLaneRatherThanShortestLocalChoice()
@@ -61,7 +61,7 @@ public sealed class LaneNavigationTests
     public void WrongLaneBoundaryViolatesTheEntryContractBeforePositionOrCacheProcessing(bool wrongEntry)
     {
         var planner=new LaneRoutePlanner();var edge=Edge("prefab:A:0:1",10,20,Lane(10,20,0,0,1));
-        DirectedRoad[] route=[edge];Assert.True(planner.Build(route).Complete);
+        RouteEdge[] route=[edge];Assert.True(planner.Build(route).Complete);
         route[0]=edge with{LanePaths=[Lane(wrongEntry?99UL:10UL,wrongEntry?20UL:99UL,0,0,1)]};
         var failure=Assert.Throws<NavigationContractException>(()=>planner.Build(route));
         Assert.Contains("prefab:A:0:1",failure.Message);
@@ -78,7 +78,7 @@ public sealed class LaneNavigationTests
     public void DiscontinuousHistoryIsRejectedBeforeReusingTheCachedStaticPlan()
     {
         var planner=new LaneRoutePlanner();
-        DirectedRoad[] route=[Edge("roadA",1,2),Edge("roadB",2,3),Edge("prefab:A:0:1",3,4,Lane(3,4,0,0,1))];
+        RouteEdge[] route=[Edge("roadA",1,2),Edge("roadB",2,3),Edge("prefab:A:0:1",3,4,Lane(3,4,0,0,1))];
         Assert.True(planner.Build(route).Complete);
         route[1]=route[1] with{StartNodeUid=99};
         Assert.Throws<ArgumentException>(()=>planner.Build(route));
@@ -112,9 +112,9 @@ public sealed class LaneNavigationTests
     {
         var left=Lane(10,20,0,0,1,10) with {Points=[new(0,0,20),new(0,0,40)]};
         var right=Lane(10,20,1,0,2,30) with {Points=[new(3.5f,0,20),new(0,0,40)]};
-        var road=new DirectedRoad("road",5,10,[new(0,0,0),new(0,0,20)]);
+        var road=new RouteEdge("road",5,10,[new(0,0,0),new(0,0,20)]);
         var edge=Edge("prefab:A:0:1",10,20,left,right);
-        DirectedRoad[] route=[road,edge];var planner=new LaneRoutePlanner();
+        RouteEdge[] route=[road,edge];var planner=new LaneRoutePlanner();
         var chosen=planner.Build(route);
         Assert.Equal(0,Assert.Single(chosen.Sections).Path.EntryLane);
         Assert.Same(chosen,planner.Build(route));

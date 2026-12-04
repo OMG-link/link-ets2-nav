@@ -9,12 +9,12 @@ public sealed class UndeterminedCountryLimitTests
      Func<MapQueryResult<string>>? countryQuery=null)
  {
   var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,Vector3.Zero,new(1000,0,0),default);
-  var geometry=new DirectedRoad(road.Uid.ToString("X16"),road.Node.Uid,road.ForwardNode.Uid,[Vector3.Zero,new(1000,0,0)]);
+  var geometry=new RouteEdge(road.Uid.ToString("X16"),road.Node.Uid,road.ForwardNode.Uid,[Vector3.Zero,new(1000,0,0)]);
   var index=RoadCountryIndex.Build(map,new Dictionary<byte,string>());
-  var metadata=new LimitRoad(geometry,speedClass){CountryQuery=countryQuery??(()=>index.QueryCountry(road.Uid))};
+  var metadata=new RoadSpeedContext(geometry,speedClass){CountryQuery=countryQuery??(()=>index.QueryCountry(road.Uid))};
   LimitRegion[] regions=urban||area.HasValue?[new("area",[new(600,0,-10),new(800,0,-10),new(800,0,10),new(600,0,10)],0,urban,area)]:[];
   LimitSign[] signs=posted.HasValue?[new("posted",new(200,0,1),Vector3.UnitX,false,new(SetKph:posted))]:[];
-  var data=new SpeedLimitData(new Dictionary<ulong,LimitRoad>{{road.Uid,metadata}},signs,regions,
+  var data=new SpeedLimitData(new Dictionary<ulong,RoadSpeedContext>{{road.Uid,metadata}},signs,regions,
       new Dictionary<string,TruckSpeedLimit>(),null);
   var resolver=new SpeedLimitResolver(ProjectedSignBuilder.Build(data,[]),new RoadPathSource(map));
   return resolver.ResolveOnPath(Vector3.Zero,Vector3.UnitX,100,new("camera",new(700,0,0),Vector3.UnitX),[geometry]);

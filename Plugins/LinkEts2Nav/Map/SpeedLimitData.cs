@@ -13,19 +13,31 @@ public sealed record LimitSign(string Id, Vector3 Position, Vector3 Direction, b
     public string? RoadId { get; init; }
     public bool OwnershipAmbiguous { get; init; }
 }
-public sealed record LimitRoad(DirectedRoad Geometry, string? SpeedClass)
+public sealed record RoadSpeedContext(RouteEdge Geometry, string? SpeedClass)
 {
+    internal RoadNavigationData? Navigation { get; init; }
+
+    internal static RoadSpeedContext From(RoadNavigationData navigation)
+        => new(navigation.Edge(forward: true), navigation.Forward.SpeedClass ?? navigation.Backward.SpeedClass)
+        {
+            Navigation = navigation,
+            SingleTrack = navigation.SingleTrack,
+            ForwardTraffic = navigation.Forward.LaneCount != 0,
+            ReverseTraffic = navigation.Backward.LaneCount != 0,
+            DirectionalClasses = new(navigation.Forward.SpeedClass, navigation.Backward.SpeedClass),
+            CountryQuery = navigation.QueryCountry
+        };
     public bool SingleTrack { get; init; }
     public bool ForwardTraffic { get; init; } = true;
     public bool ReverseTraffic { get; init; } = true;
     public DirectionalSpeedClasses? DirectionalClasses { get; init; }
-    public string? ClassFor(DirectedRoad directed) => DirectionalClasses is null?SpeedClass:
+    public string? ClassFor(RouteEdge directed) => DirectionalClasses is null?SpeedClass:
         directed.StartNodeUid==Geometry.StartNodeUid&&directed.EndNodeUid==Geometry.EndNodeUid?DirectionalClasses.Forward:
         directed.StartNodeUid==Geometry.EndNodeUid&&directed.EndNodeUid==Geometry.StartNodeUid?DirectionalClasses.Reverse:null;
     private string? country;
     private Func<MapQueryResult<string>>? countryQuery;
     // Explicit country metadata remains useful to callers constructing their own
-    // LimitRoad values. Loaded game roads provide the native query instead.
+    // RoadSpeedContext values. Loaded game roads provide the native query instead.
     public string? Country { get=>country; init {country=value;countryQuery=null;} }
     internal Func<MapQueryResult<string>>? CountryQuery { init=>countryQuery=value; }
     public bool CountryUncertain { get; init; }
@@ -96,7 +108,7 @@ public sealed record LimitRegion(string Id, IReadOnlyList<Vector3> Points, float
 }
 public sealed record TruckSpeedLimit(int Rural, int Urban, int Maximum);
 public sealed record SpeedLimitData(
-    IReadOnlyDictionary<ulong,LimitRoad> Roads, IReadOnlyList<LimitSign> Signs,
+    IReadOnlyDictionary<ulong,RoadSpeedContext> Roads, IReadOnlyList<LimitSign> Signs,
     IReadOnlyList<LimitRegion> Regions, IReadOnlyDictionary<string,TruckSpeedLimit> Limits,
     string? Country, string? Error = null)
 {
@@ -106,7 +118,7 @@ public sealed record SpeedLimitData(
         => SignProjections is not null || Error is not null ? this
             : throw new NavigationContractException("The active map window has no prepared sign projection.");
     public IReadOnlyList<string> Diagnostics { get; init; } = [];
-    public static SpeedLimitData Empty { get; } = new(new Dictionary<ulong,LimitRoad>(),[],[],
+    public static SpeedLimitData Empty { get; } = new(new Dictionary<ulong,RoadSpeedContext>(),[],[],
         new Dictionary<string,TruckSpeedLimit>(),null,"Speed limit resources have not loaded");
 }
 public sealed record SpeedLimitResult(int? Kph, string Reason)

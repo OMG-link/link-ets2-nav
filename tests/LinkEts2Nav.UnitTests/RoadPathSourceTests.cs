@@ -16,7 +16,7 @@ public sealed class RoadPathSourceTests
     private static RouteSnapshot Route(params (ulong Uid, float Distance)[] nodes) =>
         RouteSnapshot.Parse(nodes.Select(node => new RouteNode(node.Uid, node.Distance, node.Distance / 20)), Now);
 
-    private static DirectedRoad Passage(ulong owner, ulong entry, ulong exit, float z, params float[] laneOffsets)
+    private static RouteEdge Passage(ulong owner, ulong entry, ulong exit, float z, params float[] laneOffsets)
     {
         var reference = new[] { Point(0, z), Point(50, z) };
         return new($"prefab:{owner:X16}:{entry}:{exit}", entry, exit, reference)
@@ -323,7 +323,7 @@ public sealed class RoadPathSourceTests
     public void PathsToDifferentExitsMayUseTheSamePhysicalIncomingCurve()
     {
         var route = Route((1, 50), (2, 0));
-        DirectedRoad Branch(ulong exit, int branch, float z)
+        RouteEdge Branch(ulong exit, int branch, float z)
         {
             var points = new[] { Point(0), Point(10), Point(10), Point(50, z) };
             var lane = new PrefabLanePath(42, 1, exit, 0, 0, 0, 0, 1, 1, [0, branch], points, 50)
@@ -361,7 +361,7 @@ public sealed class RoadPathSourceTests
     {
         var map = new GameMap();
         var road = AddRoad(map, Point(0), Point(50));
-        DirectedRoad Port(ulong owner, ulong entry, ulong exit, float from, float to, float offset)
+        RouteEdge Port(ulong owner, ulong entry, ulong exit, float from, float to, float offset)
         {
             var points = new[] { Point(from,offset), Point(to,offset) };
             var lane = new PrefabLanePath(owner, entry, exit, 0, 0, 0, 0, 1, 1, [0], points, to-from);
@@ -400,7 +400,7 @@ public sealed class RoadPathSourceTests
     public void RepeatedPhysicalLaneCanSupplyEvidenceInItsNextLiveVisit()
     {
         var forward = Passage(42, 1, 2, 0, 0);
-        var back = new DirectedRoad("prefab:000000000000002B:1:0", 2, 1, [Point(50),Point(0)]);
+        var back = new RouteEdge("prefab:000000000000002B:1:0", 2, 1, [Point(50),Point(0)]);
         using var source = new RoadPathSource(new GameMap(), [forward, back]);
         var sdk = Route((1,150),(2,100),(1,50),(2,0));
         var matched = source.MatchRoutePosition(Point(25), Vector3.UnitX, sdk, currentNodeIndex: 3);
@@ -413,7 +413,7 @@ public sealed class RoadPathSourceTests
     [InlineData(5, 0, false)]
     public void SharedNativeCurveUsesTheSelectedPassagesGrade(float routeY, float otherY, bool matches)
     {
-        DirectedRoad Graded(ulong exit, float y)
+        RouteEdge Graded(ulong exit, float y)
         {
             var points = new[] { Point(0, y:y), Point(50, y:y) };
             var lane = new PrefabLanePath(42, 1, exit, 0, 0, 0, 0, 1, 1, [7], points, 50);
@@ -435,7 +435,7 @@ public sealed class RoadPathSourceTests
         var copy = published.ToArray();
         var component = Assert.Single(copy);
         Assert.Throws<NotSupportedException>(() => ((IList<RouteComponent>)published).Clear());
-        Assert.False((object)component is IList<DirectedRoad>);
+        Assert.False((object)component is IList<RouteEdge>);
         Assert.Throws<NotSupportedException>(() => ((IList<(int Start, int End)>)component.SourceNodeRanges)[0] = (1,0));
 
         var rebuilt = Assert.Single(source.GetRouteComponents(Route((3,50),(4,0))));
@@ -458,7 +458,7 @@ public sealed class RoadPathSourceTests
         var owner = sharedPort ? 42UL : 43UL;
         var from = sharedPort ? 1UL : 4UL;
         var points = new[] {Point(0),Point(50,.5f)};
-        var other = new DirectedRoad($"prefab:{owner:X16}:0:2", from, 3, points)
+        var other = new RouteEdge($"prefab:{owner:X16}:0:2", from, 3, points)
         {
             LanePaths = [new(owner,from,3,0,0,0,0,1,1,[9],points,50)]
         };
@@ -474,7 +474,7 @@ public sealed class RoadPathSourceTests
     {
         var map = new GameMap();
         var road = AddRoad(map, Point(0), Point(50));
-        DirectedRoad Anchor(ulong owner, ulong from, ulong to, float x, float offset)
+        RouteEdge Anchor(ulong owner, ulong from, ulong to, float x, float offset)
         {
             var points = new[] {Point(x,offset), Point(x+10,offset)};
             var lane = new PrefabLanePath(owner,from,to,0,0,0,0,1,1,[0],points,10);

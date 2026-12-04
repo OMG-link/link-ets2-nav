@@ -5,7 +5,7 @@ namespace LinkEts2Nav.Core;
 /// <summary>Route mileage counts actual edge segments, never artificial links across a shared interface.</summary>
 public static class RouteGeometry
 {
-    public static double Length(DirectedRoad edge)
+    public static double Length(RouteEdge edge)
     {
         double length = 0;
         for (int i = 1; i < edge.Points.Count; i++)

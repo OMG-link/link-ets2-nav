@@ -37,9 +37,9 @@ internal static class ReplayFixtureDriver
         }
     }
 
-    private static (SpeedLimitResolver Resolver, DirectedRoad[] Path) RestorePath(SpeedReplayPath path, RoadPathSource map)
+    private static (SpeedLimitResolver Resolver, RouteEdge[] Path) RestorePath(SpeedReplayPath path, RoadPathSource map)
     {
-        var geometry = path.Edges.Select(edge => new DirectedRoad(edge.Id, edge.Start, edge.End, edge.Points)
+        var geometry = path.Edges.Select(edge => new RouteEdge(edge.Id, edge.Start, edge.End, edge.Points)
         {
             SegmentStarts = edge.SegmentStarts,
             ReferenceHalfWidthMeters = edge.HalfWidth,
@@ -47,7 +47,7 @@ internal static class ReplayFixtureDriver
             ProjectionLanes = edge.ProjectionLanes.Select(lane => (lane.Lane.Restore(), lane.Stations)).ToArray()
         }).ToArray();
         var projections = new Dictionary<LimitEdgeKey, DirectedSignEvents>();
-        var metadata = new Dictionary<LimitEdgeKey, LimitRoad?>();
+        var metadata = new Dictionary<LimitEdgeKey, RoadSpeedContext?>();
         foreach (var group in geometry.Zip(path.Edges)
             .Where(pair => pair.Second.HasSignProjection).GroupBy(pair => LimitEdgeKey.Of(pair.First)))
         {
@@ -59,7 +59,7 @@ internal static class ReplayFixtureDriver
             events.Sort();
             projections.Add(group.Key, events);
         }
-        var data = new SpeedLimitData(new Dictionary<ulong, LimitRoad>(), [], path.Regions, path.Limits, null)
+        var data = new SpeedLimitData(new Dictionary<ulong, RoadSpeedContext>(), [], path.Regions, path.Limits, null)
         {
             SignProjections = new(projections, metadata),
             RegionIndex = new(path.Regions)

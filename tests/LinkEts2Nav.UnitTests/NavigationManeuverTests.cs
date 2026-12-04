@@ -8,14 +8,14 @@ namespace LinkEts2Nav.UnitTests;
 public sealed class NavigationManeuverTests
 {
     private static Vector3 P(float x, float z) => new(x, 0, z);
-    private static DirectedRoad R(string id, ulong start, ulong end, params Vector3[] points)
+    private static RouteEdge R(string id, ulong start, ulong end, params Vector3[] points)
         => new(id, start, end, points) {
             // Short synthetic connections describe only the outgoing leg;
             // their independent native entry direction is southbound.
             NativeEntryTangent=id.StartsWith("prefab:")&&points.Length<4?-Vector3.UnitZ:null,
             NativeExitTangent=id.StartsWith("prefab:")&&points.Length<4?points[^1]-points[0]:null };
     // Synthetic confirmed crossing: branches share a prefab, with explicit PPD classification.
-    private static DirectedRoad J(string id, ulong start, ulong end, params Vector3[] points)
+    private static RouteEdge J(string id, ulong start, ulong end, params Vector3[] points)
         => R($"prefab:{start}:0:{end}", start, end, points) with { Junction = new(2, 2, 1) };
     private static readonly NavigationManeuverDetector Detector = new();
 
@@ -37,7 +37,7 @@ public sealed class NavigationManeuverTests
         var connections=new List<LaneConnection>{new(2,5,3,0),new(2,1,3,1),new(7,3,3,0)};
         if(!missingConnection)connections.Add(new(2,3,4,0));
         if(allThrough)connections.Add(new(2,3,3,2));
-        PrefabLanePath Lane(DirectedRoad passage,int order,int exit)=>new(2,2,passage.EndNodeUid,slots[order],exit,
+        PrefabLanePath Lane(RouteEdge passage,int order,int exit)=>new(2,2,passage.EndNodeUid,slots[order],exit,
             order,exit,3,3,[order],passage.Points,RouteGeometry.Length(passage)){NativeGeometry=geometry};
         through=through with{LaneConnections=connections,LanePaths=Enumerable.Range(0,allThrough?3:2).Select(i=>Lane(through,i,i)).ToArray()};
         right=right with{LaneConnections=connections,LanePaths=[Lane(right,2,0)]};
@@ -204,7 +204,7 @@ public sealed class NavigationManeuverTests
         var road = R("entry", 1, 2, P(0, 0), P(0, -100));
         var bridge = R("prefab:KNOWN:0:1", 2, 3, P(0, -100), P(0, -140));
         var beyond = R("beyond", 3, 4, P(0, -140), P(0, -1000));
-        DirectedRoad[] route = [road, bridge, beyond];
+        RouteEdge[] route = [road, bridge, beyond];
         Assert.Empty(Detector.FindSequence(route, 20, route, out double confirmed));
         Assert.Equal(1000, confirmed);
     }
@@ -226,7 +226,7 @@ public sealed class NavigationManeuverTests
         var entry = R("entry", 1, 2, P(0, 0), P(0, -100));
         var bridge = R("prefab:KNOWN:0:1", 2, 3, P(offset, -100), P(offset, -140));
         var beyond = R("beyond", 3, 4, P(0, -140), P(0, -1000));
-        DirectedRoad[] route = [entry, bridge, beyond];
+        RouteEdge[] route = [entry, bridge, beyond];
         Assert.Empty(Detector.FindSequence(route, 20, route, out double confirmed));
         Assert.Equal(1000, confirmed);
     }
@@ -258,18 +258,18 @@ public sealed class NavigationManeuverTests
         var middle = R("middle", 3, 5, P(0, -40), P(0, -140));
         var farTurn = R("far-turn", 5, 6, P(0, -140), P(-100, -140));
         var farStraight = R("far-straight", 5, 7, P(0, -140), P(0, -240));
-        var graph = new List<DirectedRoad> { entry, near, nearOther, middle, farTurn, farStraight };
+        var graph = new List<RouteEdge> { entry, near, nearOther, middle, farTurn, farStraight };
         if (invalidAlternativeDirection)
             graph.Add(R("vertical-exit", 4, 8, P(40, 0), new Vector3(40, 20, 0)));
         // The other near exit has invalid curve geometry or no usable horizontal direction.
         Assert.Null(Detector.FindNext([entry, near, middle, farTurn], 0, graph));
     }
 
-    private static DirectedRoad JExitAt(string id, ulong node, double angle)
+    private static RouteEdge JExitAt(string id, ulong node, double angle)
         => ExitAt(id, node, angle) with { Id = $"prefab:2:0:{node}", Junction = new(2, 2, 1),
             NativeEntryTangent=-Vector3.UnitZ,NativeExitTangent=P((float)Math.Sin(angle*Math.PI/180),-(float)Math.Cos(angle*Math.PI/180)) };
 
-    private static DirectedRoad ExitAt(string id,ulong node,double angle)
+    private static RouteEdge ExitAt(string id,ulong node,double angle)
     {
         double radians = angle * Math.PI / 180;
         return R(id,2,node,P(0,-100),P((float)(100*Math.Sin(radians)),(float)(-100-100*Math.Cos(radians))));
@@ -369,14 +369,14 @@ public sealed class NavigationManeuverTests
         var entry = R("entry", 1, 2, P(0, 100), P(0, 0));
         var straight = J("straight", 2, 3, P(0, 0), P(0, -100));
         var side = J("side", 2, 4, P(0, 0), P(100, 0));
-        DirectedRoad[] fork = [entry, straight, side];
-        DirectedRoad[] forced = [entry, straight];
+        RouteEdge[] fork = [entry, straight, side];
+        RouteEdge[] forced = [entry, straight];
         Assert.False(Detector.FindNext([entry, straight], 0, fork)!.IsMainRoadContinuation);
         Assert.True(Detector.FindNext([entry, straight], 0, forced)!.IsMainRoadContinuation);
         Assert.False(Detector.FindNext([entry, straight], 0, fork)!.IsMainRoadContinuation);
     }
 
-    private static (DirectedRoad[] Route, DirectedRoad[] Graph) AdjacentTurns()
+    private static (RouteEdge[] Route, RouteEdge[] Graph) AdjacentTurns()
     {
         var entry = R("entry", 1, 2, P(0, 100), P(0, 0));
         var first = R("prefab:FIRST:0:1", 2, 3, P(0, 0), P(0, -1),
@@ -398,8 +398,8 @@ public sealed class NavigationManeuverTests
         var firstSide = J("first-side", 2, 4, P(0, -100), P(100, -100));
         var selected = J("selected", 3, 5, P(0, -200), P(-100, -200));
         var secondStraight = J("second-straight", 3, 6, P(0, -200), P(0, -300));
-        DirectedRoad[] route = [entry, middle, selected];
-        DirectedRoad[] graph = [entry, middle, firstSide, selected, secondStraight];
+        RouteEdge[] route = [entry, middle, selected];
+        RouteEdge[] graph = [entry, middle, firstSide, selected, secondStraight];
         var sequence = Detector.FindSequence(route, 10, graph);
         Assert.Equal(new[] { ManeuverKind.Straight, ManeuverKind.TurnLeft }, sequence.Select(m => m.Kind));
         Assert.Equal(new[] { 90d, 190d }, sequence.Select(m => m.DistanceMeters));
@@ -416,8 +416,8 @@ public sealed class NavigationManeuverTests
         var brokenSide = J("broken-side", 3, 6, P(float.NaN, -200), P(100, -200));
         var farTurn = J("far-turn", 5, 7, P(0, -300), P(-100, -300));
         var farStraight = J("far-straight", 5, 8, P(0, -300), P(0, -400));
-        DirectedRoad[] route = [entry, middle, beyond, farTurn];
-        DirectedRoad[] graph = [entry, middle, firstSide, beyond, brokenSide, farTurn, farStraight];
+        RouteEdge[] route = [entry, middle, beyond, farTurn];
+        RouteEdge[] graph = [entry, middle, firstSide, beyond, brokenSide, farTurn, farStraight];
         var sequence = Detector.FindSequence(route, 0, graph);
         Assert.Equal(ManeuverKind.Straight, Assert.Single(sequence).Kind);
         Assert.Equal(sequence[0], Detector.FindNext(route, 0, graph));
@@ -460,8 +460,8 @@ public sealed class NavigationManeuverTests
         var straight = R("straight", 4, 6, P(0, -60), P(0, -160));
         var laterTurn = J("later-turn", 5, 7, P(-141, -1), P(-141, -101)) with{NativeEntryTangent=-Vector3.UnitX};
         var laterStraight = J("later-straight", 5, 8, P(-141, -1), P(-241, -1)) with{NativeEntryTangent=-Vector3.UnitX};
-        DirectedRoad[] route = [entry, circular, exit, laterTurn];
-        DirectedRoad[] graph = [entry, circular, alternative, exit, straight, laterTurn, laterStraight];
+        RouteEdge[] route = [entry, circular, exit, laterTurn];
+        RouteEdge[] graph = [entry, circular, alternative, exit, straight, laterTurn, laterStraight];
         var sequence = Detector.FindSequence(route, 0, graph, out double confirmed);
         Assert.Equal(new[] { ManeuverKind.TurnLeft, ManeuverKind.TurnRight }, sequence.Select(action => action.Kind));
         Assert.Equal(route.Sum(RouteGeometry.Length), confirmed, .001);
@@ -500,7 +500,7 @@ public sealed class NavigationManeuverTests
             new(1, P(10, 0), end, -Vector3.UnitZ, exit, [], [])
         ]);
         LaneConnection[] lanes = [new(2, 0, 3, 0), new(4, 0, 3, 0)];
-        DirectedRoad Passage(ulong entry, int curve, Vector3 start)
+        RouteEdge Passage(ulong entry, int curve, Vector3 start)
         {
             Vector3[] points = [start, end];
             return R($"prefab:TIED:{curve}:2", entry, 3, points) with

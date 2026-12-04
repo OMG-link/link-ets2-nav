@@ -14,7 +14,7 @@ public sealed class NavigationRuntimeTests
         var incoming=Road.Add(map,new(0,0,0),new(0,0,700),default);
         var right=Road.Add(map,new(-30,0,730),new(-600,0,730),default);
         var straight=Road.Add(map,new(0,0,760),new(0,0,1300),default);
-        DirectedRoad[] links=[
+        RouteEdge[] links=[
             new("prefab:ABC:0:1",incoming.ForwardNode.Uid,right.Node.Uid,
                 [new(0,0,700),new(0,0,710),new(-10,0,725),new(-30,0,730)]) { Junction = new(2, 2, 1),NativeEntryTangent=Vector3.UnitZ,NativeExitTangent=-Vector3.UnitX },
             new("prefab:ABC:0:2",incoming.ForwardNode.Uid,straight.Node.Uid,[new(0,0,700),new(0,0,760)]) { Junction = new(2, 2, 1),NativeEntryTangent=Vector3.UnitZ,NativeExitTangent=Vector3.UnitZ }];
@@ -36,8 +36,8 @@ public sealed class NavigationRuntimeTests
     public void NarrowRoadUsesSharedEnvironmentPipelineBeforeItsEntrance()
     {
         var scene=Scene();var right=scene.Map.Map.MapItems.Values.OfType<Road>().Single(r=>r.Node.Position.X==-30);
-        var geometry=new DirectedRoad(right.Uid.ToString("X16"),right.Node.Uid,right.ForwardNode.Uid,[right.Node.Position,right.ForwardNode.Position]);
-        var nearby=scene.Map with{SpeedLimits=new(new Dictionary<ulong,LimitRoad>{{right.Uid,new(geometry,"local_road"){SingleTrack=true}}},[],[],new Dictionary<string,TruckSpeedLimit>(),null)};
+        var geometry=new RouteEdge(right.Uid.ToString("X16"),right.Node.Uid,right.ForwardNode.Uid,[right.Node.Position,right.ForwardNode.Position]);
+        var nearby=scene.Map with{SpeedLimits=new(new Dictionary<ulong,RoadSpeedContext>{{right.Uid,new(geometry,"local_road"){SingleTrack=true}}},[],[],new Dictionary<string,TruckSpeedLimit>(),null)};
         var guidance=new GuidanceCoordinator();var queued=new List<QueuedGuidanceSpeech>();guidance.Queued+=queued.Add;
         var runtime=new NavigationRuntime(guidance:guidance);
         foreach(float z in new[]{0f,300f,600f})
@@ -53,8 +53,8 @@ public sealed class NavigationRuntimeTests
     {
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,new(0,0,0),new(0,0,1000),default);
         var route=RouteSnapshot.Parse([new(road.Node.Uid,1000,50),new(road.ForwardNode.Uid,100,5)],Now);
-        var geometry=new DirectedRoad(road.Uid.ToString("X16"),road.Node.Uid,road.ForwardNode.Uid,[new(0,0,0),new(0,0,1000)]);
-        var limits=new SpeedLimitData(new Dictionary<ulong,LimitRoad>{{road.Uid,new(geometry,"local_road")}},
+        var geometry=new RouteEdge(road.Uid.ToString("X16"),road.Node.Uid,road.ForwardNode.Uid,[new(0,0,0),new(0,0,1000)]);
+        var limits=new SpeedLimitData(new Dictionary<ulong,RoadSpeedContext>{{road.Uid,new(geometry,"local_road")}},
             [new("city-start",new(2,0,600),Vector3.UnitZ,false,new(Urban:true))],[],new Dictionary<string,TruckSpeedLimit>(),null);
         var scene=new NearbyMapSnapshot(map,[],[],[]){SpeedLimits=ProjectedSignBuilder.Build(limits,[],TestContext.Current.CancellationToken)};
         await using var playback=new GuidancePlaybackManager(null,new CallbackPlayer(_=>{}),()=>null);
@@ -97,7 +97,7 @@ public sealed class NavigationRuntimeTests
         var after = Road.Add(map, new(0, 0, distance+100), new(0, 0, distance+2100), default);
         ulong entry = approach.ForwardNode.Uid, exit = after.Node.Uid;
         LaneConnection[] lanes = [new(entry, 0, exit, 0), new(42, 0, exit, 1)];
-        DirectedRoad main = new("prefab:ABC:0:1", entry, exit,
+        RouteEdge main = new("prefab:ABC:0:1", entry, exit,
             [new(0, 0, distance), new(0, 0, distance), new(0, 0, distance+50),
              new(0, 0, distance+100), new(0, 0, distance+100)])
             { LaneConnections = lanes, NativeEntryTangent = Vector3.UnitZ, NativeExitTangent = Vector3.UnitZ };
@@ -193,7 +193,7 @@ public sealed class NavigationRuntimeTests
         straight.ForwardNode.Position=new(0,0,1200);
         var turn=Road.Add(map,new(-40,0,1240),new(-600,0,1240),default);
         var continuation=Road.Add(map,new(0,0,1260),new(0,0,1600),default);
-        DirectedRoad[] links=[..scene.Map.PrefabPaths.Where(p=>hasChoice || p.EndNodeUid==straight.Node.Uid),
+        RouteEdge[] links=[..scene.Map.PrefabPaths.Where(p=>hasChoice || p.EndNodeUid==straight.Node.Uid),
             new("prefab:DEF:0:1",straight.ForwardNode.Uid,turn.Node.Uid,[new(0,0,1200),new(-40,0,1240)]) { Junction = new(2, 2, 1),NativeEntryTangent=Vector3.UnitZ,NativeExitTangent=-Vector3.UnitX },
             new("prefab:DEF:0:2",straight.ForwardNode.Uid,continuation.Node.Uid,[new(0,0,1200),new(0,0,1260)]) { Junction = new(2, 2, 1),NativeEntryTangent=Vector3.UnitZ,NativeExitTangent=Vector3.UnitZ }];
         var route=RouteSnapshot.Parse([new(incoming.Node.Uid,2000,100),new(incoming.ForwardNode.Uid,1600,80),
@@ -226,7 +226,7 @@ public sealed class NavigationRuntimeTests
         var firstExit=map.MapItems.Values.OfType<Road>().Single(r=>r.ForwardNode.Uid==scene.Route.Nodes[3].Uid);
         var nextExit=Road.Add(map,new(-600,0,770),new(-600,0,1200),default);
         var otherExit=Road.Add(map,new(-640,0,730),new(-1000,0,730),default);
-        DirectedRoad[] links=[..scene.Map.PrefabPaths,
+        RouteEdge[] links=[..scene.Map.PrefabPaths,
             new("prefab:DEF:0:1",firstExit.ForwardNode.Uid,nextExit.Node.Uid,[new(-600,0,730),new(-600,0,770)]) { Junction = new(2, 2, 1),NativeEntryTangent=-Vector3.UnitX,NativeExitTangent=Vector3.UnitZ },
             new("prefab:DEF:0:2",firstExit.ForwardNode.Uid,otherExit.Node.Uid,[new(-600,0,730),new(-640,0,730)]) { Junction = new(2, 2, 1),NativeEntryTangent=-Vector3.UnitX,NativeExitTangent=-Vector3.UnitX }];
         var nearby=scene.Map with{PrefabPaths=links};

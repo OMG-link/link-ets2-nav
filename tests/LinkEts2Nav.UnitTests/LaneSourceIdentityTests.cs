@@ -18,7 +18,7 @@ public sealed class LaneSourceIdentityTests
                 points.Zip(points.Skip(1)).Sum(p=>(double)Vector3.Distance(p.First,p.Second))){NativeGeometry=native,CurveStartPointIndices=Enumerable.Range(0,chain.Length).ToArray()};
         var left=Path(42,1,100,0,0,2,unchanged?[0]:[0,3],unchanged?[new(0,0,-4),new(50,0,-4)]:[curves[0].Start,common,new(50,0,-4)],missing?null:geometry);
         var right=Path(42,1,100,1,1,2,[4],[Vector3.Zero,new(50,0,0)],missing?null:geometry);
-        var source=new List<DirectedRoad>{new("prefab:2A:1:100",1,100,left.Points){LanePaths=[left,right]}};
+        var source=new List<RouteEdge>{new("prefab:2A:1:100",1,100,left.Points){LanePaths=[left,right]}};
         if(!unchanged)
         {
             var turn=Path(42,2,100,0,0,1,[1,3],[curves[1].Start,common,new(50,0,-4)],missing?null:geometry);
@@ -76,7 +76,7 @@ public sealed class LaneSourceIdentityTests
             [std.Start,origin,branch.End],60){NativeGeometry=geometry,CurveStartPointIndices=[0,1]};
         var a=Path(0,left);var b=Path(1,right);var seed=Scene();
         var graph=new NativeLaneGraph(seed.Graph.Edges.Where(e=>NativeLaneGraph.Prefab(e)!="2A")
-            .Append(new DirectedRoad("prefab:2A:1:100",1,100,a.Points){LanePaths=[a,b]}).ToArray());
+            .Append(new RouteEdge("prefab:2A:1:100",1,100,a.Points){LanePaths=[a,b]}).ToArray());
         var result=new LaneMergeOriginClassifier(graph).Classify(seed.Ending,10,seed.Main,10);
         Assert.Equal(LaneMergeKind.LaneReduction,result.Kind);
         Assert.Contains(result.Births,birth=>birth.PrefabUid==42&&birth.BranchCurve==4);

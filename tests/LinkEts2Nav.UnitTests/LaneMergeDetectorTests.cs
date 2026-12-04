@@ -6,7 +6,7 @@ using TruckLib.ScsMap;
 namespace LinkEts2Nav.UnitTests;
 public sealed class LaneMergeDetectorTests
 {
-    private static (DirectedRoad Edge,DirectedRoad[] Graph,LaneNavigationPlan Plan) Scene(bool shortApproach=false,bool left=false,double upstream=650,bool curved=false)
+    private static (RouteEdge Edge,RouteEdge[] Graph,LaneNavigationPlan Plan) Scene(bool shortApproach=false,bool left=false,double upstream=650,bool curved=false)
     {
         float sign=left?-1:1;double length=shortApproach?110:45;
         Vector3 Position(double d,double lateral)
@@ -28,9 +28,9 @@ public sealed class LaneMergeDetectorTests
             {CurveStartPointIndices=[0,(int)length],CurveBlinkers=[lane==mainLane?LaneBlinker.NoBlinker:left?LaneBlinker.Right:LaneBlinker.Left,LaneBlinker.NoBlinker]};
         var native=NativeGeometry([Lane(mainLane,1,main),Lane(endLane,2,ending)]);
         var m=Lane(mainLane,1,main) with{NativeGeometry=native};var e=Lane(endLane,2,ending) with{NativeGeometry=native};
-        var edge=new DirectedRoad("prefab:000000000000002A:0:1",10,20,main){LanePaths=[m,e]};
+        var edge=new RouteEdge("prefab:000000000000002A:0:1",10,20,main){LanePaths=[m,e]};
         var roadPoints=Enumerable.Range(0,(int)upstream+1).Select(i=>Position(length+upstream-i,0)).ToArray();
-        var road=new DirectedRoad("road",5,10,roadPoints);
+        var road=new RouteEdge("road",5,10,roadPoints);
         return(edge,[road,edge],new([new(edge.Id,e,0)],[],true,null));
     }
     [Theory]
@@ -50,7 +50,7 @@ public sealed class LaneMergeDetectorTests
     public void ConsecutiveRoadItemsDoNotTruncateSourceHistory(bool curved)
     {
         var scene=Scene(curved:curved);var source=scene.Graph[0];
-        var sections=new List<DirectedRoad>();
+        var sections=new List<RouteEdge>();
         for(int start=0;start<source.Points.Count-1;start+=80)
         {
             int end=Math.Min(start+80,source.Points.Count-1);
@@ -155,7 +155,7 @@ public sealed class LaneMergeDetectorTests
             {CurveStartPointIndices=[0,5,10,35],CurveBlinkers=[LaneBlinker.NoBlinker,LaneBlinker.NoBlinker,LaneBlinker.Left,LaneBlinker.NoBlinker]};
         var native=NativeGeometry([continuing,ending]);
         continuing=continuing with{NativeGeometry=native};ending=ending with{NativeGeometry=native};
-        var edge=new DirectedRoad("prefab:000000000000002A:0:1",10,20,left)
+        var edge=new RouteEdge("prefab:000000000000002A:0:1",10,20,left)
             {LanePaths=reverseOrder?[ending,continuing]:[continuing,ending]};
         var plan=new LaneNavigationPlan([new(edge.Id,ending,0)],[],true,null);
         var result=Assert.Single(new LaneMergeDetector().Find([edge],[edge],plan));
@@ -180,7 +180,7 @@ public sealed class LaneMergeDetectorTests
         var left=Lane(0);var right=Lane(1);
         var side=new PrefabLanePath(43,40,5,0,1,0,1,1,2,[3,1],
             [new(100,0,z+50),new(4.5f,0,z)],120);
-        DirectedRoad[] upstream=[new("prefab:000000000000002B:0:1",30,5,left.Points){LanePaths=[left,right]},
+        RouteEdge[] upstream=[new("prefab:000000000000002B:0:1",30,5,left.Points){LanePaths=[left,right]},
             new("prefab:000000000000002B:2:1",40,5,side.Points){LanePaths=[side]}];
         var result=Assert.Single(new LaneMergeDetector().Find([scene.Edge],[..upstream,..scene.Graph],scene.Plan));
         Assert.Equal(LaneMergeKind.Uncertain,result.Kind);
@@ -249,15 +249,15 @@ public sealed class LaneMergeDetectorTests
         float sourceZ=inputRoad.Points[0].Z;
         PrefabLanePath Source(ulong entrance,int input,int output)=>new(43,entrance,5,input,output,input,output,entrance==100?sourceCount:4-sourceCount,4,[100+output],
             [new((output-2)*4.5f,0,sourceZ+20),new((output-2)*4.5f,0,sourceZ)],20);
-        var sourceA=new DirectedRoad("prefab:43:0:1",100,5,[new(0,0,sourceZ+20),new(0,0,sourceZ)])
+        var sourceA=new RouteEdge("prefab:43:0:1",100,5,[new(0,0,sourceZ+20),new(0,0,sourceZ)])
             {LanePaths=[..Enumerable.Range(0,sourceCount).Select(i=>Source(100,i,4-sourceCount+i))]};
         var sourceB=sourceA with{Id="prefab:43:2:1",StartNodeUid=200,LanePaths=[..Enumerable.Range(0,4-sourceCount).Select(i=>Source(200,i,i))]};
         var sourceNative=NativeGeometry([..sourceA.LanePaths,..sourceB.LanePaths]);
         sourceA=sourceA with{LanePaths=[..sourceA.LanePaths.Select(p=>p with{NativeGeometry=sourceNative})]};
         sourceB=sourceB with{LanePaths=[..sourceB.LanePaths.Select(p=>p with{NativeGeometry=sourceNative})]};
-        var coveredA=new DirectedRoad("source-A-road",300,100,[new(0,0,sourceZ+670),new(0,0,sourceZ+20)]);
+        var coveredA=new RouteEdge("source-A-road",300,100,[new(0,0,sourceZ+670),new(0,0,sourceZ+20)]);
         var coveredB=coveredA with{Id="source-B-road",StartNodeUid=400,EndNodeUid=200};
-        DirectedRoad[] graph=[coveredA,coveredB,sourceA,sourceB,inputRoad,edge];
+        RouteEdge[] graph=[coveredA,coveredB,sourceA,sourceB,inputRoad,edge];
         var selected=edge.LanePaths.Single(p=>p.EntryOrder==selectedLane);
         var observations=new LaneMergeDetector().Find([edge],graph,new([new(edge.Id,selected,0)],[],true,null));
         Assert.Equal(expected,observations.Count==1);
@@ -320,7 +320,7 @@ public sealed class LaneMergeDetectorTests
         var outgoing=Road.Add(map,main.Points[^1],main.Points[^1]-new Vector3(0,0,2000),default);
         ending=ending with{EntryNodeUid=sideRoad.ForwardNode.Uid,ExitNodeUid=outgoing.Node.Uid};
         main=main with{EntryNodeUid=mainRoad.ForwardNode.Uid,ExitNodeUid=outgoing.Node.Uid};
-        DirectedRoad Passage(string id, PrefabLanePath lane)
+        RouteEdge Passage(string id, PrefabLanePath lane)
         {
             var curves = lane.NativeGeometry!.Curves;
             return shape.Edge with

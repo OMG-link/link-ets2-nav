@@ -8,6 +8,8 @@ using TruckLib.Sii;
 
 if (args.FirstOrDefault() == "replay")
     return ReplayCommand.Run(args[1..], Console.Out, Console.Error);
+if (args.FirstOrDefault() == "audit-road-navigation")
+    return RoadNavigationAudit.Run(args[1..]);
 if (args.FirstOrDefault() == "audit-sign-associations")
     return SignAssociationAudit.Run(args[1..]);
 if (args.FirstOrDefault() == "audit-traffic-signals")
@@ -37,6 +39,7 @@ if (args.Length == 0 || args.Contains("--help"))
     Console.WriteLine("Official map junction lane audit: audit-junction-lanes --help");
     Console.WriteLine("局部合流路径检查：audit-local-merge-paths --help");
     Console.WriteLine("标牌组件关联审计：audit-sign-associations --help");
+    Console.WriteLine("道路导航数据审计：audit-road-navigation --help");
     Console.WriteLine("--no-sign-cache 跳过现有标牌关联缓存，强制重建并写入新缓存。");
     Console.WriteLine("Reads local game archives only; does not start ETS2 or ETS2LA. Default mounts installed official archives, not the active profile. Explicit --archive order is highest priority first.");
     return 0;

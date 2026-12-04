@@ -57,9 +57,9 @@ public sealed class LaneInstructionFormatterTests
             C(2,other[0],new(4.5f,0,0),[10],[]),C(10,new(4.5f,0,0),other[^1],[],[2])]);
         PrefabLanePath Native(PrefabLanePath path)=>path with{NativeGeometry=geometry,CurveStartPointIndices=[0,45]};
         left=Native(left);center=Native(center);right=Native(right);
-        var edge=new DirectedRoad("prefab:000000000000002A:0:1",10,20,main){LanePaths=[left,center,right]};
-        var road=new DirectedRoad("road",5,10,Enumerable.Range(0,651).Select(i=>new Vector3(0,0,695-i)).ToArray());
-        DirectedRoad[] route=[road,edge];var lanes=new LaneNavigationPlan([new(edge.Id,left,1)],[],true,null);
+        var edge=new RouteEdge("prefab:000000000000002A:0:1",10,20,main){LanePaths=[left,center,right]};
+        var road=new RouteEdge("road",5,10,Enumerable.Range(0,651).Select(i=>new Vector3(0,0,695-i)).ToArray());
+        RouteEdge[] route=[road,edge];var lanes=new LaneNavigationPlan([new(edge.Id,left,1)],[],true,null);
         var paths=new RoadPathSource(new TruckLib.ScsMap.Map(),[edge],native:new NativeLaneGraph(route));
         var map=new NearbyMapSnapshot(new TruckLib.ScsMap.Map(),[],[],[]){PrefabPaths=[edge]};
         var result=new NavigationStructurePlanner().Build(route,new([],"fixture",RouteAvailability.None,DateTimeOffset.UtcNow),map,paths,lanes,Enumerable.Range(0,route.Length).ToArray());

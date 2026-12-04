@@ -14,7 +14,7 @@ public sealed class RoadJoinPriorityTests
     [Fact]
     public void RepeatedDirectedPrefabPassageViolatesAnnotationContract()
     {
-        var passage = new DirectedRoad("prefab:0000000000000001:0:1", 10, 20, [Vector3.Zero, Vector3.UnitX]);
+        var passage = new RouteEdge("prefab:0000000000000001:0:1", 10, 20, [Vector3.Zero, Vector3.UnitX]);
         var builder = new RoadJoinPriorityBuilder(new Dictionary<ulong, List<Road>>());
 
         Assert.Throws<NavigationContractException>(() => builder.Annotate([passage, passage]));
@@ -155,14 +155,14 @@ public sealed class RoadJoinPriorityTests
         Assert.Equal(0,partial.AngleDegrees);Assert.InRange(partial.CoveredMeters,9.9,10.1);
     }
 
-    private static (TruckLib.ScsMap.Map Map,DirectedRoad Main,DirectedRoad Side,Road Before,Road After) Scene(bool complete=true)
+    private static (TruckLib.ScsMap.Map Map,RouteEdge Main,RouteEdge Side,Road Before,Road After) Scene(bool complete=true)
     {
         var map=new TruckLib.ScsMap.Map();var before=Road.Add(map,new(0,0,100),new(0,0,0),default);
         var sideRoad=Road.Add(map,new(70,10,100),new(10,0,0),default);
         var after=Road.Add(map,new(0,0,-50),new(0,0,-2050),default);
         LaneConnection[] lanes=[new(before.ForwardNode.Uid,0,after.Node.Uid,0),new(before.ForwardNode.Uid,1,after.Node.Uid,1),
             new(sideRoad.ForwardNode.Uid,0,after.Node.Uid,2)];
-        var main=new DirectedRoad("prefab:42:0:1",before.ForwardNode.Uid,after.Node.Uid,
+        var main=new RouteEdge("prefab:42:0:1",before.ForwardNode.Uid,after.Node.Uid,
             [new(0,0,0),new(0,0,0),new(0,0,-50),new(0,0,-50)])
             {LaneConnections=lanes,NativeEntryTangent=-Vector3.UnitZ,NativeExitTangent=-Vector3.UnitZ};
         var side=main with{Id="prefab:42:2:1",StartNodeUid=sideRoad.ForwardNode.Uid,
@@ -184,7 +184,7 @@ public sealed class RoadJoinPriorityTests
         var points=new Vector3[]{Vector3.Zero,new(0,0,30)};
         var first=new PrefabLanePath(41,start,end,0,0,0,0,2,2,[0],points,30);
         var second=new PrefabLanePath(41,start,end,1,1,1,1,2,2,[1],[new(3,0,0),new(3,3,30)],30);
-        var adjacent=new DirectedRoad("prefab:41:0:1",start,end,points){LanePaths=[first,second]};
+        var adjacent=new RouteEdge("prefab:41:0:1",start,end,points){LanePaths=[first,second]};
         var roads=Index(scene.Map.MapItems.Values.OfType<Road>().Where(r=>r.Node.Uid!=port&&r.ForwardNode.Uid!=port).ToArray());
 
         var annotation=new RoadJoinPriorityBuilder(roads).Annotate([scene.Main,scene.Side,adjacent]);
@@ -213,7 +213,7 @@ public sealed class RoadJoinPriorityTests
     public void AdjacentPrefabProvidesTheMissingEntranceWindowBeforeMainRoadScoring()
     {
         var scene=Scene();scene.Map.MapItems.Remove(scene.Before.Uid);
-        var previous=new DirectedRoad("prefab:41:0:1",scene.Before.Node.Uid,scene.Before.ForwardNode.Uid,
+        var previous=new RouteEdge("prefab:41:0:1",scene.Before.Node.Uid,scene.Before.ForwardNode.Uid,
             [new(0,0,100),new(0,0,0)])
         {
             LanePaths=Enumerable.Range(0,2).Select(lane=>new PrefabLanePath(41,scene.Before.Node.Uid,

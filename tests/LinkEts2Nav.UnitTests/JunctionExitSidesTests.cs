@@ -87,7 +87,7 @@ public sealed class JunctionExitSidesTests
     [Fact]
     public void TransparentPassageLooksUpOutletFactWhenTheEntryOwnsTheAction()
     {
-        var edge=new DirectedRoad("prefab:000000000000002A:0:20",10,20,[Vector3.Zero,new(0,0,100)]);
+        var edge=new RouteEdge("prefab:000000000000002A:0:20",10,20,[Vector3.Zero,new(0,0,100)]);
         var entry=Exit(20,ComponentContinuityKind.Main,[3]) with{EdgeId=edge.Id};
         var selected=Exit(20,ComponentContinuityKind.Main,[0,1]) with{EdgeId=edge.Id};
         var other=Exit(30,ComponentContinuityKind.Soft,[2],NavigationSide.Right);
@@ -114,7 +114,7 @@ public sealed class JunctionExitSidesTests
     [Fact]
     public void ExistingNaturalChoiceStillOwnsItsAnnouncementInsteadOfAddingPassageSpeech()
     {
-        var edge=new DirectedRoad("prefab:000000000000002A:0:20",10,20,[Vector3.Zero,new(0,0,100)]);
+        var edge=new RouteEdge("prefab:000000000000002A:0:20",10,20,[Vector3.Zero,new(0,0,100)]);
         edge=edge with{LanePaths=[new(42,10,20,0,0,0,0,4,2,[0],edge.Points,100),
             new(42,10,20,1,1,1,1,4,2,[1],edge.Points,100)]};
         var start=new ComponentBoundary(edge.Id,50,new(0,0,50)){StartNodeUid=10,EndNodeUid=20};

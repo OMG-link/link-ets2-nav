@@ -92,31 +92,31 @@ public sealed class NavigationManeuverDetector
     private const double ForkAngleDegrees = 55;
     private const double MinimumForkSpreadDegrees = 5;
     private const double ExitOrderingToleranceDegrees = .5;
-    private IReadOnlyList<DirectedRoad>? indexedGraph;
-    private Dictionary<ulong, DirectedRoad[]> roadStarts = new();
-    private Dictionary<(string Prefab, ulong Start), DirectedRoad[][]> prefabStarts = new();
-    private Dictionary<(string Prefab, ulong End), DirectedRoad[]> prefabEnds = new();
+    private IReadOnlyList<RouteEdge>? indexedGraph;
+    private Dictionary<ulong, RouteEdge[]> roadStarts = new();
+    private Dictionary<(string Prefab, ulong Start), RouteEdge[][]> prefabStarts = new();
+    private Dictionary<(string Prefab, ulong End), RouteEdge[]> prefabEnds = new();
 
-    public NavigationManeuver? FindNext(IReadOnlyList<DirectedRoad> route, double vehicleAlong,
-        IReadOnlyList<DirectedRoad> graph) => FindSequence(route, vehicleAlong, graph).FirstOrDefault();
+    public NavigationManeuver? FindNext(IReadOnlyList<RouteEdge> route, double vehicleAlong,
+        IReadOnlyList<RouteEdge> graph) => FindSequence(route, vehicleAlong, graph).FirstOrDefault();
 
     /// <summary>
     /// Known decisions in route order. An unsupported nearer choice truncates the
     /// sequence; already confirmed earlier decisions remain available to callers.
     /// </summary>
-    public IReadOnlyList<NavigationManeuver> FindSequence(IReadOnlyList<DirectedRoad> route, double vehicleAlong,
-        IReadOnlyList<DirectedRoad> graph) => FindSequence(route, vehicleAlong, graph, out _);
+    public IReadOnlyList<NavigationManeuver> FindSequence(IReadOnlyList<RouteEdge> route, double vehicleAlong,
+        IReadOnlyList<RouteEdge> graph) => FindSequence(route, vehicleAlong, graph, out _);
 
     /// <summary>
     /// Also reports the absolute route arc length verified before an unknown junction.
     /// Invalid or disconnected input confirms no distance.
     /// </summary>
-    public IReadOnlyList<NavigationManeuver> FindSequence(IReadOnlyList<DirectedRoad> route, double vehicleAlong,
-        IReadOnlyList<DirectedRoad> graph, out double confirmedUntil)
+    public IReadOnlyList<NavigationManeuver> FindSequence(IReadOnlyList<RouteEdge> route, double vehicleAlong,
+        IReadOnlyList<RouteEdge> graph, out double confirmedUntil)
         => FindSequence(route, vehicleAlong, graph, out confirmedUntil, out _);
 
-    public IReadOnlyList<NavigationManeuver> FindSequence(IReadOnlyList<DirectedRoad> route, double vehicleAlong,
-        IReadOnlyList<DirectedRoad> graph, out double confirmedUntil, out bool hasUnresolvedJoin)
+    public IReadOnlyList<NavigationManeuver> FindSequence(IReadOnlyList<RouteEdge> route, double vehicleAlong,
+        IReadOnlyList<RouteEdge> graph, out double confirmedUntil, out bool hasUnresolvedJoin)
         => FindSequence(route, vehicleAlong, graph, out confirmedUntil, out hasUnresolvedJoin, out _);
 
     /// <summary>
@@ -124,8 +124,8 @@ public sealed class NavigationManeuverDetector
     /// Roundabout ranges must be ordered, disjoint visits of this exact route;
     /// their actions share the range's absolute start and end positions.
     /// </summary>
-    public IReadOnlyList<NavigationManeuver> FindSequence(IReadOnlyList<DirectedRoad> route, double vehicleAlong,
-        IReadOnlyList<DirectedRoad> graph, out double confirmedUntil, out bool hasUnresolvedJoin,
+    public IReadOnlyList<NavigationManeuver> FindSequence(IReadOnlyList<RouteEdge> route, double vehicleAlong,
+        IReadOnlyList<RouteEdge> graph, out double confirmedUntil, out bool hasUnresolvedJoin,
         out double firstUnresolvedJoinAlong,LaneNavigationPlan? selectedLanes=null,
         IReadOnlyList<RoundaboutRouteRange>? roundaboutRanges=null)
     {
@@ -371,8 +371,8 @@ public sealed class NavigationManeuverDetector
         return result.OrderBy(a=>a.DistanceMeters).ToArray();
     }
 
-    private List<(ulong End, Vector2 Direction, string? RoadType)>? JunctionExitDirections(DirectedRoad current,
-        DirectedRoad[][] connections, DirectedRoad? previous, DirectedRoad? following)
+    private List<(ulong End, Vector2 Direction, string? RoadType)>? JunctionExitDirections(RouteEdge current,
+        RouteEdge[][] connections, RouteEdge? previous, RouteEdge? following)
     {
         var exits = new List<(ulong End, Vector2 Direction, string? RoadType)>();
         foreach (var group in connections)
@@ -409,7 +409,7 @@ public sealed class NavigationManeuverDetector
     }
 
     [System.Diagnostics.Conditional("DEBUG")]
-    private static void ValidateRoundaboutRanges(IReadOnlyList<DirectedRoad> route,IReadOnlyList<RoundaboutRouteRange> ranges)
+    private static void ValidateRoundaboutRanges(IReadOnlyList<RouteEdge> route,IReadOnlyList<RoundaboutRouteRange> ranges)
     {
         int previousEnd=0;
         foreach(var range in ranges)
@@ -423,7 +423,7 @@ public sealed class NavigationManeuverDetector
         }
     }
 
-    private void Index(IReadOnlyList<DirectedRoad> graph)
+    private void Index(IReadOnlyList<RouteEdge> graph)
     {
         if (ReferenceEquals(indexedGraph, graph)) return;
         var edges = graph.Where(e => e is not null && !string.IsNullOrEmpty(e.Id)&&!e.ReturnsToEntry).ToArray();
@@ -439,7 +439,7 @@ public sealed class NavigationManeuverDetector
         indexedGraph = graph;
     }
 
-    internal static DirectedRoad ResolveJunctionLaneComponent(IReadOnlyList<DirectedRoad> route,int index)
+    internal static RouteEdge ResolveJunctionLaneComponent(IReadOnlyList<RouteEdge> route,int index)
     {
         var edge=route[index];
         var component=edge.JunctionLaneComponent;
@@ -467,20 +467,20 @@ public sealed class NavigationManeuverDetector
             return edge with{JunctionLanes=eligible[0],JunctionLaneExit=exit};
         return edge;
 
-        bool Member(DirectedRoad candidate)
+        bool Member(RouteEdge candidate)
             =>ulong.TryParse(PrefabKey(candidate),System.Globalization.NumberStyles.HexNumber,null,out ulong id)&&objects.Contains(id);
     }
 
-    private static string? JunctionInstruction(DirectedRoad passage, ManeuverKind direction)
+    private static string? JunctionInstruction(RouteEdge passage, ManeuverKind direction)
         => passage.JunctionLanes?.Instruction(passage.JunctionLaneExit??passage.EndNodeUid) is { } lanes
             ? NavigationPrompts.Action(direction) + "，" + lanes
             : null;
 
-    private static bool HasNativePassage(DirectedRoad passage)
+    private static bool HasNativePassage(RouteEdge passage)
         => passage.LanePaths.Count > 0 && passage.LanePaths.All(path => path.NativeGeometry is not null
             && path.EntryNodeUid == passage.StartNodeUid && path.ExitNodeUid == passage.EndNodeUid && path.CurveIndices.Count > 0);
 
-    private static NavigationContractException MissingJunctionDirection(DirectedRoad passage)
+    private static NavigationContractException MissingJunctionDirection(RouteEdge passage)
         => new($"{passage.JunctionLanes?.MapContext}, {passage.Id}, "
             + $"approach {passage.StartNodeUid:X16}, exit {passage.EndNodeUid:X16}, "
             + $"boundaries [{passage.JunctionLanes?.BoundaryEvidence}]: the junction choice requires a native direction.");
@@ -493,7 +493,7 @@ public sealed class NavigationManeuverDetector
         _ => ManeuverKind.Straight
     };
 
-    private (ManeuverKind? Kind, bool Ambiguous) MergeDecision(DirectedRoad selected, string prefab)
+    private (ManeuverKind? Kind, bool Ambiguous) MergeDecision(RouteEdge selected, string prefab)
     {
         var alternatives = (prefabEnds.GetValueOrDefault((prefab, selected.EndNodeUid)) ?? [])
             .Where(e => e.StartNodeUid != selected.StartNodeUid).ToArray();
@@ -573,7 +573,7 @@ public sealed class NavigationManeuverDetector
         => Math.Atan2(incoming.X * outgoing.Y - incoming.Y * outgoing.X,
             Vector2.Dot(incoming, outgoing)) * 180 / Math.PI;
 
-    internal static NavigationSide AlternativeExitSides(DirectedRoad selected,DirectedRoad[][] connections)
+    internal static NavigationSide AlternativeExitSides(RouteEdge selected,RouteEdge[][] connections)
     {
         NavigationSide sides=NavigationSide.None;
         // Fork branches already contain permitted entrance-to-exit lane paths and
@@ -609,7 +609,7 @@ public sealed class NavigationManeuverDetector
         return sides;
     }
 
-    private static bool NativeGeometrySupported(DirectedRoad edge)
+    private static bool NativeGeometrySupported(RouteEdge edge)
         => edge.Points.Count < 4 || NativeTangent(edge, true).HasValue && NativeTangent(edge, false).HasValue;
 
     private static bool ReversesHeading(PrefabLanePath lane)
@@ -631,7 +631,7 @@ public sealed class NavigationManeuverDetector
         return a.LengthSquared()>.000001f && b.LengthSquared()>.000001f && Math.Abs(Angle(a,b))>=150;
     }
 
-    private static Vector2? NativeTangent(DirectedRoad prefab, bool fromStart)
+    private static Vector2? NativeTangent(RouteEdge prefab, bool fromStart)
     {
         var native = fromStart ? prefab.NativeEntryTangent : prefab.NativeExitTangent;
         if (native is { } value)
@@ -657,10 +657,10 @@ public sealed class NavigationManeuverDetector
     }
 
     // Legacy representative polylines include a control center at each end.
-    private static int FirstLanePoint(DirectedRoad road)=>road.ControlPositions.HasValue?0:1;
-    private static int LastLanePoint(DirectedRoad road)=>road.Points.Count-1-FirstLanePoint(road);
+    private static int FirstLanePoint(RouteEdge road)=>road.ControlPositions.HasValue?0:1;
+    private static int LastLanePoint(RouteEdge road)=>road.Points.Count-1-FirstLanePoint(road);
 
-    private static Vector2? Tangent(DirectedRoad road, bool fromStart)
+    private static Vector2? Tangent(RouteEdge road, bool fromStart)
     {
         var origin = fromStart ? road.Points[0] : road.Points[^1];
         double length = 0;
@@ -678,25 +678,25 @@ public sealed class NavigationManeuverDetector
         return horizontal.LengthSquared() > .000001f ? Vector2.Normalize(horizontal) : null;
     }
 
-    private static bool SameEdge(DirectedRoad first, DirectedRoad second)
+    private static bool SameEdge(RouteEdge first, RouteEdge second)
         => first.Id == second.Id && first.StartNodeUid == second.StartNodeUid && first.EndNodeUid == second.EndNodeUid;
 
-    private static bool Connected(DirectedRoad first, DirectedRoad second)
+    private static bool Connected(RouteEdge first, RouteEdge second)
         => first.EndNodeUid == second.StartNodeUid;
 
-    private static string? PrefabKey(DirectedRoad road)
+    private static string? PrefabKey(RouteEdge road)
     {
         if (!road.Id.StartsWith("prefab:", StringComparison.Ordinal)) return null;
         var parts = road.Id.Split(':');
         return parts.Length == 4 && parts[1].Length != 0 ? parts[1] : null;
     }
 
-    private static bool Valid(DirectedRoad road)
+    private static bool Valid(RouteEdge road)
         => road is not null && !string.IsNullOrWhiteSpace(road.Id)
             && road.StartNodeUid != 0 && road.EndNodeUid != 0 && road.Points is { Count: >= 2 }
             && road.Points.All(p => float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z))
             && Length(road) > .001;
 
-    private static double Length(DirectedRoad road)
+    private static double Length(RouteEdge road)
         => RouteGeometry.Length(road);
 }

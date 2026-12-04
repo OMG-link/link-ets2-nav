@@ -6,12 +6,12 @@ namespace LinkEts2Nav.UnitTests;
 
 public sealed class ComponentNavigationIntegrationTests
 {
-    private static DirectedRoad[] HardJoin(bool allDie=false)
+    private static RouteEdge[] HardJoin(bool allDie=false)
     {
         NativeLaneCurve Curve(int id,Vector3 a,Vector3 b,int[] next,int[] previous)=>new(id,a,b,b-a,b-a,next,previous);
         var native=NativeLaneFixture.WithInterfaces(42,[Curve(0,new(0,0,allDie?-30:0),new(90,0,0),[2],[]),
             Curve(1,new(0,0,30),new(90,0,0),[2],[]),Curve(2,new(90,0,0),new(100,0,0),[],[0,1])]);
-        DirectedRoad Path(int first,ulong input)
+        RouteEdge Path(int first,ulong input)
         {
             var start=native.Curves[first].Start;Vector3[] points=[start,new(90,0,0),new(100,0,0)];
             var lane=new PrefabLanePath(42,input,30,0,0,0,0,1,1,[first,2],points,points.Zip(points.Skip(1)).Sum(p=>(double)Vector3.Distance(p.First,p.Second)))
@@ -25,7 +25,7 @@ public sealed class ComponentNavigationIntegrationTests
     [Fact]
     public void CompleteTwoWayOneToOnePassagesDoNotInventAMissingComponent()
     {
-        DirectedRoad Edge(ulong a,ulong b,float start,float finish)
+        RouteEdge Edge(ulong a,ulong b,float start,float finish)
         {
             Vector3[] points=[new(0,0,start),new(0,0,finish)];
             var geometry=new NativeLaneGeometry(42,[new(0,points[0],points[1],points[1]-points[0],points[1]-points[0],[],[])]);

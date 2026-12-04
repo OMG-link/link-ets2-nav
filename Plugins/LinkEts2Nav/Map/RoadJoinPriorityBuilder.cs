@@ -7,7 +7,7 @@ namespace LinkEts2Nav.Map;
 public sealed class RoadJoinPriorityBuilder(IReadOnlyDictionary<ulong,List<Road>> incidentRoads,Action<string>? log=null,
     Func<ulong,MapQueryIssue>? missingConnection=null,Action<MapQueryIssue>? reportMapIssue=null)
 {
-    public IReadOnlyList<DirectedRoad> Annotate(IEnumerable<DirectedRoad> source)
+    public IReadOnlyList<RouteEdge> Annotate(IEnumerable<RouteEdge> source)
     {
         var result=source.ToArray();
 #if DEBUG
@@ -126,10 +126,10 @@ public sealed class RoadJoinPriorityBuilder(IReadOnlyDictionary<ulong,List<Road>
         return (RoadJoinPriorityScorer.Evaluate(measurements),null);
     }
 
-    private static IEnumerable<LaneConnection> Connections(DirectedRoad edge)=>edge.LaneConnections
+    private static IEnumerable<LaneConnection> Connections(RouteEdge edge)=>edge.LaneConnections
         ??edge.LanePaths.Select(p=>new LaneConnection(p.EntryNodeUid,p.EntryLane,p.ExitNodeUid,p.ExitLane)).ToArray();
 
-    private static double DirectionDifference(DirectedRoad edge)
+    private static double DirectionDifference(RouteEdge edge)
     {
 #if DEBUG
         if (edge.NativeEntryTangent is null || edge.NativeExitTangent is null)

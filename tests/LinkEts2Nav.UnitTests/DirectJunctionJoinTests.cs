@@ -8,9 +8,9 @@ public sealed class DirectJunctionJoinTests
     private static PrefabLanePath Lane(ulong entry,int input,int output,int[] curves,LaneBlinker[] lamps)
         =>new(10,entry,3,input,output,input,output,entry==2?1:2,2,curves,
             [new(0,0,0),new(0,0,10)],10){CurveBlinkers=lamps};
-    private static (DirectedRoad Side,DirectedRoad Main,DirectedRoad Other) Scene()
+    private static (RouteEdge Side,RouteEdge Main,RouteEdge Other) Scene()
     {
-        var side=new DirectedRoad("prefab:X:2:1",2,3,[new(0,0,-10),new(0,0,0),new(10,0,0)])
+        var side=new RouteEdge("prefab:X:2:1",2,3,[new(0,0,-10),new(0,0,0),new(10,0,0)])
         {Junction=new(2,2,0){InterfaceCount=3},NativeEntryTangent=Vector3.UnitZ,NativeExitTangent=Vector3.UnitX,
             LanePaths=[Lane(2,0,1,[2,12,1],[LaneBlinker.NoBlinker,LaneBlinker.Right,LaneBlinker.NoBlinker])]};
         var main=side with{Id="prefab:X:0:1",StartNodeUid=1,NativeEntryTangent=Vector3.UnitX,

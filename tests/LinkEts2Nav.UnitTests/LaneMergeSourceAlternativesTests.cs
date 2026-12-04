@@ -4,7 +4,7 @@ public sealed class LaneMergeSourceAlternativesTests
 {
     static PrefabLanePath Lane(ulong p,ulong entry,ulong exit,int input,int output,int curve,double length)
         =>new(p,entry,exit,input,output,input,output,2,2,[curve],[Vector3.Zero,new(0,0,(float)length)],length);
-    static DirectedRoad Edge(string id,params PrefabLanePath[] paths)=>new(id,paths[0].EntryNodeUid,paths[0].ExitNodeUid,paths[0].Points){LanePaths=paths};
+    static RouteEdge Edge(string id,params PrefabLanePath[] paths)=>new(id,paths[0].EntryNodeUid,paths[0].ExitNodeUid,paths[0].Points){LanePaths=paths};
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

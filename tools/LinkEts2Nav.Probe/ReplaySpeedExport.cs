@@ -90,7 +90,7 @@ internal static class ReplaySpeedExport
         return new(ReplayFixture.Schema, ReplayFixture.Speed, first.ResourceId, version + "+" + revision, paths.ToArray(), samples.ToArray());
     }
 
-    private static IReadOnlyList<DirectedRoad> LocalPath(IReadOnlyList<DirectedRoad> path, Vector3 player, Vector3 monitor)
+    private static IReadOnlyList<RouteEdge> LocalPath(IReadOnlyList<RouteEdge> path, Vector3 player, Vector3 monitor)
     {
         int first = path.Count, last = -1;
         for (int i = 0; i < path.Count; i++)
@@ -112,7 +112,7 @@ internal static class ReplaySpeedExport
         return last < 0 ? path : path.Skip(begin).Take(last + 2 - begin).ToArray();
     }
 
-    private static SpeedReplayPath Capture(ReplayFrame frame, SpeedLimitData limits, IReadOnlyList<DirectedRoad> path,
+    private static SpeedReplayPath Capture(ReplayFrame frame, SpeedLimitData limits, IReadOnlyList<RouteEdge> path,
         Vector3 position, Vector3 heading, MonitoredCamera camera)
     {
         if (limits.SignProjections is not { } signs || limits.RegionIndex is null || limits.Error is not null)

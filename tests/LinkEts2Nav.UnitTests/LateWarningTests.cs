@@ -60,7 +60,7 @@ public sealed class LateWarningTests : IDisposable
         var map = new TruckLib.ScsMap.Map();
         var incoming = Road.Add(map, new(0,0,0), new(0,0,200), default);
         var outgoing = Road.Add(map, new(0,0,240), new(0,0,800), default);
-        DirectedRoad junction = new("prefab:test:0:1", incoming.ForwardNode.Uid, outgoing.Node.Uid,
+        RouteEdge junction = new("prefab:test:0:1", incoming.ForwardNode.Uid, outgoing.Node.Uid,
             [new(0,0,200), new(0,0,240)]);
         var source = new RoadPathSource(map, [junction]);
         var none = RouteSnapshot.Parse([], DateTimeOffset.UtcNow);

@@ -8,7 +8,7 @@ namespace LinkEts2Nav.UnitTests;
 // Synthetic native topology exercises the current snapshot/structure pipeline, not the retired raw-graph adapter.
 public sealed class AccelerationLaneApproachTests
 {
-    private static (NearbyMapSnapshot Nearby,DirectedRoad[] Route) Scene(double length,bool mirror=false)
+    private static (NearbyMapSnapshot Nearby,RouteEdge[] Route) Scene(double length,bool mirror=false)
     {
         var original=ComponentContinuityTests.Soft(length);
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,new(100,0,0),new((float)(100+length),0,0),default);
@@ -26,7 +26,7 @@ public sealed class AccelerationLaneApproachTests
         return (new(map,[],[],[]){PrefabPaths=native.Edges,NativeGraph=native,Components=ComponentContinuityIndex.Build(native)},
             [graph[1],graph[2],terminal]);
     }
-    private static NavigationStructurePlan Plan(NearbyMapSnapshot scene,DirectedRoad[] route)
+    private static NavigationStructurePlan Plan(NearbyMapSnapshot scene,RouteEdge[] route)
     {
         using var source=new RoadPathSource(scene.Map,scene.PrefabPaths,native:scene.NativeGraph);
         return new NavigationStructurePlanner().Build(route,new([],"native",RouteAvailability.None,DateTimeOffset.UtcNow),

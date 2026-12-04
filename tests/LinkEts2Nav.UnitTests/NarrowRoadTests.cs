@@ -5,9 +5,9 @@ using LinkEts2Nav.Map;
 namespace LinkEts2Nav.UnitTests;
 public sealed class NarrowRoadTests
 {
-    private static DirectedRoad Edge(ulong id,ulong from,ulong to,float a,float b)=>new(id.ToString("X16"),from,to,[new(a,0,0),new(b,0,0)]);
-    private static readonly DirectedRoad Approach=Edge(1,1,2,0,600),First=Edge(2,2,3,600,625),Second=Edge(3,3,4,625,650),After=Edge(4,4,5,650,1000);
-    private static SpeedLimitData Data()=>new(new Dictionary<ulong,LimitRoad>{{2,new(First,"local_road"){SingleTrack=true}},{3,new(Second,"local_road"){SingleTrack=true}}},[],[],new Dictionary<string,TruckSpeedLimit>(),null);
+    private static RouteEdge Edge(ulong id,ulong from,ulong to,float a,float b)=>new(id.ToString("X16"),from,to,[new(a,0,0),new(b,0,0)]);
+    private static readonly RouteEdge Approach=Edge(1,1,2,0,600),First=Edge(2,2,3,600,625),Second=Edge(3,3,4,625,650),After=Edge(4,4,5,650,1000);
+    private static SpeedLimitData Data()=>new(new Dictionary<ulong,RoadSpeedContext>{{2,new(First,"local_road"){SingleTrack=true}},{3,new(Second,"local_road"){SingleTrack=true}}},[],[],new Dictionary<string,TruckSpeedLimit>(),null);
     [Fact]
     public void AdjacentRoadItemsAreOneSeriesWith500And200PreviewsAndExitEnd()
     {
@@ -37,14 +37,14 @@ public sealed class NarrowRoadTests
     [Fact]
     public void ReverseTraversalAlsoSeesOneContiguousSection()
     {
-        static DirectedRoad Reverse(DirectedRoad r)=>r with{StartNodeUid=r.EndNodeUid,EndNodeUid=r.StartNodeUid,Points=r.Points.Reverse().ToArray()};
+        static RouteEdge Reverse(RouteEdge r)=>r with{StartNodeUid=r.EndNodeUid,EndNodeUid=r.StartNodeUid,Points=r.Points.Reverse().ToArray()};
         var e=Assert.Single(NarrowRoadEventBuilder.Build([Reverse(After),Reverse(Second),Reverse(First),Reverse(Approach)],Data()));
         Assert.Equal(350,e.AlongMeters);Assert.Equal(400,e.EndAlongMeters);
     }
     [Fact]
     public void NameOrGeometryAloneDoesNotCreateANarrowRoadEvent()
     {
-        Assert.Empty(NarrowRoadEventBuilder.Build([First with{RoadType="un11_onelane"}],Data() with{Roads=new Dictionary<ulong,LimitRoad>{{2,new(First,"local_road")}}}));
+        Assert.Empty(NarrowRoadEventBuilder.Build([First with{RoadType="un11_onelane"}],Data() with{Roads=new Dictionary<ulong,RoadSpeedContext>{{2,new(First,"local_road")}}}));
         Assert.Empty(NarrowRoadEventBuilder.Build([First with{StartNodeUid=99}],Data()));
     }
     [Fact]

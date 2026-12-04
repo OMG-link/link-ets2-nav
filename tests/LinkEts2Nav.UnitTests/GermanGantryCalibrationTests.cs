@@ -58,7 +58,7 @@ public sealed class GermanGantryCalibrationTests
     public void MatchingTravelCanWarnButOppositeTravelCannotBorrowSameDirectedPath(int distance)
     {
         var c=Profile().Apply(First());
-        var road=new DirectedRoad("test",1,2,
+        var road=new RouteEdge("test",1,2,
             [c.MonitoredPosition-c.TravelDirection*800,c.MonitoredPosition+c.TravelDirection*100]);
         var position=c.MonitoredPosition-c.TravelDirection*distance;
         var camera=new MonitoredCamera(c.Id,c.MonitoredPosition,c.TravelDirection);

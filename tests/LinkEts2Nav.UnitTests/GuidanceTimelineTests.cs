@@ -59,7 +59,7 @@ public sealed class GuidanceTimelineTests
     public void PrefixTrimmingDoesNotLoseAnExecutionPointWhoseEventJustLeftTheDetector()
     {
         var progress=new RouteProgressTracker();
-        DirectedRoad Road(string id,ulong from,ulong to,float start)=>new(id,from,to,[new(start,0,0),new(start+100,0,0)]);
+        RouteEdge Road(string id,ulong from,ulong to,float start)=>new(id,from,to,[new(start,0,0),new(start+100,0,0)]);
         var a=Road("a",1,2,0);var b=Road("b",2,3,100);var c=Road("c",3,4,200);
         double first=progress.Update("s",[a,b],70);string frame=progress.Frame;
         var timeline=new GuidanceTimeline();var scheduler=new SpeechTriggerScheduler();

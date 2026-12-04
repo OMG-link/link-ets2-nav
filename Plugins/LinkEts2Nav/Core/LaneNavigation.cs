@@ -40,10 +40,10 @@ public sealed record LaneNavigationPlan(IReadOnlyList<LaneRouteSection> Sections
 /// <summary>Selects concrete lane chains subject to every official entry/exit pair, preferring continuous lanes.</summary>
 public sealed class LaneRoutePlanner
 {
-    private IReadOnlyList<DirectedRoad>? previous;
+    private IReadOnlyList<RouteEdge>? previous;
     private LaneNavigationPlan? cached;
     /// <summary>Requires a continuous directed route; each lane path must belong to its edge's entry and exit UIDs.</summary>
-    public LaneNavigationPlan Build(IReadOnlyList<DirectedRoad> route)
+    public LaneNavigationPlan Build(IReadOnlyList<RouteEdge> route)
     {
 #if DEBUG
         foreach(var edge in route)

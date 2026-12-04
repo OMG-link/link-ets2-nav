@@ -22,12 +22,12 @@ public sealed record LaneMergeObservation(string Id,ulong PrefabUid,ulong? Endin
 /// <summary>Native continuity proves a reduction; the shared source window classifies its history.</summary>
 public sealed class LaneMergeDetector
 {
-    private IReadOnlyList<DirectedRoad>? indexed;
+    private IReadOnlyList<RouteEdge>? indexed;
     private IReadOnlyList<Model> models=[];
     private sealed record Model(PrefabLanePath Ending,PrefabLanePath Main,Vector3 Position,bool? Left,int Count,
         double? Parallel,LaneMergeKind Kind,string Reason,LaneMergeOriginDecision Origin,
         IReadOnlyList<int> SurvivingOrders,bool AllIncomingDie);
-    public IReadOnlyList<LaneMergeObservation> Find(IReadOnlyList<DirectedRoad> route,IReadOnlyList<DirectedRoad> graph,
+    public IReadOnlyList<LaneMergeObservation> Find(IReadOnlyList<RouteEdge> route,IReadOnlyList<RouteEdge> graph,
         LaneNavigationPlan plan,Func<ulong,LinkEts2Nav.Map.MapQueryIssue>? missingConnection=null)
     {
         if(!ReferenceEquals(indexed,graph)){indexed=graph;models=Build(graph,missingConnection);}
@@ -67,7 +67,7 @@ public sealed class LaneMergeDetector
     }
 
 
-    private static IReadOnlyList<Model> Build(IReadOnlyList<DirectedRoad> graph,Func<ulong,LinkEts2Nav.Map.MapQueryIssue>? missingConnection)
+    private static IReadOnlyList<Model> Build(IReadOnlyList<RouteEdge> graph,Func<ulong,LinkEts2Nav.Map.MapQueryIssue>? missingConnection)
     {
         var lanes=graph.Where(edge=>!edge.ReturnsToEntry)
             .SelectMany(edge=>edge.LanePaths.Select(path=>(Edge:edge,Path:path)))

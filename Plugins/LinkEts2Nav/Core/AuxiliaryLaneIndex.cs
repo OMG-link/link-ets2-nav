@@ -5,12 +5,12 @@ namespace LinkEts2Nav.Core;
 public enum AuxiliaryBoundaryKind { IndependentEntrance, NativeSplit, NativeMerge, SeparateExit }
 public sealed record NativeRoadKey(string Id,ulong StartNodeUid,ulong EndNodeUid)
 {
-    public static NativeRoadKey Of(DirectedRoad edge)=>new(edge.Id,edge.StartNodeUid,edge.EndNodeUid);
+    public static NativeRoadKey Of(RouteEdge edge)=>new(edge.Id,edge.StartNodeUid,edge.EndNodeUid);
 }
 /// <summary>References existing directed geometry and local arc coordinates, never player-relative distances.</summary>
-public sealed record AuxiliaryLaneSection(DirectedRoad Edge,double StartMeters,double EndMeters,
+public sealed record AuxiliaryLaneSection(RouteEdge Edge,double StartMeters,double EndMeters,
     double CorridorAlong,IReadOnlyList<int> SideOrders,IReadOnlyList<int> MainOrders);
-public sealed record AuxiliaryLaneTerminal(DirectedRoad Edge,double EndMeters,bool SideOnly,bool MainOnly,bool Merges=false)
+public sealed record AuxiliaryLaneTerminal(RouteEdge Edge,double EndMeters,bool SideOnly,bool MainOnly,bool Merges=false)
 {
     public IReadOnlyList<int> SideOrders {get;init;}=[];
     public IReadOnlyList<int> MainOrders {get;init;}=[];
@@ -18,14 +18,14 @@ public sealed record AuxiliaryLaneTerminal(DirectedRoad Edge,double EndMeters,bo
     public bool DirectionConflict {get;init;}
 }
 public sealed record AuxiliaryLaneCorridor(string Id,AuxiliaryBoundaryKind StartKind,AuxiliaryBoundaryKind EndKind,
-    DirectedRoad Origin,ulong? MainEntrance,IReadOnlyList<int> OriginSideOrders,
+    RouteEdge Origin,ulong? MainEntrance,IReadOnlyList<int> OriginSideOrders,
     IReadOnlyList<AuxiliaryLaneSection> Sections,IReadOnlyList<AuxiliaryLaneTerminal> Terminals,
     double LengthMeters,bool? SideIsLeft);
 
 /// <summary>One immutable recognition result per loaded native map graph. Recognition never accepts a route or position.</summary>
 public sealed class AuxiliaryLaneIndex
 {
-    private sealed record WalkState(DirectedRoad Previous,HashSet<int> Side,HashSet<int> Main,int Count,
+    private sealed record WalkState(RouteEdge Previous,HashSet<int> Side,HashSet<int> Main,int Count,
         List<AuxiliaryLaneSection> Sections,double Length,HashSet<NativeRoadKey> Visited);
     public NativeLaneGraph Graph {get;}
     public IReadOnlyList<AuxiliaryLaneCorridor> Corridors {get;}
@@ -116,7 +116,7 @@ public sealed class AuxiliaryLaneIndex
         return new(completeGraph,corridors,diagnostics){MapIssues=Array.AsReadOnly(mapIssues.ToArray())};
 
         static IReadOnlyList<int> Read(IEnumerable<int> values)=>Array.AsReadOnly(values.Distinct().Order().ToArray());
-        void Trace(DirectedRoad origin,AuxiliaryBoundaryKind startKind,ulong? mainEntrance,HashSet<int> side,HashSet<int> main,
+        void Trace(RouteEdge origin,AuxiliaryBoundaryKind startKind,ulong? mainEntrance,HashSet<int> side,HashSet<int> main,
             int count,List<AuxiliaryLaneSection> sections,double length)
         {
             string id=$"auxiliary:{origin.Id}:{string.Join(',',side.Order())}";

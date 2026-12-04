@@ -70,9 +70,9 @@ public sealed class NativeMergeSurvivingOrderTests
         var otherOutlet=Path(g,3,[4],count:4,exitLane:1,exit:30);
         var result=Read(g,a,b,c,otherOutlet);Assert.True(result.AllDead);Assert.Null(result.FirstEnds);Assert.Null(result.MoveLeft);
         Assert.Equal([2],result.SurvivingOrders);
-        var edge=new DirectedRoad("prefab:2A:0:1",10,20,a.Points){LanePaths=[a,b,c]};
-        var otherEdge=new DirectedRoad("prefab:2A:0:2",10,30,otherOutlet.Points){LanePaths=[otherOutlet]};
-        var road=new DirectedRoad("road",5,10,[new(-700,0,0),new(-100,0,0)]);
+        var edge=new RouteEdge("prefab:2A:0:1",10,20,a.Points){LanePaths=[a,b,c]};
+        var otherEdge=new RouteEdge("prefab:2A:0:2",10,30,otherOutlet.Points){LanePaths=[otherOutlet]};
+        var road=new RouteEdge("road",5,10,[new(-700,0,0),new(-100,0,0)]);
         var observed=Assert.Single(new LaneMergeDetector().Find([edge],[road,edge,otherEdge],new([new(edge.Id,a,0)],[],true,null)));
         Assert.False(observed.AllIncomingLanesDie);Assert.Null(observed.MoveLeft);Assert.Equal([2],observed.SurvivingEntryOrders);
     }
@@ -83,8 +83,8 @@ public sealed class NativeMergeSurvivingOrderTests
             Curve(5,new(-100,0,8),new(0,0,8),[6],[]),Curve(6,new(0,0,8),new(100,0,8),[],[4,5]) with{StartTangent=Vector3.Zero});
         var a=Path(g,0,[0,2]);var b=Path(g,1,[1,2]);var unknown=Path(g,2,[4,6],exitLane:1);
         var result=Read(g,a,b,unknown);Assert.True(result.AllDead);Assert.Null(result.FirstEnds);Assert.Empty(result.SurvivingOrders);
-        var edge=new DirectedRoad("prefab:2A:0:1",10,20,a.Points){LanePaths=[a,b,unknown]};
-        var road=new DirectedRoad("road",5,10,[new(-700,0,0),new(-100,0,0)]);
+        var edge=new RouteEdge("prefab:2A:0:1",10,20,a.Points){LanePaths=[a,b,unknown]};
+        var road=new RouteEdge("road",5,10,[new(-700,0,0),new(-100,0,0)]);
         var observed=Assert.Single(new LaneMergeDetector().Find([edge],[road,edge],new([new(edge.Id,a,0)],[],true,null)));
         Assert.False(observed.AllIncomingLanesDie);Assert.Empty(observed.SurvivingEntryOrders);
     }
@@ -98,8 +98,8 @@ public sealed class NativeMergeSurvivingOrderTests
             Curve(5,new(0,0,8),new(100,0,8),[6],[3]),Curve(6,new(100,0,8),new(200,0,8),[],[4,5]));
         var a=Path(g,0,[0,2]);var b=Path(g,1,[1,2]);var dead=Path(g,2,[3,4,6],exitLane:1);var alive=Path(g,2,[3,5,6],exitLane:1);
         var paths=new[]{a,b}.Concat(reverse?new[]{alive,dead}:new[]{dead,alive}).ToArray();
-        var edge=new DirectedRoad("prefab:2A:0:1",10,20,a.Points){LanePaths=paths};
-        var road=new DirectedRoad("road",5,10,[new(-700,0,0),new(-100,0,0)]);
+        var edge=new RouteEdge("prefab:2A:0:1",10,20,a.Points){LanePaths=paths};
+        var road=new RouteEdge("road",5,10,[new(-700,0,0),new(-100,0,0)]);
         var observed=Assert.Single(new LaneMergeDetector().Find([edge],[road,edge],new([new(edge.Id,a,0)],[],true,null)));
         Assert.Equal([0,2],observed.SurvivingEntryOrders);
     }

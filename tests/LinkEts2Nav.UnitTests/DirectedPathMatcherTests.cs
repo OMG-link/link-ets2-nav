@@ -7,7 +7,7 @@ public sealed class DirectedPathMatcherTests
 {
     private static readonly Vector3 Forward = Vector3.UnitX;
     private static Vector3 Point(float x, float z = 0, float y = 0) => new(x, y, z);
-    private static DirectedRoad Road(params Vector3[] points) => new("road", 1, 2, points);
+    private static RouteEdge Road(params Vector3[] points) => new("road", 1, 2, points);
     private static MonitoredCamera Camera(Vector3 position, Vector3? heading = null) =>
         new("camera", position, heading ?? Forward);
 
@@ -25,7 +25,7 @@ public sealed class DirectedPathMatcherTests
     [Fact]
     public void ContinuousRoadChainAccumulatesDistance()
     {
-        DirectedRoad[] roads = [new("a", 1, 2, [Point(0), Point(200)]),
+        RouteEdge[] roads = [new("a", 1, 2, [Point(0), Point(200)]),
             new("b", 2, 3, [Point(200), Point(500)])];
         var match = new DirectedPathMatcher().Match(Point(50), Forward, Camera(Point(350)), roads, true);
         Assert.Equal(CameraApproach.RouteAhead, match.Approach);
@@ -52,7 +52,7 @@ public sealed class DirectedPathMatcherTests
     [Fact]
     public void ReverseTravelWorksWhenPolylineAndUidsAreReversed()
     {
-        var road = new DirectedRoad("reverse", 2, 1, [Point(500), Point(0)]);
+        var road = new RouteEdge("reverse", 2, 1, [Point(500), Point(0)]);
         var match = new DirectedPathMatcher().Match(Point(400), -Forward,
             Camera(Point(100), -Forward), [road], true);
         Assert.Equal(CameraApproach.RouteAhead, match.Approach);
@@ -106,7 +106,7 @@ public sealed class DirectedPathMatcherTests
     [InlineData(false)]
     public void ConnectivityDependsOnSharedUidRatherThanEndpointGap(bool mismatchNode)
     {
-        DirectedRoad[] roads = [new("a", 1, 2, [Point(0), Point(200)]),
+        RouteEdge[] roads = [new("a", 1, 2, [Point(0), Point(200)]),
             new("b", mismatchNode ? 99UL : 2UL, 3, [Point(mismatchNode ? 200 : 210), Point(500)])];
         var match = new DirectedPathMatcher().Match(Point(50), Forward, Camera(Point(350)), roads, true);
         Assert.Equal(mismatchNode ? CameraApproach.Unknown : CameraApproach.RouteAhead, match.Approach);
@@ -118,7 +118,7 @@ public sealed class DirectedPathMatcherTests
     [InlineData(50f)]
     public void SharedUidAllowsLateralReferenceOffsetsWithoutAddingTheirLength(float offset)
     {
-        DirectedRoad[] path = [new("road", 1, 2, [Point(0), Point(200)]),
+        RouteEdge[] path = [new("road", 1, 2, [Point(0), Point(200)]),
             new("prefab", 2, 3, [Point(200, offset), Point(500, offset)])];
         var match = new DirectedPathMatcher().Match(Point(50), Forward, Camera(Point(350, offset)), path, true);
         Assert.Equal(CameraApproach.RouteAhead, match.Approach);
@@ -208,7 +208,7 @@ public sealed class DirectedPathMatcherTests
     [Fact]
     public void RegisteredRouteGeometryUsesCurrentMatcherSettingsAndChecksReplacedVisits()
     {
-        List<DirectedRoad> route=[Road(Point(0),Point(50))];
+        List<RouteEdge> route=[Road(Point(0),Point(50))];
         DirectedPathMatcher.RegisterComponent(route);
         Assert.Null(new DirectedPathMatcher(3).ProjectDistance(Point(20,4),Forward,route));
         Assert.Equal(20,new DirectedPathMatcher(5).ProjectDistance(Point(20,4),Forward,route)!.Value,4);

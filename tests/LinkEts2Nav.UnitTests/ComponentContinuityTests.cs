@@ -44,7 +44,7 @@ public sealed class ComponentContinuityTests
     private static readonly RoadJoinPriority Priority=new(10,[],[],8,"test measured priority");
     private static NativeLaneCurve Curve(int id,Vector3 from,Vector3 to,int[] next,int[] previous)
         =>new(id,from,to,to-from,to-from,next,previous);
-    private static DirectedRoad Passage(ulong uid,ulong from,ulong to,int input,int output,int[] chain,
+    private static RouteEdge Passage(ulong uid,ulong from,ulong to,int input,int output,int[] chain,
         NativeLaneGeometry geometry,int entryCount=1,int exitCount=1)
     {
         var points=new List<Vector3>();var starts=new List<int>();
@@ -56,7 +56,7 @@ public sealed class ComponentContinuityTests
             {LanePaths=[path],JoinPriority=Priority,NativeEntryTangent=geometry.Curves.First(c=>c.Index==chain[0]).StartTangent,
                 NativeExitTangent=geometry.Curves.First(c=>c.Index==chain[^1]).EndTangent};
     }
-    private static DirectedRoad[] Join(bool hard,double nextRoad=600)
+    private static RouteEdge[] Join(bool hard,double nextRoad=600)
     {
         if(hard)
         {
@@ -70,7 +70,7 @@ public sealed class ComponentContinuityTests
             new("road",30,40,[new(100,0,0),new((float)(100+nextRoad),0,0)])];
     }
     // Shared native synthetic topology for static guidance integration checks.
-    internal static DirectedRoad[] Soft(double roadLength=50)
+    internal static RouteEdge[] Soft(double roadLength=50)
     {
         var first=Join(false,roadLength);float x=(float)(100+roadLength);
         var geometry=NativeLaneFixture.WithInterfaces(2,[Curve(0,new(x,0,0),new(x+100,0,0),[2],[]),
@@ -203,7 +203,7 @@ public sealed class ComponentContinuityTests
             Curve(1,new(0,0,4),new(100,0,20),[],[])]);
         var main=Passage(1,10,20,0,0,[0],geometry,2,1) with{SplitPriority=new(20,[],[],9,"main outlet")};
         var side=Passage(1,10,30,1,0,[1],geometry,2,1) with{SplitPriority=main.SplitPriority};
-        var road=new DirectedRoad("before",1,10,[new(-600,0,0),Vector3.Zero]);
+        var road=new RouteEdge("before",1,10,[new(-600,0,0),Vector3.Zero]);
         var index=ComponentContinuityIndex.Build(new([road,main,side]));
         var selected=index.ForExit(side.Id)!;var continuation=index.ForExit(main.Id)!;
         Assert.Equal(ComponentContinuityKind.Natural,selected.Kind);
@@ -224,7 +224,7 @@ public sealed class ComponentContinuityTests
         var main=Passage(1,10,20,0,0,[0],geometry,2,2) with{SplitPriority=priority};
         var side=Passage(1,10,30,1,0,[1],geometry,2,2) with{SplitPriority=priority};
         var other=Passage(1,20,30,0,1,[2],geometry,2,2);
-        var approach=new DirectedRoad("approach",9,10,[new(-600,0,0),Vector3.Zero]);
+        var approach=new RouteEdge("approach",9,10,[new(-600,0,0),Vector3.Zero]);
         var index=ComponentContinuityIndex.Build(new([approach,main,side,other]));
 
         var actual=index.ForExit(side.Id)!;
@@ -251,7 +251,7 @@ public sealed class ComponentContinuityTests
         var hard=Passage(1,10,30,0,0,[0,2],geometry,2,2) with{SplitPriority=priority};
         var natural=Passage(1,10,30,1,1,[3],geometry,2,2);
         var side=hard with{LanePaths=[hard.LanePaths[0],natural.LanePaths[0]]};
-        var upstream=new DirectedRoad("upstream",9,10,[new(-600,0,0),Vector3.Zero]);
+        var upstream=new RouteEdge("upstream",9,10,[new(-600,0,0),Vector3.Zero]);
         var result=ComponentContinuityIndex.Build(new([upstream,main,side])).ForExit(side.Id)!;
 
         Assert.Equal(ComponentContinuityKind.Natural,result.Kind);
@@ -270,7 +270,7 @@ public sealed class ComponentContinuityTests
         var inherited=Passage(1,10,30,0,0,[0,1],birth,1,2);
         var added=Passage(1,10,30,0,1,[0,2],birth,1,2);
         var upstream=inherited with{LanePaths=[inherited.LanePaths[0],added.LanePaths[0]]};
-        var road=new DirectedRoad("parallel",30,40,[new(100,0,0),new(350,0,0)]);
+        var road=new RouteEdge("parallel",30,40,[new(100,0,0),new(350,0,0)]);
         var geometry=NativeLaneFixture.WithInterfaces(2,[
             Curve(0,new(350,0,0),new(370,0,0),[1,2],[]),Curve(1,new(370,0,0),new(450,0,0),[],[0]),
             Curve(2,new(370,0,0),new(450,0,24),[],[0]),Curve(3,new(350,0,4),new(450,0,28),[],[])]);
@@ -389,7 +389,7 @@ public sealed class ComponentContinuityTests
         var tied=Passage(1,10,30,1,1,[0,3],upstream,2,2);
         var first=through with{LanePaths=[through.LanePaths[0],tied.LanePaths[0]]};
         var second=Passage(1,20,30,0,1,[1,3],upstream,1,2);
-        var road=new DirectedRoad("approach",30,40,[new(100,0,0),new(150,0,0)]);
+        var road=new RouteEdge("approach",30,40,[new(100,0,0),new(150,0,0)]);
         var split=NativeLaneFixture.WithInterfaces(2,[
             Curve(0,new(150,0,0),new(250,0,0),[],[]),Curve(1,new(150,0,4),new(250,0,30),[],[])]);
         var priority=new RoadJoinPriority(50,[],[],8,"main outlet");
@@ -448,7 +448,7 @@ public sealed class ComponentContinuityTests
         var main=Passage(1,10,20,0,0,[0],split,3,2) with{SplitPriority=priority};
         main=main with{LanePaths=[main.LanePaths[0],Passage(1,10,20,2,1,[2],split,3,2).LanePaths[0]]};
         var side=Passage(1,10,30,1,0,[1],split,3,1) with{SplitPriority=priority};
-        var shared=new DirectedRoad("approach",40,10,[new(-50,0,0),Vector3.Zero]);
+        var shared=new RouteEdge("approach",40,10,[new(-50,0,0),Vector3.Zero]);
         // The side lane is central when viewed upstream, between two equally
         // close continuations which lead to different upstream interfaces.
         var upstream=NativeLaneFixture.WithInterfaces(2,[
@@ -466,7 +466,7 @@ public sealed class ComponentContinuityTests
         Assert.Equal("The nearest mainline is ambiguous",Assert.IsType<MapQueryFailure>(outlet.Issue).Reason);
     }
 
-    private static (NativeLaneGraph Graph,DirectedRoad Side) SeparateOutletWithoutUpstream()
+    private static (NativeLaneGraph Graph,RouteEdge Side) SeparateOutletWithoutUpstream()
     {
         var geometry=NativeLaneFixture.WithInterfaces(1,[
             Curve(0,Vector3.Zero,new(100,0,0),[],[]),
@@ -502,7 +502,7 @@ public sealed class ComponentContinuityTests
         var keep=Passage(1,10,30,0,0,[0,1],birth,1,2);
         var added=Passage(1,10,30,0,1,[0,2],birth,1,2);
         var before=keep with{LanePaths=[keep.LanePaths[0],added.LanePaths[0]]};
-        var road=new DirectedRoad("parallel",30,40,[new(100,0,0),new(350,0,0)]);
+        var road=new RouteEdge("parallel",30,40,[new(100,0,0),new(350,0,0)]);
         var end=NativeLaneFixture.WithInterfaces(2,[Curve(0,new(350,0,0),new(450,0,0),[],[]),
             Curve(1,new(350,0,4),new(450,0,outletZ),[],[])]);
         var main=Passage(2,40,50,0,0,[0],end,2,1) with{SplitPriority=new(50,[],[],8,"main outlet")};
@@ -570,7 +570,7 @@ public sealed class ComponentContinuityTests
             new(2,new(20,0,0),new(100,0,3),new(80,0,0),new(80,0,0),[],[0])]);
         var main=Passage(1,10,20,0,0,[0,1],geometry);
         var side=Passage(1,10,30,0,0,[0,2],geometry);
-        DirectedRoad[] edges;
+        RouteEdge[] edges;
         if(!soft)
         {
             main=main with{SplitPriority=new(20,[],[],8,"main outlet")};side=side with{SplitPriority=main.SplitPriority};
@@ -581,7 +581,7 @@ public sealed class ComponentContinuityTests
             main=Passage(1,10,30,0,0,[0,1],geometry,1,2);
             side=Passage(1,10,30,0,1,[0,2],geometry,1,2);
             var birth=main with{LanePaths=[main.LanePaths[0],side.LanePaths[0]]};
-            var road=new DirectedRoad("parallel",30,40,[new(100,0,0),new(350,0,0)]);
+            var road=new RouteEdge("parallel",30,40,[new(100,0,0),new(350,0,0)]);
             var end=NativeLaneFixture.WithInterfaces(2,[Curve(0,new(350,0,0),new(450,0,0),[],[]),Curve(1,new(350,0,3),new(450,0,30),[],[])]);
             main=Passage(2,40,50,0,0,[0],end,2,1) with{SplitPriority=new(50,[],[],8,"main outlet")};
             side=Passage(2,40,60,1,0,[1],end,2,1) with{SplitPriority=main.SplitPriority};

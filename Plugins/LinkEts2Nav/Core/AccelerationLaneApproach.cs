@@ -3,10 +3,10 @@ namespace LinkEts2Nav.Core;
 /// <summary>Compatibility adapter for callers passing a raw graph. Production consumes the snapshot index directly.</summary>
 public sealed class AccelerationLaneApproach
 {
-    private IReadOnlyList<DirectedRoad>? graph;
+    private IReadOnlyList<RouteEdge>? graph;
     private AuxiliaryLaneIndex? index;
     public void Reset(){graph=null;index=null;}
-    public IReadOnlyList<NavigationManeuver> Find(IReadOnlyList<DirectedRoad> route,IReadOnlyList<DirectedRoad> native,double vehicleAlong)
+    public IReadOnlyList<NavigationManeuver> Find(IReadOnlyList<RouteEdge> route,IReadOnlyList<RouteEdge> native,double vehicleAlong)
     {
         if(!ReferenceEquals(graph,native)){graph=native;index=AuxiliaryLaneIndex.Build(new NativeLaneGraph(native));}
         return AuxiliaryLaneGuidance.Apply([],route,new([],[],true,null),index!)

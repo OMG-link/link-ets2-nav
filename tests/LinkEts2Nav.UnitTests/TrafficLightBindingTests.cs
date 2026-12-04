@@ -24,7 +24,7 @@ public sealed class TrafficLightBindingTests
     private static readonly DateTimeOffset Now=DateTimeOffset.UtcNow;
     private static PrefabLanePath Lane(ulong entry,ulong exit,int curve=0,int lane=0)=>new(7,entry,exit,lane,0,lane,0,2,1,[curve],
         [new(100,0,lane*3.5f),new(130,0,lane*3.5f)],30);
-    private static DirectedRoad Edge(PrefabLanePath lane) =>
+    private static RouteEdge Edge(PrefabLanePath lane) =>
         new($"prefab:7:{lane.ExitNodeUid}", lane.EntryNodeUid, lane.ExitNodeUid, lane.Points)
         { LanePaths = [lane], NativeEntryTangent = Vector3.UnitX, NativeExitTangent = Vector3.UnitX };
 
@@ -38,7 +38,7 @@ public sealed class TrafficLightBindingTests
         var planned=Lane(1,2,1,1);
         var actual=Lane(1,sameExit?2ul:3ul);
         var edge=Edge(planned);
-        DirectedRoad[] roads=sameExit?[edge with{LanePaths=[planned,actual]}]:[edge,Edge(actual)];
+        RouteEdge[] roads=sameExit?[edge with{LanePaths=[planned,actual]}]:[edge,Edge(actual)];
         var controls=new List<TrafficSignalControl>{Control(1,z:3.5f)};
         if(actualSignal is {} signal)controls.Add(Control(0,signal));
         var map=Nearby(controls,paths:roads) with{NativeGraph=new(roads)};
@@ -53,7 +53,7 @@ public sealed class TrafficLightBindingTests
         new(x,0,z,.75,0,100,true,false,1,Now),RouteSnapshot.Parse(navigation?[new(1,100,1),new(2,0,0)]:[],Now),
         navigation?RouteAvailability.Available:RouteAvailability.None,"s",true)
         {TrafficSignals=new(Now,[new(99,new(100,0,4),Quaternion.Identity,SignalPhase.Red,2)])};
-    private static NearbyMapSnapshot Nearby(IEnumerable<TrafficSignalControl> controls,ScsMap? map=null,IReadOnlyList<DirectedRoad>? paths=null)
+    private static NearbyMapSnapshot Nearby(IEnumerable<TrafficSignalControl> controls,ScsMap? map=null,IReadOnlyList<RouteEdge>? paths=null)
         =>new(map??new(),[],[],[]){TrafficSignals=new(controls),PrefabPaths=paths??[]};
     private static NavigationDiagnostic Navigation(params PrefabLanePath[] paths)=>new("test")
         {LaneRoute=new(paths.Select((p,i)=>new LaneRouteSection(i.ToString(),p,i)).ToArray(),[],true,null)};
@@ -120,7 +120,7 @@ public sealed class TrafficLightBindingTests
     public void NavigationExplicitlySelectingAReturnKeepsItsOwnControlledGroup()
     {
         var returning=Lane(1,1,1);
-        var edge=new DirectedRoad("prefab:7:0:0",1,1,returning.Points){LanePaths=[returning]};
+        var edge=new RouteEdge("prefab:7:0:0",1,1,returning.Points){LanePaths=[returning]};
         var selected=new TrafficSignalBinder().Match(Data(),Nearby([Control(),Control(1,1)],paths:[edge]),Navigation(returning),out _);
         Assert.NotNull(selected);Assert.Equal(1,selected.Control.SignalId);
     }

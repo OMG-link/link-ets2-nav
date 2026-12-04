@@ -46,7 +46,7 @@ internal static class AssociatedSignProjection
 
         internal PrefabPlayerProjection? AccessFor(ulong uid) => access.GetValueOrDefault(uid);
 
-        internal SpeedLimitData Build(IReadOnlyList<DirectedRoad> localPaths, IReadOnlyList<LimitRegion> regions, CancellationToken token)
+        internal SpeedLimitData Build(IReadOnlyList<RouteEdge> localPaths, IReadOnlyList<LimitRegion> regions, CancellationToken token)
         {
             var paths = SupplementPrefabPaths(localPaths, token);
             var roadMap = inputs is null ? currentMap : new NativeMap();
@@ -59,7 +59,7 @@ internal static class AssociatedSignProjection
                     roadMap.MapItems.TryAdd(road.Uid, road);
             }
 
-            var limits = data.SpeedLimits.Build(roadMap, placed.Select(s => s.Sign), token, data.Map.NativeBase, regions);
+            var limits = data.SpeedLimits.Build(roadMap, placed.Select(s => s.Sign), token, data.Map.NativeBase, regions, data);
             var signIds = placed.ToDictionary(s => s.Sign.Id, s => s.Id, StringComparer.Ordinal);
             return ProjectedSignBuilder.BuildAssociated(limits, paths, sign => associations.Components(signIds[sign.Id]), current, token);
         }
@@ -68,7 +68,7 @@ internal static class AssociatedSignProjection
             (physical.BackwardItem is Prefab back && competitors.Contains(back.Uid) ||
                 physical.ForwardItem is Prefab forward && competitors.Contains(forward.Uid));
 
-        private IEnumerable<DirectedRoad> SupplementPrefabPaths(IReadOnlyList<DirectedRoad> localPaths, CancellationToken token)
+        private IEnumerable<RouteEdge> SupplementPrefabPaths(IReadOnlyList<RouteEdge> localPaths, CancellationToken token)
         {
             foreach (var path in localPaths) yield return path;
             if (inputs is null) yield break;
@@ -78,7 +78,10 @@ internal static class AssociatedSignProjection
             {
                 token.ThrowIfCancellationRequested();
                 if (local.Contains(uid) || inputs.MapItems[uid] is not Prefab prefab) continue;
-                foreach (var path in PrefabPathGeometry.Build(prefab, access[uid].Descriptor))
+                var resource = SignAssociationMap.Resource(data, prefab)!;
+                var original = data.GetPrefabNavigationDescription(prefab, resource)!;
+                var projection = access[uid];
+                foreach (var path in data.GetPrefabNavigation(prefab, resource, original, projection.Descriptor, projection.CacheKey).Passages.Values)
                     yield return path;
             }
         }
@@ -134,7 +137,7 @@ internal static class AssociatedSignProjection
         return result.Where(s => !duplicates.Contains(s.Id)).ToArray();
     }
 
-    internal static IEnumerable<DirectedRoad> BuildPrefabPaths(GameDataManager data, NativeMap inputs,
+    internal static IEnumerable<RouteEdge> BuildPrefabPaths(GameDataManager data, NativeMap inputs,
         HashSet<ulong> components, CancellationToken token)
     {
         var access = BuildPrefabAccess(data, inputs, components, token);

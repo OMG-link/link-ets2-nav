@@ -24,7 +24,7 @@ public sealed record PrefabJunctionInfo(int EntranceCount,int ExitCount,int Cros
 }
 
 /// <summary>Polyline points and node UIDs are ordered in the permitted direction of travel.</summary>
-public sealed record DirectedRoad(
+public sealed record RouteEdge(
     string Id,
     ulong StartNodeUid,
     ulong EndNodeUid,
@@ -89,17 +89,17 @@ public sealed class DirectedPathMatcher
     private readonly double _horizontalTolerance;
     private readonly double _verticalTolerance;
     private readonly double _minimumDirectionDot;
-    private static readonly ConditionalWeakTable<IReadOnlyList<DirectedRoad>, PreparedRoute> preparedRoutes=new();
+    private static readonly ConditionalWeakTable<IReadOnlyList<RouteEdge>, PreparedRoute> preparedRoutes=new();
 
     // Map snapshots publish complete components and reuse them across navigation,
     // cameras and speed limits. An ad-hoc caller's geometry remains uncached.
-    internal static void RegisterComponent(IReadOnlyList<DirectedRoad> component)
+    internal static void RegisterComponent(IReadOnlyList<RouteEdge> component)
         =>preparedRoutes.GetValue(component,static path=>new(path.ToArray()));
 
-    private sealed class PreparedRoute(DirectedRoad[] edges)
+    private sealed class PreparedRoute(RouteEdge[] edges)
     {
         internal readonly Lazy<List<Segment>?> Segments=new(()=>BuildSegments(edges));
-        internal bool Matches(IReadOnlyList<DirectedRoad> path)
+        internal bool Matches(IReadOnlyList<RouteEdge> path)
         {
             if(path.Count!=edges.Length)return false;
             for(int i=0;i<edges.Length;i++)if(!ReferenceEquals(path[i],edges[i]))return false;
@@ -122,7 +122,7 @@ public sealed class DirectedPathMatcher
     }
 
     public CameraCandidate Match(Vector3 vehiclePosition, Vector3 vehicleDirection,
-        MonitoredCamera camera, IReadOnlyList<DirectedRoad> orderedForwardRoads,
+        MonitoredCamera camera, IReadOnlyList<RouteEdge> orderedForwardRoads,
         bool hasNavigationRoute)
     {
         ArgumentNullException.ThrowIfNull(camera);
@@ -151,10 +151,10 @@ public sealed class DirectedPathMatcher
     }
 
     /// <summary>Returns an unambiguous forward-oriented arc coordinate on a continuous path.</summary>
-    public double? ProjectDistance(Vector3 position, Vector3 direction, IReadOnlyList<DirectedRoad> path,int firstVisitIndex=0)
+    public double? ProjectDistance(Vector3 position, Vector3 direction, IReadOnlyList<RouteEdge> path,int firstVisitIndex=0)
         =>ProjectDistance(position,direction,path,firstVisitIndex,null);
 
-    internal double? ProjectDistance(Vector3 position,Vector3 direction,IReadOnlyList<DirectedRoad> path,int firstVisitIndex,int? requiredVisit)
+    internal double? ProjectDistance(Vector3 position,Vector3 direction,IReadOnlyList<RouteEdge> path,int firstVisitIndex,int? requiredVisit)
     {
         ArgumentNullException.ThrowIfNull(path);
         if (!Finite(position) || !TryNormalizeHorizontal(direction, out var heading)) return null;
@@ -206,16 +206,16 @@ public sealed class DirectedPathMatcher
     private double Tolerance(double? width) => width is > 0 && double.IsFinite(width.Value)
         ? Math.Max(_horizontalTolerance, width.Value) : _horizontalTolerance;
 
-    private static List<Segment>? SegmentsOf(IReadOnlyList<DirectedRoad> path)
+    private static List<Segment>? SegmentsOf(IReadOnlyList<RouteEdge> path)
         =>preparedRoutes.TryGetValue(path,out var route)&&route.Matches(path)?route.Segments.Value:BuildSegments(path);
 
-    private static List<Segment>? BuildSegments(IReadOnlyList<DirectedRoad> roads)
+    private static List<Segment>? BuildSegments(IReadOnlyList<RouteEdge> roads)
     {
         if (roads.Count == 0)
             return null;
         var segments = new List<Segment>();
         double offset = 0;
-        DirectedRoad? previous = null;
+        RouteEdge? previous = null;
         int previousSegment = -1;
         for(int visit=0;visit<roads.Count;visit++)
         {

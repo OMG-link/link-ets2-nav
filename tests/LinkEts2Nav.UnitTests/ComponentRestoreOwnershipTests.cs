@@ -5,10 +5,10 @@ namespace LinkEts2Nav.UnitTests;
 // Reverse outlet tracing restores only geometric boundaries; passage ownership is built forward.
 public sealed class ComponentRestoreOwnershipTests
 {
-    private static readonly DirectedRoad Edge=new("prefab:2A:1:2",1,2,[Vector3.Zero,new(0,0,100)]);
+    private static readonly RouteEdge Edge=new("prefab:2A:1:2",1,2,[Vector3.Zero,new(0,0,100)]);
     private static ComponentBoundary? Restore(ComponentBoundary? point)
         =>(ComponentBoundary?)typeof(ComponentContinuityIndex).GetMethod("Restore",BindingFlags.Static|BindingFlags.NonPublic)!
-            .Invoke(null,[point,new Dictionary<NativeRoadKey,DirectedRoad>{{NativeRoadKey.Of(Edge),Edge}}]);
+            .Invoke(null,[point,new Dictionary<NativeRoadKey,RouteEdge>{{NativeRoadKey.Of(Edge),Edge}}]);
     [Fact]
     public void UnknownBoundaryCannotBorrowAnUnrelatedVisit()
     {

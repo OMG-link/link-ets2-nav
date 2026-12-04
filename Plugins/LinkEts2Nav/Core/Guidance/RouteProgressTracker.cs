@@ -10,10 +10,10 @@ public sealed class RouteProgressTracker
     private long frame;
     public string Frame=>frame.ToString(System.Globalization.CultureInfo.InvariantCulture);
     public void Reset(){previous.Clear();session=null;frame++;}
-    public double Update(string sessionId,IReadOnlyList<DirectedRoad> route,double localAlong)
+    public double Update(string sessionId,IReadOnlyList<RouteEdge> route,double localAlong)
         =>Update(sessionId,route,localAlong,null);
 
-    internal double Update(string sessionId,IReadOnlyList<DirectedRoad> route,double localAlong,double? knownComponentOrigin)
+    internal double Update(string sessionId,IReadOnlyList<RouteEdge> route,double localAlong,double? knownComponentOrigin)
     {
         if(session!=sessionId){Reset();session=sessionId;}
         var sections=new List<(EdgeKey Key,double Start)>();double along=0;

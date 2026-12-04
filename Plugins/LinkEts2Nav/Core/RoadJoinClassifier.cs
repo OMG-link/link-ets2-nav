@@ -9,7 +9,7 @@ public sealed record RoadJoinDecision(RoadJoinRole Role, ulong? MainEntry = null
 /// <summary>Shared-lane topology and independent-lane priority are separate role policies.</summary>
 public static class RoadJoinClassifier
 {
-    public static RoadJoinDecision Classify(DirectedRoad selected)
+    public static RoadJoinDecision Classify(RouteEdge selected)
         =>Classify(selected.LaneConnections,selected.StartNodeUid,selected.EndNodeUid,selected.JoinPriority);
 
     public static RoadJoinDecision Classify(IReadOnlyList<LaneConnection>? lanes, ulong entry, ulong exit,RoadJoinPriority? priority=null)

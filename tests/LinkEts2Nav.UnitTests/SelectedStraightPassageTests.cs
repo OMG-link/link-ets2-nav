@@ -5,12 +5,12 @@ namespace LinkEts2Nav.UnitTests;
 
 public sealed class SelectedStraightPassageTests
 {
-    internal static DirectedRoad[] Fork()
+    internal static RouteEdge[] Fork()
     {
         NativeLaneCurve C(int id,Vector3 a,Vector3 b,int[] next,int[] previous)=>new(id,a,b,b-a,b-a,next,previous);
         var native=NativeLaneFixture.WithInterfaces(42,[C(0,Vector3.Zero,new(0,0,50),[1,2],[]),
             C(1,new(0,0,50),new(0,0,100),[],[0]),C(2,new(0,0,50),new(-50,0,100),[],[0])]);
-        DirectedRoad Edge(int last,ulong output)
+        RouteEdge Edge(int last,ulong output)
         {
             var points=new List<Vector3>();var starts=new List<int>();
             foreach(int id in new[]{0,last}){starts.Add(points.Count);points.AddRange(Enumerable.Range(0,17).Select(i=>native.Curves[id].Position(i/16f)));}
@@ -36,7 +36,7 @@ public sealed class SelectedStraightPassageTests
     [Fact]
     public void RepeatedVisitsToTheSameNativePrefabRetainSeparatePhysicalPassages()
     {
-        var graph=Fork();var main=graph[0];var loop=new DirectedRoad("loop",20,10,[main.Points[^1],main.Points[0]]);
+        var graph=Fork();var main=graph[0];var loop=new RouteEdge("loop",20,10,[main.Points[^1],main.Points[0]]);
         var route=new[]{main,loop,main};var result=new ComponentManeuverPlanner().Build(route,[..graph,loop],new LaneRoutePlanner().Build(route));
         var first=Assert.Single(result[0]);var last=Assert.Single(result[2]);
         Assert.Equal(ManeuverKind.Straight,first.Kind);Assert.Equal(ManeuverKind.Straight,last.Kind);

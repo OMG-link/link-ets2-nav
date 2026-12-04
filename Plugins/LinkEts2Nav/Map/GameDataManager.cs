@@ -28,6 +28,7 @@ public sealed class GameDataManager:IDisposable
     private readonly ConcurrentDictionary<(string Kind,string Resource),Lazy<object>> projections=new();
     private readonly Lazy<WorldDefinitionIndex> world;
     private readonly object preparation=new();
+    private readonly ConditionalWeakTable<Road, Lazy<RoadNavigationData>> roadNavigation = new();
     private readonly IDisposable? owner;
     private readonly string mapPath;
     private bool prepared;
@@ -219,6 +220,56 @@ public sealed class GameDataManager:IDisposable
                 if(unit.Attributes.ContainsKey("path"))result[unit.Name]=WorldDefinitionIndex.Text(unit,"path");});
         return (IReadOnlyDictionary<string,string>)new System.Collections.ObjectModel.ReadOnlyDictionary<string,string>(result);
     });
+    /// <summary>Shared navigation data for a published road with physical endpoints.</summary>
+    public RoadNavigationData? GetRoadNavigation(ulong uid)
+        => Map.GetItem<Road>(uid) is {} road ? GetRoadNavigation(road) : null;
+
+    internal RoadNavigationData? GetRoadNavigation(Road road)
+    {
+        if (road.Node is not Node || road.ForwardNode is not Node) return null;
+        return roadNavigation.GetValue(road, native => new(() => NavigationDefinitions.ReadNavigation(native))).Value;
+    }
+
+    private SpeedLimitDefinitionReader NavigationDefinitions
+    {
+        get { lock (preparation) return speedLimits ??= new(this); }
+    }
+
+    internal RoadNavigationData? RoadNavigationForWindow(Road road)
+        => mount is not null || NavigationDefinitions.KnowsRoadLook(road) ? GetRoadNavigation(road) : null;
+
+    internal IEnumerable<RoadNavigationData> AuditRoadNavigation(CancellationToken token)
+    {
+        var input = SignAssociationMap.Read(this, token).Native;
+        foreach (var road in input.MapItems.Values.OfType<Road>())
+        {
+            token.ThrowIfCancellationRequested();
+            yield return GetRoadNavigation(road) ?? throw new LinkEts2Nav.Core.NavigationContractException(
+                $"Road {road.Uid:X16} is missing physical endpoints in the complete map.");
+        }
+    }
+
+    /// <summary>Native PPD passages for a published prefab, with instance corrections.</summary>
+    public PrefabNavigationData? GetPrefabNavigation(ulong uid)
+    {
+        if (Map.GetItem<Prefab>(uid) is not {} prefab || prefab.Nodes.Any(node => node is not Node)) return null;
+        string? resource = World.Prefabs.GetValueOrDefault(prefab.Model.ToString())?.Descriptor;
+        return GetPrefabNavigationDescription(prefab, resource) is {} descriptor
+            ? GetPrefabNavigation(prefab, resource!, descriptor, descriptor, "native") : null;
+    }
+
+    internal PrefabNavigationData GetPrefabNavigation(Prefab prefab, string resource, PrefabDescriptor original,
+        PrefabDescriptor permitted, string accessKey)
+        => Projection("prefab-navigation-geometry", $"{prefab.Uid:X16}:{accessKey}", () =>
+        {
+            var continuity = PrefabNavigationOverrides.ContinuityFor(prefab, resource, original);
+            var geometry = PrefabPathGeometry.BuildNavigation(prefab, permitted, continuity);
+            var passages = geometry.Paths.ToDictionary(path => (path.StartNodeUid, path.EndNodeUid));
+            return new PrefabNavigationData(new System.Collections.ObjectModel.ReadOnlyDictionary<
+                (ulong Entry, ulong Exit), LinkEts2Nav.Core.RouteEdge>(passages), geometry.Geometry,
+                Array.AsReadOnly(FreeNavigationArea.Build(prefab, original).ToArray()));
+        });
+
     public PrefabData? GetPrefab(ulong uid)
     {
         var prefab=Map.GetItem<Prefab>(uid);if(prefab is null)return null;
@@ -235,9 +286,7 @@ public sealed class GameDataManager:IDisposable
     {
         var resource=World.Prefabs.GetValueOrDefault(prefab.Model.ToString())?.Descriptor;
         if(GetPrefabNavigationDescription(prefab,resource) is not {} description)return [];
-        SpeedLimitDefinitionReader definitions;
-        lock(preparation)definitions=speedLimits??=new(this);
-        var projected=PrefabPlayerAccessWindow.Build([new(prefab,description)],definitions,map)[prefab.Uid];
+        var projected=PrefabPlayerAccessWindow.Build([new(prefab,description)],NavigationDefinitions,map)[prefab.Uid];
         return Projection("prefab-passage-lengths",$"{prefab.Uid:X16}:{entry:X16}:{exit:X16}:{projected.CacheKey}",
             ()=>PrefabPassageLengths.Read(prefab,projected.Descriptor,entry,exit));
     }
@@ -255,9 +304,20 @@ public sealed class GameDataManager:IDisposable
             foreach(var prefab in route.ConnectedItems(uid).OfType<Prefab>())
                 returns.Add((prefab.Uid,uid),ReadPrefabPassageLengths(route,prefab,uid,uid));
         }
-        return new(route,SpeedLimits.RouteSpeedLookup(native,token),JourneyEstimationCalibration.PrefabDistanceFactor,
+        var fallback = SpeedLimits.RouteSpeedLookup(native, token);
+        return new(route, (road, forward) => RoadNavigationForWindow(road) is {} navigation
+            ? NavigationDefinitions.RoadCategoryLimit(navigation, forward) : fallback(road, forward), JourneyEstimationCalibration.PrefabDistanceFactor,
             ferryIndex,(p,a,b)=>a==b?returns.GetValueOrDefault((p.Uid,a))??[]:[]);
     }
+
+    internal double? RoadReferenceHalfWidth(Road road)
+        => RoadNavigationForWindow(road) is {} navigation
+            ? navigation.ReferenceHalfWidth : NavigationDefinitions.ReferenceHalfWidth(road);
+
+    internal SpeedLimitResult RoadCategoryLimit(Road road, bool forward)
+        => RoadNavigationForWindow(road) is {} navigation
+            ? NavigationDefinitions.RoadCategoryLimit(navigation, forward)
+            : NavigationDefinitions.RoadCategoryLimit(road, forward);
 
     internal void PublishFerries(FerryJourneyIndex ferryIndex)=>ferries=ferryIndex;
     public PrefabDescriptor GetPrefabDescription(string path)
@@ -330,11 +390,11 @@ public sealed class GameDataManager:IDisposable
             speedLimits??=new SpeedLimitDefinitionReader(this);
             _=SignIndex("templates");_=SignIndex("boards");
             companies??=new CompanyPlaceReader(this);_=companies.ReadNames();
-            speedLimits.PrepareHost(Map.NativeBase,token);
+            if (mount is null) speedLimits.PrepareHost(Map.NativeBase,token);
             if(Map.NativeBase is not null)
             {
-                ferries??=FerryJourneyIndex.Load(this,token:token,roadHalfWidth:speedLimits.ReferenceHalfWidth);
-                estimator??=new(Map,speedLimits.RoadCategoryLimit,JourneyEstimationCalibration.PrefabDistanceFactor,ferries,(p,a,b)=>GetPrefabPassageLengths(p.Uid,a,b));
+                ferries??=FerryJourneyIndex.Load(this,token:token,roadHalfWidth:RoadReferenceHalfWidth);
+                estimator??=new(Map,RoadCategoryLimit,JourneyEstimationCalibration.PrefabDistanceFactor,ferries,(p,a,b)=>GetPrefabPassageLengths(p.Uid,a,b));
             }
             token.ThrowIfCancellationRequested();
             prepared=true;
@@ -350,6 +410,8 @@ public sealed class GameDataManager:IDisposable
         Map.MergeInto(map,sectors);
         // TruckLib reserves slots for every serialized item, including the scenery filtered during the read.
         map.MapItems.TrimExcess();
+        if (mount is not null)
+            foreach (var road in map.MapItems.Values.OfType<Road>()) _ = GetRoadNavigation(road);
         Map.Publish(map);
         windowReadiness.Add(map,new(sectors.Where(existing.Contains).ToArray(),sectors.Where(s=>!existing.Contains(s)).ToArray()));
         loadedWindow=map;loadedSectors=sectors;return map;

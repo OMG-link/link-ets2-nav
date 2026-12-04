@@ -4,7 +4,7 @@ namespace LinkEts2Nav.Map;
 
 internal static class SpeedLimitGeometry
 {
-    internal static (double Along,float Error,float Vertical,Vector3 Heading,Vector3 Position)? Nearest(Vector3 point,DirectedRoad road)
+    internal static (double Along,float Error,float Vertical,Vector3 Heading,Vector3 Position)? Nearest(Vector3 point,RouteEdge road)
     {
         double along=0; (double Along,float Error,float Vertical,Vector3 Heading,Vector3 Position)? best=null;
         for(int i=1;i<road.Points.Count;i++)

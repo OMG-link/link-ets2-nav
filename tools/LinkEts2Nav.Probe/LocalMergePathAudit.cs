@@ -54,9 +54,9 @@ internal static class LocalMergePathAudit
         }
     }
 
-    internal static void Verify(IReadOnlyList<DirectedRoad> graph)
+    internal static void Verify(IReadOnlyList<RouteEdge> graph)
     {
-        var owners = new Dictionary<(ulong Prefab, ulong Entry, ulong Exit), DirectedRoad>();
+        var owners = new Dictionary<(ulong Prefab, ulong Entry, ulong Exit), RouteEdge>();
         var throughEdges = graph.Where(edge => !edge.ReturnsToEntry && edge.LanePaths.Count > 0).ToArray();
         foreach (var edge in throughEdges)
         {

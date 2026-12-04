@@ -7,7 +7,7 @@ namespace LinkEts2Nav.Map;
 internal sealed class ObservedRouteLanes
 {
     internal sealed record Choice(int Visit,PrefabLanePath Lane,RouteComponent Path);
-    private sealed record Passage(int Visit,DirectedRoad Edge,Vector3 Minimum,Vector3 Maximum);
+    private sealed record Passage(int Visit,RouteEdge Edge,Vector3 Minimum,Vector3 Maximum);
     private readonly RouteComponent baseline;
     private readonly Passage[] visits;
     private RouteComponent precedingChoices;
@@ -43,7 +43,7 @@ internal sealed class ObservedRouteLanes
     }
 
     public Choice? Propose(Vector3 position,Vector3 heading,int firstVisit,DirectedPathMatcher matcher,
-        Func<DirectedRoad,bool> ownsPassage)
+        Func<RouteEdge,bool> ownsPassage)
     {
         foreach(var passage in visits)
         {

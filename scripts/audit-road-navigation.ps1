@@ -1,3 +1,12 @@
+<#
+.SYNOPSIS
+Checks road lane geometry for every road in the installed official map.
+.DESCRIPTION
+For ETS2 1.62.3.3, also compares 15 known road interfaces with the mounted PPD
+lane slots and checks the standalone look27 estimate.
+.EXAMPLE
+./scripts/audit-road-navigation.ps1 -GamePath '<ETS2 install>'
+#>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$GamePath,

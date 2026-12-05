@@ -386,13 +386,7 @@ public sealed class SpeedLimitDefinitionReader
             var offsetDefinition = DefinitionFor(side.Variant, "road_offset");
             double roadOffset = Value(offsetDefinition, "road_offset") is {} rawOffset ? Number(rawOffset, "road_offset") : 0;
             int sign = leftSide ? -1 : 1;
-            int total = leftCount + rightCount;
-            // The native template shifts asymmetric paired roads with an odd total.
-            // A one-sided template positions its first lane using the lane-count parity.
-            double origin = leftCount > 0 && rightCount > 0
-                ? (total % 2 == 1 ? (leftCount - rightCount) * BaseLaneWidth : 0) + sign * BaseLaneWidth / 2
-                : count == 1 ? sign * BaseLaneWidth / 2
-                : count % 2 == 1 ? -sign * BaseLaneWidth / 2 : -sign * (count - 1) * BaseLaneWidth / 2;
+            double firstLane = leftCount > 0 && rightCount > 0 ? 0.5 : 0.5 - Math.Ceiling(count / 2.0);
             var centers = new double[count];
             for (int i = 0; i < count; i++)
             {
@@ -404,7 +398,8 @@ public sealed class SpeedLimitDefinitionReader
                         ITuple { Length: 2 } tuple when tuple[0] is {} lateral => Number(lateral, offsetKey),
                         _ => throw InvalidRoad(road, $"invalid {offsetKey} tuple")
                     };
-                centers[i] = origin + sign * (i * BaseLaneWidth + roadOffset + offset);
+                double baseCenter = sign * BaseLaneWidth * (i + firstLane);
+                centers[i] = baseCenter + sign * (roadOffset + offset);
             }
             if (centers.Any(center => !double.IsFinite(center)))
                 throw InvalidRoad(road, $"nonfinite lane center from {offsetKey}");

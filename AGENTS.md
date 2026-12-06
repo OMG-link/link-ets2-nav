@@ -20,3 +20,5 @@
 与开发者交流时，若 [项目词汇表](docs/glossary.md) 已定义所讨论的概念，应使用词汇表中的术语。
 
 Talk to me ELI5 by default and go deeper if I ask.
+
+保持主体段落的逻辑连贯、整洁。「不能」「不代表」等补充性说明一律放在回复末尾，以列表呈现。

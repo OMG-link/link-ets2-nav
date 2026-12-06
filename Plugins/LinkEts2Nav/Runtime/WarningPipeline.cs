@@ -15,6 +15,7 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
     private TruckLib.ScsMap.Map? previousMap;
     private RoadPathSource? paths;
     private SpeedLimitResolver? speedLimits;
+    private SpeedLimitData? projectedLimits;
     private string? lastWarning;
 
     public NavDiagnosticSnapshot Process(GameDataSnapshot data, NearbyMapSnapshot nearby, DateTimeOffset now)
@@ -32,7 +33,12 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
             previousMap = nearby.Map;
             paths?.Dispose();
             paths = new RoadPathSource(nearby);
-            speedLimits = new SpeedLimitResolver(nearby.Data is null ? nearby.SpeedLimits : nearby.SpeedLimits.RequireProjection(), paths);
+            projectedLimits = null;
+        }
+        if (!ReferenceEquals(projectedLimits, nearby.SpeedLimits))
+        {
+            projectedLimits = nearby.SpeedLimits;
+            speedLimits = new SpeedLimitResolver(nearby.Data is null ? projectedLimits : projectedLimits.RequireProjection(), paths!);
         }
         bool hasRoute = data.RouteAvailability == RouteAvailability.Available;
         bool usableRoute = hasRoute || data.RouteAvailability == RouteAvailability.None;

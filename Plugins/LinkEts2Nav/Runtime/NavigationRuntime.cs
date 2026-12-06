@@ -44,6 +44,10 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
     private readonly EnvironmentPreviewPlanner cityPlanner=new();
     private readonly EnvironmentPreviewPlanner narrowPlanner=new();
     private readonly CityEntryEventBuilder cityEntries=new(log);
+    private readonly RouteProgressTracker cityProgress = new();
+    private SpeedLimitData? citySignData;
+    private IReadOnlyList<RouteEdge>? cityRoute;
+    private RouteEdge[] cityReferences = [];
     private string? citySession;
     private string? cityFrame;
     private TruckLib.ScsMap.Map? map;
@@ -128,7 +132,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             return built;
         }
         foreach(var component in components)StructureFor(component);
-        var (route, along) = paths!.MatchRoutePosition(position, vehicle.ForwardDirection, sdkRoute, currentNode);
+        var (route, along, visit) = paths!.MatchRouteVisit(position, vehicle.ForwardDirection, sdkRoute, currentNode);
         bool yardApproach=false;double exitDistance=0;
         if(along is null)
         {
@@ -185,6 +189,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         {
             Coordinator.ClearSource(CityEntryEventBuilder.Kind);cityPlanner.Reset();Coordinator.ClearSource(NarrowRoadEventBuilder.Kind);
             narrowPlanner.Reset();cityFrame=progressFrame.CoordinateFrame;
+            cityProgress.Reset();citySignData=null;
         }
         if (structuralUpdate || tollConstraintsChanged)
         {
@@ -198,21 +203,48 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             publishedTollExits = tollExits;
             EventPlanBuildCount++;
         }
-        if (structuralUpdate)
+        var signData = nearby.Data is null ? nearby.SpeedLimits : nearby.SpeedLimits.RequireProjection();
+        bool signUpdate = structuralUpdate || !ReferenceEquals(citySignData, signData) || !ReferenceEquals(cityRoute, route);
+        var signIndex = signData.SignProjections;
+        bool fixedStation = signIndex?.FixedStations == true;
+        if (signUpdate)
+        {
+            citySignData = signData;
+            cityRoute = route;
+            cityReferences = fixedStation
+                ? route.TakeWhile(signIndex!.Contains).Select(signIndex.ReferenceOrOriginal).ToArray()
+                : [];
+        }
+        double? cityLocal = fixedStation
+            ? visit is int currentVisit ? RouteGeometry.ProjectStation(cityReferences, currentVisit, position) : null
+            : along;
+        double? cityAlong = cityLocal.HasValue ? fixedStation
+            ? cityProgress.Update(data.SessionId, cityReferences, cityLocal.Value)
+            : playerAlong : null;
+        if (signUpdate && cityAlong.HasValue)
         {
             var previousCityRoute=planningSession==data.SessionId&&publishedGeneration==stable.GeometryGeneration?publishedStructure?.Route as RouteComponent:null;
-            if(previousCityRoute is not null&&(!route.Any(e=>e.ObservedLane is not null)
+            if(fixedStation || previousCityRoute is not null&&(!route.Any(e=>e.ObservedLane is not null)
                 ||!previousCityRoute.SourceNodeIndices.SequenceEqual(route.SourceNodeIndices)))previousCityRoute=null;
-            var signData = nearby.Data is null ? nearby.SpeedLimits : nearby.SpeedLimits.RequireProjection();
-            var entries=cityEntries.Build(route,playerAlong,signData,routeOrigin,nearby.PrefabPaths,previousCityRoute,out var removedEntries)
+            double cityOrigin = fixedStation ? cityAlong.Value - cityLocal!.Value : routeOrigin;
+            var entries=cityEntries.Build(route,cityAlong.Value,signData,cityOrigin,nearby.PrefabPaths,previousCityRoute,out var removedEntries)
                 .Select(e=>e with{Id=e.Id+"#"+progressFrame.CoordinateFrame}).ToArray();
             var withdrawn=removedEntries.Select(id=>id+"#"+progressFrame.CoordinateFrame).ToArray();
             foreach(string id in withdrawn)cityPlanner.Withdraw(id);
             if(Coordinator.WillReplaceSource(CityEntryEventBuilder.Kind,routeRevision))
-                cityPlanner.Reconcile(entries.Select(e=>e.Id).ToHashSet(StringComparer.Ordinal),playerAlong,Coordinator.Scheduler,CityEntryEventBuilder.Kind);
-            var city=cityPlanner.Build(CityEntryEventBuilder.Kind,playerAlong,entries,Coordinator.Scheduler,true);
-            Coordinator.Publish(new(CityEntryEventBuilder.Kind,data.SessionId,routeRevision,playerAlong,true,vehicle.ReceivedAt,city.Sequences)
+                cityPlanner.Reconcile(entries.Select(e=>e.Id).ToHashSet(StringComparer.Ordinal),cityAlong.Value,Coordinator.Scheduler,CityEntryEventBuilder.Kind);
+            var city=cityPlanner.Build(CityEntryEventBuilder.Kind,cityAlong.Value,entries,Coordinator.Scheduler,true);
+            Coordinator.Publish(new(CityEntryEventBuilder.Kind,data.SessionId,routeRevision,cityAlong.Value,true,vehicle.ReceivedAt,city.Sequences)
                 {CoordinateFrame=progressFrame.CoordinateFrame,ReplacedSequenceIds=withdrawn});
+        }
+        if (cityAlong is null)
+        {
+            citySignData = null;
+            Coordinator.Suspend(CityEntryEventBuilder.Kind);
+        }
+        else Coordinator.UpdateProgress(CityEntryEventBuilder.Kind,data.SessionId,cityAlong.Value,vehicle.ReceivedAt,true);
+        if (structuralUpdate)
+        {
             var narrow=NarrowRoadEventBuilder.Build(route,nearby.SpeedLimits,routeOrigin)
                 .Select(e=>e with{Id=e.Id+"#"+progressFrame.CoordinateFrame}).ToArray();
             if(Coordinator.WillReplaceSource(NarrowRoadEventBuilder.Kind,routeRevision))
@@ -220,7 +252,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             var narrowPlan=narrowPlanner.Build(NarrowRoadEventBuilder.Kind,playerAlong,narrow,Coordinator.Scheduler,true);
             Coordinator.Publish(new(NarrowRoadEventBuilder.Kind,data.SessionId,routeRevision,playerAlong,true,vehicle.ReceivedAt,narrowPlan.Sequences){CoordinateFrame=progressFrame.CoordinateFrame});
         }
-        foreach(string source in new[]{"navigation",CityEntryEventBuilder.Kind,NarrowRoadEventBuilder.Kind})
+        foreach(string source in new[]{"navigation",NarrowRoadEventBuilder.Kind})
             Coordinator.UpdateProgress(source,data.SessionId,playerAlong,vehicle.ReceivedAt,true);
         if(guidance is not null)lastSpoken=Coordinator.LastPlayed("navigation");
         publishedStructure=structure;planningSession=data.SessionId;publishedGeneration=stable.GeometryGeneration;

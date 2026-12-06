@@ -28,17 +28,14 @@ internal sealed class NavigationSectorReader : IDisposable
         evidence = new();
     }
 
-    internal NativeMap ReadBatch(SectorCoordinate[] sectors, Dictionary<ulong, MapItem> candidates, bool includeSigns = false)
+    internal NativeMap ReadBatch(SectorCoordinate[] sectors, Dictionary<ulong, MapItem> candidates)
     {
         token.ThrowIfCancellationRequested();
         subset.Select(sectors);
-        var batch = new Batch(evidence, token, roadSides, candidates, includeSigns);
+        var batch = new Batch(evidence, token, roadSides, candidates);
         try { batch.Read(mapPath, subset); }
         finally { evidence.End(); }
         token.ThrowIfCancellationRequested();
-        if (includeSigns)
-            foreach (var sign in LoadedMapItems.Enumerate(batch.MapItems.Values).OfType<Sign>())
-                candidates.TryAdd(sign.Uid, sign);
         if (evidence.Failures.Count != 0) throw new MapSectorReadException(evidence.Failures);
         return batch;
     }
@@ -59,9 +56,6 @@ internal sealed class NavigationSectorReader : IDisposable
                     for (int i = 0; i < prefab.Nodes.Count; i++) prefab.Nodes[i] = Result.Nodes[prefab.Nodes[i].Uid];
                     prefab.UpdateItemReferences(Result.MapItems);
                     break;
-                case Sign sign when sign.Node is not Node:
-                    sign.Node = Result.Nodes[sign.Node.Uid];
-                    break;
                 case Ferry ferry:
                     ferry.Node = Result.Nodes[ferry.Node.Uid];
                     ferry.UpdateItemReferences(Result.MapItems);
@@ -73,7 +67,7 @@ internal sealed class NavigationSectorReader : IDisposable
     public void Dispose() => evidence.Dispose();
 
     private sealed class Batch(SectorReadEvidence evidence, CancellationToken token,
-        Dictionary<(Token TrafficRule, Token Variant), RoadSide> roadSides, Dictionary<ulong, MapItem> candidates, bool includeSigns) : NativeMap
+        Dictionary<(Token TrafficRule, Token Variant), RoadSide> roadSides, Dictionary<ulong, MapItem> candidates) : NativeMap
     {
         protected override void OnSectorLoading(Sector sector, int index, int total)
         {
@@ -100,10 +94,6 @@ internal sealed class NavigationSectorReader : IDisposable
                     break;
                 case Ferry:
                     break;
-                case Sign when includeSigns:
-                    break;
-                case Compound compound when includeSigns:
-                    return LoadedMapItems.RetainSupplementSigns(compound);
                 default:
                     return false;
             }

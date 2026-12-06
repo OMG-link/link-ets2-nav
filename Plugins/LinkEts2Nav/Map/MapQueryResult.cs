@@ -8,7 +8,7 @@ public abstract record MapQueryIssue(string Reason)
 }
 public enum MapQueryFailureKind { UnresolvedReference, Ambiguous, InvalidData, DefinitionUnavailable }
 public sealed record MapQueryFailure(MapQueryFailureKind Kind,string Detail):MapQueryIssue(Detail);
-public enum MapObjectKind { Node, Item }
+public enum MapObjectKind { Node, Item, PublishedNode, PublishedItem }
 public readonly record struct MapObjectKey(MapObjectKind Kind,ulong Uid);
 /// <summary>Exact missing lookups in a complete window. Keys never imply owning sectors or request disk reads.</summary>
 public sealed record MissingMapObjects:MapQueryIssue

@@ -19,13 +19,13 @@ internal readonly record struct SignIdentity(ulong Uid, int Locator = -1) : ICom
 }
 
 internal readonly record struct SignComponentPair(SignIdentity Sign, ulong Component);
-internal readonly record struct SignPosition(SignIdentity Id, Vector3 Position);
+internal readonly record struct SignPosition(SignIdentity Id, Vector3 Position, Vector3 Direction = default);
 
 /// <summary>The persistent payload contains only sign/component pairs. The indexes are derived on open.</summary>
 internal sealed class SignComponentAssociations
 {
     // Bump in the same commit as any change to the set of pairs produced from identical inputs.
-    internal const int BuildVersion = 1;
+    internal const int BuildVersion = 2;
     private const ulong Magic = 0x314E47495356414E; // NAVSIGN1
     private const int PairBytes = sizeof(ulong) * 2 + sizeof(int);
     private const int DigestBytes = 32;
@@ -140,7 +140,7 @@ internal sealed class SignComponentAssociations
             var pair = ReadPair(row);
             if (pair.Sign.Uid == 0 || pair.Component == 0 || pair.Sign.Locator < -1 ||
                 i > 0 && (pair.Sign.CompareTo(pairs[i - 1].Sign) < 0 ||
-                    pair.Sign == pairs[i - 1].Sign && pair.Component <= pairs[i - 1].Component))
+                    pair.Sign == pairs[i - 1].Sign && (version >= 2 || pair.Component <= pairs[i - 1].Component)))
                 throw new InvalidDataException("Invalid or unordered sign association cache record.");
             pairs[i] = pair;
         }
@@ -165,16 +165,23 @@ internal sealed class SignComponentAssociations
 
 internal sealed class SignComponentShape
 {
-    internal const double Radius = 18;
+    internal const double Radius = 12.5;
+    private readonly Func<Vector3, bool>? withinRoad;
+    private readonly Lazy<SignOwnershipGeometry> ownership;
+    internal SignReference? Reference(SignPosition sign) => ownership.Value.Reference(sign);
     private const double GridPadding = 0.0625;
     internal ulong Uid { get; }
     internal Vector2[][] Lines { get; }
     internal (double MinX, double MinZ, double MaxX, double MaxZ) Bounds { get; }
 
-    internal SignComponentShape(ulong uid, IEnumerable<IReadOnlyList<Vector3>> lines)
+    internal SignComponentShape(ulong uid, IEnumerable<IReadOnlyList<Vector3>> lines,
+        Func<SignOwnershipGeometry>? geometry = null, Func<Vector3, bool>? withinRoad = null)
     {
         Uid = uid;
-        Lines = lines.Where(line => line.Count >= 2).Select(line =>
+        this.withinRoad = withinRoad;
+        var source = lines.Where(line => line.Count >= 2).ToArray();
+        ownership = new(geometry ?? (() => new(source.Select(line => new SignOwnershipGeometry.Line(line)))));
+        Lines = source.Where(line => line.Count >= 2).Select(line =>
             line.Select(point => new Vector2(point.X, point.Z)).ToArray()).ToArray();
         double minX = double.PositiveInfinity, minZ = double.PositiveInfinity;
         double maxX = double.NegativeInfinity, maxZ = double.NegativeInfinity;
@@ -194,6 +201,7 @@ internal sealed class SignComponentShape
 
     internal bool WithinRadius(Vector3 point)
     {
+        if (withinRoad is not null) return withinRoad(point);
         foreach (var line in Lines)
         for (int i = 1; i < line.Length; i++)
         {
@@ -244,8 +252,17 @@ internal sealed class SignComponentGrid
             if (!float.IsFinite(sign.Position.X) || !float.IsFinite(sign.Position.Z))
                 throw new NavigationContractException($"Sign {sign.Id} has a nonfinite position.");
             if (!cells.TryGetValue((Cell(sign.Position.X), Cell(sign.Position.Z)), out var candidates)) continue;
+            ulong owner = 0;
+            double score = double.PositiveInfinity;
             foreach (ulong uid in candidates)
-                if (components[uid].WithinRadius(sign.Position)) pairs.Add(new(sign.Id, uid));
+            {
+                var component = components[uid];
+                if (!component.WithinRadius(sign.Position) || component.Reference(sign) is not { } reference
+                    || reference.Score >= score) continue;
+                owner = uid;
+                score = reference.Score;
+            }
+            if (owner != 0) pairs.Add(new(sign.Id, owner));
         }
         return pairs.Distinct().OrderBy(pair => pair.Sign).ThenBy(pair => pair.Component).ToArray();
     }

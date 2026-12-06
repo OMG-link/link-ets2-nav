@@ -15,6 +15,19 @@ internal sealed class DirectedSignEvents(IReadOnlyList<PrefabLanePath> lanes, bo
     private readonly List<ProjectedLimitSign> passage=[];
     private Dictionary<PrefabLanePath,List<ProjectedLimitSign>>? byLane;
 
+    private RouteEdge? routeReference;
+    internal RouteEdge? RouteReference => routeReference;
+
+    internal void UseRouteReference(RouteEdge reference, PrefabLanePath? shortest = null)
+    {
+        routeReference = reference;
+        if (shortest is null || byLane is null) return;
+        var common = new HashSet<string>(On(shortest).Select(sign => sign.SignId), StringComparer.Ordinal);
+        foreach (var lane in lanes)
+            common.IntersectWith(On(lane).Select(sign => sign.SignId));
+        passage.AddRange(On(shortest).Where(sign => common.Contains(sign.SignId)));
+    }
+
     public void Add(ProjectedLimitSign sign,PrefabLanePath? lane=null)
     {
         if(lane is null){passage.Add(sign);return;}
@@ -29,6 +42,9 @@ internal sealed class DirectedSignEvents(IReadOnlyList<PrefabLanePath> lanes, bo
         passage.Sort(Compare);
         if(byLane is not null)foreach(var signs in byLane.Values)signs.Sort(Compare);
     }
+    internal IReadOnlyList<ProjectedLimitSign> OnSlots(int entrance, int exit)
+        => lanes.SingleOrDefault(lane => lane.EntryLane == entrance && lane.ExitLane == exit) is { } path ? On(path) : [];
+
     public bool Contains(PrefabLanePath? lane) => lane is null || Resolve(lane) is not null;
     public IReadOnlyList<ProjectedLimitSign> On(PrefabLanePath? lane)
         => lane is null ? passage : byLane is not null && Resolve(lane) is {} native ? byLane.GetValueOrDefault(native) ?? [] : [];
@@ -49,9 +65,30 @@ public sealed class ProjectedSignIndex
     private readonly IReadOnlyDictionary<LimitEdgeKey,DirectedSignEvents> events;
     private readonly IReadOnlyDictionary<LimitEdgeKey,RoadSpeedContext?> metadata;
     internal ProjectedSignIndex(IReadOnlyDictionary<LimitEdgeKey,DirectedSignEvents> events,
-        IReadOnlyDictionary<LimitEdgeKey,RoadSpeedContext?> metadata)
-    {this.events=events;this.metadata=metadata;}
-    public IReadOnlyList<ProjectedLimitSign> On(RouteEdge road)=>events.GetValueOrDefault(LimitEdgeKey.Of(road))?.On(road.ObservedLane)??[];
+        IReadOnlyDictionary<LimitEdgeKey,RoadSpeedContext?> metadata, bool fixedStations = false)
+    {
+        this.events = events;
+        this.metadata = metadata;
+        FixedStations = fixedStations;
+    }
+
+    internal bool FixedStations { get; }
+
+    public IReadOnlyList<ProjectedLimitSign> OnLane(RouteEdge passage, int entranceSlot, int exitSlot)
+        => events.GetValueOrDefault(LimitEdgeKey.Of(passage))?.OnSlots(entranceSlot, exitSlot) ?? [];
+    public IReadOnlyList<ProjectedLimitSign> On(RouteEdge road)
+    {
+        var edge = events.GetValueOrDefault(LimitEdgeKey.Of(road));
+        return edge?.On(edge.RouteReference is null ? road.ObservedLane : null) ?? [];
+    }
+
+    internal bool TryReference(RouteEdge road, out RouteEdge reference)
+    {
+        var prepared = events.GetValueOrDefault(LimitEdgeKey.Of(road))?.RouteReference;
+        reference = prepared ?? road;
+        return prepared is not null;
+    }
+    internal RouteEdge ReferenceOrOriginal(RouteEdge road) => TryReference(road, out var reference) ? reference : road;
     internal bool ShareNativeStation(RouteEdge road,string first,string second)
     {
         if(road.ObservedLane is not null||road.LanePaths.Count<2)return true;
@@ -66,5 +103,5 @@ public sealed class ProjectedSignIndex
         return false;
     }
     internal RoadSpeedContext? Context(RouteEdge road)=>metadata.GetValueOrDefault(LimitEdgeKey.Of(road));
-    internal bool Contains(RouteEdge road)=>events.TryGetValue(LimitEdgeKey.Of(road),out var edge)&&edge.Contains(road.ObservedLane);
+    internal bool Contains(RouteEdge road)=>events.TryGetValue(LimitEdgeKey.Of(road),out var edge)&&(edge.RouteReference is not null || edge.Contains(road.ObservedLane));
 }

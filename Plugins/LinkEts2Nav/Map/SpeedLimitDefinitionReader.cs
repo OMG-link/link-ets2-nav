@@ -174,7 +174,16 @@ public sealed class SpeedLimitDefinitionReader
         return Enumerable.Range(0, count + 1).Select(i => road.InterpolateCurve((float)i / count).Position).ToArray();
     }
 
-    internal LimitSign? ReadSign(Sign sign)
+    internal void PrepareSignText(Sign sign)
+    {
+        if (!signs.TryGetValue(sign.Model.ToString(), out var action) || !action.Urban.HasValue) return;
+        if (!action.Unsupported && action.SetKph.HasValue) _ = citySignNames.TrafficRule(sign);
+        if (action.Urban == true) _ = citySignNames.Read(sign);
+    }
+
+    internal LimitSign? ReadSign(Sign sign) => ReadSign(sign, sign.Node);
+
+    internal LimitSign? ReadSign(Sign sign, INode node)
     {
         string model = sign.Model.ToString();
         if (!signs.TryGetValue(model, out var action) || !action.Relevant) return null;
@@ -184,8 +193,8 @@ public sealed class SpeedLimitDefinitionReader
         // supplies the city name/layout. Numeric or unresolved rules need the template check.
         bool fixedUrban = action.Urban.HasValue && !action.Unsupported && (action.SetKph is null ||
             citySignNames.TrafficRule(sign) == signRules.GetValueOrDefault(model));
-        return new(new SignIdentity(sign.Uid).ToString(), sign.Node.Position,
-            Vector3.Transform(-Vector3.UnitZ, sign.Node.Rotation), sign.FollowRoadDir, action, hasTemplate && !fixedUrban)
+        return new(new SignIdentity(sign.Uid).ToString(), node.Position,
+            Vector3.Transform(-Vector3.UnitZ, node.Rotation), sign.FollowRoadDir, action, hasTemplate && !fixedUrban)
         {
             CityName = action.Urban == true ? citySignNames.Read(sign) : null
         };

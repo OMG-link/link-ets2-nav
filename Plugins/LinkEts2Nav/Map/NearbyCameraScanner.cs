@@ -31,6 +31,9 @@ public sealed record NearbyMapSnapshot(ScsMap Map, IReadOnlyList<CameraObservati
     public RoadNameIndex? RoadNames {get;init;}
     public CompanyPlaceIndex Companies {get;init;}=CompanyPlaceIndex.Empty;
     public SpeedLimitData SpeedLimits { get; init; } = SpeedLimitData.Empty;
+    internal PublishedMapObjects? PublishedObjects { get; init; }
+    internal IReadOnlyDictionary<ulong, MissingMapObjects> PendingSignProjections { get; init; } =
+        ReadOnlyDictionary<ulong, MissingMapObjects>.Empty;
     public FerryJourneyIndex? Ferries {get;init;}
     public IReadOnlyList<FreeNavigationArea> FreeNavigationAreas { get; init; } = [];
     public TrafficSignalMap TrafficSignals {get;init;}=TrafficSignalMap.Empty;
@@ -62,6 +65,8 @@ public sealed class NearbyCameraScanner
     private SpeedLimitAreaCache? areaCache;
     private CompanyPlaceIndex companies=CompanyPlaceIndex.Empty;
     private SpeedLimitData speedLimits = SpeedLimitData.Empty;
+    private PublishedMapObjects? publishedObjects;
+    private IReadOnlyDictionary<ulong, MissingMapObjects> pendingSignProjections = ReadOnlyDictionary<ulong, MissingMapObjects>.Empty;
     private RoadNameIndex? roadNames;
     private IReadOnlyList<RoundaboutStructure> roundabouts = [];
     private IReadOnlyDictionary<ulong, RoundaboutStructure> roadStructures = ReadOnlyDictionary<ulong, RoundaboutStructure>.Empty;
@@ -86,10 +91,12 @@ public sealed class NearbyCameraScanner
         // Halo covers references and locators on models whose origins are in an adjacent sector.
         coverage ??= MapScanCoverage.Create(playerPosition, radiusMeters, null, null, 0);
         var sectors = coverage.Sectors.ToArray();
-        if (map == null || !sectors.SequenceEqual(loadedSectors))
+        var objects = data.Map.CaptureObjects();
+        if (map == null || !sectors.SequenceEqual(loadedSectors) || publishedObjects is not null && !ReferenceEquals(objects, publishedObjects))
         {
             var nextMap=data.ReadWindow(sectors);
-            var signWindow = new AssociatedSignProjection.Window(data, nextMap, cancellationToken);
+            objects = data.Map.CaptureObjects();
+            var signWindow = new AssociatedSignProjection.Window(data, nextMap, objects, cancellationToken);
             var typedIssues=new List<MapQueryIssue>();
             Func<ulong,MapQueryIssue> need=uid=>data.DescribeMissingConnection(nextMap,uid);
             companies=data.Companies.Build(nextMap);
@@ -240,6 +247,8 @@ public sealed class NearbyCameraScanner
             freeNavigationAreas = areas;
             junctionDiagnostics = issues.Distinct().ToArray();
             speedLimits = builtLimits;
+            publishedObjects = objects;
+            pendingSignProjections = signWindow.Pending;
             trafficSignals = builtSignals;
             nativeGraph=builtGraph;components=builtComponents;
             roadNames=builtRoadNames;
@@ -311,7 +320,7 @@ public sealed class NearbyCameraScanner
                 });
             }
         }
-        return new NearbyMapSnapshot(map, cameras, diagnostics.Distinct().ToArray(), loadedSectors) { ReadySectors=loadedSectors,EmptySectors=emptySectors,Coverage=coverage,MissingConnection=missingConnection,MapIssues=mapIssues,Data=data, RoadNames=roadNames, Companies=companies, NativeGraph=nativeGraph,Components=components,RoadStructures=roadStructures,Roundabouts=roundabouts, PrefabPaths = junctionGeometry, SpeedLimits = speedLimits, Ferries=Ferries, FreeNavigationAreas = freeNavigationAreas,TrafficSignals=trafficSignals,TollGates=tollGates };
+        return new NearbyMapSnapshot(map, cameras, diagnostics.Distinct().ToArray(), loadedSectors) { ReadySectors=loadedSectors,EmptySectors=emptySectors,Coverage=coverage,MissingConnection=missingConnection,MapIssues=mapIssues,Data=data, RoadNames=roadNames, Companies=companies, NativeGraph=nativeGraph,Components=components,RoadStructures=roadStructures,Roundabouts=roundabouts, PrefabPaths = junctionGeometry, SpeedLimits = speedLimits, PublishedObjects = publishedObjects, PendingSignProjections = pendingSignProjections, Ferries=Ferries, FreeNavigationAreas = freeNavigationAreas,TrafficSignals=trafficSignals,TollGates=tollGates };
     }
 
     private static List<SingleNodeItem> FindCameraCandidates(ScsMap map, CancellationToken cancellationToken)

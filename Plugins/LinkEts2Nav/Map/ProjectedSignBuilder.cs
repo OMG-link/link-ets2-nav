@@ -6,14 +6,15 @@ namespace LinkEts2Nav.Map;
 public static class ProjectedSignBuilder
 {
     public static SpeedLimitData Build(SpeedLimitData data,IReadOnlyList<RouteEdge> prefabPaths,CancellationToken token=default)
-        => BuildCore(data, prefabPaths, token, null, null);
+        => BuildCore(data, prefabPaths, token, null);
 
-    internal static SpeedLimitData BuildAssociated(SpeedLimitData data, IEnumerable<RouteEdge> prefabPaths,
-        Func<LimitSign, IEnumerable<ulong>> componentsFor, IReadOnlySet<ulong> current, CancellationToken token)
-        => BuildCore(data, prefabPaths, token, componentsFor, current);
+    internal static SpeedLimitData BuildOwned(SpeedLimitData data, IReadOnlyList<RouteEdge> prefabPaths,
+        ILookup<ulong, (LimitSign Sign, SignReference Reference)> owned, IReadOnlySet<ulong> ready, CancellationToken token)
+        => BuildCore(data, prefabPaths, token, ready, owned);
 
     private static SpeedLimitData BuildCore(SpeedLimitData data, IEnumerable<RouteEdge> prefabPaths,
-        CancellationToken token, Func<LimitSign, IEnumerable<ulong>>? componentsFor, IReadOnlySet<ulong>? current)
+        CancellationToken token, IReadOnlySet<ulong>? current,
+        ILookup<ulong, (LimitSign Sign, SignReference Reference)>? owned = null)
     {
         if(data.Error is not null)return data;
         var roads=data.Roads.Values.SelectMany(r=>
@@ -23,15 +24,7 @@ public static class ProjectedSignBuilder
                         r.Geometry.SegmentStarts.Reverse().Select(i=>r.Geometry.Points.Count-i).ToArray()}}
                 :Array.Empty<RouteEdge>()));
         var graph=roads.Concat(prefabPaths).Where(e=>e.Points.Count>=2).DistinctBy(LimitEdgeKey.Of).ToArray();
-        Func<LimitSign, IEnumerable<int>>? candidatesFor = null;
-        if (componentsFor is not null)
-        {
-            graph = graph.OrderBy(edge => edge.Id.StartsWith("prefab:", StringComparison.Ordinal))
-                .ThenBy(ComponentOf).ThenBy(edge => edge.Id, StringComparer.Ordinal).ToArray();
-            var indices = Enumerable.Range(0, graph.Length).ToLookup(i => ComponentOf(graph[i]));
-            candidatesFor = sign => componentsFor(sign).SelectMany(uid => indices[uid]).Order();
-        }
-        var projection=SignProjector.Build(data,graph,token,candidatesFor);
+        var projection=owned is null ? SignProjector.Build(data,graph,token) : null;
         var events=new Dictionary<LimitEdgeKey,DirectedSignEvents>();
         var metadata=new Dictionary<LimitEdgeKey,RoadSpeedContext?>();
         var starts=graph.GroupBy(e=>e.StartNodeUid).ToDictionary(g=>g.Key,g=>g.ToArray());
@@ -40,7 +33,14 @@ public static class ProjectedSignBuilder
         {
             token.ThrowIfCancellationRequested();var edge=graph[i];var key=LimitEdgeKey.Of(edge);
             if (current is not null && !current.Contains(ComponentOf(edge))) continue;
-            events[key]=projection.Events[i];
+            if (owned is null)
+                events[key] = projection!.Events[i];
+            else
+            {
+                ulong owner = ComponentOf(edge);
+                var road = data.Roads.GetValueOrDefault(owner);
+                events[key] = OwnedSignProjector.Build(edge, road?.Geometry.StartNodeUid == edge.StartNodeUid, owned[owner]);
+            }
             if(ulong.TryParse(edge.Id,NumberStyles.HexNumber,CultureInfo.InvariantCulture,out var uid))
                 metadata[key]=data.Roads.GetValueOrDefault(uid);
             else
@@ -52,8 +52,8 @@ public static class ProjectedSignBuilder
                     Geometry=edge,SpeedClass=data.Roads[context[0].Uid!.Value].ClassFor(context[0].Edge),DirectionalClasses=null,Navigation=null};
             }
         }
-        return data with{SignProjections=new(events,metadata),
-            RegionIndex=new(data.Regions),Diagnostics=projection.Diagnostics};
+        return data with{SignProjections=new(events,metadata,fixedStations: owned is not null),
+            RegionIndex=new(data.Regions),Diagnostics=projection?.Diagnostics ?? []};
     }
 
     internal static ulong ComponentOf(RouteEdge edge)

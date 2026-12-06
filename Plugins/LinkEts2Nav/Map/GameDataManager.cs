@@ -35,8 +35,6 @@ public sealed class GameDataManager:IDisposable
     private readonly OfficialArchiveMount? mount;
     private readonly string? signCacheDirectory;
     private bool ForceSignCacheRebuild { get; init; }
-    private NavigationSectorIndex? signSectorIndex;
-    private NativeMap? signInputMap;
     private SignComponentAssociations? signAssociations;
     private long parses;
     private SpeedLimitDefinitionReader? speedLimits;
@@ -71,7 +69,7 @@ public sealed class GameDataManager:IDisposable
         NavigationIndexFile=navigationIndexFile;
         this.mount = mount;
         this.signCacheDirectory = signCacheDirectory;
-        Map=new(map,retainSupplementHistory:navigationIndexFile is null);
+        Map=new(map);
         world=new(()=>new WorldDefinitionIndex(this),LazyThreadSafetyMode.ExecutionAndPublication);
     }
     public static GameDataManager Open(string gamePath,IEnumerable<string> logLines,NativeMap? map=null)
@@ -114,36 +112,8 @@ public sealed class GameDataManager:IDisposable
             Prepare(token);
             report ??= message => System.Diagnostics.Trace.WriteLine(message);
             byte[] Fingerprint() => SignAssociationInputs.Fingerprint(mapPath, mount!.ArchivePaths, mods, token);
-            byte[]? initialIdentity = mount is null ? null : Fingerprint();
-            NavigationSectorIndex? index = null;
-            try
-            {
-                var result = SignComponentAssociations.OpenOrBuild(signCacheDirectory,
-                    mount is null ? null : Fingerprint, Build, token, report, validate: OpenSectorIndex,
-                    forceRebuild: ForceSignCacheRebuild);
-                signSectorIndex = index;
-                signAssociations = result;
-                return result;
-            }
-            catch
-            {
-                index?.Dispose();
-                throw;
-            }
-
-            void OpenSectorIndex(SignComponentAssociations associations)
-            {
-                if (associations.Pairs.Count == 0 || mount is null) return;
-                var clock = System.Diagnostics.Stopwatch.StartNew();
-                string directory = Path.Combine(signCacheDirectory!, "Sectors");
-                string indexFile = mods.Count == 0 && NavigationIndexFile is not null
-                    ? NavigationIndexFile
-                    : Path.Combine(directory, Convert.ToHexString(initialIdentity!) + ".bin");
-                index = NavigationSectorIndex.OpenOrBuild(SequentialMapReads(), mapPath, indexFile, token);
-                if (!initialIdentity!.AsSpan().SequenceEqual(Fingerprint()))
-                    throw new InvalidDataException("Map inputs changed while preparing sign association lookup.");
-                report($"Sign association UID index: {clock.Elapsed.TotalSeconds:F3}s.");
-            }
+            return signAssociations = SignComponentAssociations.OpenOrBuild(signCacheDirectory,
+                mount is null ? null : Fingerprint, Build, token, report, forceRebuild: ForceSignCacheRebuild);
 
             SignComponentPair[] Build()
             {
@@ -153,17 +123,10 @@ public sealed class GameDataManager:IDisposable
                     ? new SignAssociationMap(this, Map.NativeBase ?? new NativeMap())
                     : SignAssociationMap.Read(this, token);
                 report($"Sign association map read: {clock.Elapsed.TotalSeconds:F3}s.");
-                var pairs = input.Build(token, report);
-                if (mount is null) signInputMap = input.Native;
-                return pairs;
+                return input.Build(token, report);
             }
         }
     }
-
-    internal NativeMap ReadSignInputs(IEnumerable<ulong> components, IEnumerable<SignIdentity> signs, CancellationToken token)
-        => signSectorIndex is null
-            ? signInputMap ?? throw new InvalidOperationException("The sign association source was not prepared.")
-            : NavigationRouteMap.ReadSignInputs(SequentialMapReads(), mapPath, signSectorIndex, components, signs, token);
 
     internal static string? ReadGameVersion(string gamePath)
     {
@@ -257,6 +220,9 @@ public sealed class GameDataManager:IDisposable
         return GetPrefabNavigationDescription(prefab, resource) is {} descriptor
             ? GetPrefabNavigation(prefab, resource!, descriptor, descriptor, "native") : null;
     }
+
+    internal SignOwnershipGeometry BuildSignOwnership(Prefab prefab, PrefabDescriptor descriptor)
+        => SignOwnershipGeometry.Prefab(PrefabPathGeometry.BuildSignPaths(prefab, descriptor));
 
     internal PrefabNavigationData GetPrefabNavigation(Prefab prefab, string resource, PrefabDescriptor original,
         PrefabDescriptor permitted, string accessKey)
@@ -362,6 +328,15 @@ public sealed class GameDataManager:IDisposable
             return descriptor;
         }
     }
+    internal PrefabSignLocator GetPrefabSignLocator(Prefab prefab, int ordinal)
+    {
+        var locator = SignAssociationMap.ReadLocators(this, prefab).ElementAtOrDefault(ordinal);
+        if (locator.Id.Uid != prefab.Uid)
+            throw new LinkEts2Nav.Core.NavigationContractException(
+                $"Associated locator {prefab.Uid:X16}:{ordinal} is absent from its native PPD.");
+        return locator;
+    }
+
     public TruckLib.Models.Model GetModelDescription(string path)=>Projection("model-description",GameResourceStore.Key(path),()=>TruckLib.Models.Model.Open(path,resources));
     /// <summary>All named model anchors and hookups, before instance variant visibility is applied.</summary>
     public IReadOnlyList<ModelLocator> GetNamedModelLocators(string descriptor)=>Projection("named-model-locators",GameResourceStore.Key(descriptor),()=>
@@ -411,8 +386,19 @@ public sealed class GameDataManager:IDisposable
         // TruckLib reserves slots for every serialized item, including the scenery filtered during the read.
         map.MapItems.TrimExcess();
         if (mount is not null)
+        {
             foreach (var road in map.MapItems.Values.OfType<Road>()) _ = GetRoadNavigation(road);
-        Map.Publish(map);
+            if (signAssociations is { } associations)
+                foreach (var sign in LoadedMapItems.Enumerate(map.MapItems.Values).OfType<Sign>())
+                    if (associations.Components(new(sign.Uid)).Any()) SpeedLimits.PrepareSignText(sign);
+            foreach (var prefab in map.MapItems.Values.OfType<Prefab>())
+            {
+                if (SignAssociationMap.Resource(this, prefab) is { } resource)
+                    _ = GetPrefabDescription(resource);
+            }
+        }
+        Map.Publish(map, map.DiscardedItems);
+        map.DiscardedItems.Clear();
         windowReadiness.Add(map,new(sectors.Where(existing.Contains).ToArray(),sectors.Where(s=>!existing.Contains(s)).ToArray()));
         loadedWindow=map;loadedSectors=sectors;return map;
     }
@@ -430,7 +416,7 @@ public sealed class GameDataManager:IDisposable
     private static SectorCoordinate[] OrderedSectors(IEnumerable<SectorCoordinate> requested)
         =>requested.Distinct().OrderBy(s=>s.X).ThenBy(s=>s.Z).ToArray();
 
-    private NativeMap ReadSupplement(SectorCoordinate[] sectors,bool regionsOnly)
+    private SupplementMap ReadSupplement(SectorCoordinate[] sectors,bool regionsOnly)
     {
         using var evidence=new SectorReadEvidence();
         var map=new SupplementMap(Map.NativeBase,evidence,regionsOnly);
@@ -440,11 +426,7 @@ public sealed class GameDataManager:IDisposable
     }
 
     internal MapWindowReadiness WindowReadiness(NativeMap window)=>windowReadiness.TryGetValue(window,out var value)?value:throw new InvalidOperationException("Unknown map read window.");
-    public void Dispose()
-    {
-        try { signSectorIndex?.Dispose(); }
-        finally { owner?.Dispose(); }
-    }
+    public void Dispose()=>owner?.Dispose();
     internal static MapQueryIssue DescribeMissingNativeObjects(NativeMap window,ulong boundaryUid)
     {
         if(!window.Nodes.TryGetValue(boundaryUid,out var raw)||raw is not Node node)
@@ -508,6 +490,8 @@ public sealed class GameDataManager:IDisposable
 
     private sealed class SupplementMap(NativeMap? basis,SectorReadEvidence evidence,bool regionsOnly):NativeMap
     {
+        internal HashSet<ulong> DiscardedItems { get; } = [];
+
         protected override void OnSectorLoading(Sector sector,int current,int total)
         {evidence.Begin(sector.Coordinate);base.OnSectorLoading(sector,current,total);}
         protected override bool PostProcessItem(MapItem item)
@@ -523,12 +507,14 @@ public sealed class GameDataManager:IDisposable
                 case Prefab prefab:
                     foreach(var node in prefab.PrefabNodes)node.Terrain=null;
                     return true;
-                case TruckLib.ScsMap.Model model:
-                    return model.ModelHookups;
-                case Compound compound:
-                    return LoadedMapItems.RetainSupplementSigns(compound);
+                case TruckLib.ScsMap.Model { ModelHookups: true }:
+                case Sign or Company or CityArea or TrafficArea:
+                    return true;
+                case Compound compound when LoadedMapItems.RetainSupplementSigns(compound):
+                    return true;
                 default:
-                    return item is Sign or Company or CityArea or TrafficArea;
+                    DiscardedItems.Add(item.Uid);
+                    return false;
             }
         }
     }

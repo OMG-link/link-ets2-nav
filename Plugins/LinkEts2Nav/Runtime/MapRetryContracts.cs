@@ -8,6 +8,8 @@ public sealed record MapRetryContext(NearbyMapSnapshot Snapshot,long Revision)
     {
         MapObjectKind.Node=>Snapshot.Map.Nodes.TryGetValue(key.Uid,out var node)&&node is Node,
         MapObjectKind.Item=>Snapshot.Map.MapItems.ContainsKey(key.Uid),
+        MapObjectKind.PublishedNode=>Snapshot.PublishedObjects?.Node(key.Uid) is not null,
+        MapObjectKind.PublishedItem=>Snapshot.PublishedObjects?.KnowsItem(key.Uid)==true,
         _=>throw new ArgumentOutOfRangeException(nameof(key))
     };
 }

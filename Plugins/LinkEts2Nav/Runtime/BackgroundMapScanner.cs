@@ -41,6 +41,7 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
 {
     private readonly object gate = new();
     private readonly MapRetryCoordinator retries;
+    private readonly SignProjectionWaits signWaits;
     public IMapRetryScheduler Retries=>retries;
     private long? routeScope;
     private MapScanRequest? inFlight;
@@ -65,6 +66,7 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
     {
         stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         retries=new MapRetryCoordinator();
+        signWaits=new(retries);
         this.factory = factory ?? (request => new OfficialBackend(request,stop.Token,()=>RefreshRoute(request.ResourceId)));
         worker = Task.Run(WorkAsync);
     }
@@ -158,7 +160,7 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
             MapScanState adopted;long mapRevision;
             lock(gate)
             {
-                if(!completedWindows.TryDequeue(out var next))return state;
+                if(!completedWindows.TryDequeue(out var next))break;
                 mapRevision=next.Revision;
                 // A nearby window may have completed before the route scan's
                 // recoverable I/O error. Adopting it must retain that newer error.
@@ -166,9 +168,26 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
                     Error=state.Revision>next.Revision?state.Error:next.Error,
                     Revision=Math.Max(state.Revision,next.Revision)};state=adopted;
             }
-            if(adopted.Map is {} map)retries.Adopt(map,mapRevision);
+            if (adopted.Map is {} map)
+            {
+                signWaits.BeforeAdopt(map);
+                retries.Adopt(map,mapRevision);
+                var projected = signWaits.AfterAdopt(map);
+                lock (gate)
+                    if (ReferenceEquals(state.Map, map)) state = state with { Map = projected };
+            }
         }
-        return Capture();
+
+        lock (gate)
+        {
+            signWaits.ObserveScope();
+            if (state.Map is {} current)
+            {
+                var projected = signWaits.AfterAdopt(current);
+                if (!ReferenceEquals(current, projected)) state = state with { Map = projected };
+            }
+            return state;
+        }
     }
     private NearbyMapSnapshot Decorate(NearbyMapSnapshot snapshot)=>snapshot with{Retries=retries};
     private void EnqueueWindow(NearbyMapSnapshot? snapshot,MapScanRequest request,TimeSpan elapsed,bool scanning,

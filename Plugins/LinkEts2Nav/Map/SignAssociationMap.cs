@@ -50,11 +50,11 @@ internal sealed class SignAssociationMap(GameDataManager data, NativeMap map)
             {
                 case Sign sign:
                     RequireNode(sign, sign.Node);
-                    positions.Add(new(new(sign.Uid), sign.Node.Position));
+                    positions.Add(new(new(sign.Uid), sign.Node.Position, Vector3.Transform(-Vector3.UnitZ, sign.Node.Rotation)));
                     break;
                 case Prefab prefab:
                     foreach (var locator in ReadLocators(data, prefab))
-                        positions.Add(new(locator.Id, locator.Position));
+                        positions.Add(new(locator.Id, locator.Position, locator.Direction));
                     break;
             }
         }
@@ -71,7 +71,10 @@ internal sealed class SignAssociationMap(GameDataManager data, NativeMap map)
                 case Road road:
                     RequireNode(road, road.Node);
                     RequireNode(road, road.ForwardNode);
-                    yield return new(road.Uid, [SpeedLimitDefinitionReader.SampleRoadReference(road)]);
+                    var navigation = data.GetRoadNavigation(road)!;
+                    var geometry = SignOwnershipGeometry.Road(navigation);
+                    yield return new(road.Uid, geometry.Lines.DistinctBy(line => line.Forward).SelectMany(line => new[] { line.Left!, line.Right! }),
+                        () => geometry, geometry.WithinRoadRadius);
                     break;
                 case Prefab prefab:
                     string resource = RequireResource(data, prefab);
@@ -80,7 +83,7 @@ internal sealed class SignAssociationMap(GameDataManager data, NativeMap map)
                     if (descriptor.NavCurves.Count == 0) continue;
                     PrefabPlacement.TryCreate(prefab, descriptor, out var placement);
                     yield return new(prefab.Uid, descriptor.NavCurves.Select(curve =>
-                        PrefabPathGeometry.SampleCurve(curve, placement)));
+                        PrefabPathGeometry.SampleCurve(curve, placement)), () => data.BuildSignOwnership(prefab, descriptor));
                     break;
             }
         }

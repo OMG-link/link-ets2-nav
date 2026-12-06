@@ -54,22 +54,23 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null)
         for(int visit=0;visit<route.Count;visit++)
         {
             var road=route[visit];
-            double length=road.Points.Zip(road.Points.Skip(1)).Sum(p=>(double)Vector3.Distance(p.First,p.Second));
-            foreach(var sign in projected.SignProjections!.On(road))
+            bool fixedStation = projected.SignProjections!.TryReference(road, out var reference);
+            if (projected.SignProjections.FixedStations && !fixedStation) break;
+            double length = RouteGeometry.Length(reference);
+            foreach(var sign in projected.SignProjections.On(road))
             {
                 originals.TryGetValue(sign.SignId,out var original);
                 if(sign.Action.Urban!=true&&original?.Action.Urban!=true)continue;
-                // The cache and current route may use different sampling densities.
-                // Reuse the cached world point, not another polyline's local distance.
-                var at=SpeedLimitGeometry.Nearest(sign.Position,road);
-                if(at is not {Error:<=18,Vertical:<=3})
+                var at = fixedStation ? null : SpeedLimitGeometry.Nearest(sign.Position, road);
+                if(!fixedStation && at is not {Error:<=18,Vertical:<=3})
                 {warnings.Add("City entrance sign skipped: "+sign.SignId+"; the hookup did not match the current route geometry.");continue;}
                 onRoute.Add(sign.SignId);
                 if(sign.Action.Urban!=true||sign.Action.Unsupported||original?.TemplateOverride==true||original?.OwnershipAmbiguous==true)
                 {warnings.Add("City entrance sign skipped: "+sign.SignId+"; the rule, template, ownership or direction could not be verified.");continue;}
-                float? side=original is null?null:Vector3.Cross(at.Value.Heading,original.Position-sign.Position).Y;
+                var heading = fixedStation ? new LanePolyline(reference.Points).Heading(sign.AlongMeters) : at!.Value.Heading;
+                float? side=original is null?null:Vector3.Cross(heading,original.Position-sign.Position).Y;
                 landmarks.Add(new(sign.SignId,road.Id,road.StartNodeUid,road.EndNodeUid,
-                    along+(road.ObservedLane is null?at.Value.Along:sign.AlongMeters),sign.Position,
+                    along+(fixedStation || road.ObservedLane is not null ? sign.AlongMeters : at!.Value.Along),sign.Position,
                     side,original?.CityName,visit));
             }
             along+=length;

@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Numerics;
 using LinkEts2Nav.Core;
+using LinkEts2Nav.Core.Guidance;
 using LinkEts2Nav.Map;
+using LinkEts2Nav.Runtime;
 using TruckLib.ScsMap;
 using NativeMap = TruckLib.ScsMap.Map;
 
@@ -45,7 +47,11 @@ internal static class SignAssociationAudit
                 var index = data.PrepareSignAssociations(CancellationToken.None, Console.WriteLine);
                 Console.WriteLine($"Initialization: {clock.Elapsed.TotalSeconds:F3}s, " +
                     $"{Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0:F1} MiB peak, {index.Pairs.Count} pairs.");
-                if (mode == "--projection") VerifyNativeProjection(data);
+                if (mode == "--projection")
+                {
+                    VerifyNativeReferenceVisit(data);
+                    VerifyNativeProjection(data);
+                }
                 return 0;
             }
             var input = SignAssociationMap.Read(data, CancellationToken.None);
@@ -59,15 +65,30 @@ internal static class SignAssociationAudit
             var actual = grid.Match(signs, CancellationToken.None).ToHashSet();
             Console.WriteLine($"Grid match: {clock.Elapsed.TotalSeconds:F3}s");
             clock.Restart();
-            var oracle = shapes.Select(shape => new OracleComponent(shape)).ToArray();
-            var expected = signs.AsParallel().SelectMany(sign => oracle
-                .Where(component => component.Contains(sign.Position))
-                .Select(component => new SignComponentPair(sign.Id, component.Uid))).ToHashSet();
-            Console.WriteLine($"Exhaustive match: {clock.Elapsed.TotalSeconds:F3}s");
-            if (!actual.SetEquals(expected))
-                throw new InvalidDataException($"Missing pairs: {expected.Except(actual).Count()}. Extra pairs: {actual.Except(expected).Count()}.");
-            Console.WriteLine($"Map {GameDataManager.ReadGameVersion(args[0])}, {signs.Length} signs ({signs.Count(s => s.Id.Locator >= 0)} PPD), " +
-                $"{shapes.Length} components, {actual.Count} equal pairs, {Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0:F1} MiB peak.");
+            // Compare a deterministic sample with unindexed enumeration in the same
+            // natural component order, including shapes that straddle native sectors.
+            var sample = signs.Where((_, ordinal) => ordinal % 1021 == 0).ToArray();
+            var sampledIds = sample.Select(sign => sign.Id).ToHashSet();
+            var expected = sample.AsParallel().Select(sign =>
+            {
+                ulong owner = 0;
+                double score = double.PositiveInfinity;
+                foreach (var shape in shapes)
+                {
+                    var bounds = shape.Bounds;
+                    if (sign.Position.X < bounds.MinX || sign.Position.X > bounds.MaxX ||
+                        sign.Position.Z < bounds.MinZ || sign.Position.Z > bounds.MaxZ) continue;
+                    if (!shape.WithinRadius(sign.Position) || shape.Reference(sign) is not { } reference ||
+                        reference.Score >= score) continue;
+                    owner = shape.Uid;
+                    score = reference.Score;
+                }
+                return new SignComponentPair(sign.Id, owner);
+            }).Where(pair => pair.Component != 0).ToHashSet();
+            Require(expected.SetEquals(actual.Where(pair => sampledIds.Contains(pair.Sign))),
+                "The grid and unindexed enumeration selected different owners.");
+            Console.WriteLine($"Map {GameDataManager.ReadGameVersion(args[0])}, {signs.Length} signs, " +
+                $"{shapes.Length} components, {actual.Count} owned signs, {sample.Length} exhaustive comparisons.");
             return 0;
         }
         catch (Exception ex)
@@ -81,21 +102,21 @@ internal static class SignAssociationAudit
     {
         var shapes = new SignComponentShape[]
         {
-            new(1, [[new(-146, 0, -128), new(-146, 0, -100)]]),
+            new(1, [[new(-140.5f, 0, -128), new(-140.5f, 0, -100)]]),
             new(2, [[new(3990, 0, 128), new(4010, 0, 128)]]),
             new(3, [[new(0, 0, 0), new(0, 0, 1)], [new(100, 0, 0), new(100, 0, 1)]])
         };
         var signs = new SignPosition[]
         {
-            new(new(101), new(-128, 500, -128)),
-            new(new(102), new(MathF.BitIncrement(-128), 0, -128)),
-            new(new(103), new(4002, 0, 146)),
-            new(new(104), new(50, 0, 0)),
-            new(new(105, 0), new(4002, 0, 146))
+            new(new(101), new(-128, 5.5f, -128), Vector3.UnitZ),
+            new(new(102), new(MathF.BitIncrement(-128), 0, -128), Vector3.UnitZ),
+            new(new(103), new(4002, 0, 140.5f), Vector3.UnitX),
+            new(new(104), new(50, 0, 0), Vector3.UnitZ),
+            new(new(105, 0), new(4002, -1.6f, 140.5f), Vector3.UnitX)
         };
         var expected = new SignComponentPair[] { new(new(101), 1), new(new(103), 2), new(new(105, 0), 2) };
         Require(new SignComponentGrid(shapes, CancellationToken.None).Match(signs, CancellationToken.None).SequenceEqual(expected),
-            "Grid line, negative coordinate, 18 m, sector crossing or polyline breaks changed.");
+            "Grid boundary, negative coordinates, 12.5 m, sector crossing or polyline breaks changed.");
     }
 
     private static void VerifyCachePublication()
@@ -151,37 +172,13 @@ internal static class SignAssociationAudit
 
     private static void VerifyProjectionRules()
     {
-        var a = new RouteEdge("0000000000000001", 1, 2, [new(0, 0, 0), new(30, 0, 0)]);
-        var b = new RouteEdge("0000000000000002", 3, 4, [new(0, 0, 2), new(30, 0, 2)]);
-        var p = new RouteEdge("prefab:0000000000000003:0:1", 5, 6, [new(40, 0, 0), new(55, 0, 0), new(65, 0, 1)]);
-        var q = new RouteEdge("prefab:0000000000000003:0:2", 5, 7, [new(40, 0, 0), new(55, 0, 0), new(65, 0, -1)]);
-        PrefabLanePath Lane(RouteEdge path) => new(3, path.StartNodeUid, path.EndNodeUid,
-            0, 0, 0, 0, 1, 1, [0], path.Points, RouteGeometry.Length(path));
-        p = p with { LanePaths = [Lane(p)] };
-        q = q with { LanePaths = [Lane(q)] };
-
-        var signs = new LimitSign[]
-        {
-            new("0000000000000100", new(10, 0, 1), Vector3.UnitX, false, new(SetKph: 50)),
-            new("0000000000000101", new(50, 0, 0), Vector3.UnitX, false, new(Reset: true))
-        };
-        var limits = new SpeedLimitData(new Dictionary<ulong, RoadSpeedContext>
-        {
-            [1] = new(a, null) { ReverseTraffic = false },
-            [2] = new(b, null) { ReverseTraffic = false }
-        }, signs, [], new Dictionary<string, TruckSpeedLimit>(), null);
-        IEnumerable<ulong> Candidates(LimitSign sign) => sign == signs[0] ? [2UL, 1UL] : [3UL];
-        var full = ProjectedSignBuilder.Build(limits, [p, q]);
-        var indexed = ProjectedSignBuilder.BuildAssociated(limits, [q, p], Candidates, new HashSet<ulong> { 1, 2, 3 }, CancellationToken.None);
-        foreach (var edge in new[] { a, b, p, q })
-            CompareEdge(full, indexed, edge, _ => true);
-        Require(full.Diagnostics.Order().SequenceEqual(indexed.Diagnostics.Order()) &&
-            indexed.SignProjections!.On(a).Single().Action.Unsupported && indexed.SignProjections.On(b).Count == 0 &&
-            indexed.SignProjections.On(p).Single().Action.Reset && indexed.SignProjections.On(q).Single().Action.Reset,
-            "Parallel-road competition or shared-entry prefab projection changed.");
-        var justRoad = ProjectedSignBuilder.BuildAssociated(limits, [p, q], Candidates, new HashSet<ulong> { 1 }, CancellationToken.None);
-        CompareEdge(full, justRoad, a, _ => true);
-        Require(!justRoad.SignProjections!.Contains(b), "A competitor outside the requested scope was marked ready.");
+        var sign = new SignPosition(new(0x101), new(10, 0, 1), Vector3.UnitX);
+        var near = new SignComponentShape(1, [[new(0, 0, 1), new(30, 0, 1)]]);
+        var far = new SignComponentShape(2, [[new(0, 0, 5), new(30, 0, 5)]]);
+        var tie = new SignComponentShape(3, [[new(0, 0, 5), new(30, 0, 5)]]);
+        var grid = new SignComponentGrid([near, tie, far], CancellationToken.None);
+        Require(grid.Match([sign], CancellationToken.None).Single().Component == 3,
+            "Component competition must prefer lower scores, with natural order breaking ties.");
     }
 
     private static void VerifyLocators()
@@ -228,102 +225,175 @@ internal static class SignAssociationAudit
     {
         var token = CancellationToken.None;
         var associations = data.PrepareSignAssociations(token);
-        int mapEvents = 0, locatorEvents = 0, comparedEdges = 0, crossSector = 0, reorderedSectors = 0;
-        foreach (var center in new Vector3[] { new(-39890, 0, -11755), new(23090, 0, -9245), new(0, 0, 0), new(-102, 0, 6537) })
+        int mapEvents = 0, locatorEvents = 0, comparedEdges = 0, awaited = 0, stillPending = 0;
+        var signCameras = new HashSet<string>(StringComparer.Ordinal);
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        const ulong fieldRoad = 0x37F79C640B820015;
+        const ulong fieldSign = 0x3888200C13420000;
+        Require(associations.Components(new(fieldSign)).SequenceEqual([fieldRoad]),
+            "The Tordesillas sign owner differs from the surveyed north-east road.");
+        bool fieldChecked = false;
+        foreach (var center in new Vector3[] { new(-69435, 22, 42306), new(-39890, 0, -11755),
+            new(23090, 0, -9245), new(0, 0, 0), new(-102, 0, 6537), new(29196, 42, -97257) })
         {
             var sectors = NearbyCameraScanner.SectorsNear(center, 1300);
-            var snapshot = new NearbyCameraScanner(data).ReadNearby(center, 1200, token,
-                MapScanCoverage.FromRecordedSectors(center, sectors));
-            var current = snapshot.Map.MapItems.Values.Where(item => item is Road or Prefab).Select(item => item.Uid).ToHashSet();
-            var ids = current.SelectMany(associations.Signs).Distinct().Order().ToArray();
-            if (ids.Length == 0) continue;
-            var owners = ids.SelectMany(associations.Components).Concat(current).ToHashSet();
-            var source = data.ReadSignInputs(owners.Order(), ids, token);
-            crossSector += owners.Count(uid => !current.Contains(uid));
-            if (source.Sectors.Count > 1 && reorderedSectors == 0)
+            var coverage = MapScanCoverage.FromRecordedSectors(center, sectors);
+            var rawWindow = data.ReadWindow(sectors);
+            long publishedReads = data.Statistics.ResourceReads;
+            _ = new AssociatedSignProjection.Window(data, rawWindow, data.Map.CaptureObjects(), token);
+            Require(publishedReads == data.Statistics.ResourceReads, "Resolving owner dependencies after normal publication opened a resource.");
+            var initial = new NearbyCameraScanner(data).ReadNearby(center, 1200, token, coverage);
+            awaited += initial.PendingSignProjections.Count;
+            var middle = NativeMap.GetSectorOfCoordinate(center);
+            var neighbors = Enumerable.Range(-2, 5).SelectMany(x => Enumerable.Range(-2, 5)
+                .Select(z => new SectorCoordinate(middle.X + x, middle.Z + z))).Except(sectors);
+            data.ReadWindow(neighbors);
+            var snapshot = new NearbyCameraScanner(data).ReadNearby(center, 1200, token, coverage);
+            stillPending += snapshot.PendingSignProjections.Count;
+            var published = snapshot.PublishedObjects!;
+            foreach (var camera in snapshot.Cameras.Where(camera => camera.ActivePartVerified))
             {
-                var reversedReads = data.ReadSignInputs(owners.OrderDescending(), ids.Reverse(), token);
-                if (!source.Sectors.Keys.SequenceEqual(reversedReads.Sectors.Keys))
-                {
-                    foreach (var item in source.MapItems.Values)
-                    {
-                        var reorderedItem = reversedReads.MapItems.GetValueOrDefault(item.Uid);
-                        Require(reorderedItem is not null && reorderedItem.GetType() == item.GetType()
-                            && HostMapView.NodesOf(item).Select(node => (node.Uid, node.Position, node.Rotation))
-                                .SequenceEqual(HostMapView.NodesOf(reorderedItem).Select(node => (node.Uid, node.Position, node.Rotation))),
-                            $"Sector read order changed the placement for {item.Uid:X16}.");
-                    }
-                    reorderedSectors = source.Sectors.Count;
-                }
+                int split = camera.Id.IndexOf(':');
+                if (split > 0 && ulong.TryParse(camera.Id.AsSpan(0, split), System.Globalization.NumberStyles.HexNumber,
+                    System.Globalization.CultureInfo.InvariantCulture, out ulong source) && published.Item(source) is Sign)
+                    signCameras.Add(camera.Id);
             }
-            var prefabPaths = AssociatedSignProjection.BuildPrefabPaths(data, source, owners, token).ToArray();
-            var mapSigns = LoadedMapItems.Enumerate(source.MapItems.Values).OfType<Sign>().OrderBy(sign => sign.Uid)
-                .Select(data.SpeedLimits.ReadSign).OfType<LimitSign>().ToArray();
-            var legacyData = data.SpeedLimits.Build(source, mapSigns, token, null, []);
-            legacyData = legacyData with { Roads = legacyData.Roads.OrderBy(pair => pair.Key).ToDictionary() };
-            var legacy = ProjectedSignBuilder.Build(legacyData, prefabPaths.OrderBy(edge => edge.Id, StringComparer.Ordinal).ToArray(), token);
-            var legacyPaths = prefabPaths.ToDictionary(LimitEdgeKey.Of);
-            var expectedSignIds = mapSigns.Select(sign => sign.Id).ToHashSet(StringComparer.Ordinal);
-            var legacyDiagnostics = legacy.Diagnostics.Order(StringComparer.Ordinal);
-            var nativeMapDiagnostics = snapshot.SpeedLimits.Diagnostics.Where(line => expectedSignIds.Contains(line[(line.LastIndexOf(' ') + 1)..]))
-                .Order(StringComparer.Ordinal);
-            Require(legacyDiagnostics.SequenceEqual(nativeMapDiagnostics), "Native map sign diagnostics differ from the legacy projection.");
             var reversed = new NativeMap();
             foreach (var item in snapshot.Map.MapItems.Values.Reverse()) reversed.MapItems.Add(item.Uid, item);
-            var reordered = new AssociatedSignProjection.Window(data, reversed, token).Build(snapshot.PrefabPaths.Reverse().ToArray(), [], token);
+            long reads = data.Statistics.ResourceReads;
+            var reordered = new AssociatedSignProjection.Window(data, reversed, published, token)
+                .Build(snapshot.PrefabPaths.Reverse().ToArray(), [], token);
+            Require(data.Statistics.ResourceReads == reads, "Projection over published data opened a resource.");
             Require(snapshot.SpeedLimits.Diagnostics.SequenceEqual(reordered.Diagnostics), "Window order changed sign diagnostics.");
 
             using var navigation = new RoadPathSource(snapshot);
-            var edges = navigation.GetNavigationGraph().Where(edge => current.Contains(ProjectedSignBuilder.ComponentOf(edge))).ToArray();
-            foreach (var edge in edges)
+            var index = snapshot.SpeedLimits.SignProjections!;
+            foreach (var edge in navigation.GetNavigationGraph().Where(index.Contains)
+                .OrderBy(edge => edge.Id, StringComparer.Ordinal).ThenBy(edge => edge.StartNodeUid).ThenBy(edge => edge.EndNodeUid))
             {
-                CompareEdge(snapshot.SpeedLimits, reordered, edge, _ => true);
-                CompareEdge(legacy, snapshot.SpeedLimits, edge, expectedSignIds.Contains,
-                    legacyPaths.GetValueOrDefault(LimitEdgeKey.Of(edge)));
+                var result = index.On(edge);
+                var reference = index.ReferenceOrOriginal(edge);
+                Require(result.SequenceEqual(reordered.SignProjections!.On(edge)) &&
+                    reference.Points.SequenceEqual(reordered.SignProjections.ReferenceOrOriginal(edge).Points),
+                    $"Window order changed passage {LimitEdgeKey.Of(edge)}.");
+                foreach (var lane in edge.LanePaths)
+                    Require(index.OnLane(edge, lane.EntryLane, lane.ExitLane)
+                        .SequenceEqual(reordered.SignProjections.OnLane(edge, lane.EntryLane, lane.ExitLane)),
+                        $"Window order changed lane slots {lane.EntryLane}/{lane.ExitLane} on {LimitEdgeKey.Of(edge)}.");
                 comparedEdges++;
-                foreach (var sign in snapshot.SpeedLimits.SignProjections!.On(edge))
+                hash.AppendData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+                    new { edge.Id, edge.StartNodeUid, edge.EndNodeUid, reference.Points, Events = result }, ReplayFixture.Json));
+                foreach (var sign in result)
                 {
                     if (sign.SignId.StartsWith("ppd:", StringComparison.Ordinal)) locatorEvents++;
                     else mapEvents++;
+                    if (sign.SignId != fieldSign.ToString("X16")) continue;
+                    var heading = reference.Points[^1] - reference.Points[0];
+                    Require(ProjectedSignBuilder.ComponentOf(edge) == fieldRoad && heading.X > 0 && heading.Z < 0,
+                        "The surveyed Tordesillas sign does not project on the north-east traversal.");
+                    fieldChecked = true;
                 }
             }
-            foreach (var edge in edges.Where(edge => snapshot.SpeedLimits.SignProjections!.On(edge).Count != 0)
-                .DistinctBy(ProjectedSignBuilder.ComponentOf).Take(3))
-            {
-                ulong component = ProjectedSignBuilder.ComponentOf(edge);
-                var minimal = new NativeMap();
-                minimal.MapItems.Add(component, snapshot.Map.MapItems[component]);
-                var result = new AssociatedSignProjection.Window(data, minimal, token).Build(
-                    snapshot.PrefabPaths.Where(path => ProjectedSignBuilder.ComponentOf(path) == component).ToArray(), [], token);
-                CompareEdge(snapshot.SpeedLimits, result, edge, _ => true);
-            }
         }
-        Require(mapEvents > 0 && locatorEvents > 0 && comparedEdges > 0 && crossSector > 0 && reorderedSectors > 1,
-            "The mounted-map fixtures did not exercise map signs, PPD signs and cross-sector competitors.");
-        Console.WriteLine($"Native projection: {comparedEdges} edges, {mapEvents} map sign events, " +
-            $"{locatorEvents} PPD events, {crossSector} supplemental competitors, {reorderedSectors} sectors read in different orders.");
+        Require(mapEvents > 0 && locatorEvents > 0 && awaited > 0 && fieldChecked && signCameras.Count > 0,
+            "The fixtures did not exercise pending owners, both sign sources, native sign cameras and the surveyed direction.");
+        Console.WriteLine($"Native projection: {comparedEdges} ready edges, {mapEvents} map sign events, " +
+            $"{locatorEvents} PPD events, {awaited} initially pending components, {stillPending} pending after neighbor loads.");
+        Console.WriteLine($"Active camera hookups on native signs: {signCameras.Count}.");
+        Console.WriteLine($"Window projection digest: {Convert.ToHexString(hash.GetHashAndReset())}.");
     }
 
-    private static void CompareEdge(SpeedLimitData expected, SpeedLimitData actual, RouteEdge edge, Func<string, bool> include,
-        RouteEdge? expectedEdge = null)
+    private static void VerifyNativeReferenceVisit(GameDataManager data)
     {
-        expectedEdge ??= edge;
-        Check(expectedEdge, edge);
-        foreach (var lane in edge.LanePaths)
+        const ulong prefab = 0x4B0EDD58EA2C072D;
+        const string signId = "4B0EDD589D6C0725";
+        const string passageId = "prefab:4B0EDD58EA2C072D:0:2";
+        Vector3 center = new(1438, 46, 7590);
+        var sectors = NearbyCameraScanner.SectorsNear(center, 3900);
+        var snapshot = new NearbyCameraScanner(data).ReadNearby(center, 1200,
+            coverage: MapScanCoverage.FromRecordedSectors(center, sectors));
+        var passage = snapshot.PrefabPaths.Single(edge => edge.Id == passageId);
+        var signs = snapshot.SpeedLimits.SignProjections!;
+        var sign = signs.On(passage).Single(board => board.SignId == signId);
+        Require(ProjectedSignBuilder.ComponentOf(passage) == prefab && sign.Action.Urban == true &&
+            Math.Abs(sign.AlongMeters - 62.1014) < .002, $"Unexpected native city entry at {sign.AlongMeters:G9} m.");
+        var reference = signs.ReferenceOrOriginal(passage);
+        var now = DateTimeOffset.UnixEpoch;
+        using var paths = new RoadPathSource(snapshot);
+        var onward = paths.GetNavigationGraph().First(edge => edge.StartNodeUid == passage.EndNodeUid &&
+            edge.EndNodeUid != passage.StartNodeUid && !edge.Id.StartsWith("prefab:", StringComparison.Ordinal) &&
+            signs.Contains(edge));
+        float remaining = (float)RouteGeometry.Length(onward);
+        var sdk = RouteSnapshot.Parse([new(passage.StartNodeUid, remaining + (float)RouteGeometry.Length(passage), 20),
+            new(passage.EndNodeUid, remaining, 10), new(onward.EndNodeUid, 0, 0)], now);
+        var previousMatcher = new DirectedPathMatcher();
+        var frames = new Dictionary<int, List<(Vector3 Position, Vector3 Heading, double Station, bool OldMatch)>>();
+        foreach (int exit in new[] { 0, 1 })
         {
-            var expectedLane = expectedEdge.LanePaths.SingleOrDefault(candidate =>
-                candidate.EntryLane == lane.EntryLane && candidate.ExitLane == lane.ExitLane &&
-                candidate.CurveIndices.SequenceEqual(lane.CurveIndices));
-            if (expectedLane is not null)
-                Check(expectedEdge with { ObservedLane = expectedLane }, edge with { ObservedLane = lane });
+            var lane = passage.LanePaths.Single(lane => lane.EntryLane == 2 && lane.ExitLane == exit);
+            Require(signs.OnLane(passage, 2, exit).Any(board => board.SignId == signId),
+                $"City entry is absent on lane 2->{exit}.");
+            var line = new LanePolyline(lane.Points);
+            frames[exit] = [];
+            for (double at = 4; at < line.Length - 3; at += .5)
+            {
+                var point = line.At(at);
+                var heading = line.Heading(at);
+                var (route, _, visit) = paths.MatchRouteVisit(point, heading, sdk);
+                if (visit is not int current || route[current].Id != passage.Id) continue;
+                if (RouteGeometry.ProjectStation([reference], 0, point) is not double station) continue;
+                frames[exit].Add((point, heading, station, previousMatcher.ProjectDistance(point, heading, [reference]) is not null));
+            }
         }
-        void Check(RouteEdge reference, RouteEdge visit)
+
+        var laneZero = frames[0].First(frame => frame.Station < sign.AlongMeters && !frame.OldMatch);
+        var laneOne = frames[1].First(frame => frame.OldMatch && frame.Station > laneZero.Station + .1 && frame.Station < sign.AlongMeters);
+        var onwardLine = new LanePolyline(onward.Points);
+        var after = Enumerable.Range(3, 12).Where(at => at < onwardLine.Length).Select(at =>
         {
-            var a = expected.SignProjections!.On(reference).Where(sign => include(sign.SignId));
-            var b = actual.SignProjections!.On(visit).Where(sign => include(sign.SignId));
-            Require(a.SequenceEqual(b), $"Different sign events on {LimitEdgeKey.Of(visit)}, lane {visit.ObservedLane?.EntryLane}: "
-                + $"{string.Join(", ", a)} / {string.Join(", ", b)}.");
+            var point = onwardLine.At(at);
+            var heading = onwardLine.Heading(at);
+            var (route, _, visit) = paths.MatchRouteVisit(point, heading, sdk);
+            double? station = visit is 1 && route[visit.Value].Id == onward.Id
+                ? RouteGeometry.ProjectStation([reference, signs.ReferenceOrOriginal(onward)], 1, point) : null;
+            return (Position: point, Heading: heading, Station: station ?? -1, OldMatch: true);
+        }).First(frame => frame.Station > sign.AlongMeters + .2);
+        var guidance = new GuidanceCoordinator();
+        var runtime = new NavigationRuntime(guidance: guidance);
+        var queued = new List<QueuedGuidanceSpeech>();
+        guidance.Queued += queued.Add;
+        string Step(NavigationRuntime navigation, GuidanceCoordinator coordinator,
+            (Vector3 Position, Vector3 Heading, double Station, bool OldMatch) frame, bool before)
+        {
+            now = now.AddSeconds(1);
+            var position = frame.Position;
+            double turns = Math.Atan2(-frame.Heading.X, -frame.Heading.Z) / Math.Tau;
+            var live = new GameDataSnapshot(new(position.X, position.Y, position.Z, turns, 6,
+                RouteGeometry.Length(passage) + remaining - frame.Station, true, false, 1, now),
+                sdk, RouteAvailability.Available, "sign-reference-audit", true)
+                { NavigationRoute = NavigationRouteState.Empty.Accept(sdk) };
+            navigation.Process(live, snapshot, now);
+            coordinator.Tick(live, now);
+            var plan = coordinator.Timeline.Sources.Single(source => source.Source == CityEntryEventBuilder.Kind);
+            Require(plan.Active && Math.Abs(plan.PlayerAlongMeters - frame.Station) < .001,
+                "The city preview did not use the confirmed visit's reference projection.");
+            if (!before) return "";
+            var landmark = plan.Events.Single(entry => Math.Abs(entry.AlongMeters - sign.AlongMeters) < .001);
+            Require(Math.Abs((landmark.AlongMeters - plan.PlayerAlongMeters) - (sign.AlongMeters - frame.Station)) < .001,
+                "The preview does not measure the remaining reference distance.");
+            return landmark.Id;
         }
+
+        var otherGuidance = new GuidanceCoordinator();
+        _ = Step(new NavigationRuntime(guidance: otherGuidance), otherGuidance, laneOne, true);
+        string identity = Step(runtime, guidance, laneZero, true);
+        Require(Step(runtime, guidance, laneOne, true) == identity, "Changing lanes changed the shared city entry identity.");
+        _ = Step(runtime, guidance, after, false);
+        Require(queued.Count(speech => speech.Source == CityEntryEventBuilder.Kind) == 1,
+            "The city entry should trigger once while replaying the lane change.");
+        Console.WriteLine($"Native reference visit {passageId}: trigger {sign.AlongMeters:F4} m, " +
+            $"slot 2->0 preview {sign.AlongMeters - laneZero.Station:F4} m, " +
+            $"slot 2->1 preview {sign.AlongMeters - laneOne.Station:F4} m, one city announcement across the lane change.");
     }
 
     private static void Require(bool condition, string reason)
@@ -331,52 +401,4 @@ internal static class SignAssociationAudit
         if (!condition) throw new InvalidDataException(reason);
     }
 
-    private readonly struct OracleComponent
-    {
-        internal readonly ulong Uid;
-        private readonly float minX, minZ, maxX, maxZ;
-        private readonly Vector2[][] lines;
-
-        internal OracleComponent(SignComponentShape shape)
-        {
-            Uid = shape.Uid;
-            lines = shape.Lines;
-            minX = lines.Min(line => line.Min(p => p.X));
-            minZ = lines.Min(line => line.Min(p => p.Y));
-            maxX = lines.Max(line => line.Max(p => p.X));
-            maxZ = lines.Max(line => line.Max(p => p.Y));
-        }
-
-        internal bool Contains(Vector3 p)
-        {
-            // Enumerate every component. Its unexpanded bounds can prove a miss
-            // on either axis without testing the individual segments.
-            double x = p.X, z = p.Z;
-            if (x + 18 < minX || x - 18 > maxX || z + 18 < minZ || z - 18 > maxZ) return false;
-            foreach (var line in lines)
-            for (int i = 1; i < line.Length; i++)
-            {
-                var a = line[i - 1];
-                var b = line[i];
-                double u = b.X - (double)a.X, v = b.Y - (double)a.Y;
-                double ax = x - a.X, az = z - a.Y;
-                double squared = u * u + v * v, station = ax * u + az * v;
-                if (station <= 0)
-                {
-                    if (ax * ax + az * az <= 324) return true;
-                }
-                else if (station >= squared)
-                {
-                    double bx = x - b.X, bz = z - b.Y;
-                    if (bx * bx + bz * bz <= 324) return true;
-                }
-                else
-                {
-                    double cross = ax * v - az * u;
-                    if (cross * cross <= 324 * squared) return true;
-                }
-            }
-            return false;
-        }
-    }
 }

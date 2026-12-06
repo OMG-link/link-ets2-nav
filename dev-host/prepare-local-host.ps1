@@ -55,6 +55,25 @@ if ($ProjectName -eq 'TruckLib') {
     $text = Replace-Once $text ($before.Replace("`r`n", "`n")) ($after.Replace("`r`n", "`n"))
     Save-Override 'TruckLibMap.cs' $text
 
+    $text = Read-Source 'TruckLib\TruckLib\ScsMap\MapItem.cs'
+    $anchor = "        internal abstract void UpdateNodeReferences(IDictionary<ulong, INode> allNodes);"
+    $copy = @'
+
+        /// <summary>Returns a read-only-use projection with separately published native nodes.</summary>
+        public MapItem WithPublishedNodes(IDictionary<ulong, INode> nodes)
+        {
+            if (this is not (Road or Prefab))
+                throw new InvalidOperationException("Published node binding requires a road or prefab.");
+            var copy = (MapItem)MemberwiseClone();
+            if (copy is Prefab prefab)
+                prefab.Nodes = new List<INode>(prefab.Nodes);
+            copy.UpdateNodeReferences(nodes);
+            return copy;
+        }
+'@
+    $text = Replace-Once $text $anchor ($anchor + [char]10 + $copy.Replace("`r`n", "`n"))
+    Save-Override 'TruckLibMapItem.cs' $text
+
     $text = Read-Source 'TruckLib\TruckLib\ScsMap\Serialization\MapItemSerializerFactory.cs'
     $before = @'
         private static readonly Dictionary<ItemType, MapItemSerializer> cache = [];

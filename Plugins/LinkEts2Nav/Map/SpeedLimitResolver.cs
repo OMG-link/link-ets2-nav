@@ -6,6 +6,7 @@ namespace LinkEts2Nav.Map;
 /// <summary>Simulates temporary limits only along the selected player-to-camera path.</summary>
 public sealed class SpeedLimitResolver
 {
+    private const double StationPrecision = 0.000001;
     private readonly record struct RoutePoint(int Visit,double Along,Vector3 Position);
     private readonly SpeedLimitData data;
     private readonly RoadPathSource paths;
@@ -33,9 +34,33 @@ public sealed class SpeedLimitResolver
             // The SDK cache may contain distant gaps. Keep their own query
             // anchors; never relabel every cached gap as this camera's demand.
             return Unavailable("The route to the camera is discontinuous",MapQueryFailureKind.UnresolvedReference,camera.MonitoringPosition);
-        var start=matcher.ProjectDistance(position,heading,route);
-        var goal=matcher.ProjectDistance(camera.MonitoringPosition,camera.TravelDirection,route);
-        if(start is null||goal is null||goal<start-.01)return Unavailable("The vehicle or camera did not match the same forward path",MapQueryFailureKind.Ambiguous,camera.MonitoringPosition);
+        var original = route;
+        var projections = data.SignProjections!;
+        var player = matcher.MatchVisit(position, heading, original);
+        var monitor = matcher.MatchVisit(camera.MonitoringPosition, camera.TravelDirection, original);
+        if (player is null || monitor is null || monitor.Value.Along < player.Value.Along - .01)
+            return Unavailable("The vehicle or camera did not match the same forward path",
+                MapQueryFailureKind.Ambiguous, camera.MonitoringPosition);
+
+        bool fixedRoute = projections.FixedStations || original.Any(edge => projections.TryReference(edge, out _));
+        double? start = player.Value.Along, goal = monitor.Value.Along;
+        if (fixedRoute)
+        {
+            if (monitor.Value.Visit < player.Value.Visit)
+                return Unavailable("The camera visit precedes the vehicle visit",
+                    MapQueryFailureKind.Ambiguous, camera.MonitoringPosition);
+            for (int i = player.Value.Visit; i <= monitor.Value.Visit; i++)
+                if (!projections.TryReference(original[i], out _))
+                    return Unavailable("Sign projections for the route section have not loaded",
+                        MapQueryFailureKind.DefinitionUnavailable, camera.MonitoringPosition, missingProjection?.Invoke(original[i]));
+
+            route = original.Select(projections.ReferenceOrOriginal).ToArray();
+            start = RouteGeometry.ProjectStation(route, player.Value.Visit, position);
+            goal = RouteGeometry.ProjectStation(route, monitor.Value.Visit, camera.MonitoringPosition);
+            if (start is null || goal is null || goal < start - .01)
+                return Unavailable("The vehicle or camera did not project onto the forward sign reference path",
+                    MapQueryFailureKind.Ambiguous, camera.MonitoringPosition);
+        }
         int? temporary=currentSdkKph is >0 and <=300?(int)Math.Round(currentSdkKph.Value):null;
         bool unknown=temporary is null;bool? urban=null,motorway=null;
         string reason=temporary.HasValue?"Initialized from the current SDK speed limit":"No initial speed limit is available";
@@ -44,25 +69,28 @@ public sealed class SpeedLimitResolver
         {
             var road=route[visit];
             double length=RouteGeometry.Length(road);
-            if(offset>goal.Value+.01)break;
-            if(offset+length>=start.Value-.01)
+            if(fixedRoute ? visit > monitor.Value.Visit : offset > goal.Value + .01) break;
+            if(fixedRoute ? visit >= player.Value.Visit : offset + length >= start.Value - .01)
             {
                 if(!reachedPlayer)
                 {
                     reachedPlayer=true;
                     source=new(visit,Math.Max(0,start.Value-offset),position);
                 }
-                if(!data.SignProjections!.Contains(road))return Unavailable("Sign projections for the route section have not loaded",
+                if(!projections.Contains(original[visit]))return Unavailable("Sign projections for the route section have not loaded",
                     MapQueryFailureKind.DefinitionUnavailable,camera.MonitoringPosition,missingProjection?.Invoke(road));
-                // An observed lane uses the exact native chain from the sign index. Other
-                // road geometry can be sampled differently by RoadPathSource and the loader.
-                var events=data.SignProjections.On(road).Select(sign=>(Sign:sign,
-                    At:road.ObservedLane is null?SpeedLimitGeometry.Nearest(sign.Position,road)?.Along:sign.AlongMeters))
-                    .Where(p=>p.At.HasValue).OrderBy(p=>p.At).ThenBy(p=>p.Sign.SignId,StringComparer.Ordinal);
+                bool fixedStation = projections.TryReference(original[visit], out _);
+                var events = projections.On(original[visit]).Select(sign => (Sign: sign,
+                    At: fixedStation || road.ObservedLane is not null ? sign.AlongMeters :
+                        SpeedLimitGeometry.Nearest(sign.Position, road)?.Along))
+                    .Where(item => item.At.HasValue).OrderBy(item => item.At).ThenBy(item => item.Sign.SignId, StringComparer.Ordinal);
                 foreach(var item in events)
                 {
                     double at=offset+item.At!.Value;
-                    if(at<=start.Value+.01||at>goal.Value+.01||lastSign==item.Sign.SignId)continue;
+                    bool outside = fixedStation
+                        ? at + StationPrecision < start.Value || at + StationPrecision >= goal.Value
+                        : at <= start.Value + .01 || at > goal.Value + .01;
+                    if(outside||lastSign==item.Sign.SignId)continue;
                     lastSign=item.Sign.SignId;var action=item.Sign.Action;
                     if(action.Unsupported){unknown=true;reason="Route sign is unverified: "+lastSign;continue;}
                     // There is one active temporary value, not a stack. One reset clears it all.

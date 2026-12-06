@@ -44,7 +44,6 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
     private readonly EnvironmentPreviewPlanner cityPlanner=new();
     private readonly EnvironmentPreviewPlanner narrowPlanner=new();
     private readonly CityEntryEventBuilder cityEntries=new(log);
-    private readonly DirectedPathMatcher cityMatcher = new();
     private readonly RouteProgressTracker cityProgress = new();
     private SpeedLimitData? citySignData;
     private IReadOnlyList<RouteEdge>? cityRoute;
@@ -133,7 +132,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             return built;
         }
         foreach(var component in components)StructureFor(component);
-        var (route, along) = paths!.MatchRoutePosition(position, vehicle.ForwardDirection, sdkRoute, currentNode);
+        var (route, along, visit) = paths!.MatchRouteVisit(position, vehicle.ForwardDirection, sdkRoute, currentNode);
         bool yardApproach=false;double exitDistance=0;
         if(along is null)
         {
@@ -216,7 +215,9 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
                 ? route.TakeWhile(signIndex!.Contains).Select(signIndex.ReferenceOrOriginal).ToArray()
                 : [];
         }
-        double? cityLocal = fixedStation ? cityMatcher.ProjectDistance(position, vehicle.ForwardDirection, cityReferences) : along;
+        double? cityLocal = fixedStation
+            ? visit is int currentVisit ? RouteGeometry.ProjectStation(cityReferences, currentVisit, position) : null
+            : along;
         double? cityAlong = cityLocal.HasValue ? fixedStation
             ? cityProgress.Update(data.SessionId, cityReferences, cityLocal.Value)
             : playerAlong : null;

@@ -36,11 +36,31 @@ public sealed class SpeedLimitResolver
             return Unavailable("The route to the camera is discontinuous",MapQueryFailureKind.UnresolvedReference,camera.MonitoringPosition);
         var original = route;
         var projections = data.SignProjections!;
-        if (route.Any(edge => projections.TryReference(edge, out _)))
-            route = route.Select(projections.ReferenceOrOriginal).ToArray();
-        var start=matcher.ProjectDistance(position,heading,route);
-        var goal=matcher.ProjectDistance(camera.MonitoringPosition,camera.TravelDirection,route);
-        if(start is null||goal is null||goal<start-.01)return Unavailable("The vehicle or camera did not match the same forward path",MapQueryFailureKind.Ambiguous,camera.MonitoringPosition);
+        var player = matcher.MatchVisit(position, heading, original);
+        var monitor = matcher.MatchVisit(camera.MonitoringPosition, camera.TravelDirection, original);
+        if (player is null || monitor is null || monitor.Value.Along < player.Value.Along - .01)
+            return Unavailable("The vehicle or camera did not match the same forward path",
+                MapQueryFailureKind.Ambiguous, camera.MonitoringPosition);
+
+        bool fixedRoute = projections.FixedStations || original.Any(edge => projections.TryReference(edge, out _));
+        double? start = player.Value.Along, goal = monitor.Value.Along;
+        if (fixedRoute)
+        {
+            if (monitor.Value.Visit < player.Value.Visit)
+                return Unavailable("The camera visit precedes the vehicle visit",
+                    MapQueryFailureKind.Ambiguous, camera.MonitoringPosition);
+            for (int i = player.Value.Visit; i <= monitor.Value.Visit; i++)
+                if (!projections.TryReference(original[i], out _))
+                    return Unavailable("Sign projections for the route section have not loaded",
+                        MapQueryFailureKind.DefinitionUnavailable, camera.MonitoringPosition, missingProjection?.Invoke(original[i]));
+
+            route = original.Select(projections.ReferenceOrOriginal).ToArray();
+            start = RouteGeometry.ProjectStation(route, player.Value.Visit, position);
+            goal = RouteGeometry.ProjectStation(route, monitor.Value.Visit, camera.MonitoringPosition);
+            if (start is null || goal is null || goal < start - .01)
+                return Unavailable("The vehicle or camera did not project onto the forward sign reference path",
+                    MapQueryFailureKind.Ambiguous, camera.MonitoringPosition);
+        }
         int? temporary=currentSdkKph is >0 and <=300?(int)Math.Round(currentSdkKph.Value):null;
         bool unknown=temporary is null;bool? urban=null,motorway=null;
         string reason=temporary.HasValue?"Initialized from the current SDK speed limit":"No initial speed limit is available";
@@ -49,8 +69,8 @@ public sealed class SpeedLimitResolver
         {
             var road=route[visit];
             double length=RouteGeometry.Length(road);
-            if(offset>goal.Value+.01)break;
-            if(offset+length>=start.Value-.01)
+            if(fixedRoute ? visit > monitor.Value.Visit : offset > goal.Value + .01) break;
+            if(fixedRoute ? visit >= player.Value.Visit : offset + length >= start.Value - .01)
             {
                 if(!reachedPlayer)
                 {

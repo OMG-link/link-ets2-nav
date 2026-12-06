@@ -50,3 +50,9 @@ The cold probe preparation took 38.903 s at a peak working set of 3,194.3 MiB. T
 Starting with only the V1 file present, the probe read 736,618 sign placements and built 454,877 unique associations. The next process used the V2 file. Both produced the same projection digest across six windows. The audit compared 11,933 directed passages, including 1,358 map sign events and 90 PPD events. All 11 initially pending components resolved through normal neighbor loads. Resolving owner dependencies after publication and recomputing published projections added zero resource reads. The windows contained seven active camera hookups on map signs.
 
 The cold preparation completed in 71.572 s at 4,164.2 MiB peak. Cache-hit preparation completed in 3.909 s at 326.8 MiB peak.
+
+## V2.0.1 reference mileage
+
+The main route matcher identifies the visit on the original geometry. City previews and camera speed estimates then project the relevant world positions directly onto the fixed reference of those visits in three dimensions. The cache build version stays at 2.
+
+The projection audit replays the official prefab 4B0EDD58EA2C072D from interface 0 to interface 2 using poses sampled from its two native lane paths. Both slot pairs 2->0 and 2->1 use the shared city-entry station of 62.1014 m. The lane-change replay keeps one city announcement.

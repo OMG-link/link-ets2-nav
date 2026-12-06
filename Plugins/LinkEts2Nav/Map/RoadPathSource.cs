@@ -148,26 +148,33 @@ public sealed class RoadPathSource:IDisposable
     public (RouteComponent Path, double? AlongMeters) MatchRoutePosition(
         Vector3 position, Vector3 heading, RouteSnapshot route, int currentNodeIndex = 0)
     {
-        (RouteComponent Path, double? AlongMeters) result = (RouteComponent.Empty, null);
+        var (path, along, _) = MatchRouteVisit(position, heading, route, currentNodeIndex);
+        return (path, along);
+    }
+
+    internal (RouteComponent Path, double? AlongMeters, int? Visit) MatchRouteVisit(
+        Vector3 position, Vector3 heading, RouteSnapshot route, int currentNodeIndex = 0)
+    {
+        (RouteComponent Path, double? AlongMeters, int? Visit) result = (RouteComponent.Empty, null, null);
         ObservedRouteLanes? selected=null;ObservedRouteLanes.Choice? choice=null;
         foreach (var chunk in GetRouteComponents(route))
         {
             int firstVisit = FirstLiveVisit(chunk, currentNodeIndex);
             if (!IsPositionOnPath(position, chunk, heading, firstVisit))continue;
-            RouteComponent path=chunk;double? station=null;
+            RouteComponent path=chunk;(int Visit, double Along)? match=null;
             if(observedLanes.TryGetValue(chunk,out var lanes))
             {
                 path=lanes.Current;
                 if(lanes.Propose(position,heading,firstVisit,matcher,edge=>IsPositionOnPath(position,[edge],heading,0)) is {} proposal
-                    && matcher.ProjectDistance(position,heading,proposal.Path,firstVisit,proposal.Visit) is {} onVisit)
+                    && matcher.MatchVisit(position,heading,proposal.Path,firstVisit,proposal.Visit) is {} onVisit)
                 {
-                    selected=lanes;choice=proposal;path=proposal.Path;station=onVisit;
+                    selected=lanes;choice=proposal;path=proposal.Path;match=onVisit;
                 }
             }
-            station??=matcher.ProjectDistance(position,heading,path,firstVisit);
-            if(station is not {} along)continue;
-            if (result.AlongMeters.HasValue) return (RouteComponent.Empty, null);
-            result = (path, along);
+            match??=matcher.MatchVisit(position,heading,path,firstVisit);
+            if(match is not {} matched)continue;
+            if (result.AlongMeters.HasValue) return (RouteComponent.Empty, null, null);
+            result = (path, matched.Along, matched.Visit);
         }
         if(selected is not null && choice is not null)
             selected.Accept(choice);

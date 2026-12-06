@@ -155,11 +155,16 @@ public sealed class DirectedPathMatcher
         =>ProjectDistance(position,direction,path,firstVisitIndex,null);
 
     internal double? ProjectDistance(Vector3 position,Vector3 direction,IReadOnlyList<RouteEdge> path,int firstVisitIndex,int? requiredVisit)
+        => MatchVisit(position, direction, path, firstVisitIndex, requiredVisit)?.Along;
+
+    internal (int Visit, double Along)? MatchVisit(Vector3 position, Vector3 direction,
+        IReadOnlyList<RouteEdge> path, int firstVisitIndex = 0, int? requiredVisit = null)
     {
         ArgumentNullException.ThrowIfNull(path);
         if (!Finite(position) || !TryNormalizeHorizontal(direction, out var heading)) return null;
         var segments = SegmentsOf(path);
-        return segments is null ? null : Project(position, heading, segments,firstVisitIndex,requiredVisit)?.AlongDistance;
+        return segments is not null && Project(position, heading, segments, firstVisitIndex, requiredVisit) is { } match
+            ? (match.Visit, match.AlongDistance) : null;
     }
 
     internal bool Near(Vector3 position,Vector3 minimum,Vector3 maximum)

@@ -56,7 +56,10 @@ internal static class ReplayFixtureDriver
             var events = new DirectedSignEvents(group.Select(pair => pair.First.ObservedLane).OfType<PrefabLanePath>().ToArray());
             foreach (var (sign, lane) in group.SelectMany(pair => pair.Second.Signs.Select(sign => (sign, pair.First.ObservedLane))).Distinct())
                 events.Add(sign, lane);
-            if (input.FixedSignStations) events.UseRouteReference(road);
+            if (input.FixedSignStations)
+                events.UseRouteReference(input.Reference is { } reference
+                    ? road with { Points = reference.Points, SegmentStarts = reference.SegmentStarts, ProjectionLanes = [] }
+                    : road);
             events.Sort();
             projections.Add(group.Key, events);
         }

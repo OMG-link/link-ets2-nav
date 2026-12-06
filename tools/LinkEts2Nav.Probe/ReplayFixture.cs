@@ -32,9 +32,11 @@ internal sealed record ReplayLane(PrefabLanePath Metadata, IReadOnlyList<Vector3
 
 internal sealed record ReplayProjectionLane(ReplayLane Lane, double[]? Stations);
 
+internal sealed record ReplaySignReference(IReadOnlyList<Vector3> Points, IReadOnlyList<int> SegmentStarts);
+
 internal sealed record SpeedReplayEdge(string Id, ulong Start, ulong End, IReadOnlyList<Vector3> Points,
     IReadOnlyList<int> SegmentStarts, double? HalfWidth, ReplayLane? ObservedLane, ReplayProjectionLane[] ProjectionLanes,
-    bool HasSignProjection, IReadOnlyList<ProjectedLimitSign> Signs, string? Country, bool CountryUncertain, string? SpeedClass, bool FixedSignStations = false);
+    bool HasSignProjection, IReadOnlyList<ProjectedLimitSign> Signs, string? Country, bool CountryUncertain, string? SpeedClass, bool FixedSignStations = false, ReplaySignReference? Reference = null);
 
 internal sealed record SpeedReplayPath(SpeedReplayEdge[] Edges, IReadOnlyList<LimitRegion> Regions,
     IReadOnlyDictionary<string, TruckSpeedLimit> Limits);

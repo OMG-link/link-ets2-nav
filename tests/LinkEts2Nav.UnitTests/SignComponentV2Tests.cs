@@ -1,5 +1,6 @@
 using System.Numerics;
 using LinkEts2Nav.Core;
+using LinkEts2Nav.Core.Guidance;
 using LinkEts2Nav.Map;
 
 namespace LinkEts2Nav.UnitTests;
@@ -139,8 +140,60 @@ public sealed class SignComponentV2Tests
         var city = new CityEntryEventBuilder();
         var initial = Assert.Single(city.Build(route, 5, projected));
         Assert.Equal(30, initial.AlongMeters, 5);
-        Assert.Equal(initial.Id, Assert.Single(city.Build([second], 30, projected, 20)).Id);
-        Assert.Empty(city.Build([second], 30.01, projected, 20));
+        var progress = new RouteProgressTracker();
+        _ = progress.Update("drive", route, RouteGeometry.ProjectStation(route, 1, P(30))!.Value);
+        RouteEdge[] trimmed = [second];
+        double trimmedStation = RouteGeometry.ProjectStation(trimmed, 0, P(30))!.Value;
+        double canonicalStation = progress.Update("drive", trimmed, trimmedStation);
+        double origin = canonicalStation - trimmedStation;
+        Assert.Equal(initial.Id, Assert.Single(city.Build(trimmed, canonicalStation, projected, origin)).Id);
+        Assert.Empty(city.Build(trimmed, canonicalStation + .01, projected, origin));
+    }
+
+    [Fact]
+    public void ProjectionUsesThreeDimensionsEndpointsAndTheConfirmedRepeatedVisit()
+    {
+        var repeated = new RouteEdge("repeated", 1, 2, [P(0), P(30, 40)]);
+        var loop = new RouteEdge("loop", 2, 1, [P(30, 40), P(0)]);
+        RouteEdge[] path = [repeated, loop, repeated];
+        var match = Assert.IsType<ValueTuple<int, double>>(
+            new DirectedPathMatcher().MatchVisit(P(15, 20), Vector3.UnitX, path, firstVisitIndex: 2));
+        Assert.Equal(2, match.Item1);
+        Assert.Equal(125, RouteGeometry.ProjectStation(path, match.Item1, P(15, 20)));
+        Assert.Equal(132, RouteGeometry.ProjectStation(path, match.Item1, P(0, 40)));
+        Assert.Equal(100, RouteGeometry.ProjectStation(path, match.Item1, P(-5, -5)));
+        Assert.Equal(150, RouteGeometry.ProjectStation(path, match.Item1, P(40, 50)));
+        Assert.Null(RouteGeometry.ProjectStation([repeated, repeated], 1, P(0)));
+        Assert.Null(RouteGeometry.ProjectStation([repeated], 2, P(0)));
+    }
+
+    [Fact]
+    public void CameraFirstMatchesTheOriginalPassageWhenNeitherEndpointHasReferenceLaneMileage()
+    {
+        var road = new RouteEdge("0000000000000001", 10, 11, [P(0, z: 20), P(50, z: 20)]);
+        var reference = road with { Points = [P(0), P(50)] };
+        var actualLane = Lane(2, 2, [P(0, z: 20), P(50, z: 20)]);
+        reference = reference with { ProjectionLanes = [(actualLane, null)] };
+        var projection = new DirectedSignEvents([]);
+        projection.UseRouteReference(reference);
+        projection.Add(new("speed", 25, P(25), new(SetKph: 40)));
+        var key = LimitEdgeKey.Of(road);
+        var limits = new SpeedLimitData(new Dictionary<ulong, RoadSpeedContext>(), [], [],
+            new Dictionary<string, TruckSpeedLimit> { ["test/local"] = new(80, 50, 90) }, null)
+        {
+            SignProjections = new(new Dictionary<LimitEdgeKey, DirectedSignEvents> { [key] = projection },
+                new Dictionary<LimitEdgeKey, RoadSpeedContext?> { [key] = new(road, "local") { Country = "test" } }, true),
+            RegionIndex = new([])
+        };
+        using var source = new RoadPathSource(new TruckLib.ScsMap.Map());
+        var resolver = new SpeedLimitResolver(limits, source);
+        var player = P(5, z: 20);
+        var camera = new MonitoredCamera("camera", P(35, z: 20), Vector3.UnitX);
+
+        Assert.Null(new DirectedPathMatcher().ProjectDistance(player, Vector3.UnitX, [reference]));
+        Assert.Null(new DirectedPathMatcher().ProjectDistance(camera.MonitoringPosition, Vector3.UnitX, [reference]));
+        Assert.Equal(40, resolver.ResolveOnPath(player, Vector3.UnitX, 70, camera, [road]).Kph);
+        Assert.Null(resolver.ResolveOnPath(player, -Vector3.UnitX, 70, camera, [road]).Kph);
     }
 
     private static PrefabLanePath Lane(int slot, int curve, Vector3[] points)

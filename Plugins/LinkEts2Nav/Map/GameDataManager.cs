@@ -388,6 +388,9 @@ public sealed class GameDataManager:IDisposable
         if (mount is not null)
         {
             foreach (var road in map.MapItems.Values.OfType<Road>()) _ = GetRoadNavigation(road);
+            if (signAssociations is { } associations)
+                foreach (var sign in LoadedMapItems.Enumerate(map.MapItems.Values).OfType<Sign>())
+                    if (associations.Components(new(sign.Uid)).Any()) SpeedLimits.PrepareSignText(sign);
             foreach (var prefab in map.MapItems.Values.OfType<Prefab>())
             {
                 if (SignAssociationMap.Resource(this, prefab) is { } resource)

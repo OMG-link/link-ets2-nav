@@ -174,6 +174,13 @@ public sealed class SpeedLimitDefinitionReader
         return Enumerable.Range(0, count + 1).Select(i => road.InterpolateCurve((float)i / count).Position).ToArray();
     }
 
+    internal void PrepareSignText(Sign sign)
+    {
+        if (!signs.TryGetValue(sign.Model.ToString(), out var action) || !action.Urban.HasValue) return;
+        if (!action.Unsupported && action.SetKph.HasValue) _ = citySignNames.TrafficRule(sign);
+        if (action.Urban == true) _ = citySignNames.Read(sign);
+    }
+
     internal LimitSign? ReadSign(Sign sign) => ReadSign(sign, sign.Node);
 
     internal LimitSign? ReadSign(Sign sign, INode node)

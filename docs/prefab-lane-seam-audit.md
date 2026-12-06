@@ -11,7 +11,7 @@ $game = '<ETS2 安装目录>'
 $gameLog = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Euro Truck Simulator 2\game.log.txt'
 .\scripts\audit-prefab-lane-seams.ps1 -GamePath $game -GameLog $gameLog -Output .tmp\prefab-lane-seams.json
 dotnet test tests/LinkEts2Nav.UnitTests/LinkEts2Nav.UnitTests.csproj
-dotnet run --project tools/LinkEts2Nav.Probe/LinkEts2Nav.Probe.csproj -- --game-path $game --x -16629 --z 3849 --radius 2500 --check-routes 48 --seed 550 --output .tmp\prefab-lane-seam-routes.json
+dotnet run --project tools/LinkEts2Nav.Probe/LinkEts2Nav.Probe.csproj -- --game-path $game --check-routes 48 --seed 550 --output .tmp\prefab-lane-seam-routes.json
 ```
 
 扫描报告包含游戏版本、档案挂载顺序、最小间距的两个原生端点、所有违例及待加载对象。它逐个扫描挂载地图中的共享节点，检查每个预制件的入口对与出口对，并调用生产解析器验证预制件直连接缝。

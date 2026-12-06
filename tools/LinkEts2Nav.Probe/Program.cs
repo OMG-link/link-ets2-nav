@@ -35,7 +35,7 @@ if (args.Length == 0 || args.Contains("--help"))
     Console.WriteLine("Company definitions only: --game-path <directory> --export-company-names <output directory> [--game-log <game.log.txt>].");
     Console.WriteLine("Mileage target definitions only: --game-path <directory> --export-mileage-targets <output directory> [--game-log <game.log.txt>].");
     Console.WriteLine("SVG: --game-path <ETS2 directory> --prefab-svg <virtual .ppd path> --output <file.svg> [--game-log <game.log.txt>]");
-    Console.WriteLine("Navigation: --game-path <directory> --x <world X> --z <world Z> --check-routes <count> --seed <integer> --output <report.json> [--radius 2500]");
+    Console.WriteLine("Navigation: --game-path <directory> --check-routes <count> --seed <integer> --output <report.json>");
     Console.WriteLine("语音预合成 V2：--speech-v2-budget 字或单词数 [--speech-v2-pack DIR|default --speech-v2-host DIR --speech-v2-config FILE --speech-v2-keys FILE --speech-v2-confirm yes --speech-v2-existing reuse|replace --speech-v2-overwrite-unknown yes]。");
     Console.WriteLine("Speech V1: --speech-v1-budget <max characters/words> [--speech-v1-pack DIR|default --speech-v1-host DIR --speech-v1-config FILE --speech-v1-keys FILE --speech-v1-confirm yes --speech-v1-existing reuse|replace --speech-v1-overwrite-unknown yes].");
     Console.WriteLine("Replay regression fixtures: replay --help");
@@ -99,9 +99,11 @@ try
     if(new[]{cityMode,svgMode,inspectModel,routeMode,options.ContainsKey("--export-map-names"),options.ContainsKey("--export-company-names"),options.ContainsKey("--export-mileage-targets")}.Count(v=>v)>1)
         throw new ArgumentException("Choose one geometry, model or name-export mode.");
     if(options.ContainsKey("--country")&&!cityMode)throw new ArgumentException("--country is only for city-name export.");
-    float x = Number(inspectModel || svgMode || cityMode || inventoryMode ? options.GetValueOrDefault("--x", "0") : Required("--x"));
-    float z = Number(inspectModel || svgMode || cityMode || inventoryMode ? options.GetValueOrDefault("--z", "0") : Required("--z"));
-    float radius = Number(options.GetValueOrDefault("--radius", routeMode ? "2500" : "1000"));
+    if (routeMode && new[] { "--x", "--z", "--radius" }.Any(options.ContainsKey))
+        throw new ArgumentException("Random route sampling uses the entire mounted map; omit --x, --z and --radius.");
+    float x = Number(routeMode || inspectModel || svgMode || cityMode || inventoryMode ? options.GetValueOrDefault("--x", "0") : Required("--x"));
+    float z = Number(routeMode || inspectModel || svgMode || cityMode || inventoryMode ? options.GetValueOrDefault("--z", "0") : Required("--z"));
+    float radius = Number(options.GetValueOrDefault("--radius", "1000"));
     if (radius <= 0 || radius > 4000) throw new ArgumentException("Radius must be greater than 0 and at most 4000 metres.");
     if (!Directory.Exists(root)) throw new DirectoryNotFoundException(root);
     if (options.TryGetValue("--game-log", out string? logPath))
@@ -122,11 +124,14 @@ try
     if (routeMode)
     {
         int seed = int.Parse(Required("--seed"), CultureInfo.InvariantCulture);
+        string version = GameDataManager.ReadGameVersion(root) ?? "unversioned dataset";
         using var data = CreateScanData();
-        if (speechV1) return SpeechV1Audit.Run(new NearbyCameraScanner(data), new(x, 0, z), radius, seed, Required("--output"), options, speechV2);
+        var mount = new RandomRouteAudit.Mount(version, mounted.ArchivePaths.Select(Path.GetFileName).ToArray()!,
+            mounted.ActiveModPaths.Select(Path.GetFileName).ToArray()!);
+        if (speechV1) return SpeechV1Audit.Run(new NearbyCameraScanner(data), mount, seed, Required("--output"), options, speechV2);
         int count = int.Parse(routeCount!, CultureInfo.InvariantCulture);
         if (count <= 0) throw new ArgumentException("--check-routes must be positive.");
-        return RandomRouteAudit.Run(new NearbyCameraScanner(data), new(x, 0, z), radius, count, seed, Required("--output"));
+        return RandomRouteAudit.Run(new NearbyCameraScanner(data), mount, count, seed, Required("--output"));
     }
     if(options.TryGetValue("--export-mileage-targets",out var mileageOutput)){MapNameExporter.ExportMileageTargets(fs,mileageOutput);return 0;}
     if(options.TryGetValue("--export-company-names",out var companyOutput)){MapNameExporter.ExportCompanies(fs,companyOutput);return 0;}

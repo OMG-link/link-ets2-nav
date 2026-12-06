@@ -19,7 +19,7 @@ internal static class SpeechV1Audit
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
-    internal static int Run(NearbyCameraScanner scanner, System.Numerics.Vector3 center, float radius, int seed,
+    internal static int Run(NearbyCameraScanner scanner, RandomRouteAudit.Mount mount, int seed,
         string output, IReadOnlyDictionary<string, string> options, bool templateMode = false)
     {
         string Display(string option) => templateMode
@@ -45,7 +45,7 @@ internal static class SpeechV1Audit
             {
                 generation = planner;
                 var missing = new HashSet<string>(StringComparer.Ordinal);
-                result = RandomRouteAudit.Run(scanner, center, radius, 100, seed, output, cues =>
+                result = RandomRouteAudit.Run(scanner, mount, 100, seed, output, cues =>
                 {
                     if (templateMode)
                     {

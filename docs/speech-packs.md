@@ -6,10 +6,10 @@
 
 ## 语音预合成 V2
 
-设置页使用当前车辆的位置回放模拟路线。进入游戏并等待地图和位置就绪后，在「生成语音包」中检查保存目录，再选择生成。设置页使用 2500 米采样半径和种子 432917。命令行可指定采样中心、半径和种子，也可只生成路线及预算报告。
+进入游戏并等待地图和位置就绪后，在「生成语音包」中检查保存目录，再选择生成。设置页用种子 432917 从当前挂载的整张地图采样。命令行使用同一采样规则，可指定种子并仅输出路线和预算报告。
 
 ```powershell
-dotnet run --project tools/LinkEts2Nav.Probe -- --game-path GAME_DIR --x X --z Z --radius 2500 --seed 432917 --speech-v2-budget 10000 --output artifacts/speech/v2/routes.json
+dotnet run --project tools/LinkEts2Nav.Probe -- --game-path GAME_DIR --seed 432917 --speech-v2-budget 10000 --output artifacts/speech/v2/routes.json
 ```
 
 追加 `--speech-v2-pack default` 或指定保存目录即可制包。`--speech-v2-config`、`--speech-v2-host`、`--speech-v2-keys`、`--speech-v2-confirm`、`--speech-v2-existing` 和 `--speech-v2-overwrite-unknown` 的用法与下文对应的参数相同。需要生成新的裁切片段时，选择提供可验证字级时间戳的 Qwen。Kokoro 或返回 WAV 的自定义 API 可生成整句和独立片段，也可复用目标包中已校验的裁切片段。
@@ -26,13 +26,15 @@ dotnet run --project tools/LinkEts2Nav.Probe -- --game-path GAME_DIR --x X --z Z
 
 ### 采样、预算与生成
 
-在仓库根目录运行以下命令。选择游戏地图上一处具有足够路线的区域，`X` 和 `Z` 是中心的世界坐标。命令仅采样和列出清单。
+在仓库根目录运行以下命令。命令从本次挂载的整张地图采样并列出清单。
 
 ```powershell
-dotnet run --project tools/LinkEts2Nav.Probe -- --game-path GAME_DIR --x X --z Z --radius 2500 --seed 432917 --speech-v1-budget 10000 --output artifacts/speech/v1/routes.json
+dotnet run --project tools/LinkEts2Nav.Probe -- --game-path GAME_DIR --seed 432917 --speech-v1-budget 10000 --output artifacts/speech/v1/routes.json
 ```
 
 同一次采样依次增加 100、200、400、800 条路线。回放在同一会话中选择与当前车道相接的替代路线，位置和时间保持连续。模拟行程估算使用已选物理路线和模拟车速，改线识别和播报仍由正式导航处理。只有完成播放的提示才纳入采样。热度使用实际选中提示的原始结构，保留地名、数值和原文。当播放的是降级句，回执另记实际播出文字和音频来源。已登记的固定全文跳过热度统计。可拼接文案的每个动态片段和完整句各计一次。报告记录种子、每批新增和累计路线数、动态清单最低热度、生成顺序及输入成本。
+
+随机路线与 `--check-routes` 共用全图采样。起终点各自按 90% 货场节点和 10% 普通节点抽取，类别内按原生节点 UID 等概率抽取。同点和不可达的组合会重新抽取。路线按合法有向车道连接的物理长度取最短，报告记录挂载范围、随机种子、抽取计数、拒绝原因和实际路线里程。
 
 预算先覆盖固定全文，再覆盖固定拼接片段，最后按累计热度覆盖动态片段和全文。预算在首个无法生成的项目处截断。动态清单最低热度达到 3 时停止采样。榜首也无法生成时，保留前两阶段的清单。切分前登记原句、真实填词、目标片段和字符范围。本次任务对同一原句的多个缺失片段只合成一次，完整原句音频只在内存中临时使用。预算规划和制包均逐条验证成品片段的来源、切点、WAV 格式及校验和。可用成品直接复用，后续任务仍缺片段时重新合成该原句并计费。选定目录内已校验的普通整句可直接播放和复用。生成后仍无法验证切点时，报告会标明片段和字符范围，当前已应用的包继续使用。
 

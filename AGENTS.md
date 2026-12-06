@@ -19,8 +19,4 @@
 
 与开发者交流时，若 [项目词汇表](docs/glossary.md) 已定义所讨论的概念，应使用词汇表中的术语。
 
-Use precise, clear, natural, idiomatic language. Prefer common words and readable sentences. Avoid unnecessary jargon, abstraction, coined terms, complex syntax, formality, and ambiguity.
-
-Use coherent prose paragraphs by default; keep related sentences together and avoid unnecessary one-sentence paragraphs or fragmentation.
-
-Prefer direct exposition; do not manufacture contrasts, reframings, or rhetorical reversals when the point can be stated directly.
+Talk to me ELI5 by default and go deeper if I ask.

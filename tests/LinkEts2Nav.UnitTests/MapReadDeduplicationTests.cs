@@ -81,7 +81,7 @@ public sealed class MapReadDeduplicationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void PublishedSignAndCompetitorWakeTheSameProjectionInEitherOrder(bool signFirst)
+    public void OnlyPublishedSignDependenciesWakeTheOwnerProjection(bool signFirst)
     {
         string root = Path.Combine(Path.GetTempPath(), "sign-publication-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -89,8 +89,9 @@ public sealed class MapReadDeduplicationTests
         {
             var token = TestContext.Current.CancellationToken;
             var native = new TruckLib.ScsMap.Map();
-            var currentRoad = Road.Add(native, new(3900, 0, 3997), new(3999, 0, 3997), default);
-            var competitor = Road.Add(native, new(4001, 0, 3997), new(4070, 0, 3997), default);
+            var currentRoad = Road.Add(native, new(3900, 0, 3993), new(3999, 0, 3993), default);
+            var competitor = Road.Add(native, new(4001, 0, 3999), new(4070, 0, 3999), default);
+            currentRoad.RoadType = competitor.RoadType = "test";
             var compound = Compound.Add(native, new(3997, 0, 4002));
             var sign = Sign.Add(compound, new(3997, 0, 4002), "test");
             sign.Node.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, -MathF.PI / 2);
@@ -98,6 +99,8 @@ public sealed class MapReadDeduplicationTests
 
             string definitions = Path.Combine(root, "def", "world");
             Directory.CreateDirectory(definitions);
+            File.WriteAllText(Path.Combine(definitions, "road_look.sii"),
+                "SiiNunit { road_look : road.test { lanes_left[]: traffic_lane.local lanes_right[]: traffic_lane.local } }");
             File.WriteAllText(Path.Combine(definitions, "traffic_rules.sii"),
                 "SiiNunit { traffic_rule_data : traffic_rule.limit_60 { rule: speed_limit num_params[]: 60 } }");
             File.WriteAllText(Path.Combine(definitions, "sign.test.sii"),
@@ -108,12 +111,11 @@ public sealed class MapReadDeduplicationTests
             var coordinator = new MapRetryCoordinator();
             var waits = new SignProjectionWaits(coordinator);
             var associations = data.PrepareSignAssociations(token);
-            Assert.Contains(currentRoad.Uid, associations.Components(new(sign.Uid)));
-            Assert.Contains(competitor.Uid, associations.Components(new(sign.Uid)));
+            Assert.Equal(currentRoad.Uid, Assert.Single(associations.Components(new(sign.Uid))));
             Assert.Null(data.Map.GetItem(sign.Uid));
             var active = data.ReadWindow([new(0, 0)]);
             var source = Assert.IsType<Road>(data.Map.GetItem(currentRoad.Uid));
-            var edge = new LinkEts2Nav.Core.DirectedRoad(source.Uid.ToString("X16"),
+            var edge = new LinkEts2Nav.Core.RouteEdge(source.Uid.ToString("X16"),
                 source.Node.Uid, source.ForwardNode.Uid, SpeedLimitDefinitionReader.SampleRoadReference(source));
 
             NearbyMapSnapshot Publish(TruckLib.ScsMap.Map window, long revision)
@@ -137,7 +139,7 @@ public sealed class MapReadDeduplicationTests
             var initial = Publish(active, 1);
             var missing = initial.PendingSignProjections[currentRoad.Uid];
             Assert.Contains(new(MapObjectKind.PublishedItem, sign.Uid), missing.Keys);
-            Assert.Contains(new(MapObjectKind.PublishedItem, competitor.Uid), missing.Keys);
+            Assert.Single(missing.Keys);
             Assert.False(initial.SpeedLimits.SignProjections!.Contains(edge));
             string key = $"sign-projection:{currentRoad.Uid:X16}";
             using var original = coordinator.Query<SpeedLimitData>(key,
@@ -146,16 +148,27 @@ public sealed class MapReadDeduplicationTests
             SectorCoordinate signSector = new(0, 1), roadSector = new(1, 0);
             data.ReadWindow([signFirst ? signSector : roadSector]);
             var partial = Publish(active, 2);
-            Assert.True(original.Capture().Active);
-            Assert.Equal(2, original.Capture().Revision);
-            Assert.Single(partial.PendingSignProjections[currentRoad.Uid].Keys);
-            Assert.False(partial.SpeedLimits.SignProjections!.Contains(edge));
+            Assert.Equal(!signFirst, partial.PendingSignProjections.ContainsKey(currentRoad.Uid));
+            Assert.Equal(signFirst, partial.SpeedLimits.SignProjections!.Contains(edge));
+            if (signFirst)
+            {
+                Assert.True(original.Capture().Result.IsSuccess);
+                Assert.Same(partial.SpeedLimits, original.Capture().Result.Value);
+            }
+            else
+            {
+                Assert.True(original.Capture().Active);
+                Assert.Equal(2, original.Capture().Revision);
+            }
 
             data.ReadWindow([signFirst ? roadSector : signSector]);
             var ready = Publish(active, 3);
             Assert.Empty(ready.PendingSignProjections);
-            Assert.True(original.Capture().Result.IsSuccess);
-            Assert.Same(ready.SpeedLimits, original.Capture().Result.Value);
+            if (!signFirst)
+            {
+                Assert.True(original.Capture().Result.IsSuccess);
+                Assert.Same(ready.SpeedLimits, original.Capture().Result.Value);
+            }
             Assert.True(ready.SpeedLimits.SignProjections!.Contains(edge));
             var raw = Assert.IsType<Sign>(data.Map.GetItem(sign.Uid));
             Assert.Equal(sign.Node.Position, raw.Node.Position);

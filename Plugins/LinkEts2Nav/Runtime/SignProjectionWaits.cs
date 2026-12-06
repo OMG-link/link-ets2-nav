@@ -39,7 +39,7 @@ internal sealed class SignProjectionWaits(MapRetryCoordinator retries)
             }
             pending.Add(uid, retries.WaitFor(key, missing, limits, context =>
             {
-                // The worker resolved all candidates for this component against
+                // The worker resolved the owner's dependencies against
                 // the same publication that the coordinator used for its wakeup.
                 // Use that publication's complete dependency result.
                 var current = context.Snapshot;

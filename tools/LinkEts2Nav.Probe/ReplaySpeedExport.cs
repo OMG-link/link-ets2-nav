@@ -118,6 +118,8 @@ internal static class ReplaySpeedExport
         if (limits.SignProjections is not { } signs || limits.RegionIndex is null || limits.Error is not null)
             throw Missing(frame, "The map does not provide speed-limit inputs.", new { limits.Error });
 
+        var original = path;
+        path = path.Select(signs.ReferenceOrOriginal).ToArray();
         var matcher = new DirectedPathMatcher();
         var start = matcher.ProjectDistance(position, heading, path);
         var end = matcher.ProjectDistance(camera.MonitoringPosition, camera.TravelDirection, path);
@@ -126,21 +128,24 @@ internal static class ReplaySpeedExport
 
         var edges = new List<SpeedReplayEdge>();
         double offset = 0;
-        foreach (var edge in path)
+        for (int visit = 0; visit < path.Count; visit++)
         {
+            var edge = path[visit];
+            var source = original[visit];
             double length = RouteGeometry.Length(edge);
             bool relevant = offset <= end + .01 && offset + length >= start - .01;
             offset += length;
             var metadata = relevant ? signs.Context(edge) : null;
             var country = metadata?.QueryCountry();
-            bool contains = relevant && signs.Contains(edge);
+            bool contains = relevant && signs.Contains(source);
             if (relevant && (!contains || metadata is null || country?.Issue is {} issue && issue is not UndeterminedRoadCountry))
                 throw Missing(frame, "The restored path is missing speed-limit map data.",
                     new { edge.Id, edge.StartNodeUid, edge.EndNodeUid, issue = country?.Issue?.Reason });
             edges.Add(new(edge.Id, edge.StartNodeUid, edge.EndNodeUid, edge.Points, edge.SegmentStarts, edge.ReferenceHalfWidthMeters,
                 edge.ObservedLane is { } observed ? ReplayLane.Capture(observed) : null,
                 edge.ProjectionLanes.Select(lane => new ReplayProjectionLane(ReplayLane.Capture(lane.Lane), lane.Stations)).ToArray(),
-                contains, contains ? signs.On(edge) : [], country?.Value, country?.Issue is UndeterminedRoadCountry, metadata?.ClassFor(edge)));
+                contains, contains ? signs.On(source) : [], country?.Value, country?.Issue is UndeterminedRoadCountry,
+                metadata?.ClassFor(edge), signs.TryReference(source, out _)));
         }
         var keys = edges.Where(edge => edge.Country is not null)
             .SelectMany(edge => new[] { edge.Country + "/" + edge.SpeedClass, edge.Country + "/motorway" }).ToHashSet(StringComparer.Ordinal);

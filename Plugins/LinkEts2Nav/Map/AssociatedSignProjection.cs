@@ -18,7 +18,6 @@ internal static class AssociatedSignProjection
         private readonly HashSet<ulong> current;
         private readonly SignComponentAssociations associations;
         private readonly ResolvedSign[] placed;
-        private readonly HashSet<ulong> competitors;
         private readonly Dictionary<ulong, MapItem> geometryItems = [];
         private readonly IReadOnlyDictionary<ulong, PrefabPlayerProjection> access;
 
@@ -36,38 +35,31 @@ internal static class AssociatedSignProjection
             var pending = new Dictionary<ulong, HashSet<MapObjectKey>>();
             var resolved = new List<ResolvedSign>();
             var components = new Dictionary<ulong, (MapItem? Item, HashSet<MapObjectKey> Missing)>();
-            foreach (var id in current.SelectMany(associations.Signs).Distinct().Order())
+            var readyPrefabs = new HashSet<ulong>();
+            foreach (ulong uid in current.Order())
             {
+                var identities = associations.Signs(uid).ToArray();
+                if (identities.Length == 0) continue;
                 token.ThrowIfCancellationRequested();
                 var missing = new HashSet<MapObjectKey>();
-                var candidates = associations.Components(id);
-                var sign = ResolveSign(id, missing);
-                foreach (ulong uid in candidates)
+                var component = Component(uid);
+                missing.UnionWith(component.Missing);
+                if (component.Item is Prefab) CollectPrefabDependencies(uid, missing, Component, token);
+                var signs = identities.Select(id => ResolveSign(id, missing)).OfType<ResolvedSign>().ToArray();
+                if (missing.Count != 0) pending.Add(uid, missing);
+                else
                 {
-                    var component = Component(uid);
-                    missing.UnionWith(component.Missing);
-                    if (sign is not null && component.Item is Prefab)
-                        CollectPrefabDependencies(uid, missing, Component, token);
+                    resolved.AddRange(signs);
+                    if (component.Item is Prefab) readyPrefabs.Add(uid);
                 }
-
-                if (missing.Count > 0)
-                {
-                    foreach (ulong uid in candidates.Where(current.Contains))
-                    {
-                        if (!pending.TryGetValue(uid, out var keys)) pending[uid] = keys = [];
-                        keys.UnionWith(missing);
-                    }
-                }
-                else if (sign is not null) resolved.Add(sign);
             }
 
             Pending = pending.ToDictionary(pair => pair.Key, pair => new MissingMapObjects(pair.Value,
                 $"Sign projection for component {pair.Key:X16} needs published native objects."));
-            placed = WithoutDuplicateLocators(resolved);
-            competitors = placed.SelectMany(sign => associations.Components(sign.Id)).ToHashSet();
+            placed = resolved.ToArray();
             foreach (var (uid, component) in components)
                 if (component.Item is { } item) geometryItems.Add(uid, item);
-            access = BuildPrefabAccess(data, geometryItems, competitors, token);
+            access = BuildPrefabAccess(data, geometryItems, readyPrefabs, token);
 
             (MapItem? Item, HashSet<MapObjectKey> Missing) Component(ulong uid)
             {
@@ -83,38 +75,48 @@ internal static class AssociatedSignProjection
 
         internal SpeedLimitData Build(IReadOnlyList<RouteEdge> localPaths, IReadOnlyList<LimitRegion> regions, CancellationToken token)
         {
-            var paths = SupplementPrefabPaths(localPaths, token);
-            var roadMap = new NativeMap();
-            foreach (var road in geometryItems.Values.OfType<Road>().Where(road => competitors.Contains(road.Uid)
-                || IsPrefabBoundary(road.Node) || IsPrefabBoundary(road.ForwardNode)))
-                roadMap.MapItems.Add(road.Uid, road);
-            foreach (var road in currentMap.MapItems.Values.OfType<Road>())
-                roadMap.MapItems.TryAdd(road.Uid, road);
-
-            var limits = data.SpeedLimits.Build(roadMap, placed.Select(s => s.Sign), token, data.Map.NativeBase, regions, data);
-            var signIds = placed.ToDictionary(s => s.Sign.Id, s => s.Id, StringComparer.Ordinal);
-            var ready = current.Where(uid => !Pending.ContainsKey(uid)).ToHashSet();
-            return ProjectedSignBuilder.BuildAssociated(limits, paths, sign => associations.Components(signIds[sign.Id]), ready, token);
-        }
-
-        private bool IsPrefabBoundary(INode node) => node is Node physical &&
-            (physical.BackwardItem is { } back && access.ContainsKey(back.Uid) && competitors.Contains(back.Uid) ||
-                physical.ForwardItem is { } forward && access.ContainsKey(forward.Uid) && competitors.Contains(forward.Uid));
-
-        private IEnumerable<RouteEdge> SupplementPrefabPaths(IReadOnlyList<RouteEdge> localPaths, CancellationToken token)
-        {
-            foreach (var path in localPaths) yield return path;
-            var local = localPaths.Select(ProjectedSignBuilder.ComponentOf).ToHashSet();
-            foreach (ulong uid in competitors.Order())
+            var geometries = new Dictionary<ulong, SignOwnershipGeometry>();
+            var references = new Dictionary<SignIdentity, SignReference>();
+            foreach (var sign in placed)
             {
                 token.ThrowIfCancellationRequested();
-                if (local.Contains(uid) || geometryItems[uid] is not Prefab prefab) continue;
-                var resource = SignAssociationMap.Resource(data, prefab)!;
-                var original = data.GetPrefabNavigationDescription(prefab, resource)!;
-                var projection = access[uid];
-                foreach (var path in data.GetPrefabNavigation(prefab, resource, original, projection.Descriptor, projection.CacheKey).Passages.Values)
-                    yield return path;
+                ulong uid = associations.Components(sign.Id).Single();
+                if (!geometries.TryGetValue(uid, out var geometry))
+                {
+                    geometry = geometryItems[uid] switch
+                    {
+                        Road road when data.GetRoadNavigation(road) is { } navigation => SignOwnershipGeometry.Road(navigation),
+                        Prefab prefab when data.GetPrefabNavigationDescription(prefab, SignAssociationMap.Resource(data, prefab)) is { } ppd
+                            => data.BuildSignOwnership(prefab, ppd),
+                        _ => throw new NavigationContractException($"Associated component {uid:X16} has no navigation geometry.")
+                    };
+                    geometries.Add(uid, geometry);
+                }
+                var position = new SignPosition(sign.Id, sign.Sign.Position, sign.Sign.Direction);
+                references.Add(sign.Id, geometry.Reference(position) ?? throw new NavigationContractException(
+                    $"Sign cache and projection disagree for sign {sign.Id}, component {uid:X16}."));
             }
+
+            var active = WithoutDuplicateLocators(placed.Where(sign => sign.Sign.Action.Relevant).ToArray());
+            var roadMap = new NativeMap();
+            foreach (var road in geometryItems.Values.OfType<Road>())
+                roadMap.MapItems.TryAdd(road.Uid, road);
+            foreach (var road in currentMap.MapItems.Values.OfType<Road>())
+                roadMap.MapItems.TryAdd(road.Uid, road);
+            foreach (var prefab in currentMap.MapItems.Values.OfType<Prefab>())
+            foreach (var node in prefab.Nodes.OfType<Node>())
+            foreach (var reference in new[] { node.BackwardItem, node.ForwardItem })
+                if (reference is not null && objects.Item(reference.Uid) is Road &&
+                    objects.Component(reference.Uid, []) is Road adjacent)
+                    roadMap.MapItems.TryAdd(adjacent.Uid, adjacent);
+
+            var limits = data.SpeedLimits.Build(roadMap, active.Select(s => s.Sign), token, data.Map.NativeBase, regions, data);
+            var owned = active.Select(sign => (Sign: sign.Sign, Owner: associations.Components(sign.Id).Single(), Reference: references[sign.Id]))
+                .Where(binding => geometryItems[binding.Owner] is not Road road ||
+                    data.SpeedLimits.RoadPlayerAccess(road, binding.Reference.Forward) != false)
+                .ToLookup(binding => binding.Owner, binding => (binding.Sign, binding.Reference));
+            var ready = current.Where(uid => !Pending.ContainsKey(uid)).ToHashSet();
+            return ProjectedSignBuilder.BuildOwned(limits, localPaths, owned, ready, token);
         }
 
         private ResolvedSign? ResolveSign(SignIdentity id, HashSet<MapObjectKey> missing)
@@ -129,14 +131,18 @@ internal static class AssociatedSignProjection
             if (id.Locator < 0 && source is Sign native)
             {
                 var node = objects.ResolveNode(native.Node, missing);
-                return node is not null && data.SpeedLimits.ReadSign(native, node) is {} sign
-                    ? new(id, native.Model.ToString(), sign) : null;
+                if (node is null) return null;
+                var sign = data.SpeedLimits.ReadSign(native, node) ?? new(id.ToString(), node.Position,
+                    Vector3.Transform(-Vector3.UnitZ, node.Rotation), native.FollowRoadDir, new());
+                return new(id, native.Model.ToString(), sign);
             }
             if (id.Locator >= 0 && source is Prefab)
             {
                 if (objects.Component(id.Uid, missing) is not Prefab prefab) return null;
                 var locator = data.GetPrefabSignLocator(prefab, id.Locator);
-                return data.SpeedLimits.ReadSign(locator) is {} sign ? new(id, locator.Model, sign) : null;
+                var sign = data.SpeedLimits.ReadSign(locator) ??
+                    new(id.ToString(), locator.Position, locator.Direction, false, new());
+                return new(id, locator.Model, sign);
             }
             throw new NavigationContractException($"Associated sign {id} has source type {source.ItemType}.");
         }
@@ -183,16 +189,6 @@ internal static class AssociatedSignProjection
                 duplicates.Add(locator.Id);
         }
         return result.Where(s => !duplicates.Contains(s.Id)).ToArray();
-    }
-
-    internal static IEnumerable<RouteEdge> BuildPrefabPaths(GameDataManager data, NativeMap inputs,
-        HashSet<ulong> components, CancellationToken token)
-    {
-        var access = BuildPrefabAccess(data, inputs.MapItems, components, token);
-        foreach (ulong uid in components.Order())
-            if (access.TryGetValue(uid, out var permissions) && inputs.MapItems[uid] is Prefab prefab)
-                foreach (var path in PrefabPathGeometry.Build(prefab, permissions.Descriptor))
-                    yield return path;
     }
 
     private static IReadOnlyDictionary<ulong, PrefabPlayerProjection> BuildPrefabAccess(GameDataManager data,

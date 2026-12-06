@@ -34,7 +34,7 @@ internal sealed record ReplayProjectionLane(ReplayLane Lane, double[]? Stations)
 
 internal sealed record SpeedReplayEdge(string Id, ulong Start, ulong End, IReadOnlyList<Vector3> Points,
     IReadOnlyList<int> SegmentStarts, double? HalfWidth, ReplayLane? ObservedLane, ReplayProjectionLane[] ProjectionLanes,
-    bool HasSignProjection, IReadOnlyList<ProjectedLimitSign> Signs, string? Country, bool CountryUncertain, string? SpeedClass);
+    bool HasSignProjection, IReadOnlyList<ProjectedLimitSign> Signs, string? Country, bool CountryUncertain, string? SpeedClass, bool FixedSignStations = false);
 
 internal sealed record SpeedReplayPath(SpeedReplayEdge[] Edges, IReadOnlyList<LimitRegion> Regions,
     IReadOnlyDictionary<string, TruckSpeedLimit> Limits);

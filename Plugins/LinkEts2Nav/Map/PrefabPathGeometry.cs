@@ -10,6 +10,45 @@ public static class PrefabPathGeometry
     public static IReadOnlyList<RouteEdge> Build(Prefab prefab,PrefabDescriptor descriptor)
         => BuildNavigation(prefab, descriptor, []).Paths;
 
+    internal static IEnumerable<RouteEdge> BuildSignPaths(Prefab prefab, PrefabDescriptor descriptor)
+    {
+        if (descriptor.NavCurves.Count == 0 || !PrefabPlacement.TryCreate(prefab, descriptor, out var placement)) yield break;
+        var nodes = placement.ControlNodes;
+        var curves = descriptor.NavCurves;
+        var targets = nodes.SelectMany(node => node.OutputLines).Where(index => index >= 0).ToHashSet();
+        var searches = nodes.SelectMany(node => node.InputLines).Where(index => index >= 0).Distinct()
+            .ToDictionary(index => index, index => PrefabCurvePathfinder.FindEach(descriptor, index, targets, prefab.Uid));
+        for (int from = 0; from < nodes.Count; from++)
+        for (int to = 0; to < nodes.Count; to++)
+        {
+            var paths = new List<PrefabLanePath>();
+            for (int input = 0; input < nodes[from].InputLines.Length; input++)
+            for (int output = 0; output < nodes[to].OutputLines.Length; output++)
+            {
+                int start = nodes[from].InputLines[input], end = nodes[to].OutputLines[output];
+                if (start < 0 || end < 0 || !searches[start].TryGetValue(end, out var chain)) continue;
+                var points = Sample(prefab, descriptor, placement, from, to, chain);
+                paths.Add(new(prefab.Uid, prefab.Nodes[from].Uid, prefab.Nodes[to].Uid, input, output,
+                    0, 0, 0, 0, chain, points, 0) { CurveStartPointIndices = CurveStarts(curves, chain) });
+            }
+            if (paths.Count != 0)
+                yield return new($"prefab:{prefab.Uid:X16}:{from}:{to}", prefab.Nodes[from].Uid, prefab.Nodes[to].Uid,
+                    paths[0].Points) { LanePaths = paths };
+        }
+    }
+
+    private static IReadOnlyList<int> CurveStarts(IReadOnlyList<NavCurve> curves, IReadOnlyList<int> chain)
+    {
+        var result = new int[chain.Count];
+        int offset = 0;
+        for (int i = 0; i < chain.Count; i++)
+        {
+            result[i] = offset;
+            offset += Math.Clamp((int)Math.Ceiling(curves[chain[i]].Length / 3), 4, 256) + 1;
+        }
+        return result;
+    }
+
     internal static (IReadOnlyList<RouteEdge> Paths, NativeLaneGeometry? Geometry) BuildNavigation(
         Prefab prefab, PrefabDescriptor descriptor, IReadOnlyList<NativeContinuationOverride> continuityOverrides)
     {
@@ -62,12 +101,6 @@ public static class PrefabPathGeometry
         for(int to=0;to<count;to++)
         {
             var entryOrder=entryOrders[from];var exitOrder=exitOrders[to];
-            IReadOnlyList<int> Starts(IReadOnlyList<int> chain)
-            {
-                var indices=new List<int>();int offset=0;
-                foreach(int curve in chain){indices.Add(offset);offset+=Math.Clamp((int)Math.Ceiling(curves[curve].Length/3),4,256)+1;}
-                return indices.ToArray();
-            }
             var candidates=new List<PrefabLanePath>();
             PrefabLanePath? representative=null;
             float leastCost=float.PositiveInfinity;
@@ -80,7 +113,7 @@ public static class PrefabPathGeometry
                 var path=new PrefabLanePath(prefab.Uid,prefab.Nodes[from].Uid,prefab.Nodes[to].Uid,input,output,
                     entryOrder[input],exitOrder[output],entryOrder.Count,exitOrder.Count,chain,lanePoints,
                     lanePoints.Zip(lanePoints.Skip(1)).Sum(p=>(double)Vector3.Distance(p.First,p.Second)))
-                    {NativeGeometry=nativeGeometry,CurveStartPointIndices=Starts(chain),CurveBlinkers=chain.Select(i=>(LaneBlinker)(int)curves[i].Blinker).ToArray(),
+                    {NativeGeometry=nativeGeometry,CurveStartPointIndices=CurveStarts(curves,chain),CurveBlinkers=chain.Select(i=>(LaneBlinker)(int)curves[i].Blinker).ToArray(),
                         NativeBranchSignal=laneSignals.GetValueOrDefault((prefab.Nodes[from].Uid,input,prefab.Nodes[to].Uid,output))};
                 candidates.Add(path);
                 float cost=0;

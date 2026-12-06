@@ -221,6 +221,9 @@ public sealed class GameDataManager:IDisposable
             ? GetPrefabNavigation(prefab, resource!, descriptor, descriptor, "native") : null;
     }
 
+    internal SignOwnershipGeometry BuildSignOwnership(Prefab prefab, PrefabDescriptor descriptor)
+        => SignOwnershipGeometry.Prefab(PrefabPathGeometry.BuildSignPaths(prefab, descriptor));
+
     internal PrefabNavigationData GetPrefabNavigation(Prefab prefab, string resource, PrefabDescriptor original,
         PrefabDescriptor permitted, string accessKey)
         => Projection("prefab-navigation-geometry", $"{prefab.Uid:X16}:{accessKey}", () =>
@@ -383,7 +386,14 @@ public sealed class GameDataManager:IDisposable
         // TruckLib reserves slots for every serialized item, including the scenery filtered during the read.
         map.MapItems.TrimExcess();
         if (mount is not null)
+        {
             foreach (var road in map.MapItems.Values.OfType<Road>()) _ = GetRoadNavigation(road);
+            foreach (var prefab in map.MapItems.Values.OfType<Prefab>())
+            {
+                if (SignAssociationMap.Resource(this, prefab) is { } resource)
+                    _ = GetPrefabDescription(resource);
+            }
+        }
         Map.Publish(map, map.DiscardedItems);
         map.DiscardedItems.Clear();
         windowReadiness.Add(map,new(sectors.Where(existing.Contains).ToArray(),sectors.Where(s=>!existing.Contains(s)).ToArray()));

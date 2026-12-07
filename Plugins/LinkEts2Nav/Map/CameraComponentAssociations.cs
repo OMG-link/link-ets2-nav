@@ -6,7 +6,7 @@ namespace LinkEts2Nav.Map;
 internal sealed class CameraComponentAssociations(SignComponentAssociations pairs)
 {
     // Update with any change that affects the persisted camera/component pairs.
-    internal const int BuildVersion = 1;
+    internal const int BuildVersion = 2;
     internal int Count => pairs.Pairs.Count;
     internal IEnumerable<CameraIdentity> Cameras(ulong component) =>
         pairs.Signs(component).Select(id => new CameraIdentity(id.Uid, id.Locator));

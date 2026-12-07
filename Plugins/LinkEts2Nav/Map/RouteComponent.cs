@@ -24,6 +24,17 @@ public sealed class RouteComponent : IReadOnlyList<RouteEdge>
         SourceNodeIndices = Array.AsReadOnly(ranges.Select(range => range.Start).ToArray());
     }
 
+    private RouteComponent(RouteComponent source, RouteEdge[] references)
+    {
+        roads = references;
+        sourceNodeCount = source.sourceNodeCount;
+        SourceNodeRanges = source.SourceNodeRanges;
+        SourceNodeIndices = source.SourceNodeIndices;
+    }
+
+    internal RouteComponent WithReferences(Func<RouteEdge, RouteEdge> reference)
+        => new(this, roads.Select(reference).ToArray());
+
     /// <summary>Excludes consumed visits while retaining their geometry and mileage.</summary>
     public int FirstLiveVisit(int currentNodeIndex)
     {

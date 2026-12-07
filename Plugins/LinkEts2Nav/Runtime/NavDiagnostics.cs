@@ -5,7 +5,16 @@ internal readonly record struct PlayerStatus(string Text, string Diagnostic);
 public sealed record CameraDiagnostic(string Id, string Hookup, double DistanceMeters,
     bool DirectionVerified, string Decision, double? RoadDistanceMeters = null,
     string SourceDescriptor = "", string Variant = "", string MetadataFingerprint = "",
-    double? RouteDistanceLowerBoundMeters = null, int? SpeedLimitKph = null, string? SpeedLimitReason = null);
+    double? RouteDistanceLowerBoundMeters = null, int? SpeedLimitKph = null, string? SpeedLimitReason = null)
+{
+    public string? PassageId { get; init; }
+    public string? VisitId { get; init; }
+    public int? Visit { get; init; }
+    public System.Numerics.Vector3? ActionPoint { get; init; }
+    public double? ReferenceAlongMeters { get; init; }
+}
+
+public sealed record RoutePlanningWork(int RouteLocations, int ReferenceProjections, int CameraAssemblies);
 
 public sealed record NavDiagnosticSnapshot(DateTimeOffset UpdatedAt, string State,
     string RouteState, int CameraCount, IReadOnlyList<CameraDiagnostic> Cameras, string? LastWarning = null, string? VehiclePosition = null, FineObservation? LatestFine = null,
@@ -16,6 +25,7 @@ public sealed record NavDiagnosticSnapshot(DateTimeOffset UpdatedAt, string Stat
     public NavigationDiagnostic? Navigation { get; init; }
     public GuidanceDiagnostic? Guidance { get; init; }
     public TrafficLightDiagnostic? TrafficLight {get;init;}
+    public RoutePlanningWork? PlanningWork { get; init; }
 }
 
 /// <summary>Read-only in-process diagnostics shared with the plugin's Razor page.</summary>

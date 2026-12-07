@@ -39,7 +39,8 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null)
 
     internal IReadOnlyList<EnvironmentPreviewEvent> Build(IReadOnlyList<RouteEdge> route,
         double playerAlongMeters,SpeedLimitData data,double routeOriginAlongMeters,
-        IReadOnlyList<RouteEdge>? projectionPrefabPaths,IReadOnlyList<RouteEdge>? previousVisits,out IReadOnlyList<string> removed)
+        IReadOnlyList<RouteEdge>? projectionPrefabPaths,IReadOnlyList<RouteEdge>? previousVisits,out IReadOnlyList<string> removed,
+        int firstVisit = 0, bool sharedReference = false)
     {
         if(!double.IsFinite(playerAlongMeters)||!double.IsFinite(routeOriginAlongMeters))
             throw new ArgumentOutOfRangeException(nameof(playerAlongMeters));
@@ -55,11 +56,17 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null)
         {
             var road=route[visit];
             bool fixedStation = projected.SignProjections!.TryReference(road, out var reference);
-            if (projected.SignProjections.FixedStations && !fixedStation) break;
+            if (sharedReference) reference = road;
             double length = RouteGeometry.Length(reference);
+            if (projected.SignProjections.FixedStations && !fixedStation)
+            {
+                if (visit >= firstVisit) break;
+                along += length;
+                continue;
+            }
             LanePolyline? line = null;
             RouteEdge? sampledRoad = null;
-            foreach(var sign in projected.SignProjections.On(road))
+            foreach(var sign in sharedReference ? projected.SignProjections.OnReference(road) : projected.SignProjections.On(road))
             {
                 originals.TryGetValue(sign.SignId,out var original);
                 if(sign.Action.Urban!=true&&original?.Action.Urban!=true)continue;

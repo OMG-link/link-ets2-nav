@@ -25,7 +25,9 @@ public sealed class GuidanceTimeline
             &&previous.CoordinateFrame==plan.CoordinateFrame&&plan.PlayerAlongMeters>=previous.PlayerAlongMeters)
         {
             var current=plan.Sequences.Select(s=>s.Id).ToHashSet(StringComparer.Ordinal);
+            var deferred=plan.DeferredEventIds.ToHashSet(StringComparer.Ordinal);
             var retained=previous.Sequences.Where(s=>!current.Contains(s.Id)&&!replaced.Contains(s.Id)
+                &&!s.Events.Any(e=>deferred.Contains(e.Id))
                 &&(s.EndAlongMeters is null||s.EndAlongMeters>=previous.PlayerAlongMeters));
             plan=plan with{Sequences=[..plan.Sequences,..retained]};
         }

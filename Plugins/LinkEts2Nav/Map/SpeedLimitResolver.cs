@@ -67,35 +67,21 @@ public sealed class SpeedLimitResolver
             fixedRoute ? player.Value.Visit : null, fixedRoute ? monitor.Value.Visit : null);
     }
 
-    internal SpeedLimitResult ResolveCameraEvent(GameDataSnapshot game, CameraRouteQuery query, CameraRouteEvent target)
+    internal SpeedLimitResult ResolveCameraEvent(GameDataSnapshot game, RouteReferenceProjection player, CameraRouteEvent target)
     {
         var camera = new MonitoredCamera(target.Camera.Id, target.ActionPoint.Position, target.Camera.TravelDirection);
         if (data.Error is not null)
             return Unavailable(data.Error, MapQueryFailureKind.DefinitionUnavailable, camera.MonitoringPosition);
-        var stations = ReferenceStations(data.SignProjections!, query, target);
-        return stations is { } ready
-            ? ResolveOnStations(query.Position, game.Vehicle?.CurrentSpeedLimitKph, camera, query.Path, ready)
-            : Unavailable("Sign projections for the route section have not loaded",
-                MapQueryFailureKind.DefinitionUnavailable, camera.MonitoringPosition,
-                missingProjection?.Invoke(query.Path.Skip(query.Visit).Take(target.Visit - query.Visit + 1)
-                    .First(edge => !data.SignProjections!.TryReference(edge, out _))));
+        var path = player.Structure.Route;
+        return ResolveBetween(player.VehiclePosition, game.Vehicle?.CurrentSpeedLimitKph, camera, path, path,
+            player.Along, target.Along, player.Visit, target.Visit, player.Structure.Starts);
     }
 
-    internal static CameraSpeedStations? ReferenceStations(ProjectedSignIndex signs, CameraRouteQuery query, CameraRouteEvent target)
+    internal static CameraSpeedStations? ReferenceStations(ProjectedSignIndex signs, RouteReferenceProjection player, CameraRouteEvent target)
     {
-        var original = query.Path;
-        for (int i = query.Visit; i <= target.Visit; i++)
-            if (!signs.TryReference(original[i], out _)) return null;
-        var references = original.Select(signs.ReferenceOrOriginal).ToArray();
-        double Station(int visit, int segment, double fraction)
-        {
-            var edge = references[visit];
-            if (segment + 1 >= edge.Points.Count || edge.Points.Count != query.References[visit].Points.Count)
-                throw new NavigationContractException($"The sign and camera references disagree for {edge.Id}.");
-            return references.Take(visit).Sum(RouteGeometry.Length) + RouteGeometry.StationAt(edge, segment, fraction);
-        }
-        return new(query.Visit, Station(query.Visit, query.Sample.Segment, query.Sample.Fraction),
-            target.Visit, Station(target.Visit, target.ActionPoint.Segment, target.ActionPoint.Fraction));
+        for (int i = player.Visit; i <= target.Visit; i++)
+            if (!signs.Contains(player.Structure.Route[i])) return null;
+        return new(player.Visit, player.Along, target.Visit, target.Along);
     }
 
     internal SpeedLimitResult ResolveOnStations(Vector3 position, double? currentSdkKph, MonitoredCamera camera,
@@ -106,17 +92,18 @@ public sealed class SpeedLimitResolver
 
     private SpeedLimitResult ResolveBetween(Vector3 position, double? currentSdkKph, MonitoredCamera camera,
         IReadOnlyList<RouteEdge> original, IReadOnlyList<RouteEdge> route, double start, double goal,
-        int? firstVisit, int? lastVisit)
+        int? firstVisit, int? lastVisit, IReadOnlyList<double>? sharedStarts = null)
     {
         var projections = data.SignProjections!;
         int? temporary=currentSdkKph is >0 and <=300?(int)Math.Round(currentSdkKph.Value):null;
         bool unknown=temporary is null;bool? urban=null,motorway=null;
         string reason=temporary.HasValue?"Initialized from the current SDK speed limit":"No initial speed limit is available";
-        double offset=0;RoutePoint target=default;RoutePoint? source=null;bool reachedPlayer=false;string? lastSign=null;
-        for(int visit=0;visit<route.Count;visit++)
+        int first = sharedStarts is null ? 0 : firstVisit!.Value;
+        double offset=sharedStarts?[first]??0;RoutePoint target=default;RoutePoint? source=null;bool reachedPlayer=false;string? lastSign=null;
+        for(int visit=first;visit<route.Count;visit++)
         {
             var road=route[visit];
-            double length=RouteGeometry.Length(road);
+            double length=sharedStarts is null ? RouteGeometry.Length(road) : sharedStarts[visit+1]-offset;
             if(lastVisit is int end ? visit > end : offset > goal + .01) break;
             if(firstVisit is int begin ? visit >= begin : offset + length >= start - .01)
             {
@@ -129,7 +116,8 @@ public sealed class SpeedLimitResolver
                     MapQueryFailureKind.DefinitionUnavailable,camera.MonitoringPosition,missingProjection?.Invoke(road));
                 bool fixedStation = projections.TryReference(original[visit], out _);
                 RouteEdge? sampledRoad = null;
-                var events = projections.On(original[visit]).Select(sign => (Sign: sign,
+                var signs = sharedStarts is null ? projections.On(original[visit]) : projections.OnReference(road);
+                var events = signs.Select(sign => (Sign: sign,
                     At: fixedStation || road.ObservedLane is not null ? sign.AlongMeters :
                         SpeedLimitGeometry.Nearest(sign.Position,
                             sampledRoad ??= road with { Points = SampledGeometry.Expand(road.Points) })?.Along))

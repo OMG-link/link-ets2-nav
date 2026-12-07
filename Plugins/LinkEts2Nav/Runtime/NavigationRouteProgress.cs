@@ -17,22 +17,36 @@ internal sealed class NavigationRouteProgress
     private long priorGeneration;
     private string? session;
     private double routeOrigin;
+    private RouteReferenceProjection? priorProjection;
 
     public AlignedNavigationFrame Align(string sessionId, long geometryGeneration, RouteComponent route,
-        NavigationStructurePlan structure, double along, bool structuralUpdate, bool yardApproach)
+        NavigationStructurePlan structure, double along, bool structuralUpdate, bool yardApproach,
+        RouteReferenceProjection? projection = null)
     {
         if (session != sessionId)
         {
             priorComponent = null;
+            priorProjection = null;
             session = sessionId;
         }
         if(structuralUpdate)
         {
             double? knownOrigin=priorComponent is not null && priorGeneration==geometryGeneration
                 && ReferenceEquals(priorComponent.SourceNodeRanges,route.SourceNodeRanges)?routeOrigin:null;
+            if (priorProjection is { } previous && projection is { } current)
+            {
+                long passage = current.PassageIds[current.Visit];
+                for (int i = 0; i < previous.PassageIds.Count; i++)
+                    if (previous.PassageIds[i] == passage)
+                    {
+                        knownOrigin = routeOrigin + previous.Structure.Starts[i] - current.Structure.Starts[current.Visit];
+                        break;
+                    }
+            }
             routeOrigin=tracker.Update(sessionId,route,0,knownOrigin);
             priorComponent=route;priorGeneration=geometryGeneration;
         }
+        priorProjection = projection;
         double playerAlong=routeOrigin+along;
         var upcoming=structure.Actions.Select(m=>Relative(m,along)).Where(m=>m.DistanceMeters>=0).ToArray();
         IReadOnlyList<NavigationManeuver> plannedActions=structuralUpdate && structure.RoundaboutRanges.Count>0
@@ -57,6 +71,7 @@ internal sealed class NavigationRouteProgress
     {
         tracker.Reset();
         priorComponent = null;
+        priorProjection = null;
         session = null;
         routeOrigin = 0;
     }

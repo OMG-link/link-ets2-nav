@@ -166,7 +166,6 @@ internal static class RandomRouteAudit
             ? new(simulatedRemaining, simulatedRemaining / SpeedMetersPerSecond, null)
             : estimator.Estimate(data.Route);
         var runtime = new NavigationRuntime(guidance: guidance);
-        var warnings = new WarningPipeline(guidance: guidance);
         var signals = new TrafficLightReminderRuntime(guidance, new());
         var binder = new TrafficSignalBinder();
         var stoppedAt = new HashSet<string>(StringComparer.Ordinal);
@@ -212,8 +211,7 @@ internal static class RandomRouteAudit
                     var data = new GameDataSnapshot(vehicle, route, route.Availability, "route-audit", true) { NavigationRoute = state };
                     guidance.Observe(data, now);
                     speech.FinishBatch();
-                    var nav = runtime.Process(data, map, now);
-                    warnings.Process(data, map, now);
+                    var nav = runtime.ProcessFrame(data, map, now).Navigation!;
                     signals.Process(data, map, nav, now);
                     guidance.Tick(data, now);
                     speech.FinishBatch();
@@ -255,7 +253,6 @@ internal static class RandomRouteAudit
         finally
         {
             runtime.Reset();
-            warnings.Reset();
             signals.Reset();
             binder.Reset();
         }

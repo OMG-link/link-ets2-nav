@@ -55,6 +55,8 @@ internal static class ReplaySpeedExport
         var paths = new List<SpeedReplayPath>();
         var pathIndices = new Dictionary<string, int>(StringComparer.Ordinal);
         var samples = new List<SpeedReplaySample>();
+        using var navigation = new NavigationRuntime();
+        var matcher = new DirectedPathMatcher();
         foreach (var frame in frames)
         {
             var row = frame.Row;
@@ -74,33 +76,36 @@ internal static class ReplaySpeedExport
             var position = new Vector3((float)vehicle.X, (float)vehicle.Y, (float)vehicle.Z);
             var coverage = MapScanCoverage.FromRecordedSectors(position, sectors);
             var map = scanner.ReadNearby(position, coverage: coverage);
-            using var source = new RoadPathSource(map, retry: false);
             var route = new RouteSnapshot(frame.Nodes!, row.Route.Revision, row.Route.Availability,
                 row.Route.ReceivedAt, row.Route.MayBeTruncated);
+            var game = new GameDataSnapshot(vehicle, route, row.RouteAvailability, row.SessionId, true);
+            navigation.ProcessFrame(game, map, row.UpdatedAt);
             CameraSpeedStations? stations = null;
             IReadOnlyList<RouteEdge> localPath;
-            if (observation.TriggerDistanceMeters > 0 && map.CameraProjections is { } index && map.SpeedLimits.SignProjections is { } signs)
+            if (observation.TriggerDistanceMeters > 0 && map.CameraProjections is not null && map.SpeedLimits.SignProjections is { } signs)
             {
-                var game = new GameDataSnapshot(vehicle, route, row.RouteAvailability, "replay", true);
-                var query = CameraRouteQuery.Build(index, source, game);
+                var query = navigation.CameraQuery;
                 var target = query?.Events.FirstOrDefault(candidate =>
                     candidate.Camera.Id == cameraId && candidate.Along >= query.Along);
                 if (query is null || target is null)
                     throw Missing(frame, "No camera event is ready on the recorded route.", new { cameraId });
-                stations = SpeedLimitResolver.ReferenceStations(signs, query, target)
+                stations = SpeedLimitResolver.ReferenceStations(signs, query.Player, target)
                     ?? throw Missing(frame, "The route camera entry is missing sign reference mileage.", new { cameraId });
                 camera = new(cameraId, target.ActionPoint.Position, target.Camera.TravelDirection);
                 localPath = query.Path;
             }
             else
             {
-                var path = source.GetPath(position, vehicle.ForwardDirection, route, row.RouteAvailability);
-                if (path.Count == 0)
+                if (navigation.ReferenceProjection is not { } placed)
                     throw Missing(frame, "No continuous road path could be restored at the recorded pose.",
-                        new { nodeUids = route.Nodes.Take(8).Select(node => node.Uid), sectors, mapIssues = source.MapIssues.Take(4).Select(issue => issue.Reason) });
-                localPath = LocalPath(path, position, camera.MonitoringPosition);
+                        new { nodeUids = route.Nodes.Take(8).Select(node => node.Uid), sectors });
+                localPath = placed.Structure.Route;
+                if (matcher.LocateVisit(camera.MonitoringPosition, camera.TravelDirection, localPath) is not { } visit
+                    || placed.Structure.Project(visit, camera.MonitoringPosition) is not { } action || action.Along < placed.Along)
+                    throw Missing(frame, "The recorded camera did not match the confirmed forward path.", new { cameraId });
+                stations = new(placed.Visit, placed.Along, action.Visit, action.Along);
             }
-            var speedPath = Capture(frame, map.SpeedLimits, localPath, position, vehicle.ForwardDirection, camera, stations);
+            var speedPath = Capture(frame, map.SpeedLimits, localPath, position, camera, stations.Value);
             string signature = JsonSerializer.Serialize(speedPath, ReplayFixture.Json);
             if (pathIndices.TryAdd(signature, paths.Count)) paths.Add(speedPath);
             samples.Add(new(row.Sequence, position, vehicle.ForwardDirection, vehicle.CurrentSpeedLimitKph, camera, pathIndices[signature], stations));
@@ -108,50 +113,18 @@ internal static class ReplaySpeedExport
         return new(ReplayFixture.Schema, ReplayFixture.Speed, first.ResourceId, version + "+" + revision, paths.ToArray(), samples.ToArray());
     }
 
-    private static IReadOnlyList<RouteEdge> LocalPath(IReadOnlyList<RouteEdge> path, Vector3 player, Vector3 monitor)
-    {
-        int first = path.Count, last = -1;
-        for (int i = 0; i < path.Count; i++)
-        {
-            var edge = path[i];
-            var points = edge.Points.Concat(edge.LanePaths.SelectMany(lane => lane.Points)).ToArray();
-            var min = points.Aggregate(Vector3.Min);
-            var max = points.Aggregate(Vector3.Max);
-            double width = edge.ReferenceHalfWidthMeters is { } halfWidth && double.IsFinite(halfWidth)
-                ? Math.Max(DirectedPathMatcher.DefaultHorizontalTolerance, halfWidth) : DirectedPathMatcher.DefaultHorizontalTolerance;
-            bool MayProject(Vector3 point) => point.X >= min.X - width && point.X <= max.X + width
-                && point.Z >= min.Z - width && point.Z <= max.Z + width;
-            if (!MayProject(player) && !MayProject(monitor)) continue;
-            first = Math.Min(first, i);
-            last = i;
-        }
-        // Include neighbouring edges for the matcher's joint projection at a seam.
-        int begin = Math.Max(0, first - 1);
-        return last < 0 ? path : path.Skip(begin).Take(last + 2 - begin).ToArray();
-    }
-
     private static SpeedReplayPath Capture(ReplayFrame frame, SpeedLimitData limits, IReadOnlyList<RouteEdge> path,
-        Vector3 position, Vector3 heading, MonitoredCamera camera, CameraSpeedStations? stations)
+        Vector3 position, MonitoredCamera camera, CameraSpeedStations stations)
     {
         if (limits.SignProjections is not { } signs || limits.RegionIndex is null || limits.Error is not null)
             throw Missing(frame, "The map does not provide speed-limit inputs.", new { limits.Error });
 
-        var matcher = new DirectedPathMatcher();
-        var start = stations is { } fixedStart ? (Visit: fixedStart.FirstVisit, Along: fixedStart.Start) : matcher.MatchVisit(position, heading, path);
-        var end = stations is { } fixedEnd ? (Visit: fixedEnd.LastVisit, Along: fixedEnd.Goal) : matcher.MatchVisit(camera.MonitoringPosition, camera.TravelDirection, path);
-        if (start is null || end is null)
-            throw Missing(frame, "The recorded vehicle and monitor could not both be projected onto a restored path.", new { camera.Id });
-
         var edges = new List<SpeedReplayEdge>();
-        double offset = 0;
         for (int visit = 0; visit < path.Count; visit++)
         {
             var edge = path[visit];
-            bool fixedStation = signs.TryReference(edge, out var reference);
-            double length = RouteGeometry.Length(edge);
-            bool relevant = signs.FixedStations ? visit >= start.Value.Visit && visit <= end.Value.Visit
-                : offset <= end.Value.Along + .01 && offset + length >= start.Value.Along - .01;
-            offset += length;
+            bool fixedStation = signs.TryReference(edge, out _);
+            bool relevant = visit >= stations.FirstVisit && visit <= stations.LastVisit;
             var metadata = relevant ? signs.Context(edge) : null;
             var country = metadata?.QueryCountry();
             bool contains = relevant && signs.Contains(edge);
@@ -161,8 +134,8 @@ internal static class ReplaySpeedExport
             edges.Add(new(edge.Id, edge.StartNodeUid, edge.EndNodeUid, SampledGeometry.Expand(edge.Points), edge.SegmentStarts, edge.ReferenceHalfWidthMeters,
                 edge.ObservedLane is { } observed ? ReplayLane.Capture(observed) : null,
                 edge.LanePaths.Select(lane => new ReplayProjectionLane(ReplayLane.Capture(lane), null)).ToArray(),
-                contains, contains ? signs.On(edge) : [], country?.Value, country?.Issue is UndeterminedRoadCountry,
-                metadata?.ClassFor(edge), fixedStation, fixedStation ? new(SampledGeometry.Expand(reference.Points), reference.SegmentStarts) : null));
+                contains, contains ? signs.OnReference(edge) : [], country?.Value, country?.Issue is UndeterminedRoadCountry,
+                metadata?.ClassFor(edge), fixedStation, fixedStation ? new(SampledGeometry.Expand(edge.Points), edge.SegmentStarts) : null));
         }
         var keys = edges.Where(edge => edge.Country is not null)
             .SelectMany(edge => new[] { edge.Country + "/" + edge.SpeedClass, edge.Country + "/motorway" }).ToHashSet(StringComparer.Ordinal);

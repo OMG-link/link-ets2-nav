@@ -106,7 +106,7 @@ public sealed class NavigationTraceRecorder : IAsyncDisposable
                         data.Route.MayBeTruncated, Nodes = includeNodes ? data.Route.Nodes : null },
                     frame.Map.Sectors, frame.Map.Cameras, Decisions = frame.Diagnostic.Cameras,
                     Navigation = frame.Diagnostic.Navigation is { } navigation ? navigation with { State = navigation.DiagnosticState } : null,
-                    frame.Diagnostic.CurrentSpeedLimit, frame.Diagnostic.Guidance, frame.Diagnostic.TrafficLight
+                    frame.Diagnostic.CurrentSpeedLimit, frame.Diagnostic.Guidance, frame.Diagnostic.TrafficLight, frame.Diagnostic.PlanningWork
                 }, Json);
                 string line = Serialize(nodes != lastNodes);
                 int size = System.Text.Encoding.UTF8.GetByteCount(line) + 1;

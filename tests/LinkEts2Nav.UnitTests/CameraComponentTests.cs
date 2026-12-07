@@ -100,7 +100,7 @@ public sealed class CameraComponentTests
         var key = LimitEdgeKey.Of(center);
         var signs = new DirectedSignEvents([]);
         signs.UseRouteReference(center);
-        signs.Add(new("limit", 25, P(25), new(SetKph: 40)));
+        signs.Add(new ProjectedLimitSign("limit", 25, P(25), new(SetKph: 40)) { RoadSample = (1, .25) });
         var index = new ProjectedSignIndex(new Dictionary<LimitEdgeKey, DirectedSignEvents> { [key] = signs },
             new Dictionary<LimitEdgeKey, RoadSpeedContext?> { [key] = new(center, "local") { Country = "test" } }, true);
         var data = new SpeedLimitData(new Dictionary<ulong, RoadSpeedContext>(), [], [],
@@ -111,19 +111,19 @@ public sealed class CameraComponentTests
         var now = DateTimeOffset.UnixEpoch;
         var game = new GameDataSnapshot(new(10, 0, 7, -.25, 10, 100, true, false, 1, now)
             { CurrentSpeedLimitKph = 70 }, RouteSnapshot.Parse([], now), RouteAvailability.None, "camera-test", true);
-        var query = new CameraRouteQuery([center], [cameraLane], 0, P(10, z: 7), (10, 0, .5), 10, []);
+        var player = new RouteReferenceStructure([cameraLane]).Project(0, P(10, z: 7))!;
 
         CameraRouteEvent Target(double fraction)
         {
             var crossing = new CameraCrossing(Vector3.Lerp(cameraLane.Points[1], cameraLane.Points[2], (float)fraction),
                 20 + Vector3.Distance(cameraLane.Points[1], cameraLane.Points[2]) * fraction, 1, fraction);
             var entry = crossing with { Position = P(5, z: 20), Segment = 0, Fraction = .25, Along = 5 };
-            return new(0, center, Camera(Vector3.UnitX), entry, CameraActionPoint.AtEntry(crossing), crossing.Along);
+            return new(0, cameraLane, Camera(Vector3.UnitX), entry, CameraActionPoint.AtEntry(crossing), crossing.Along);
         }
-        Assert.Equal(25, SpeedLimitResolver.ReferenceStations(index, query, Target(.25))!.Value.Goal, 6);
-        Assert.Equal(70, resolver.ResolveCameraEvent(game, query, Target(.24)).Kph);
-        Assert.Equal(70, resolver.ResolveCameraEvent(game, query, Target(.25)).Kph);
-        Assert.Equal(40, resolver.ResolveCameraEvent(game, query, Target(.26)).Kph);
+        Assert.Equal(20 + Math.Sqrt(500) * .25, SpeedLimitResolver.ReferenceStations(index, player, Target(.25))!.Value.Goal, 5);
+        Assert.Equal(70, resolver.ResolveCameraEvent(game, player, Target(.24)).Kph);
+        Assert.Equal(70, resolver.ResolveCameraEvent(game, player, Target(.25)).Kph);
+        Assert.Equal(40, resolver.ResolveCameraEvent(game, player, Target(.26)).Kph);
     }
 
     [Fact]

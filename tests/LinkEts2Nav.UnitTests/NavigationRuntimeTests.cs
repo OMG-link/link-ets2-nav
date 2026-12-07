@@ -33,6 +33,35 @@ public sealed class NavigationRuntimeTests
     });
 
     [Fact]
+    public async Task SimultaneousTurnAndCameraUseTheExistingPlaybackPriority()
+    {
+        var scene = Scene();
+        var road = scene.Map.Map.MapItems.Values.OfType<Road>().Single(road => road.Node.Uid == scene.Route.Nodes[0].Uid);
+        var geometry = new RouteEdge(road.Uid.ToString("X16"), road.Node.Uid, road.ForwardNode.Uid, [road.Node.Position, road.ForwardNode.Position]);
+        var camera = new CameraObservation("camera", new(0, 0, 695), new(0, 0, 695), Vector3.UnitZ, true, "/test.pmd", "speedcam.test")
+            { TriggerDistanceMeters = 5, ActivePartVerified = true };
+        var projections = new CameraProjectionIndex();
+        projections.Add(CameraProjectionIndex.BuildPassage([new(geometry, 0, 0, geometry.Points, true, [])], [camera]));
+        await using var playback = new GuidancePlaybackManager(null, new NeverReadyPlayer(), () => null,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var guidance = new GuidanceCoordinator(playback: playback);
+        using var runtime = new NavigationRuntime(guidance: guidance);
+        var data = Data(scene.Route, 680);
+        guidance.Observe(data, Now, processJourney: false);
+        runtime.ProcessFrame(data, scene.Map with { CameraProjections = projections, Cameras = [camera] }, Now);
+        guidance.Tick(data, Now);
+        var pending = playback.Pending.Where(cue => cue.Source == "landmarks" || cue.Stage == "Execution").ToArray();
+        Assert.Collection(pending,
+            turn => { Assert.Equal("navigation", turn.Source); Assert.Equal("Execution", turn.Stage); },
+            warning => Assert.Equal("landmarks", warning.Source));
+    }
+
+    private sealed class NeverReadyPlayer : IGuidanceAudioPlayer
+    {
+        public Task PlayAsync(string file, CancellationToken cancellationToken) => throw new InvalidOperationException("No playback was expected.");
+    }
+
+    [Fact]
     public void NarrowRoadUsesSharedEnvironmentPipelineBeforeItsEntrance()
     {
         var scene=Scene();var right=scene.Map.Map.MapItems.Values.OfType<Road>().Single(r=>r.Node.Position.X==-30);

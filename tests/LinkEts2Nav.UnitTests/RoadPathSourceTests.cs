@@ -465,6 +465,7 @@ public sealed class RoadPathSourceTests
         using var source = new RoadPathSource(new GameMap(), native: new NativeLaneGraph([first,other]));
         var route = Route((1,50),(2,0));
         Assert.Equal(matches, source.MatchRoutePosition(Point(25,z), Vector3.UnitX, route).AlongMeters.HasValue);
+        Assert.Equal(0, source.LocateRouteVisit(Point(25,z), Vector3.UnitX, route, 0).Visit);
     }
 
     [Theory]

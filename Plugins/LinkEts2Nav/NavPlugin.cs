@@ -376,7 +376,7 @@ public sealed class NavPlugin : Plugin
                     var calibrated = nearby with { Cameras = nearby.Cameras.Select(calibrations.ApplyNative).ToArray() };
                     var navigationDiagnostic=navigation.Process(latest,calibrated,DateTimeOffset.UtcNow);
                     source.Store.ExpectFerry(navigation.ExpectedFerry);
-                    var diagnostic=pipeline.Process(latest,calibrated,DateTimeOffset.UtcNow) with{Navigation=navigationDiagnostic,
+                    var diagnostic=pipeline.Process(latest,calibrated,DateTimeOffset.UtcNow,navigation.RouteLocation) with{Navigation=navigationDiagnostic,
                         TrafficLight=trafficLightReminder.Process(latest,calibrated,navigationDiagnostic,DateTimeOffset.UtcNow)};
                     guidance.Tick(latest,DateTimeOffset.UtcNow);
                     diagnostic=diagnostic with{Guidance=guidance.Diagnostic};

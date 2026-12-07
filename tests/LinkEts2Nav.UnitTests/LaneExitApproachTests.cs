@@ -1,9 +1,9 @@
-﻿using System.Numerics;
+using System.Numerics;
 using LinkEts2Nav.Core;
 namespace LinkEts2Nav.UnitTests;
 public sealed class LaneExitApproachTests
 {
-    private static readonly double SideExitLength=Vector3.Distance(new(300,0,0),new(350,0,20));
+    private static readonly double SideExitLength=RouteGeometry.SegmentLength(new(300,0,0),new(350,0,20));
     [Fact]
     public void NativeSplitSelectionReusesMapFactsWithoutTreatingAllUsersAsSideEntrants()
     {

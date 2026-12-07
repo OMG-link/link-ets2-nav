@@ -180,29 +180,28 @@ public sealed class JunctionNavigationTests
     [Theory]
     [InlineData(-2.496f)]
     [InlineData(.519f)]
-    public void GradedPrefabConnectsEndpointsAndProjectsAlongSlope(float grade)
+    public void PrefabSamplesRetainNativeSlopeIndependentOfMapNodeHeight(float grade)
     {
         var map = new TruckLib.ScsMap.Map();
         var a = map.AddNode(new(0, 10, 0), true);
-        var b = map.AddNode(new(0, 10 + grade, 40), false);
+        var b = map.AddNode(new(0, 17, 40), false);
         var descriptor = new PrefabDescriptor
         {
             Nodes = [Control(Vector3.Zero, true, 0), Control(new(0, 0, 40), false, 0)],
-            NavCurves = [new NavCurve { StartPosition = Vector3.Zero, EndPosition = new(0, 0, 40),
+            NavCurves = [new NavCurve { StartPosition = Vector3.Zero, EndPosition = new(0, grade, 40),
                 StartRotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI),
                 EndRotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI), Length = 40 }]
         };
         var link = Assert.Single(PrefabPathGeometry.Build(new Prefab { Nodes = [a, b] }, descriptor));
         Assert.Equal(a.Position, link.Points[0]);
-        Assert.Equal(b.Position.Y, link.Points[^1].Y, 4);
-        foreach (var point in link.Points)
-            Assert.Equal(10 + grade * point.Z / 40, point.Y, 4);
+        Assert.Equal(10 + grade, link.Points[^1].Y, 4);
+        Assert.InRange(link.Points[link.Points.Count / 2].Y, 10 + Math.Min(0, grade), 10 + Math.Max(0, grade));
         Assert.InRange(new DirectedPathMatcher().ProjectDistance(new(0, 10 + grade / 2, 20),
             Vector3.UnitZ, [link])!.Value, 19.9, 20.2);
     }
 
     [Fact]
-    public void GradingRetainsTheNativeCrestAcrossAChainOfCurves()
+    public void PlacementRetainsTheNativeCrestAcrossAChainOfCurves()
     {
         var map = new TruckLib.ScsMap.Map();
         var a = map.AddNode(new(0, 10, 0), true);
@@ -220,10 +219,9 @@ public sealed class JunctionNavigationTests
         descriptor.NavCurves[0].NextLines.Add(1);
         var link = Assert.Single(PrefabPathGeometry.Build(new Prefab { Nodes=[a,b] },descriptor));
         var crest = link.Points.MinBy(p => Math.Abs(p.Z-20));
-        // Base 10 + native crest 2 + half of the four-metre endpoint grade.
-        Assert.Equal(14,crest.Y,3);
+        Assert.Equal(12,crest.Y,3);
         Assert.Equal(10,link.Points[0].Y,3);
-        Assert.Equal(14,link.Points[^1].Y,3);
+        Assert.Equal(10,link.Points[^1].Y,3);
     }
 
     [Fact]

@@ -6,7 +6,7 @@ namespace LinkEts2Nav.Map;
 internal sealed class CameraComponentAssociations(SignComponentAssociations pairs)
 {
     // Update with any change that affects the persisted camera/component pairs.
-    internal const int BuildVersion = 1;
+    internal const int BuildVersion = 2;
     internal int Count => pairs.Pairs.Count;
     internal IEnumerable<CameraIdentity> Cameras(ulong component) =>
         pairs.Signs(component).Select(id => new CameraIdentity(id.Uid, id.Locator));
@@ -46,7 +46,7 @@ internal sealed class CameraComponentAssociations(SignComponentAssociations pair
 }
 
 internal sealed class CameraLaneCatalog(GameDataManager data, Func<ulong, MapItem?> component, Func<ulong, Node?> node,
-    IReadOnlyDictionary<ulong, RouteEdge[]>? permittedPrefabs = null, Action<ulong>? missing = null, bool includeAll = true)
+    IReadOnlyDictionary<ulong, RouteEdge[]>? permittedPrefabs = null, Action<ulong>? missing = null, bool includeAll = true, bool materialize = true)
 {
     private readonly Dictionary<ulong, CameraLane[]> cache = [];
 
@@ -55,7 +55,7 @@ internal sealed class CameraLaneCatalog(GameDataManager data, Func<ulong, MapIte
         if (cache.TryGetValue(uid, out var lanes)) return lanes;
         lanes = component(uid) switch
         {
-            Road road => CameraCoverage.RoadLanes(data, road).Where(lane => includeAll || lane.PlayerAllowed).ToArray(),
+            Road road => CameraCoverage.RoadLanes(data, road, materialize).Where(lane => includeAll || lane.PlayerAllowed).ToArray(),
             Prefab prefab => CameraCoverage.PrefabLanes(PrefabPaths(prefab)).ToArray(),
             _ => []
         };

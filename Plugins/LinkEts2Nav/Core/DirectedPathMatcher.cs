@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.CompilerServices;
 
 namespace LinkEts2Nav.Core;
 
@@ -35,6 +34,8 @@ public sealed record RouteEdge(
     public bool ReturnsToEntry=>StartNodeUid==EndNodeUid&&Id.StartsWith("prefab:",StringComparison.Ordinal);
     /// <summary>Indices starting a separate native edge; the preceding gap has no route mileage.</summary>
     public IReadOnlyList<int> SegmentStarts { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore]
+    public SampledGeometry? Geometry => Points as SampledGeometry;
     /// <summary>Map interface centers for topology queries. A PPD lane may start or end well away from them.</summary>
     internal (Vector3 Entry,Vector3 Exit)? ControlPositions { get; init; }
     internal Vector3 EntryInterface => ControlPositions?.Entry ?? Points[0];
@@ -55,9 +56,6 @@ public sealed record RouteEdge(
     public Vector3? NativeExitTangent { get; init; }
     public IReadOnlyList<PrefabLanePath> LanePaths { get; init; } = [];
     internal PrefabLanePath? ObservedLane { get; init; }
-    // Native alternatives on this exact passage. Null stations retain a competing physical
-    // lane for ambiguity checks when its mileage cannot be expressed on the chosen route.
-    internal IReadOnlyList<(PrefabLanePath Lane, double[]? Stations)> ProjectionLanes { get; init; } = [];
     /// <summary>Native curve starts in this exact representative polyline.</summary>
     public IReadOnlyList<PrefabCurveSpan> NativeCurveSpans { get; init; } = [];
     public IReadOnlyList<LaneConnection>? LaneConnections { get; init; }
@@ -89,24 +87,6 @@ public sealed class DirectedPathMatcher
     private readonly double _horizontalTolerance;
     private readonly double _verticalTolerance;
     private readonly double _minimumDirectionDot;
-    private static readonly ConditionalWeakTable<IReadOnlyList<RouteEdge>, PreparedRoute> preparedRoutes=new();
-
-    // Map snapshots publish complete components and reuse them across navigation,
-    // cameras and speed limits. An ad-hoc caller's geometry remains uncached.
-    internal static void RegisterComponent(IReadOnlyList<RouteEdge> component)
-        =>preparedRoutes.GetValue(component,static path=>new(path.ToArray()));
-
-    private sealed class PreparedRoute(RouteEdge[] edges)
-    {
-        internal readonly Lazy<List<Segment>?> Segments=new(()=>BuildSegments(edges));
-        internal bool Matches(IReadOnlyList<RouteEdge> path)
-        {
-            if(path.Count!=edges.Length)return false;
-            for(int i=0;i<edges.Length;i++)if(!ReferenceEquals(path[i],edges[i]))return false;
-            return true;
-        }
-    }
-
     public DirectedPathMatcher(double horizontalToleranceMeters = DefaultHorizontalTolerance,
         double verticalToleranceMeters = 3, double minimumDirectionDot = 0.5)
     {
@@ -134,7 +114,7 @@ public sealed class DirectedPathMatcher
             || !TryNormalizeHorizontal(camera.TravelDirection, out var cameraHeading))
             return Unknown("The vehicle or monitoring point has an invalid position or heading");
 
-        var segments = SegmentsOf(orderedForwardRoads);
+        var segments = BuildSegments(orderedForwardRoads);
         if (segments is null)
             return Unknown("The unavoidable path has disconnected nodes or invalid geometry");
         var player = Project(vehiclePosition, vehicleHeading, segments);
@@ -152,19 +132,23 @@ public sealed class DirectedPathMatcher
 
     /// <summary>Returns an unambiguous forward-oriented arc coordinate on a continuous path.</summary>
     public double? ProjectDistance(Vector3 position, Vector3 direction, IReadOnlyList<RouteEdge> path,int firstVisitIndex=0)
-        =>ProjectDistance(position,direction,path,firstVisitIndex,null);
-
-    internal double? ProjectDistance(Vector3 position,Vector3 direction,IReadOnlyList<RouteEdge> path,int firstVisitIndex,int? requiredVisit)
-        => MatchVisit(position, direction, path, firstVisitIndex, requiredVisit)?.Along;
+        => MatchVisit(position, direction, path, firstVisitIndex)?.Along;
 
     internal (int Visit, double Along)? MatchVisit(Vector3 position, Vector3 direction,
-        IReadOnlyList<RouteEdge> path, int firstVisitIndex = 0, int? requiredVisit = null)
+        IReadOnlyList<RouteEdge> path, int firstVisitIndex = 0)
     {
         ArgumentNullException.ThrowIfNull(path);
         if (!Finite(position) || !TryNormalizeHorizontal(direction, out var heading)) return null;
-        var segments = SegmentsOf(path);
-        return segments is not null && Project(position, heading, segments, firstVisitIndex, requiredVisit) is { } match
+        var segments = BuildSegments(path);
+        return segments is not null && Project(position, heading, segments, firstVisitIndex) is { } match
             ? (match.Visit, match.AlongDistance) : null;
+    }
+
+    internal int? LocateVisit(Vector3 position, Vector3 direction, IReadOnlyList<RouteEdge> path, int firstVisit = 0)
+    {
+        if (!Finite(position) || !TryNormalizeHorizontal(direction, out var heading)) return null;
+        return BuildSegments(path, allLanes: true, firstVisit, position) is { } segments
+            ? Project(position, heading, segments, firstVisit, locateOnly: true)?.Visit : null;
     }
 
     internal bool Near(Vector3 position,Vector3 minimum,Vector3 maximum)
@@ -178,11 +162,13 @@ public sealed class DirectedPathMatcher
         =>ProjectPolyline(position,direction,points,referenceHalfWidthMeters)?.Error;
 
     internal (Vector3 Position,Vector2 Heading,double Error)? ProjectPolyline(Vector3 position, Vector3 direction,
-        IReadOnlyList<Vector3> points,double? referenceHalfWidthMeters=null)
+        IReadOnlyList<Vector3> points,double? referenceHalfWidthMeters=null, IReadOnlyList<int>? segmentStarts = null)
     {
         ArgumentNullException.ThrowIfNull(points);
         if (points.Count < 2 || !Finite(points[0]) || !Finite(position)
             || !TryNormalizeHorizontal(direction, out var heading)) return null;
+        var breaks = segmentStarts ?? (points as SampledGeometry)?.SegmentStarts ?? [];
+        points = SampledGeometry.Expand(points);
         var location = new Vector2(position.X,position.Z);
         double tolerance = Tolerance(referenceHalfWidthMeters);
         Line? previous = null, current = null;
@@ -193,8 +179,16 @@ public sealed class DirectedPathMatcher
                 && (best is null || error < best.Value.Error))
                 best=(Vector3.Lerp(line.Start,line.End,t),line.Heading,error);
         }
+        int seam = 0;
         for(int i=1;i<points.Count;i++)
         {
+            if (seam < breaks.Count && breaks[seam] == i)
+            {
+                if (current is { } lastInPart) Observe(lastInPart, null);
+                previous = current = null;
+                seam++;
+                continue;
+            }
             var start=points[i-1];var end=points[i];
             float squared=Vector3.DistanceSquared(start,end);
             if(!float.IsFinite(squared))return null;
@@ -211,10 +205,8 @@ public sealed class DirectedPathMatcher
     private double Tolerance(double? width) => width is > 0 && double.IsFinite(width.Value)
         ? Math.Max(_horizontalTolerance, width.Value) : _horizontalTolerance;
 
-    private static List<Segment>? SegmentsOf(IReadOnlyList<RouteEdge> path)
-        =>preparedRoutes.TryGetValue(path,out var route)&&route.Matches(path)?route.Segments.Value:BuildSegments(path);
-
-    private static List<Segment>? BuildSegments(IReadOnlyList<RouteEdge> roads)
+    private List<Segment>? BuildSegments(IReadOnlyList<RouteEdge> roads, bool allLanes = false,
+        int firstVisit = 0, Vector3? position = null)
     {
         if (roads.Count == 0)
             return null;
@@ -232,50 +224,70 @@ public sealed class DirectedPathMatcher
             var roadKey=NativeRoadKey.Of(road);
             double width=road.ReferenceHalfWidthMeters is >0 && double.IsFinite(road.ReferenceHalfWidthMeters.Value)
                 ?road.ReferenceHalfWidthMeters.Value:0;
-            if (!AppendSegments(segments, road.Points, road.SegmentStarts, offset, visit, roadKey,
-                width, null, 0, true, ref previousSegment, out double length)) return null;
-            foreach (var (lane, stations) in road.ProjectionLanes)
+            if (visit < firstVisit) { previous = road; continue; }
+            bool nearReference = NearGeometry(road.Points, width);
+            double length;
+            if (nearReference)
             {
-                int lanePrevious = -1;
-                if (!AppendSegments(segments, lane.Points, [], offset, visit, roadKey,
-                    width, stations, lane.LengthMeters - length, stations is not null, ref lanePrevious, out _)) return null;
+                if (!AppendSegments(segments, SampledGeometry.Expand(road.Points), road.SegmentStarts,
+                    offset, visit, roadKey, width, ref previousSegment, out length)) return null;
             }
+            else
+            {
+                previousSegment = -1;
+                length = RouteGeometry.Length(road);
+            }
+            if (allLanes)
+                foreach (var lane in road.LanePaths)
+                {
+                    if (ReferenceEquals(lane.Points, road.Points) || !NearGeometry(lane.Points, width)) continue;
+                    int lanePrevious = -1;
+                    if (!AppendSegments(segments, SampledGeometry.Expand(lane.Points), lane.SegmentStarts,
+                        offset, visit, roadKey, width, ref lanePrevious, out _)) return null;
+                }
             offset += length;
             previous = road;
         }
         return segments;
+
+        bool NearGeometry(IReadOnlyList<Vector3> points, double width)
+        {
+            if (position is not { } query || points is not SampledGeometry geometry) return true;
+            var (minimum, maximum) = geometry.Bounds;
+            double tolerance = Math.Max(width, _horizontalTolerance);
+            return query.X >= minimum.X - tolerance && query.X <= maximum.X + tolerance
+                && query.Y >= minimum.Y - _verticalTolerance && query.Y <= maximum.Y + _verticalTolerance
+                && query.Z >= minimum.Z - tolerance && query.Z <= maximum.Z + tolerance;
+        }
     }
 
     private static bool AppendSegments(List<Segment> segments, IReadOnlyList<Vector3> points, IReadOnlyList<int> breaks,
-        double offset, int visit, NativeRoadKey road, double width, double[]? stations, double legDifference,
-        bool hasMileage, ref int previous, out double length)
+        double offset, int visit, NativeRoadKey road, double width, ref int previous, out double length)
     {
         length = 0;
         if (points.Count < 2 || points.Any(p => !Finite(p))) return false;
         int countBefore = segments.Count;
+        int seam = 0;
         for (int i = 1; i < points.Count; i++)
         {
-            if (breaks.Contains(i)) { previous = -1; continue; }
+            if (seam < breaks.Count && breaks[seam] == i) { seam++; previous = -1; continue; }
             var start = points[i - 1];
             var end = points[i];
-            float meters = Vector3.Distance(start, end);
-            if (!float.IsFinite(meters)) return false;
-            bool mapped=stations is not null && double.IsFinite(stations[i-1]) && double.IsFinite(stations[i]);
-            double along = offset + (mapped?stations![i-1]:length);
+            double meters = RouteGeometry.SegmentLength(start, end);
+            if (!double.IsFinite(meters)) return false;
+            double along = offset + length;
             length += meters;
             if (meters < .001f) continue;
             if (!TryNormalizeHorizontal(end - start, out var heading)) return false;
             int connected = previous >= 0 && segments[previous].Line.End == start ? previous : -1;
             if (connected >= 0) segments[connected] = segments[connected] with { Next = segments.Count };
             previous = segments.Count;
-            double span = mapped ? stations![i] - stations[i - 1] : meters;
-            segments.Add(new(new(start,end,heading),along,span,width,visit,road,connected,-1,
-                stations is null?hasMileage:mapped,legDifference));
+            segments.Add(new(new(start,end,heading),along,meters,width,visit,road,connected,-1));
         }
         return segments.Count > countBefore;
     }
 
-    private Projection? Project(Vector3 position, Vector2 heading, List<Segment> segments,int firstVisitIndex=0,int? requiredVisit=null)
+    private Projection? Project(Vector3 position, Vector2 heading, List<Segment> segments,int firstVisitIndex=0, bool locateOnly = false)
     {
         var candidates = new List<Projection>();
         var firstQualifiedVisit=new Dictionary<NativeRoadKey,int>();
@@ -296,21 +308,18 @@ public sealed class DirectedPathMatcher
             if(firstQualifiedVisit.TryGetValue(segment.Road,out int first)&&first!=segment.VisitIndex)continue;
             firstQualifiedVisit.TryAdd(segment.Road,segment.VisitIndex);
             candidates.Add(new(segment.Offset + segment.Length * t, error,
-                tolerance,segment.HasMileage,segment.LegDifference,segment.VisitIndex));
+                tolerance,segment.VisitIndex));
         }
         Projection? nearest=null;
         foreach(var candidate in candidates)
-            if(candidate.HasMileage && (nearest is null || candidate.Error < nearest.Value.Error)) nearest=candidate;
+            if(nearest is null || candidate.Error < nearest.Value.Error) nearest=candidate;
         if(nearest is not {} best)return null;
-        if(requiredVisit is {} visit && (best.Visit!=visit
-            || candidates.Any(c=>c.Visit!=visit && c.Error<=best.Error+ProjectionTieMeters)))return null;
         // Nearby segments at a normal bend/join represent the same projection. A second
         // similarly close location far along a single visit or on a different
         // directed road remains a loop/parallel/level ambiguity.
-        if (candidates.Any(candidate => candidate.Error <= best.Error + ProjectionTieMeters && (candidate.HasMileage
-            ? Math.Abs(candidate.AlongDistance - best.AlongDistance) > Math.Max(candidate.LateralTolerance,best.LateralTolerance) * 2 + 1
-            : Math.Abs(candidate.AlongDistance - best.AlongDistance) > LaneRouteConnections.NativeSeamMeters
-                || Math.Abs(candidate.LegDifference) > LaneRouteConnections.NativeSeamMeters)))
+        if (candidates.Any(candidate => candidate.Error <= best.Error + ProjectionTieMeters &&
+            (!locateOnly || candidate.Visit != best.Visit) &&
+            Math.Abs(candidate.AlongDistance - best.AlongDistance) > Math.Max(candidate.LateralTolerance, best.LateralTolerance) * 2 + 1))
             return null;
         return best;
     }
@@ -357,6 +366,6 @@ public sealed class DirectedPathMatcher
 
     private readonly record struct Line(Vector3 Start, Vector3 End, Vector2 Heading);
     private readonly record struct Segment(Line Line, double Offset, double Length,
-        double ReferenceHalfWidth,int VisitIndex,NativeRoadKey Road,int Previous,int Next,bool HasMileage,double LegDifference);
-    private readonly record struct Projection(double AlongDistance, double Error,double LateralTolerance,bool HasMileage,double LegDifference,int Visit);
+        double ReferenceHalfWidth,int VisitIndex,NativeRoadKey Road,int Previous,int Next);
+    private readonly record struct Projection(double AlongDistance, double Error,double LateralTolerance,int Visit);
 }

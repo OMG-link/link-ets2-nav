@@ -96,6 +96,23 @@ public sealed class NearbyCameraScanner
         {
             var nextMap=data.ReadWindow(sectors);
             objects = data.Map.CaptureObjects();
+            var repaired = new HashSet<bool>();
+            while (true)
+            {
+                try
+                {
+                    BuildWindow(nextMap, objects);
+                    break;
+                }
+                catch (AssociationGeometryMismatch mismatch) when (repaired.Add(mismatch.Camera))
+                {
+                    data.RebuildAssociations(mismatch, cancellationToken);
+                }
+            }
+        }
+
+        void BuildWindow(ScsMap nextMap, PublishedMapObjects objects)
+        {
             var signWindow = new AssociatedSignProjection.Window(data, nextMap, objects, cancellationToken);
             var typedIssues=new List<MapQueryIssue>();
             Func<ulong,MapQueryIssue> need=uid=>data.DescribeMissingConnection(nextMap,uid);
@@ -262,6 +279,7 @@ public sealed class NearbyCameraScanner
             emptySectors=data.WindowReadiness(nextMap).Empty;
             missingConnection=need; mapIssues=typedIssues.Distinct().ToArray();
         }
+        var currentMap = map ?? throw new NavigationContractException("The nearby map window was not published.");
         var diagnostics = new List<string>(data.Diagnostics);
         diagnostics.AddRange(data.Companies.Diagnostics);
         diagnostics.AddRange(junctionDiagnostics);
@@ -270,7 +288,7 @@ public sealed class NearbyCameraScanner
 
         if(speedLimits.Error is not null) diagnostics.Add(speedLimits.Error);
         var cameras = new List<CameraObservation>();
-        foreach (var item in cameraCandidates ??= FindCameraCandidates(map, cancellationToken))
+        foreach (var item in cameraCandidates ??= FindCameraCandidates(currentMap, cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (item.Node is not Node node) continue;
@@ -283,7 +301,7 @@ public sealed class NearbyCameraScanner
             var seen = cameras.Select(camera => camera.Id).ToHashSet(StringComparer.Ordinal);
             cameras.AddRange(cameraProjections.Observations.Values.Where(camera => seen.Add(camera.Id)));
         }
-        return new NearbyMapSnapshot(map, cameras, diagnostics.Distinct().ToArray(), loadedSectors) { ReadySectors=loadedSectors,EmptySectors=emptySectors,Coverage=coverage,MissingConnection=missingConnection,MapIssues=mapIssues,Data=data, RoadNames=roadNames, Companies=companies, NativeGraph=nativeGraph,Components=components,RoadStructures=roadStructures,Roundabouts=roundabouts, PrefabPaths = junctionGeometry, SpeedLimits = speedLimits, PublishedObjects = publishedObjects, PendingSignProjections = pendingSignProjections, CameraProjections = cameraProjections, Ferries=Ferries, FreeNavigationAreas = freeNavigationAreas,TrafficSignals=trafficSignals,TollGates=tollGates };
+        return new NearbyMapSnapshot(currentMap, cameras, diagnostics.Distinct().ToArray(), loadedSectors) { ReadySectors=loadedSectors,EmptySectors=emptySectors,Coverage=coverage,MissingConnection=missingConnection,MapIssues=mapIssues,Data=data, RoadNames=roadNames, Companies=companies, NativeGraph=nativeGraph,Components=components,RoadStructures=roadStructures,Roundabouts=roundabouts, PrefabPaths = junctionGeometry, SpeedLimits = speedLimits, PublishedObjects = publishedObjects, PendingSignProjections = pendingSignProjections, CameraProjections = cameraProjections, Ferries=Ferries, FreeNavigationAreas = freeNavigationAreas,TrafficSignals=trafficSignals,TollGates=tollGates };
     }
 
     private static List<SingleNodeItem> FindCameraCandidates(ScsMap map, CancellationToken cancellationToken)

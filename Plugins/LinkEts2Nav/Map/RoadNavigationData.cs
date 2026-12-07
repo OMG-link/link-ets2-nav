@@ -10,11 +10,11 @@ public readonly record struct RoadLaneRange(double Minimum, double Maximum);
 /// <summary>Lane geometry in the native road's fixed Node-to-ForwardNode coordinates.</summary>
 public readonly struct DirectedRoad
 {
-    internal DirectedRoad(string? speedClass, IReadOnlyList<Vector3> points, double[] offsets, RoadLaneRange? range,
+    internal DirectedRoad(string? speedClass, SampledGeometry points, double[] offsets, RoadLaneRange? range,
         RoadLaneSource laneSource, bool offsetFallback)
     {
         SpeedClass = speedClass;
-        Points = points;
+        Geometry = points;
         LaneCenterOffsets = Array.AsReadOnly(offsets);
         Range = range;
         LaneSource = laneSource;
@@ -22,7 +22,8 @@ public readonly struct DirectedRoad
     }
 
     public string? SpeedClass { get; }
-    public IReadOnlyList<Vector3> Points { get; }
+    public SampledGeometry Geometry { get; }
+    public IReadOnlyList<Vector3> Points => Geometry;
     public IReadOnlyList<double> LaneCenterOffsets { get; }
     public int LaneCount => LaneCenterOffsets.Count;
     public RoadLaneRange? Range { get; }
@@ -39,11 +40,11 @@ public sealed class RoadNavigationData
     private readonly RouteEdge forwardEdge;
     private readonly RouteEdge backwardEdge;
 
-    internal RoadNavigationData(Road road, IReadOnlyList<Vector3> points, double laneWidth, DirectedRoad forward,
+    internal RoadNavigationData(Road road, SampledGeometry points, double laneWidth, DirectedRoad forward,
         DirectedRoad backward, Func<MapQueryResult<string>> country, bool singleTrack)
     {
         Road = road;
-        Points = points;
+        Geometry = points;
         LaneWidth = laneWidth;
         Forward = forward;
         Backward = backward;
@@ -56,7 +57,8 @@ public sealed class RoadNavigationData
 
     public Road Road { get; }
     public string? Country => QueryCountry().Value;
-    public IReadOnlyList<Vector3> Points { get; }
+    public SampledGeometry Geometry { get; }
+    public IReadOnlyList<Vector3> Points => Geometry;
     public double LaneWidth { get; }
     public DirectedRoad Forward { get; }
     public DirectedRoad Backward { get; }

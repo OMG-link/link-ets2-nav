@@ -26,8 +26,10 @@ internal sealed record IngressReplayFixture(int Schema, string Component, RouteN
 
 internal sealed record ReplayLane(PrefabLanePath Metadata, IReadOnlyList<Vector3> Points)
 {
-    public static ReplayLane Capture(PrefabLanePath lane) => new(lane, lane.Points);
-    public PrefabLanePath Restore() => Metadata with { Points = Points };
+    public IReadOnlyList<int> SegmentStarts { get; init; } = [];
+    public static ReplayLane Capture(PrefabLanePath lane) => new(lane, SampledGeometry.Expand(lane.Points))
+        { SegmentStarts = lane.SegmentStarts };
+    public PrefabLanePath Restore() => Metadata with { Points = Points, RecordedSegmentStarts = SegmentStarts };
 }
 
 internal sealed record ReplayProjectionLane(ReplayLane Lane, double[]? Stations);

@@ -1,9 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
 using LinkEts2Nav.Core;
-using LinkEts2Nav.Core.Guidance;
 using LinkEts2Nav.Map;
-using LinkEts2Nav.Runtime;
 using TruckLib.ScsMap;
 using NativeMap = TruckLib.ScsMap.Map;
 
@@ -49,7 +47,7 @@ internal static class SignAssociationAudit
                     $"{Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0:F1} MiB peak, {index.Pairs.Count} pairs.");
                 if (mode == "--projection")
                 {
-                    VerifyNativeReferenceVisit(data);
+                    VerifyNativeSpeedSign(data);
                     VerifyNativeProjection(data);
                 }
                 return 0;
@@ -303,97 +301,22 @@ internal static class SignAssociationAudit
         Console.WriteLine($"Window projection digest: {Convert.ToHexString(hash.GetHashAndReset())}.");
     }
 
-    private static void VerifyNativeReferenceVisit(GameDataManager data)
+    private static void VerifyNativeSpeedSign(GameDataManager data)
     {
-        const ulong prefab = 0x4B0EDD58EA2C072D;
-        const string signId = "4B0EDD589D6C0725";
-        const string passageId = "prefab:4B0EDD58EA2C072D:0:2";
-        Vector3 center = new(1438, 46, 7590);
-        var sectors = NearbyCameraScanner.SectorsNear(center, 3900);
-        var snapshot = new NearbyCameraScanner(data).ReadNearby(center, 1200,
-            coverage: MapScanCoverage.FromRecordedSectors(center, sectors));
+        const ulong component = 0x241CADB809850001;
+        const string passageId = "prefab:241CADB809850001:1:0";
+        const string signId = "ppd:241CADB809850001:0";
+        var center = new Vector3(43041.51f, 3.73f, -48405.28f);
+        var coverage = MapScanCoverage.Create(center, 1100, null, null, 0);
+        var snapshot = new NearbyCameraScanner(data).ReadNearby(center, 1100, coverage: coverage);
         var passage = snapshot.PrefabPaths.Single(edge => edge.Id == passageId);
         var signs = snapshot.SpeedLimits.SignProjections!;
-        var sign = signs.On(passage).Single(board => board.SignId == signId);
-        Require(ProjectedSignBuilder.ComponentOf(passage) == prefab && sign.Action.Urban == true &&
-            Math.Abs(sign.AlongMeters - 62.1014) < .002, $"Unexpected native city entry at {sign.AlongMeters:G9} m.");
-        var reference = signs.ReferenceOrOriginal(passage);
-        var now = DateTimeOffset.UnixEpoch;
-        using var paths = new RoadPathSource(snapshot);
-        var onward = paths.GetNavigationGraph().First(edge => edge.StartNodeUid == passage.EndNodeUid &&
-            edge.EndNodeUid != passage.StartNodeUid && !edge.Id.StartsWith("prefab:", StringComparison.Ordinal) &&
-            signs.Contains(edge));
-        float remaining = (float)RouteGeometry.Length(onward);
-        var sdk = RouteSnapshot.Parse([new(passage.StartNodeUid, remaining + (float)RouteGeometry.Length(passage), 20),
-            new(passage.EndNodeUid, remaining, 10), new(onward.EndNodeUid, 0, 0)], now);
-        var previousMatcher = new DirectedPathMatcher();
-        var frames = new Dictionary<int, List<(Vector3 Position, Vector3 Heading, double Station, bool OldMatch)>>();
-        foreach (int exit in new[] { 0, 1 })
-        {
-            var lane = passage.LanePaths.Single(lane => lane.EntryLane == 2 && lane.ExitLane == exit);
-            Require(signs.OnLane(passage, 2, exit).Any(board => board.SignId == signId),
-                $"City entry is absent on lane 2->{exit}.");
-            var line = new LanePolyline(lane.Points);
-            frames[exit] = [];
-            for (double at = 4; at < line.Length - 3; at += .5)
-            {
-                var point = line.At(at);
-                var heading = line.Heading(at);
-                var (route, _, visit) = paths.MatchRouteVisit(point, heading, sdk);
-                if (visit is not int current || route[current].Id != passage.Id) continue;
-                if (RouteGeometry.ProjectStation([reference], 0, point) is not double station) continue;
-                frames[exit].Add((point, heading, station, previousMatcher.ProjectDistance(point, heading, [reference]) is not null));
-            }
-        }
-
-        var laneZero = frames[0].First(frame => frame.Station < sign.AlongMeters && !frame.OldMatch);
-        var laneOne = frames[1].First(frame => frame.OldMatch && frame.Station > laneZero.Station + .1 && frame.Station < sign.AlongMeters);
-        var onwardLine = new LanePolyline(onward.Points);
-        var after = Enumerable.Range(3, 12).Where(at => at < onwardLine.Length).Select(at =>
-        {
-            var point = onwardLine.At(at);
-            var heading = onwardLine.Heading(at);
-            var (route, _, visit) = paths.MatchRouteVisit(point, heading, sdk);
-            double? station = visit is 1 && route[visit.Value].Id == onward.Id
-                ? RouteGeometry.ProjectStation([reference, signs.ReferenceOrOriginal(onward)], 1, point) : null;
-            return (Position: point, Heading: heading, Station: station ?? -1, OldMatch: true);
-        }).First(frame => frame.Station > sign.AlongMeters + .2);
-        var guidance = new GuidanceCoordinator();
-        var runtime = new NavigationRuntime(guidance: guidance);
-        var queued = new List<QueuedGuidanceSpeech>();
-        guidance.Queued += queued.Add;
-        string Step(NavigationRuntime navigation, GuidanceCoordinator coordinator,
-            (Vector3 Position, Vector3 Heading, double Station, bool OldMatch) frame, bool before)
-        {
-            now = now.AddSeconds(1);
-            var position = frame.Position;
-            double turns = Math.Atan2(-frame.Heading.X, -frame.Heading.Z) / Math.Tau;
-            var live = new GameDataSnapshot(new(position.X, position.Y, position.Z, turns, 6,
-                RouteGeometry.Length(passage) + remaining - frame.Station, true, false, 1, now),
-                sdk, RouteAvailability.Available, "sign-reference-audit", true)
-                { NavigationRoute = NavigationRouteState.Empty.Accept(sdk) };
-            navigation.Process(live, snapshot, now);
-            coordinator.Tick(live, now);
-            var plan = coordinator.Timeline.Sources.Single(source => source.Source == CityEntryEventBuilder.Kind);
-            Require(plan.Active && Math.Abs(plan.PlayerAlongMeters - frame.Station) < .001,
-                "The city preview did not use the confirmed visit's reference projection.");
-            if (!before) return "";
-            var landmark = plan.Events.Single(entry => Math.Abs(entry.AlongMeters - sign.AlongMeters) < .001);
-            Require(Math.Abs((landmark.AlongMeters - plan.PlayerAlongMeters) - (sign.AlongMeters - frame.Station)) < .001,
-                "The preview does not measure the remaining reference distance.");
-            return landmark.Id;
-        }
-
-        var otherGuidance = new GuidanceCoordinator();
-        _ = Step(new NavigationRuntime(guidance: otherGuidance), otherGuidance, laneOne, true);
-        string identity = Step(runtime, guidance, laneZero, true);
-        Require(Step(runtime, guidance, laneOne, true) == identity, "Changing lanes changed the shared city entry identity.");
-        _ = Step(runtime, guidance, after, false);
-        Require(queued.Count(speech => speech.Source == CityEntryEventBuilder.Kind) == 1,
-            "The city entry should trigger once while replaying the lane change.");
-        Console.WriteLine($"Native reference visit {passageId}: trigger {sign.AlongMeters:F4} m, " +
-            $"slot 2->0 preview {sign.AlongMeters - laneZero.Station:F4} m, " +
-            $"slot 2->1 preview {sign.AlongMeters - laneOne.Station:F4} m, one city announcement across the lane change.");
+        Require(signs.Contains(passage) && !snapshot.PendingSignProjections.ContainsKey(component),
+            $"Sign projection is not ready for {passageId}.");
+        var sign = signs.On(passage).SingleOrDefault(board => board.SignId == signId);
+        Require(sign is { Action.SetKph: 50 } && Math.Abs(sign.AlongMeters - 1.7118) < .002,
+            $"Expected the 50 km/h locator {signId} at 1.7118 m on {passageId}.");
+        Console.WriteLine($"Native speed sign {signId}: 50 km/h at {sign!.AlongMeters:F4} m on {passageId}.");
     }
 
     private static void Require(bool condition, string reason)

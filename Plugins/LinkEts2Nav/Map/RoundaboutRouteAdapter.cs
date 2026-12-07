@@ -181,12 +181,13 @@ public static class RoundaboutRouteAdapter
         {
             if(TryOwner(edge,out ulong owner))
             {
-                foreach(var span in edge.NativeCurveSpans)
+                LanePolyline? line = null;
+                for (int i = 0; i < edge.NativeCurveSpans.Count; i++)
                 {
+                    var span = edge.NativeCurveSpans[i];
                     if(!port.DepartureBranches.Any(b=>b.Curve.ItemUid==owner&&b.Curve.CurveIndex==span.CurveIndex))continue;
-                    double along=offset;
-                    for(int p=1;p<=span.PointIndex;p++)
-                        if(!edge.SegmentStarts.Contains(p))along+=Vector3.Distance(edge.Points[p-1],edge.Points[p]);
+                    double along = offset + (edge.Points is CurveChainGeometry chain ? chain.CurveStation(i)
+                        : (line ??= new LanePolyline(edge.Points, edge.SegmentStarts)).Along[span.PointIndex]);
                     first=first is {} known?Math.Min(known,along):along;
                 }
             }

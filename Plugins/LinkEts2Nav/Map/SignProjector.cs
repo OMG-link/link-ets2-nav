@@ -28,7 +28,7 @@ internal static class SignProjector
                 if(edge.LanePaths.Count>0)lanes=edge.LanePaths;
                 foreach(var lane in lanes)
                 {
-                    var shape=lane is null?edge:edge with{Points=lane.Points,SegmentStarts=[]};
+                    var shape=lane is null?edge:edge with{Points=lane.Points,SegmentStarts=lane.SegmentStarts};
                     var p=SpeedLimitGeometry.Nearest(sign.Position,shape);
                     if(p is not {Error:<=18,Vertical:<=3})continue;
                     var heading=new Vector3(sign.Direction.X,0,sign.Direction.Z);

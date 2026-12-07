@@ -4,14 +4,14 @@ using LinkEts2Nav.Core;
 
 namespace LinkEts2Nav.Map;
 
-/// <summary>Nearby graded PPD curves from one loaded map snapshot and the lane paths that use them.</summary>
+/// <summary>Nearby native PPD curves from one loaded map snapshot and the lane paths that use them.</summary>
 internal sealed class PrefabLanePositionIndex
 {
     private sealed record Curve(ulong PrefabUid, IReadOnlyList<Vector3> Points, Vector3 Minimum, Vector3 Maximum,
         HashSet<PrefabLanePath> PhysicalLanes)
     {
         public HashSet<PrefabLanePath> Lanes { get; } = new(ReferenceEqualityComparer.Instance);
-        public float SamplingError { get; } = ChordError(Points);
+        public float SamplingError { get; init; }
     }
     private readonly record struct Fit(Curve Curve, Vector3 Point, Vector2 Heading, double Error);
 
@@ -59,7 +59,6 @@ internal sealed class PrefabLanePositionIndex
         void Add(PrefabLanePath lane, int curveIndex, int first, int last)
         {
             if (first < 0 || last >= lane.Points.Count || first >= last) return;
-            // A PPD curve can serve several exits. Its height can vary with each graded passage.
             var key = (lane.PrefabUid, curveIndex, lane.Points[first], lane.Points[last]);
             var identity = (lane.PrefabUid, curveIndex);
             if (!physical.TryGetValue(identity, out var passages))
@@ -67,11 +66,13 @@ internal sealed class PrefabLanePositionIndex
             passages.Add(lane);
             if (!curves.TryGetValue(key, out var curve))
             {
-                var points = first == 0 && last == lane.Points.Count - 1 ? lane.Points
-                    : lane.Points.Skip(first).Take(last - first + 1).ToArray();
+                IReadOnlyList<Vector3> source = lane.Points is CurveChainGeometry chain
+                    ? chain.Curve(IndexOfStart(lane.CurveStartPointIndices, first))
+                    : new PointRange(lane.Points, first, last - first + 1);
+                var points = SampledGeometry.Expand(source);
                 var min = points.Aggregate(Vector3.Min);
                 var max = points.Aggregate(Vector3.Max);
-                curve = new(lane.PrefabUid, points, min, max, passages);
+                curve = new(lane.PrefabUid, source, min, max, passages) { SamplingError = ChordError(points) };
                 curves.Add(key, curve);
                 for (int x = Cell(min.X - SearchRadius); x <= Cell(max.X + SearchRadius); x++)
                 for (int z = Cell(min.Z - SearchRadius); z <= Cell(max.Z + SearchRadius); z++)
@@ -82,6 +83,21 @@ internal sealed class PrefabLanePositionIndex
             }
             curve.Lanes.Add(lane);
         }
+    }
+
+    private sealed class PointRange(IReadOnlyList<Vector3> source, int start, int count) : IReadOnlyList<Vector3>
+    {
+        public int Count => count;
+        public Vector3 this[int index] => source[start + index];
+        public IEnumerator<Vector3> GetEnumerator() => source.Skip(start).Take(count).GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    private static int IndexOfStart(IReadOnlyList<int> starts, int first)
+    {
+        for (int i = 0; i < starts.Count; i++)
+            if (starts[i] == first) return i;
+        throw new NavigationContractException($"Native lane has no curve starting at sample {first}.");
     }
 
     private static int Cell(float coordinate) => (int)MathF.Floor(coordinate / CellSize);
@@ -129,8 +145,6 @@ internal sealed class PrefabLanePositionIndex
         var direction = Vector2.Normalize(new(heading.X,heading.Z));
         foreach (var curve in nearby)
         {
-            // Another exit may grade the very same physical PPD curve differently.
-            // Only the live route's sampled height can support it; another grade cannot veto it.
             if (visits.IsLive(curve.PhysicalLanes, firstVisit) || Project(curve) is not {} rival) continue;
             if (rival.Error <= chosen.Error + LaneSeparation
                 && FitsJunctionPassage(position, direction, chosen, rival, visits, firstVisit)) continue;

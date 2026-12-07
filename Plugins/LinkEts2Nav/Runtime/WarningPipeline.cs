@@ -21,6 +21,10 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
     private readonly Dictionary<string, (double Along, CameraObservation Camera)> activeVisits = new(StringComparer.Ordinal);
 
     public NavDiagnosticSnapshot Process(GameDataSnapshot data, NearbyMapSnapshot nearby, DateTimeOffset now)
+        => Process(data, nearby, now, null);
+
+    internal NavDiagnosticSnapshot Process(GameDataSnapshot data, NearbyMapSnapshot nearby, DateTimeOffset now,
+        (RouteComponent Path, int? Visit)? routeLocation)
     {
         if (!data.IsVehicleUsable || data.Vehicle is not { } vehicle)
         {
@@ -48,7 +52,7 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
         var unknownCameras = new List<CameraCandidate>();
         var diagnostics = new List<CameraDiagnostic>();
         bool nativeCameras = nearby.CameraProjections is not null;
-        var query = nearby.CameraProjections is { } index && usableRoute ? CameraRouteQuery.Build(index, paths!, data) : null;
+        var query = nearby.CameraProjections is { } index && usableRoute ? CameraRouteQuery.Build(index, paths!, data, routeLocation) : null;
         double? fixedAlong = null;
         string? fixedFrame = null;
         if (query is not null)

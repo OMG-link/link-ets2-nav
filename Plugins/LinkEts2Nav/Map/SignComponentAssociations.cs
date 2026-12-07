@@ -25,7 +25,7 @@ internal readonly record struct SignPosition(SignIdentity Id, Vector3 Position, 
 internal sealed class SignComponentAssociations
 {
     // Bump in the same commit as any change to the set of pairs produced from identical inputs.
-    internal const int BuildVersion = 2;
+    internal const int BuildVersion = 3;
     private const ulong CameraMagic = 0x314D414356414E; // NAVCAM1
     private const ulong Magic = 0x314E47495356414E; // NAVSIGN1
     private const int PairBytes = sizeof(ulong) * 2 + sizeof(int);

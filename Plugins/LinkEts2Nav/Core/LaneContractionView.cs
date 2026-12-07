@@ -41,7 +41,7 @@ public sealed class LaneContractionView
             ulong prefab=corridor.Origin.LanePaths[0].PrefabUid;
             var merge=new LaneMergeObservation("entrance-merge:"+corridor.Id+":"+terminal.Edge.Id,prefab,
                 corridor.Origin.StartNodeUid,pair.A.EntryLane,corridor.MainEntrance,pair.B.EntryLane,
-                new LanePolyline(terminal.Edge.Points).At(terminal.EndMeters),left,terminal.MainOrders.Count,
+                new LanePolyline(terminal.Edge.Points, terminal.Edge.SegmentStarts).At(terminal.EndMeters),left,terminal.MainOrders.Count,
                 corridor.LengthMeters,LaneMergeKind.Ramp,interval.EndMeters,"Native entrance and complete side-lane end within 500 m")
                 {EndDistanceMeters=LaneCorridorRoute.PassageEnd(route,offsets,terminal.Edge),ApproachInterval=interval,EntranceBased=true,
                     CompletionJunctionId="prefab:"+NativeLaneGraph.Prefab(terminal.Edge),

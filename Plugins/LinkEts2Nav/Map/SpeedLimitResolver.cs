@@ -128,9 +128,11 @@ public sealed class SpeedLimitResolver
                 if(!projections.Contains(original[visit]))return Unavailable("Sign projections for the route section have not loaded",
                     MapQueryFailureKind.DefinitionUnavailable,camera.MonitoringPosition,missingProjection?.Invoke(road));
                 bool fixedStation = projections.TryReference(original[visit], out _);
+                RouteEdge? sampledRoad = null;
                 var events = projections.On(original[visit]).Select(sign => (Sign: sign,
                     At: fixedStation || road.ObservedLane is not null ? sign.AlongMeters :
-                        SpeedLimitGeometry.Nearest(sign.Position, road)?.Along))
+                        SpeedLimitGeometry.Nearest(sign.Position,
+                            sampledRoad ??= road with { Points = SampledGeometry.Expand(road.Points) })?.Along))
                     .Where(item => item.At.HasValue).OrderBy(item => item.At).ThenBy(item => item.Sign.SignId, StringComparer.Ordinal);
                 foreach(var item in events)
                 {
@@ -209,10 +211,12 @@ public sealed class SpeedLimitResolver
             double from=visit==source.Visit?source.Along:0;
             double to=visit==target.Visit?target.Along:double.PositiveInfinity;
             double along=0;
-            for(int i=1;i<road.Points.Count&&along<to;i++)
+            var points = SampledGeometry.Expand(road.Points);
+            int seam = 0;
+            for(int i=1;i<points.Count&&along<to;i++)
             {
-                if(road.SegmentStarts.Contains(i))continue;
-                var a=road.Points[i-1];var b=road.Points[i];double length=Vector3.Distance(a,b);
+                if(RouteGeometry.AtSeam(road.SegmentStarts, i, ref seam))continue;
+                var a=points[i-1];var b=points[i];double length=RouteGeometry.SegmentLength(a,b);
                 if(length>0&&along+length>from)
                 {
                     var first=Vector3.Lerp(a,b,(float)Math.Max(0,(from-along)/length));

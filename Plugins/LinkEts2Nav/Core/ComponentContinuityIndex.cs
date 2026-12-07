@@ -49,8 +49,9 @@ public sealed class ComponentContinuityIndex
         }
         return edge with
         {
-            StartNodeUid=edge.EndNodeUid,EndNodeUid=edge.StartNodeUid,Points=edge.Points.Reverse().ToArray(),
-            ControlPositions=edge.ControlPositions is {} ports?(ports.Exit,ports.Entry):null,ProjectionLanes=[],ObservedLane=null,
+            StartNodeUid=edge.EndNodeUid,EndNodeUid=edge.StartNodeUid,Points=ReversePoints(edge.Points),
+            SegmentStarts=ReverseBreaks(edge.SegmentStarts,edge.Points.Count),
+            ControlPositions=edge.ControlPositions is {} ports?(ports.Exit,ports.Entry):null,ObservedLane=null,
             NativeEntryTangent=-edge.NativeExitTangent,NativeExitTangent=-edge.NativeEntryTangent,
             JoinPriority=edge.SplitPriority,SplitPriority=edge.JoinPriority,
             JoinPriorityDependency=edge.SplitPriorityDependency,SplitPriorityDependency=edge.JoinPriorityDependency,
@@ -60,12 +61,19 @@ public sealed class ComponentContinuityIndex
                 var reversedStarts=starts.Count==p.CurveIndices.Count
                     ?Enumerable.Range(0,starts.Count).Select(i=>i==0?0:n-(starts[starts.Count-i])).ToArray():[];
                 return new PrefabLanePath(p.PrefabUid,p.ExitNodeUid,p.EntryNodeUid,p.ExitLane,p.EntryLane,p.ExitOrder,p.EntryOrder,
-                    p.ExitLaneCount,p.EntryLaneCount,p.CurveIndices.Reverse().ToArray(),p.Points.Reverse().ToArray(),p.LengthMeters)
+                    p.ExitLaneCount,p.EntryLaneCount,p.CurveIndices.Reverse().ToArray(),ReversePoints(p.Points),p.LengthMeters)
                     {NativeGeometry=Reversed(p.NativeGeometry),CurveStartPointIndices=reversedStarts,
-                        LaneSeams=p.LaneSeams,ReverseSeams=!p.ReverseSeams};
+                        LaneSeams=p.LaneSeams,ReverseSeams=!p.ReverseSeams,
+                        RecordedSegmentStarts=ReverseBreaks(p.SegmentStarts,n)};
             }).ToArray()
         };
     }
+
+    private static IReadOnlyList<Vector3> ReversePoints(IReadOnlyList<Vector3> points)
+        => points is SampledGeometry native ? new ReversedGeometry(native) : new ReversePointView(points);
+
+    private static IReadOnlyList<int> ReverseBreaks(IReadOnlyList<int> starts, int count)
+        => starts.Reverse().Select(start => count - start).ToArray();
 
     private static ComponentBoundary? Restore(ComponentBoundary? point,
         IReadOnlyDictionary<NativeRoadKey,RouteEdge> originals)
@@ -527,12 +535,12 @@ public sealed class ComponentContinuityIndex
             // not permission to select whichever sampled path is shortest.
             return options.Length==1?options[0]:null;
         }
-        private static double Length(PrefabLanePath path)=>LaneTraceDistance.Positive(new LanePolyline(path.Points).Length,$"Native lane {path.PrefabUid:X16}:{path.EntryOrder}->{path.ExitOrder}");
+        private static double Length(PrefabLanePath path)=>LaneTraceDistance.Positive((path.Geometry?.Length ?? new LanePolyline(path.Points, path.SegmentStarts).Length),$"Native lane {path.PrefabUid:X16}:{path.EntryOrder}->{path.ExitOrder}");
         private static ComponentBoundary At(RouteEdge edge,PrefabLanePath? lane,double distance)
         {
-            var line=new LanePolyline(lane?.Points??edge.Points);var point=line.At(distance);
+            var line=new LanePolyline(lane?.Points ?? edge.Points, lane?.SegmentStarts ?? edge.SegmentStarts);var point=line.At(distance);
             var endpoint=distance==0?ComponentBoundaryInterface.Start:distance==line.Length?ComponentBoundaryInterface.End:ComponentBoundaryInterface.None;
-            double offset=endpoint==ComponentBoundaryInterface.Start?0:endpoint==ComponentBoundaryInterface.End?RouteGeometry.Length(edge):new LanePolyline(edge.Points).Project(point).Along;
+            double offset=endpoint==ComponentBoundaryInterface.Start?0:endpoint==ComponentBoundaryInterface.End?RouteGeometry.Length(edge):new LanePolyline(edge.Points, edge.SegmentStarts).Project(point).Along;
             return new(edge.Id,offset,point){StartNodeUid=edge.StartNodeUid,EndNodeUid=edge.EndNodeUid,Interface=endpoint};
         }
         private static ComponentBoundary At(IReadOnlyList<Segment> segments,double distance)
@@ -565,7 +573,8 @@ public sealed class ComponentContinuityIndex
             return CurveOffset(local.Lane,index);
         }
         private static double CurveOffset(PrefabLanePath lane,int index)
-            =>new LanePolyline(lane.Points).Along[lane.CurveStartPointIndices[index]];
+            =>lane.Geometry is CurveChainGeometry chain ? chain.CurveStation(index)
+                : new LanePolyline(lane.Points, lane.SegmentStarts).Along[lane.CurveStartPointIndices[index]];
         // Remove this check once map loading validates native lane analysis.
         [System.Diagnostics.Conditional("DEBUG")]
         private static void ValidateLaneAnalysis(RouteEdge edge,PrefabLanePath lane,MapQueryIssue? issue,

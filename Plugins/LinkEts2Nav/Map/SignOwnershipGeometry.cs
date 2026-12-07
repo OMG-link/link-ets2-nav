@@ -23,21 +23,26 @@ internal sealed class SignOwnershipGeometry
             var direction = navigation.Direction(forward);
             if (direction.LaneCount == 0 || direction.Range is not { } range) return [];
             double sign = forward ? 1 : -1;
-            var left = Offset(direction.Points, sign * range.Minimum);
-            var right = Offset(direction.Points, sign * range.Maximum);
+            var points = SampledGeometry.Expand(direction.Points);
+            var left = Offset(points, sign * range.Minimum);
+            var right = Offset(points, sign * range.Maximum);
             return direction.LaneCenterOffsets.Select(offset =>
-                new Line(Offset(direction.Points, sign * offset), forward, Left: left, Right: right));
+                new Line(Offset(points, sign * offset), forward, Left: left, Right: right));
         }));
     }
 
     internal static SignOwnershipGeometry Prefab(IEnumerable<RouteEdge> paths)
         => new(paths.SelectMany(path => path.LanePaths)
-            .SelectMany(lane => lane.CurveIndices.Select((curve, i) =>
+            .SelectMany(lane => lane.CurveIndices.Select((curve, i) => (lane, curve, i)))
+            .DistinctBy(item => item.curve)
+            .Select(item =>
             {
+                var (lane, curve, i) = item;
+                if (lane.Points is CurveChainGeometry geometry) return new Line(geometry.Curve(i).ToArray(), Curve: curve);
                 int start = lane.CurveStartPointIndices[i];
                 int end = i + 1 == lane.CurveIndices.Count ? lane.Points.Count : lane.CurveStartPointIndices[i + 1];
                 return new Line(lane.Points.Skip(start).Take(end - start).ToArray(), Curve: curve);
-            })));
+            }));
 
     internal SignReference? Reference(SignPosition sign)
     {
@@ -113,14 +118,18 @@ internal sealed class SignOwnershipGeometry
 
     internal static Vector3[] Offset(IReadOnlyList<Vector3> points, double offset)
     {
-        var result = new Vector3[points.Count];
-        for (int i = 0; i < points.Count; i++)
-        {
-            var tangent = Horizontal(points[Math.Min(i + 1, points.Count - 1)] - points[Math.Max(0, i - 1)]);
-            var right = tangent.LengthSquared() > 0 ? RightOf(Vector3.Normalize(tangent)) : Vector3.Zero;
-            result[i] = points[i] + right * (float)offset;
-        }
+        var source = SampledGeometry.Expand(points);
+        var result = new Vector3[source.Count];
+        for (int i = 0; i < source.Count; i++)
+            result[i] = OffsetAt(source, offset, i);
         return result;
+    }
+
+    internal static Vector3 OffsetAt(IReadOnlyList<Vector3> points, double offset, int index)
+    {
+        var tangent = Horizontal(points[Math.Min(index + 1, points.Count - 1)] - points[Math.Max(0, index - 1)]);
+        var right = tangent.LengthSquared() > 0 ? RightOf(Vector3.Normalize(tangent)) : Vector3.Zero;
+        return points[index] + right * (float)offset;
     }
 
     private static bool WithinStrip(Vector3 point, Vector3 a, Vector3 b, Vector3 c, Vector3 d, double radius)

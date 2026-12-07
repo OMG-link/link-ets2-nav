@@ -7,9 +7,16 @@ public static class RouteGeometry
 {
     public static double Length(RouteEdge edge)
     {
+        if (edge.Points is SampledGeometry geometry && edge.SegmentStarts.SequenceEqual(geometry.SegmentStarts))
+            return geometry.Length;
+        var points = SampledGeometry.Expand(edge.Points);
         double length = 0;
-        for (int i = 1; i < edge.Points.Count; i++)
-            if (!edge.SegmentStarts.Contains(i)) length += Vector3.Distance(edge.Points[i - 1], edge.Points[i]);
+        int seam = 0;
+        for (int i = 1; i < points.Count; i++)
+        {
+            if (AtSeam(edge.SegmentStarts, i, ref seam)) continue;
+            length += SegmentLength(points[i - 1], points[i]);
+        }
         return length;
     }
 
@@ -31,19 +38,21 @@ public static class RouteGeometry
         double along = 0;
         (double Along, int Segment, double Fraction)? best = null;
         double bestError = double.PositiveInfinity;
-        for (int i = 1; i < reference.Points.Count; i++)
+        var points = SampledGeometry.Expand(reference.Points);
+        int seam = 0;
+        for (int i = 1; i < points.Count; i++)
         {
-            if (reference.SegmentStarts.Contains(i)) continue;
-            var a = reference.Points[i - 1];
-            var b = reference.Points[i];
-            var delta = b - a;
-            float length = Vector3.Distance(a, b);
+            if (AtSeam(reference.SegmentStarts, i, ref seam)) continue;
+            var a = points[i - 1];
+            var b = points[i];
+            double dx = (double)b.X - a.X, dy = (double)b.Y - a.Y, dz = (double)b.Z - a.Z;
+            double length = SegmentLength(a, b);
             if (length == 0) continue;
-            var relative = position - a;
-            double fraction = Math.Clamp(Dot(relative, delta) / Dot(delta, delta), 0, 1);
-            double errorX = relative.X - fraction * delta.X;
-            double errorY = relative.Y - fraction * delta.Y;
-            double errorZ = relative.Z - fraction * delta.Z;
+            double x = (double)position.X - a.X, y = (double)position.Y - a.Y, z = (double)position.Z - a.Z;
+            double fraction = Fraction(dx, dy, dz, x, y, z);
+            double errorX = x - fraction * dx;
+            double errorY = y - fraction * dy;
+            double errorZ = z - fraction * dz;
             double error = errorX * errorX + errorY * errorY + errorZ * errorZ;
             if (error < bestError)
             {
@@ -55,14 +64,35 @@ public static class RouteGeometry
         return best;
     }
 
-    internal static double StationAt(RouteEdge edge, int segment, double fraction)
+    internal static bool AtSeam(IReadOnlyList<int> starts, int index, ref int next)
     {
-        double along = 0;
-        for (int i = 1; i <= segment; i++)
-            if (!edge.SegmentStarts.Contains(i)) along += Vector3.Distance(edge.Points[i - 1], edge.Points[i]);
-        return along + fraction * Vector3.Distance(edge.Points[segment], edge.Points[segment + 1]);
+        while (next < starts.Count && starts[next] < index) next++;
+        if (next == starts.Count || starts[next] != index) return false;
+        next++;
+        return true;
     }
 
-    private static double Dot(Vector3 a, Vector3 b)
-        => (double)a.X * b.X + (double)a.Y * b.Y + (double)a.Z * b.Z;
+    internal static double StationAt(RouteEdge edge, int segment, double fraction)
+    {
+        var points = SampledGeometry.Expand(edge.Points);
+        double along = 0;
+        int seam = 0;
+        for (int i = 1; i <= segment; i++)
+            if (!AtSeam(edge.SegmentStarts, i, ref seam)) along += SegmentLength(points[i - 1], points[i]);
+        return AtSeam(edge.SegmentStarts, segment + 1, ref seam)
+            ? along : along + fraction * SegmentLength(points[segment], points[segment + 1]);
+    }
+
+    internal static double ProjectFraction(Vector3 point, Vector3 a, Vector3 b)
+        => Fraction((double)b.X - a.X, (double)b.Y - a.Y, (double)b.Z - a.Z,
+            (double)point.X - a.X, (double)point.Y - a.Y, (double)point.Z - a.Z);
+
+    private static double Fraction(double dx, double dy, double dz, double x, double y, double z)
+        => Math.Clamp((x * dx + y * dy + z * dz) / (dx * dx + dy * dy + dz * dz), 0, 1);
+
+    internal static double SegmentLength(Vector3 a, Vector3 b)
+    {
+        double x = (double)b.X - a.X, y = (double)b.Y - a.Y, z = (double)b.Z - a.Z;
+        return Math.Sqrt(x * x + y * y + z * z);
+    }
 }

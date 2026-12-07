@@ -46,7 +46,7 @@ internal static class ReplayFixtureDriver
             SegmentStarts = edge.SegmentStarts,
             ReferenceHalfWidthMeters = edge.HalfWidth,
             ObservedLane = edge.ObservedLane?.Restore(),
-            ProjectionLanes = edge.ProjectionLanes.Select(lane => (lane.Lane.Restore(), lane.Stations)).ToArray()
+            LanePaths = edge.ProjectionLanes.Select(lane => lane.Lane.Restore()).ToArray()
         }).ToArray();
         var projections = new Dictionary<LimitEdgeKey, DirectedSignEvents>();
         var metadata = new Dictionary<LimitEdgeKey, RoadSpeedContext?>();
@@ -60,7 +60,7 @@ internal static class ReplayFixtureDriver
                 events.Add(sign, lane);
             if (input.FixedSignStations)
                 events.UseRouteReference(input.Reference is { } reference
-                    ? road with { Points = reference.Points, SegmentStarts = reference.SegmentStarts, ProjectionLanes = [] }
+                    ? road with { Points = reference.Points, SegmentStarts = reference.SegmentStarts }
                     : road);
             events.Sort();
             projections.Add(group.Key, events);

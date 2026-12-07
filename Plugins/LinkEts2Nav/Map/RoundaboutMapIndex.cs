@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Numerics;
+using LinkEts2Nav.Core;
 using TruckLib.Models.Ppd;
 using TruckLib.ScsMap;
 
@@ -76,13 +77,7 @@ public sealed class RoundaboutMapIndex
             var b = Vector3.Transform(-Vector3.UnitZ, curve.EndRotation) * curve.Length;
             int samples = Math.Max(4, (int)Math.Ceiling(curve.Length / 1.5));
             if (samples > 4096) continue;
-            var points = Enumerable.Range(0, samples + 1).Select(j =>
-            {
-                float t = (float)j / samples, t2 = t * t, t3 = t2 * t;
-                return placement.ToWorld((2 * t3 - 3 * t2 + 1) * curve.StartPosition + (t3 - 2 * t2 + t) * a
-                    + (-2 * t3 + 3 * t2) * curve.EndPosition + (t3 - t2) * b);
-            }).ToArray();
-            if (points.Any(p => !float.IsFinite(p.X) || !float.IsFinite(p.Y) || !float.IsFinite(p.Z))) continue;
+            var points = PrefabPathGeometry.CurveGeometry(curve, placement, samples);
             result.Add(new(new(prefab.Uid, i), prefab.Uid, prefab.LeftHandTraffic, points,
                 curve.NextLines.Select(j => new RoundaboutCurveKey(prefab.Uid, j)).ToArray(), entry.GetValueOrDefault(i), exit.GetValueOrDefault(i))
             {NativeCurve=Native(placement.ToWorld(curve.StartPosition),placement.ToWorld(curve.EndPosition),
@@ -118,33 +113,12 @@ public sealed class RoundaboutMapIndex
         IReadOnlyList<Vector3> ReversePoints,IReadOnlyList<Vector3> ReverseNormals) SampleRoad(Road road)
     {
         int intervals=Math.Clamp((int)Math.Ceiling(road.Length/3),8,1024);
-        var points=new Vector3[intervals+1];
-        var normals=new Vector3[intervals+1];
-        for(int i=0;i<=intervals;i++)
-        {
-            var sample=road.InterpolateCurve((float)i/intervals);
-            points[i]=sample.Position;
-            normals[i]=Vector3.Normalize(Vector3.Transform(Vector3.UnitX,sample.Rotation));
-        }
-        return (points,normals,new ReversedSamples(points,false),new ReversedSamples(normals,true));
-    }
-
-    private sealed class ReversedSamples(Vector3[] samples,bool negate):IReadOnlyList<Vector3>
-    {
-        public int Count=>samples.Length;
-        public Vector3 this[int index]
-        {
-            get
-            {
-                var sample=samples[samples.Length-1-index];
-                return negate?-sample:sample;
-            }
-        }
-        public IEnumerator<Vector3> GetEnumerator()
-        {
-            for(int i=0;i<Count;i++)yield return this[i];
-        }
-        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator()=>GetEnumerator();
+        var points = new UniformCurveGeometry(intervals, i => road.InterpolateCurve((float)i / intervals).Position);
+        Vector3 Normal(int i)
+            => Vector3.Normalize(Vector3.Transform(Vector3.UnitX, road.InterpolateCurve((float)i / intervals).Rotation));
+        var normals = new UniformCurveGeometry(intervals, Normal);
+        return (points, normals, new ReversedGeometry(points),
+            new UniformCurveGeometry(intervals, i => -Normal(intervals - i)));
     }
 
     // Invalidate only searches that actually reached an attachment now supplied

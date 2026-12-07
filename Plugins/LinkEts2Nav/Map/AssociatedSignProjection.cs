@@ -76,26 +76,23 @@ internal static class AssociatedSignProjection
 
         internal SpeedLimitData Build(IReadOnlyList<RouteEdge> localPaths, IReadOnlyList<LimitRegion> regions, CancellationToken token)
         {
-            var geometries = new Dictionary<ulong, SignOwnershipGeometry>();
+            var geometries = new Dictionary<ulong, (SignOwnershipGeometry Geometry, Func<Vector3, bool> WithinRadius)>();
             var references = new Dictionary<SignIdentity, SignReference>();
             foreach (var sign in placed)
             {
                 token.ThrowIfCancellationRequested();
                 ulong uid = associations.Components(sign.Id).Single();
-                if (!geometries.TryGetValue(uid, out var geometry))
+                if (!geometries.TryGetValue(uid, out var component))
                 {
-                    geometry = geometryItems[uid] switch
-                    {
-                        Road road when data.GetRoadNavigation(road) is { } navigation => SignOwnershipGeometry.Road(navigation),
-                        Prefab prefab when data.GetPrefabNavigationDescription(prefab, SignAssociationMap.Resource(data, prefab)) is { } ppd
-                            => data.BuildSignOwnership(prefab, ppd),
-                        _ => throw new NavigationContractException($"Associated component {uid:X16} has no navigation geometry.")
-                    };
-                    geometries.Add(uid, geometry);
+                    component = BuildGeometry(geometryItems[uid]);
+                    geometries.Add(uid, component);
                 }
                 var position = new SignPosition(sign.Id, sign.Sign.Position, sign.Sign.Direction);
-                references.Add(sign.Id, geometry.Reference(position) ?? throw new NavigationContractException(
-                    $"Sign cache and projection disagree for sign {sign.Id}, component {uid:X16}."));
+                var reference = component.Geometry.Reference(position);
+                if (reference is null || !component.WithinRadius(position.Position))
+                    throw new AssociationGeometryMismatch(false,
+                        $"Sign cache and projection disagree for sign {sign.Id}, component {uid:X16}.");
+                references.Add(sign.Id, reference.Value);
             }
 
             var active = WithoutDuplicateLocators(placed.Where(sign => sign.Sign.Action.Relevant).ToArray());
@@ -120,6 +117,23 @@ internal static class AssociatedSignProjection
             return ProjectedSignBuilder.BuildOwned(limits, localPaths, owned, ready, token);
         }
 
+        private (SignOwnershipGeometry Geometry, Func<Vector3, bool> WithinRadius) BuildGeometry(MapItem item)
+        {
+            if (item is Road road && data.GetRoadNavigation(road) is { } navigation)
+            {
+                var geometry = SignOwnershipGeometry.Road(navigation);
+                return (geometry, geometry.WithinRoadRadius);
+            }
+            if (item is Prefab prefab &&
+                data.GetPrefabNavigationDescription(prefab, SignAssociationMap.Resource(data, prefab)) is { } descriptor)
+            {
+                var geometry = data.BuildSignOwnership(prefab, descriptor);
+                var shape = SignAssociationMap.PrefabShape(prefab, descriptor, () => geometry);
+                return (geometry, shape.WithinRadius);
+            }
+            throw new AssociationGeometryMismatch(false, $"Associated component {item.Uid:X16} has no navigation geometry.");
+        }
+
         private ResolvedSign? ResolveSign(SignIdentity id, HashSet<MapObjectKey> missing)
         {
             if (objects.Item(id.Uid) is not {} source)
@@ -140,12 +154,13 @@ internal static class AssociatedSignProjection
             if (id.Locator >= 0 && source is Prefab)
             {
                 if (objects.Component(id.Uid, missing) is not Prefab prefab) return null;
-                var locator = data.GetPrefabSignLocator(prefab, id.Locator);
+                var locator = data.FindPrefabSignLocator(prefab, id.Locator) ?? throw new AssociationGeometryMismatch(false,
+                    $"Cached sign locator {id} is absent from its native PPD.");
                 var sign = data.SpeedLimits.ReadSign(locator) ??
                     new(id.ToString(), locator.Position, locator.Direction, false, new());
                 return new(id, locator.Model, sign);
             }
-            throw new NavigationContractException($"Associated sign {id} has source type {source.ItemType}.");
+            throw new AssociationGeometryMismatch(false, $"Associated sign {id} has source type {source.ItemType}.");
         }
 
         private void CollectPrefabDependencies(ulong uid, HashSet<MapObjectKey> missing,

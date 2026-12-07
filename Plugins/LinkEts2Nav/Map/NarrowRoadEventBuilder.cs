@@ -28,8 +28,8 @@ public static class NarrowRoadEventBuilder
                 if(previous.Length!=1)break;
                 var geometry=previous[0].Geometry;
                 if(geometry.StartNodeUid==entry.StartNodeUid)
-                    geometry=geometry with{StartNodeUid=geometry.EndNodeUid,EndNodeUid=geometry.StartNodeUid,Points=geometry.Points.Reverse().ToArray()};
-                entryAlong-=geometry.Points.Zip(geometry.Points.Skip(1)).Sum(p=>(double)Vector3.Distance(p.First,p.Second));
+                    geometry=geometry with{StartNodeUid=geometry.EndNodeUid,EndNodeUid=geometry.StartNodeUid};
+                entryAlong-=RouteGeometry.Length(geometry);
                 entry=geometry;seen.Add(entry.Id);
             }
             string id=string.Create(CultureInfo.InvariantCulture,$"narrow-road:{entry.Id}:{entry.StartNodeUid:X16}:{entry.EndNodeUid:X16}:{entryAlong:F1}");
@@ -43,7 +43,7 @@ public static class NarrowRoadEventBuilder
                     ||road.Geometry.StartNodeUid==edge.EndNodeUid&&road.Geometry.EndNodeUid==edge.StartNodeUid);
             if(!narrow||previousEnd!=edge.StartNodeUid)Finish();
             if(narrow&&first is null){first=edge;start=along;}
-            along+=edge.Points.Zip(edge.Points.Skip(1)).Sum(p=>(double)Vector3.Distance(p.First,p.Second));
+            along+=RouteGeometry.Length(edge);
             previousEnd=edge.EndNodeUid;
         }
         Finish();return result;

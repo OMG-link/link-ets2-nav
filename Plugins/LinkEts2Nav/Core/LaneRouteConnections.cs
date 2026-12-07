@@ -19,7 +19,7 @@ public static class LaneRouteConnections
         if(adjacent&&gap<=NativeSeamMeters)return(true,true,false);
         bool same=a.ExitLaneCount==b.EntryLaneCount&&a.ExitOrder==b.EntryOrder;
         if(!adjacent)return(true,same,!same&&a.ExitLaneCount==b.EntryLaneCount);
-        var before=new LanePolyline(a.Points);var after=new LanePolyline(b.Points);
+        var before=new LanePolyline(a.Points, a.SegmentStarts);var after=new LanePolyline(b.Points, b.SegmentStarts);
         var heading=before.Heading(before.Length);var delta=b.Points[0]-a.Points[^1];
         bool parallel=a.ExitLaneCount==b.EntryLaneCount&&Math.Abs(delta.Y)<=.5
             &&Math.Abs(Vector3.Dot(delta,heading))<=1&&gap<=6*Math.Max(1,Math.Abs(a.ExitOrder-b.EntryOrder))

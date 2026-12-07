@@ -14,7 +14,7 @@ public static class PrefabPathGeometry
     {
         if (descriptor.NavCurves.Count == 0 || !PrefabPlacement.TryCreate(prefab, descriptor, out var placement)) yield break;
         var nodes = placement.ControlNodes;
-        var curves = descriptor.NavCurves;
+        var sampling = new SampledGeometry?[descriptor.NavCurves.Count];
         var targets = nodes.SelectMany(node => node.OutputLines).Where(index => index >= 0).ToHashSet();
         var searches = nodes.SelectMany(node => node.InputLines).Where(index => index >= 0).Distinct()
             .ToDictionary(index => index, index => PrefabCurvePathfinder.FindEach(descriptor, index, targets, prefab.Uid));
@@ -27,26 +27,14 @@ public static class PrefabPathGeometry
             {
                 int start = nodes[from].InputLines[input], end = nodes[to].OutputLines[output];
                 if (start < 0 || end < 0 || !searches[start].TryGetValue(end, out var chain)) continue;
-                var points = Sample(prefab, descriptor, placement, from, to, chain);
+                var points = Passage(sampling, placement, descriptor, chain, prefab, from, to);
                 paths.Add(new(prefab.Uid, prefab.Nodes[from].Uid, prefab.Nodes[to].Uid, input, output,
-                    0, 0, 0, 0, chain, points, 0) { CurveStartPointIndices = CurveStarts(curves, chain) });
+                    0, 0, 0, 0, chain, points, points.Length) { CurveStartPointIndices = points.CurveStarts });
             }
             if (paths.Count != 0)
                 yield return new($"prefab:{prefab.Uid:X16}:{from}:{to}", prefab.Nodes[from].Uid, prefab.Nodes[to].Uid,
-                    paths[0].Points) { LanePaths = paths };
+                    paths[0].Points) { LanePaths = paths, SegmentStarts = paths[0].SegmentStarts };
         }
-    }
-
-    private static IReadOnlyList<int> CurveStarts(IReadOnlyList<NavCurve> curves, IReadOnlyList<int> chain)
-    {
-        var result = new int[chain.Count];
-        int offset = 0;
-        for (int i = 0; i < chain.Count; i++)
-        {
-            result[i] = offset;
-            offset += Math.Clamp((int)Math.Ceiling(curves[chain[i]].Length / 3), 4, 256) + 1;
-        }
-        return result;
     }
 
     internal static (IReadOnlyList<RouteEdge> Paths, NativeLaneGeometry? Geometry) BuildNavigation(
@@ -60,6 +48,7 @@ public static class PrefabPathGeometry
         if(descriptor.NavCurves.Count==0)return ([], null);
         if(!PrefabPlacement.TryCreate(prefab,descriptor,out var placement))return ([], null);
         var control=placement.ControlNodes;var curves=descriptor.NavCurves;
+        var sampling = new SampledGeometry?[descriptor.NavCurves.Count];
         var targets=control.SelectMany(n=>n.OutputLines).Where(i=>i!=-1).ToHashSet();
         var searches=control.SelectMany(n=>n.InputLines).Where(i=>i!=-1).Distinct()
             .ToDictionary(i=>i,i=>PrefabCurvePathfinder.FindEach(descriptor,i,targets,prefab.Uid));
@@ -103,33 +92,26 @@ public static class PrefabPathGeometry
             var entryOrder=entryOrders[from];var exitOrder=exitOrders[to];
             var candidates=new List<PrefabLanePath>();
             PrefabLanePath? representative=null;
-            float leastCost=float.PositiveInfinity;
             for(int input=0;input<control[from].InputLines.Length;input++)
             for(int output=0;output<control[to].OutputLines.Length;output++)
             {
                 int start=control[from].InputLines[input],end=control[to].OutputLines[output];
                 if(start==-1||end==-1||!searches[start].TryGetValue(end,out var chain))continue;
-                var lanePoints=Sample(prefab,descriptor,placement,from,to,chain);
+                var lanePoints = Passage(sampling, placement, descriptor, chain, prefab, from, to);
                 var path=new PrefabLanePath(prefab.Uid,prefab.Nodes[from].Uid,prefab.Nodes[to].Uid,input,output,
                     entryOrder[input],exitOrder[output],entryOrder.Count,exitOrder.Count,chain,lanePoints,
-                    lanePoints.Zip(lanePoints.Skip(1)).Sum(p=>(double)Vector3.Distance(p.First,p.Second)))
-                    {NativeGeometry=nativeGeometry,CurveStartPointIndices=CurveStarts(curves,chain),CurveBlinkers=chain.Select(i=>(LaneBlinker)(int)curves[i].Blinker).ToArray(),
+                    lanePoints.Length)
+                    {NativeGeometry=nativeGeometry,CurveStartPointIndices=lanePoints.CurveStarts,CurveBlinkers=chain.Select(i=>(LaneBlinker)(int)curves[i].Blinker).ToArray(),
                         NativeBranchSignal=laneSignals.GetValueOrDefault((prefab.Nodes[from].Uid,input,prefab.Nodes[to].Uid,output))};
                 candidates.Add(path);
-                float cost=0;
-                foreach(int index in chain)cost+=curves[index].Length;
-                if(cost<leastCost)
-                {
-                    leastCost=cost;
-                    representative=path;
-                }
+                if (representative is null || path.LengthMeters < representative.LengthMeters)
+                    representative = path;
             }
             if(representative is null)continue;
             var indices=representative.CurveIndices;
-            var alternatives=ProjectionLanes(representative,candidates,from==to);
             result.Add(new($"prefab:{prefab.Uid:X16}:{from}:{to}",prefab.Nodes[from].Uid,prefab.Nodes[to].Uid,representative.Points)
                 {LaneConnections=laneConnections,LanePaths=candidates.ToArray(),Junction=junction,
-                    ControlPositions=(prefab.Nodes[from].Position,prefab.Nodes[to].Position),ProjectionLanes=alternatives,
+                    ControlPositions=(prefab.Nodes[from].Position,prefab.Nodes[to].Position),SegmentStarts=representative.SegmentStarts,
                     IsMinorStraight=junction.IsMinorPassage((from+prefab.Origin)%count,(to+prefab.Origin)%count),
                     ForkInfo=forks.GetValueOrDefault(prefab.Nodes[from].Uid),
                     NativeCurveSpans=indices.Zip(representative.CurveStartPointIndices,(curve,start)=>new PrefabCurveSpan(curve,start)).ToArray(),
@@ -139,79 +121,17 @@ public static class PrefabPathGeometry
         return (result, nativeGeometry);
     }
 
-    internal static RouteEdge WithObservedLane(RouteEdge edge,PrefabLanePath lane)
+    internal static RouteEdge WithReferenceLane(RouteEdge edge,PrefabLanePath lane)
     {
         var geometry=lane.NativeGeometry!;
         var entry=geometry.Curves.First(c=>c.Index==lane.CurveIndices[0]).StartTangent;
         var exit=geometry.Curves.First(c=>c.Index==lane.CurveIndices[^1]).EndTangent;
-        return edge with {Points=lane.Points,ObservedLane=lane,
+        return edge with {Points=lane.Points,
             NativeCurveSpans=lane.CurveIndices.Zip(lane.CurveStartPointIndices,(c,i)=>new PrefabCurveSpan(c,i)).ToArray(),
             NativeEntryTangent=Vector3.Normalize(entry),NativeExitTangent=Vector3.Normalize(exit),
-            ProjectionLanes=ProjectionLanes(lane,edge.LanePaths,true)};
+            SegmentStarts=lane.SegmentStarts};
     }
 
-    private static (PrefabLanePath Lane,double[]? Stations)[] ProjectionLanes(PrefabLanePath representative,
-        IReadOnlyList<PrefabLanePath> lanes,bool sameInterface)
-    {
-        if(lanes.Count<2)return [];
-        var reference=new LanePolyline(representative.Points);
-        return lanes.Where(l=>!ReferenceEquals(l,representative)).Select(l=>
-        {
-            var stations=ParallelStations(reference,l);
-            if(sameInterface && stations is null)stations=SharedSuffixStations(reference,representative,l);
-            return (Lane:l,Stations:stations);
-        }).Where(l=>sameInterface || l.Stations is not null).ToArray();
-    }
-
-    // On a common directed suffix every remaining curve and exit is identical.
-    // Its native station stays valid even when the two prefixes have different lengths.
-    private static double[]? SharedSuffixStations(LanePolyline reference,PrefabLanePath selected,PrefabLanePath other)
-    {
-        int count=0;
-        while(count<Math.Min(selected.CurveIndices.Count,other.CurveIndices.Count)
-            && selected.CurveIndices[^(count+1)]==other.CurveIndices[^(count+1)])count++;
-        if(count==0)return null;
-        int a=selected.CurveStartPointIndices[^count],b=other.CurveStartPointIndices[^count];
-        if(reference.Points.Count-a!=other.Points.Count-b)return null;
-        var stations=Enumerable.Repeat(double.NaN,other.Points.Count).ToArray();
-        double remaining=0;
-        for(int i=other.Points.Count-1;i>=b;i--)
-        {
-            int k=a+i-b;
-            if(Vector3.Distance(reference.Points[k],other.Points[i])>LaneRouteConnections.NativeSeamMeters
-                || Math.Abs(reference.Length-reference.Along[k]-remaining)>LaneRouteConnections.NativeSeamMeters)return null;
-            stations[i]=reference.Along[k];
-            if(i>b)remaining+=Vector3.Distance(other.Points[i-1],other.Points[i]);
-        }
-        return stations;
-    }
-
-    // Only a lateral translation that still fits at every vertex in both sampled
-    // chains gives the lanes a common longitudinal coordinate. Between vertices
-    // the two polylines interpolate linearly in measured arc length. The PPD port
-    // seam tolerance covers map sampling and floating-point world coordinates.
-    private static double[]? ParallelStations(LanePolyline reference,PrefabLanePath lane)
-    {
-        const double seam=LaneRouteConnections.NativeSeamMeters;
-        if(Math.Abs(reference.Length-lane.LengthMeters)>seam)return null;
-        var line=new LanePolyline(lane.Points);
-        var shift=line.Points[0]-reference.Points[0];
-        if(Math.Abs(shift.Y)>seam||Math.Abs(Vector3.Dot(shift,reference.Heading(0)))>seam)return null;
-        bool Fits(double at)=>Vector3.Distance(reference.At(at)+shift,line.At(at))<=seam;
-        if(!reference.Along.All(Fits)||!line.Along.All(Fits))return null;
-
-        // Both ports are exact mileage anchors. Interior stations come from the
-        // translated native samples projected onto the reference at this visit.
-        var stations=new double[line.Points.Count];
-        stations[^1]=reference.Length;
-        for(int i=1;i<stations.Length-1;i++)
-        {
-            double at=line.Along[i];
-            stations[i]=reference.Project(line.Points[i]-shift,Math.Max(0,at-seam),Math.Min(reference.Length,at+seam)).Along;
-            if(stations[i]<stations[i-1])return null;
-        }
-        return stations;
-    }
     private static NativeLaneGeometry BuildNativeGeometry(ulong prefabUid,PrefabDescriptor descriptor,PrefabPlacement placement)
     {
         // Access projection disconnects forbidden curves from all links and ports.
@@ -246,61 +166,44 @@ public static class PrefabPathGeometry
         };
     }
 
-    private static Vector3[] Sample(Prefab prefab,PrefabDescriptor descriptor,PrefabPlacement placement,
-        int from,int to,IReadOnlyList<int> chain)
+    private static CurveChainGeometry Passage(SampledGeometry?[] samples, PrefabPlacement placement,
+        PrefabDescriptor descriptor, IReadOnlyList<int> chain, Prefab prefab, int from, int to)
     {
-        var curves=descriptor.NavCurves;var control=placement.ControlNodes;
-            var points = new List<Vector3>();
-            foreach (int index in chain)
-            {
-                foreach (var point in SampleCurve(curves[index], placement))
-                    points.Add(point);
-            }
-            if (points.Count < 2) throw Unsupported("passage geometry has fewer than two points");
-            // Grade the actual sampled lane chain, never an invented node-to-node edge.
-            // Arc-length interpolation also handles curved/sloping native geometry.
-            double total = 0;
-            var along = new double[points.Count];
-            for (int i = 1; i < points.Count; i++)
-                along[i] = total += Vector3.Distance(points[i - 1], points[i]);
-            if (!double.IsFinite(total) || total <= .001)
-                throw Unsupported($"passage geometry has unusable sampled length {total} m");
-            float startHeight = prefab.Nodes[from].Position.Y - placement.ToWorld(control[from].Position).Y;
-            float endHeight = prefab.Nodes[to].Position.Y - placement.ToWorld(control[to].Position).Y;
-            for (int i = 0; i < points.Count; i++)
-            {
-                var point = points[i];
-                point.Y += startHeight + (endHeight - startHeight) * (float)(along[i] / total);
-                if (!Finite(point)) throw Unsupported($"graded sample {i} has nonfinite coordinates");
-                points[i] = point;
-            }
-        return points.ToArray();
+        SampledGeometry Resolve(int index)
+        {
+            if (samples[index] is { } existing) return existing;
+            var curve = descriptor.NavCurves[index];
+            var created = CurveGeometry(curve, placement, Math.Clamp((int)Math.Ceiling(curve.Length / 3), 4, 256));
+            return samples[index] = created;
+        }
 
-        NotSupportedException Unsupported(string reason)
-            =>new($"Prefab {prefab.Uid:X16}, interfaces {prefab.Nodes[from].Uid:X16} to {prefab.Nodes[to].Uid:X16}, curves [{string.Join(',',chain)}]: {reason}.");
+        var geometry = new CurveChainGeometry(chain.Select(Resolve).ToArray());
+        if (!double.IsFinite(geometry.Length) || geometry.Length <= .001)
+            throw new NavigationContractException($"Prefab {prefab.Uid:X16}, interfaces {prefab.Nodes[from].Uid:X16} " +
+                $"to {prefab.Nodes[to].Uid:X16}, curves [{string.Join(',', chain)}]: unusable sampled length {geometry.Length} m.");
+        return geometry;
     }
 
-    // All permitted passage variants use these same XZ samples. Grading of the
-    // chosen passage only adjusts Y. Each returned array is a separate polyline.
     internal static Vector3[] SampleCurve(NavCurve curve, PrefabPlacement placement)
+        => CurveGeometry(curve, placement, Math.Clamp((int)Math.Ceiling(curve.Length / 3), 4, 256)).ToArray();
+
+    internal static UniformCurveGeometry CurveGeometry(NavCurve curve, PrefabPlacement placement, int intervals)
     {
+        var start = curve.StartPosition;
+        var end = curve.EndPosition;
         var startDirection = Vector3.Transform(-Vector3.UnitZ, curve.StartRotation);
         var endDirection = Vector3.Transform(-Vector3.UnitZ, curve.EndRotation);
-        int samples = Math.Clamp((int)Math.Ceiling(curve.Length / 3), 4, 256);
-        var points = new Vector3[samples + 1];
-        for (int i = 0; i <= samples; i++)
+        float length = curve.Length;
+        return new(intervals, index =>
         {
-            float t = (float)i / samples, t2 = t * t, t3 = t2 * t;
-            var position = (2*t3 - 3*t2 + 1)*curve.StartPosition
-                + (t3 - 2*t2 + t)*startDirection*curve.Length
-                + (-2*t3 + 3*t2)*curve.EndPosition
-                + (t3 - t2)*endDirection*curve.Length;
-            points[i] = placement.ToWorld(position);
-            if (!Finite(points[i]))
+            float t = (float)index / intervals, t2 = t * t, t3 = t2 * t;
+            var position = placement.ToWorld((2*t3 - 3*t2 + 1)*start
+                + (t3 - 2*t2 + t)*startDirection*length
+                + (-2*t3 + 3*t2)*end
+                + (t3 - t2)*endDirection*length);
+            if (!float.IsFinite(position.X) || !float.IsFinite(position.Y) || !float.IsFinite(position.Z))
                 throw new NavigationContractException($"PPD curve at t={t} has nonfinite sampled coordinates.");
-        }
-        return points;
+            return position;
+        });
     }
-
-    private static bool Finite(Vector3 p)=>float.IsFinite(p.X)&&float.IsFinite(p.Y)&&float.IsFinite(p.Z);
 }

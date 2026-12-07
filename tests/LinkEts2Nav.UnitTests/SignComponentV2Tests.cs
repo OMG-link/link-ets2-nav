@@ -60,7 +60,7 @@ public sealed class SignComponentV2Tests
     }
 
     [Fact]
-    public void PrefabReferencesUseTheInstancePassageGrade()
+    public void PrefabReferencesUseOnlyThePlacedNativeHeight()
     {
         var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, -MathF.PI / 2);
         var descriptor = new TruckLib.Models.Ppd.PrefabDescriptor
@@ -81,14 +81,11 @@ public sealed class SignComponentV2Tests
             Nodes = [new TruckLib.ScsMap.Node { Uid = 21, Position = P(0) },
                 new TruckLib.ScsMap.Node { Uid = 22, Position = P(30, 20) }]
         };
-        Assert.True(PrefabPlacement.TryCreate(prefab, descriptor, out var placement));
-        var ungraded = new SignOwnershipGeometry([new(PrefabPathGeometry.SampleCurve(descriptor.NavCurves[0], placement))]);
-        var sign = Sign(P(15, 10));
-        Assert.Null(ungraded.Reference(sign));
-        var graded = SignOwnershipGeometry.Prefab(PrefabPathGeometry.BuildSignPaths(prefab, descriptor));
-        var reference = Assert.IsType<SignReference>(graded.Reference(sign));
+        var geometry = SignOwnershipGeometry.Prefab(PrefabPathGeometry.BuildSignPaths(prefab, descriptor));
+        Assert.Null(geometry.Reference(Sign(P(15, 10))));
+        var reference = Assert.IsType<SignReference>(geometry.Reference(Sign(P(15))));
         Assert.Equal(0, reference.Curve);
-        Assert.Equal(10, reference.Position.Y, 4);
+        Assert.Equal(0, reference.Position.Y, 4);
     }
 
     [Fact]
@@ -173,7 +170,7 @@ public sealed class SignComponentV2Tests
         var road = new RouteEdge("0000000000000001", 10, 11, [P(0, z: 20), P(50, z: 20)]);
         var reference = road with { Points = [P(0), P(50)] };
         var actualLane = Lane(2, 2, [P(0, z: 20), P(50, z: 20)]);
-        reference = reference with { ProjectionLanes = [(actualLane, null)] };
+        reference = reference with { LanePaths = [actualLane] };
         var projection = new DirectedSignEvents([]);
         projection.UseRouteReference(reference);
         projection.Add(new("speed", 25, P(25), new(SetKph: 40)));

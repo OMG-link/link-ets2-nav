@@ -168,10 +168,12 @@ public sealed class SpeedLimitDefinitionReader
         }
         return new(roads,placedSigns.ToArray(),regions,limits,null);
     }
-    internal static Vector3[] SampleRoadReference(Road road)
+    internal static Vector3[] SampleRoadReference(Road road) => RoadReference(road).ToArray();
+
+    private static SampledGeometry RoadReference(Road road)
     {
         int count = Math.Clamp((int)Math.Ceiling(road.Length / 5), 16, 256);
-        return Enumerable.Range(0, count + 1).Select(i => road.InterpolateCurve((float)i / count).Position).ToArray();
+        return new UniformCurveGeometry(count, i => road.InterpolateCurve((float)i / count).Position);
     }
 
     internal void PrepareSignText(Sign sign)
@@ -366,8 +368,8 @@ public sealed class SpeedLimitDefinitionReader
         if (!double.IsFinite(width) || width <= 0)
             throw InvalidRoad(road, $"invalid estimated lane width {width:G9}");
 
-        var points = Array.AsReadOnly(SampleRoadReference(road));
-        var reverse = new ReversePointView(points);
+        var points = RoadReference(road);
+        var reverse = new ReversedGeometry(points);
         var forwardLayout = road.LeftHandTraffic ? l : r;
         var backwardLayout = road.LeftHandTraffic ? r : l;
         bool singleTrack = SingleTrack(left.Lanes) && SingleTrack(right.Lanes);
@@ -376,7 +378,7 @@ public sealed class SpeedLimitDefinitionReader
 
         bool SingleTrack(object[] lanes) => lanes.Length > 0 && lanes.All(lane => singleTrackLanes.Contains(Link(lane)));
 
-        DirectedRoad Direction(RoadSideLayout side, IReadOnlyList<Vector3> view)
+        DirectedRoad Direction(RoadSideLayout side, SampledGeometry view)
         {
             RoadLaneRange? range = side.Centers.Length > 0
                 ? new(side.Centers.Min() - width / 2, side.Centers.Max() + width / 2)

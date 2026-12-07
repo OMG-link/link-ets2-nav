@@ -61,95 +61,76 @@ public sealed class NativeReturnPassageTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void ParallelServiceLanesUsePhysicalMileageBetweenTheirOwnPorts(bool sameInterface)
+    public void ParallelServiceLanesLocateTheSameVisitAndUseFixedMileage(bool sameInterface)
     {
-        var passage=ServiceLanes(sameInterface);var approach=new RouteEdge("approach",5,10,[new(32,0,10),new(32,0,0)]);
-        var onward=new RouteEdge("onward",passage.EndNodeUid,20,[new(32,0,-40),new(32,0,-70)]);
-        RouteEdge[] route=[approach,passage,onward];var matcher=new DirectedPathMatcher();
-        Assert.Equal(40,RouteGeometry.Length(passage),4);
-        Assert.Equal(0,passage.NativeCurveSpans[0].PointIndex);
-        foreach(var lane in passage.LanePaths)
+        var passage = ServiceLanes(sameInterface);
+        var approach = new RouteEdge("approach", 5, 10, [new(32, 0, 10), new(32, 0, 0)]);
+        var onward = new RouteEdge("onward", passage.EndNodeUid, 20, [new(32, 0, -40), new(32, 0, -70)]);
+        RouteEdge[] route = [approach, passage, onward];
+        var matcher = new DirectedPathMatcher();
+        Assert.Equal(40, RouteGeometry.Length(passage), 4);
+        Assert.Equal(0, passage.NativeCurveSpans[0].PointIndex);
+        foreach (var lane in passage.LanePaths)
+        foreach (float meters in new[] { 8f, 20f, 32f })
         {
-            float x=lane.Points[0].X;
-            foreach(float meters in new[]{0f,8f,20f,32f,40f})
-            {
-                var vehicle=new Vector3(x,0,-meters);
-                Assert.Equal(10+meters,matcher.ProjectDistance(vehicle,-Vector3.UnitZ,route)!.Value,3);
-                var camera=matcher.Match(vehicle,-Vector3.UnitZ,new("after",new(32,0,-45),-Vector3.UnitZ),route,true);
-                Assert.Equal(CameraApproach.RouteAhead,camera.Approach);
-                Assert.Equal(45-meters,camera.RoadDistanceMeters!.Value,3);
-            }
+            var vehicle = new Vector3(lane.Points[0].X, 0, -meters);
+            Assert.Equal(1, matcher.LocateVisit(vehicle, -Vector3.UnitZ, route));
+            Assert.Equal(10 + meters, RouteGeometry.ProjectStation(route, 1, vehicle)!.Value, 3);
         }
-        Assert.Equal(55,matcher.ProjectDistance(new(32,0,-45),-Vector3.UnitZ,route)!.Value,3);
-        Assert.Null(matcher.ProjectDistance(new(32,0,-20),Vector3.UnitZ,route));
-        Assert.Null(matcher.ProjectDistance(new(32,5,-20),-Vector3.UnitZ,route));
-        Assert.Null(matcher.ProjectDistance(new(32,0,-41),-Vector3.UnitZ,[passage]));
-        var actions=new NavigationManeuverDetector().FindSequence([passage],0,[passage],out double confirmed);
-        Assert.DoesNotContain(actions,a=>a.Kind==ManeuverKind.UTurn);
-        Assert.Equal(40,confirmed,3);
+        Assert.Null(matcher.LocateVisit(new(32, 0, -20), Vector3.UnitZ, route));
+        Assert.Null(matcher.LocateVisit(new(32, 5, -20), -Vector3.UnitZ, route));
+        Assert.Null(matcher.LocateVisit(new(32, 0, -41), -Vector3.UnitZ, [passage]));
+        var actions = new NavigationManeuverDetector().FindSequence([passage], 0, [passage], out double confirmed);
+        Assert.DoesNotContain(actions, action => action.Kind == ManeuverKind.UTurn);
+        Assert.Equal(40, confirmed, 3);
     }
 
     [Fact]
-    public void CommonSdkInterfaceAndSharedFinalCurveCannotIdentifyMileageAfterALongerDetour()
+    public void LongerReturnUsesTheSameReferenceAndExitMileage()
     {
-        var passage=ServiceLanes(true,detour:true);var matcher=new DirectedPathMatcher();
-        Assert.Equal(new[]{40d,70d},passage.LanePaths.Select(l=>Math.Round(l.LengthMeters)).Order());
-        // At (2,-30) the identical pose is 30 m into the short lane and 60 m into the detour.
-        Assert.Null(matcher.ProjectDistance(new(2,0,-30),-Vector3.UnitZ,[passage]));
-        Assert.Null(matcher.ProjectDistance(new(32,0,-5),-Vector3.UnitZ,[passage]));
-        Assert.Equal(5,matcher.ProjectDistance(new(2,0,-5),-Vector3.UnitZ,[passage])!.Value,3);
+        var passage = ServiceLanes(true, detour: true, sharedSuffix: true);
+        var onward = new RouteEdge("prefab:99:0:1", 10, 20, [new(2, 0, -40), new(42, 0, -40)]);
+        using var source = new RoadPathSource(new TruckLib.ScsMap.Map(), [passage, onward]);
+        var sdk = RouteSnapshot.Parse([new(10, 1000, 50), new(10, 400, 20), new(20, 0, 0)], DateTimeOffset.UnixEpoch);
+        var baseline = Assert.Single(source.GetRouteComponents(sdk));
+        var outer = source.MatchRouteVisit(new(32, 0, -5), -Vector3.UnitZ, sdk);
+        Assert.Same(baseline, outer.Path);
+        Assert.Equal(0, outer.Visit);
+        Assert.Equal(5, outer.AlongMeters!.Value, 3);
+        Assert.Equal(40, RouteGeometry.Length(outer.Path[0]), 3);
+        Assert.Equal(new[] { 0, 3 }, outer.Path[0].NativeCurveSpans.Select(span => span.CurveIndex));
+        var camera = source.MatchCamera(new(32, 0, -5), -Vector3.UnitZ,
+            new("after-exit", new(17, 0, -40), Vector3.UnitX), sdk, RouteAvailability.Available);
+        Assert.Equal(CameraApproach.RouteAhead, camera.Approach);
+        Assert.Equal(50, camera.RoadDistanceMeters!.Value, 3);
+        var tail = source.MatchRouteVisit(new(2, 0, -30), -Vector3.UnitZ, sdk);
+        Assert.Same(baseline, tail.Path);
+        Assert.Equal(30, tail.AlongMeters!.Value, 3);
+        var after = source.MatchRouteVisit(new(17, 0, -40), Vector3.UnitX, sdk, 1);
+        Assert.Same(baseline, after.Path);
+        Assert.Equal(1, after.Visit);
+        Assert.Equal(55, after.AlongMeters!.Value, 3);
+        Assert.Equal(40, source.GetRouteEntry(sdk, 1)!.AlongMeters, 3);
     }
 
     [Fact]
-    public void APhysicalReturnChoiceKeepsItsGeometryAndFutureDistanceThroughTheSharedExit()
+    public void ConsecutiveVisitsUseSdkProgressAndTheSameReference()
     {
-        var passage=ServiceLanes(true,detour:true,sharedSuffix:true);
-        var onward=new RouteEdge("prefab:99:0:1",10,20,[new(2,0,-40),new(42,0,-40)]);
-        using var source=new RoadPathSource(new TruckLib.ScsMap.Map(),[passage,onward]);
-        var sdk=RouteSnapshot.Parse([new(10,1000,50),new(10,400,20),new(20,0,0)],DateTimeOffset.UnixEpoch);
-        var baseline=Assert.Single(source.GetRouteComponents(sdk));
-        var (outer,enter)=source.MatchRoutePosition(new(32,0,-5),-Vector3.UnitZ,sdk);
-        Assert.Equal(5,enter!.Value,3);Assert.NotSame(baseline,outer);
-        Assert.Equal(70,RouteGeometry.Length(outer[0]),3);
-        Assert.Equal(new[]{1,2,3},outer[0].NativeCurveSpans.Select(s=>s.CurveIndex));
-        Assert.Same(passage.LanePaths,outer[0].LanePaths);
-        Assert.Equal(1,Assert.Single(new LaneRoutePlanner().Build(outer.Take(1).ToArray()).Sections).Path.EntryLane);
-        var camera=source.MatchCamera(new(32,0,-5),-Vector3.UnitZ,
-            new("after-exit",new(17,0,-40),Vector3.UnitX),sdk,RouteAvailability.Available);
-        Assert.Equal(CameraApproach.RouteAhead,camera.Approach);Assert.Equal(80,camera.RoadDistanceMeters!.Value,3);
-        var (tail,current)=source.MatchRoutePosition(new(2,0,-30),-Vector3.UnitZ,sdk);
-        Assert.Same(outer,tail);Assert.Equal(10,RouteGeometry.Length(tail[0])-current!.Value,3);
-        var (after,downstream)=source.MatchRoutePosition(new(17,0,-40),Vector3.UnitX,sdk,1);
-        Assert.Same(outer,after);Assert.Equal(85,downstream!.Value,3);
-        Assert.Equal(40,RouteGeometry.Length(baseline[0]),3);
-        Assert.Equal(70,source.GetRouteEntry(sdk,1)!.AlongMeters,3);
-        Assert.Same(outer,source.GetRouteEntry(sdk,1)!.Route);
-
-        var (inner,_)=source.MatchRoutePosition(new(2,0,-5),-Vector3.UnitZ,sdk);
-        Assert.Equal(40,RouteGeometry.Length(inner[0]),3);
-        Assert.Same(outer,source.MatchRoutePosition(new(32,0,-5),-Vector3.UnitZ,sdk).Path);
-        source.ResetObservedLanes();
-        var (fresh,station)=source.MatchRoutePosition(new(2,0,-30),-Vector3.UnitZ,sdk);
-        Assert.Same(baseline,fresh);Assert.Equal(10,RouteGeometry.Length(fresh[0])-station!.Value,3);
+        var passage = ServiceLanes(true, detour: true, sharedSuffix: true);
+        using var source = new RoadPathSource(new TruckLib.ScsMap.Map(), [passage]);
+        var sdk = RouteSnapshot.Parse([new(10, 1000, 50), new(10, 400, 20), new(10, 0, 0)], DateTimeOffset.UnixEpoch);
+        var first = source.MatchRouteVisit(new(32, 0, -8), -Vector3.UnitZ, sdk);
+        Assert.Equal(0, first.Visit);
+        Assert.Equal(8, first.AlongMeters!.Value, 3);
+        var repeated = source.MatchRouteVisit(new(2, 0, -8), -Vector3.UnitZ, sdk, 1);
+        Assert.Equal(1, repeated.Visit);
+        Assert.Same(first.Path, repeated.Path);
+        Assert.Equal(new[] { 0, 1 }, source.SourceNodeIndices(repeated.Path));
+        Assert.Equal(48, repeated.AlongMeters!.Value, 3);
     }
 
     [Fact]
-    public void ConsecutiveVisitsToTheSameSdkReturnCanChooseDifferentNativeLanes()
-    {
-        var passage=ServiceLanes(true,detour:true,sharedSuffix:true);
-        using var source=new RoadPathSource(new TruckLib.ScsMap.Map(),[passage]);
-        var sdk=RouteSnapshot.Parse([new(10,1000,50),new(10,400,20),new(10,0,0)],DateTimeOffset.UnixEpoch);
-        var first=source.MatchRoutePosition(new(32,0,-8),-Vector3.UnitZ,sdk);
-        Assert.Equal(8,first.AlongMeters!.Value,3);
-        var repeated=source.MatchRoutePosition(new(2,0,-8),-Vector3.UnitZ,sdk,1);
-        Assert.Equal(1,source.FirstLiveVisit(repeated.Path,1));
-        Assert.Equal(new[]{1,0},repeated.Path.Select(e=>e.ObservedLane!.EntryLane));
-        Assert.Equal(new[]{0,1},source.SourceNodeIndices(repeated.Path));
-        Assert.Equal(78,repeated.AlongMeters!.Value,3);
-    }
-
-    [Fact]
-    public void AnAmbiguousComponentDoesNotRememberTheObservedBranch()
+    public void AnAmbiguousComponentRemainsPendingUntilSdkProgressIdentifiesTheVisit()
     {
         var passage=ServiceLanes(true,detour:true,sharedSuffix:true);
         var distant=new RouteEdge("prefab:99:0:1",90,91,[new(200,0,0),new(200,0,-50)]);
@@ -173,15 +154,16 @@ public sealed class NativeReturnPassageTests
         var approach=new RouteEdge("prefab:99:0:1",90,10,[new(32,0,10),new(32,0,-10)]);
         using var source=new RoadPathSource(new TruckLib.ScsMap.Map(),[approach,passage]);
         var sdk=RouteSnapshot.Parse([new(90,200,20),new(10,100,10),new(10,0,0)],DateTimeOffset.UnixEpoch);
-        source.MatchRoutePosition(new(32,0,-5),-Vector3.UnitZ,sdk);
-        Assert.Null(source.GetRouteEntry(sdk,1)!.Route[1].ObservedLane);
-        var inside=source.MatchRoutePosition(new(32,0,-17),-Vector3.UnitZ,sdk,1);
-        Assert.Equal(1,inside.Path[1].ObservedLane!.EntryLane);
+        var approachMatch = source.MatchRouteVisit(new(32, 0, -5), -Vector3.UnitZ, sdk);
+        Assert.Equal(0, approachMatch.Visit);
+        var inside = source.MatchRouteVisit(new(32, 0, -17), -Vector3.UnitZ, sdk, 1);
+        Assert.Same(approachMatch.Path, inside.Path);
+        Assert.Equal(1, inside.Visit);
         Assert.Equal(37,inside.AlongMeters!.Value,3);
     }
 
     [Fact]
-    public void ObservedLaneVariantsShareVisitRangesAfterSwitchingLanesAndRebuildingTheCache()
+    public void LaneChangesShareTheSameVisitRangesUntilSdkGeometryChanges()
     {
         var passage=ServiceLanes(true,detour:true,sharedSuffix:true);
         var onward=new RouteEdge("prefab:99:0:1",10,20,[new(2,0,-40),new(42,0,-40)]);
@@ -190,7 +172,7 @@ public sealed class NativeReturnPassageTests
         var baseline=Assert.Single(source.GetRouteComponents(sdk));
         var outer=source.MatchRoutePosition(new(32,0,-5),-Vector3.UnitZ,sdk).Path;
         var inner=source.MatchRoutePosition(new(2,0,-5),-Vector3.UnitZ,sdk).Path;
-        Assert.NotSame(outer,inner);
+        Assert.Same(outer,inner);
         Assert.Same(baseline.SourceNodeRanges,outer.SourceNodeRanges);
         Assert.Same(baseline.SourceNodeRanges,inner.SourceNodeRanges);
         Assert.Same(inner,source.GetRouteEntry(sdk,0)!.Route);
@@ -203,7 +185,7 @@ public sealed class NativeReturnPassageTests
     }
 
     [Fact]
-    public void NonreturningNativeVisitsUseObservedLanesOnlyForMappedRoundabouts()
+    public void OrdinaryPrefabAndRoundaboutBothLocateNonReferenceLanes()
     {
         var passage=ServiceLanes(false,detour:true);
         var ring=new RoundaboutStructure("mapped",[42],[],[],1,[]);
@@ -212,15 +194,15 @@ public sealed class NativeReturnPassageTests
         var vehicle=new Vector3(32,0,-5);
         using var ordinary=new RoadPathSource(window);
         Assert.Same(ordinary.GetRouteComponents(sdk)[0],ordinary.GetRouteEntry(sdk,0)!.Route);
-        Assert.Null(ordinary.MatchRoutePosition(vehicle,-Vector3.UnitZ,sdk).AlongMeters);
+        Assert.Equal(5,ordinary.MatchRoutePosition(vehicle,-Vector3.UnitZ,sdk).AlongMeters!.Value,3);
         using var mapped=new RoadPathSource(window with{RoadStructures=new Dictionary<ulong,RoundaboutStructure>{{42,ring}}});
         var projected=mapped.MatchRoutePosition(vehicle,-Vector3.UnitZ,sdk);
         Assert.Equal(5,projected.AlongMeters!.Value,3);
-        Assert.Equal(70,RouteGeometry.Length(projected.Path[0]),3);
+        Assert.Equal(40,RouteGeometry.Length(projected.Path[0]),3);
     }
 
     [Fact]
-    public void SessionChangeOrRouteClearReleasesThePreviouslyObservedNativeBranch()
+    public void NavigationLanePlanStaysFixedAcrossPhysicalLaneChangesAndSessionReset()
     {
         var passage=ServiceLanes(true,detour:true,sharedSuffix:true);
         var window=new NearbyMapSnapshot(new TruckLib.ScsMap.Map(),[],[],[]){PrefabPaths=[passage]};
@@ -235,16 +217,16 @@ public sealed class NativeReturnPassageTests
             return runtime.Process(input,window,now);
         }
         static int Lane(NavigationDiagnostic result)=>Assert.Single(result.LaneRoute!.Sections).Path.EntryLane;
-        Assert.Equal(1,Lane(Drive(new(32,0,-5),"first")));
-        Assert.Equal(1,Lane(Drive(new(2,0,-30),"first")));
+        Assert.Equal(0,Lane(Drive(new(32,0,-5),"first")));
+        Assert.Equal(0,Lane(Drive(new(2,0,-30),"first")));
         Assert.Equal(0,Lane(Drive(new(2,0,-30),"second")));
-        Assert.Equal(1,Lane(Drive(new(32,0,-5),"second")));
+        Assert.Equal(0,Lane(Drive(new(32,0,-5),"second")));
         Drive(new(2,0,-30),"second",RouteAvailability.None);
         Assert.Equal(0,Lane(Drive(new(2,0,-30),"second")));
     }
 
     [Fact]
-    public void RepeatedSdkVisitsKeepTheirSpeechFrameWhenAnObservedLaneChanges()
+    public void RepeatedSdkVisitsKeepTheirSpeechFrameAndRoundaboutDistancesWhenTheTruckChangesLanes()
     {
         var passage=ServiceLanes(true,detour:true,sharedSuffix:true);
         var ring=new RoundaboutStructure("test-ring",[42],[],[],1,[])
@@ -271,7 +253,7 @@ public sealed class NativeReturnPassageTests
         Assert.Equal(before.CoordinateFrame,after.CoordinateFrame);
         var next=before.Events.Single(e=>e.Id.Contains(":visit:1:")&&e.Id.Contains(":enter:"));
         var moved=after.Events.Single(e=>e.Id==next.Id);
-        Assert.Equal(40,next.AlongMeters,3);Assert.Equal(70,moved.AlongMeters,3);
+        Assert.Equal(40,next.AlongMeters,3);Assert.Equal(40,moved.AlongMeters,3);
     }
 
     [Fact]

@@ -79,12 +79,17 @@ internal sealed class SignAssociationMap(GameDataManager data, NativeMap map)
                     foreach (var node in prefab.Nodes) RequireNode(prefab, node);
                     var descriptor = data.GetPrefabNavigationDescription(prefab, resource)!;
                     if (descriptor.NavCurves.Count == 0) continue;
-                    PrefabPlacement.TryCreate(prefab, descriptor, out var placement);
-                    yield return new(prefab.Uid, descriptor.NavCurves.Select(curve =>
-                        PrefabPathGeometry.SampleCurve(curve, placement)), () => data.BuildSignOwnership(prefab, descriptor));
+                    yield return PrefabShape(prefab, descriptor, () => data.BuildSignOwnership(prefab, descriptor));
                     break;
             }
         }
+    }
+
+    internal static SignComponentShape PrefabShape(Prefab prefab, TruckLib.Models.Ppd.PrefabDescriptor descriptor,
+        Func<SignOwnershipGeometry> ownership)
+    {
+        PrefabPlacement.TryCreate(prefab, descriptor, out var placement);
+        return new(prefab.Uid, descriptor.NavCurves.Select(curve => PrefabPathGeometry.SampleCurve(curve, placement)), ownership);
     }
 
     internal static string? Resource(GameDataManager data, Prefab prefab)

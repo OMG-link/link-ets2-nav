@@ -31,7 +31,7 @@ public sealed class LaneMergeOriginClassifier
         roads=native.Where(e=>NativeLaneGraph.Prefab(e) is null).GroupBy(e=>e.EndNodeUid).ToDictionary(g=>g.Key,g=>g.ToArray());
         var paths=native.SelectMany(e=>e.LanePaths)
             .DistinctBy(p=>(p.PrefabUid,p.EntryNodeUid,p.EntryLane,p.ExitNodeUid,p.ExitLane,
-                Curves:string.Join(',',p.CurveIndices),Length:new LanePolyline(p.Points).Length)).ToArray();
+                Curves:string.Join(',',p.CurveIndices),Length:new LanePolyline(p.Points, p.SegmentStarts).Length)).ToArray();
         lanes=paths.GroupBy(p=>p.ExitNodeUid).ToDictionary(g=>g.Key,g=>g.ToArray());
         entries=paths.GroupBy(p=>(p.PrefabUid,p.EntryNodeUid)).ToDictionary(g=>g.Key,g=>g.ToArray());
         joins=paths.GroupBy(p=>(p.PrefabUid,p.ExitNodeUid)).Where(g=>g.Select(p=>p.EntryNodeUid).Distinct().Count()>1)
@@ -51,14 +51,14 @@ public sealed class LaneMergeOriginClassifier
         if(path.CurveIndices.Count==0||path.CurveIndices.Any(i=>!geometry.Curves.Any(c=>c.Index==i)))
             return Unknown("Upstream lane references unavailable native curves.");
         var births=new List<LaneMergeSourceBirth>();bool dead=false;
-        var line=new LanePolyline(path.Points);
+        var line=new LanePolyline(path.Points, path.SegmentStarts);
         foreach(var curve in geometry.Curves.Where(c=>path.CurveIndices.Contains(c.Index)&&c.MapIssue is not null))
         {
             int slot=path.CurveIndices.ToList().IndexOf(curve.Index);
             if(path.CurveStartPointIndices.Count!=path.CurveIndices.Count)return (Identity.Unknown,curve.MapIssue,[]);
             int end=slot+1<path.CurveIndices.Count?path.CurveStartPointIndices[slot+1]:path.Points.Count-1;
             if(end<0||end>=path.Points.Count)return (Identity.Unknown,curve.MapIssue,[]);
-            double suffix=line.Length-path.Points.Take(end+1).Zip(path.Points.Skip(1).Take(end)).Sum(p=>(double)System.Numerics.Vector3.Distance(p.First,p.Second));
+            double suffix = line.Length - line.Along[end];
             if(usedMin+suffix<=500)return (Identity.Unknown,curve.MapIssue,[]);
         }
         for(int i=0;i<path.CurveIndices.Count;i++)
@@ -72,8 +72,7 @@ public sealed class LaneMergeOriginClassifier
                 return Unknown("Upstream native event lacks its measured path boundary.");
             int index=path.CurveStartPointIndices[at];
             if(index<0||index>=path.Points.Count)return Unknown("Upstream native event path boundary is invalid.",MapQueryFailureKind.InvalidData);
-            double prefix=path.Points.Take(index+1).Zip(path.Points.Skip(1).Take(index)).Sum(p=>(double)System.Numerics.Vector3.Distance(p.First,p.Second));
-            double suffix=line.Length-prefix;
+            double suffix = line.Length - line.Along[index];
             // Qualification outside this query's 500m window cannot change its source.
             if(usedMin+suffix>500)continue;
             if(usedMax+suffix>500)return Unknown("Native lane event spans the cumulative 500m source boundary.",MapQueryFailureKind.Ambiguous);
@@ -97,7 +96,7 @@ public sealed class LaneMergeOriginClassifier
         Dictionary<int,PrefabLanePath[]>? projection=null;
         IReadOnlyList<int>? applicable=null;
         var steps=new List<LaneMergeSourceStep>();var births=new List<LaneMergeSourceBirth>();
-        var seedLine=ending.Points.Count>1?new LanePolyline(ending.Points):null;
+        var seedLine=ending.Points.Count>1?new LanePolyline(ending.Points, ending.SegmentStarts):null;
         System.Numerics.Vector3? queryAnchor=seedLine is not null&&double.IsFinite(endingPrefix)
             ?seedLine.At(Math.Clamp(endingPrefix,0,seedLine.Length)):null;
         MapQueryIssue? mapIssue=null;
@@ -191,8 +190,8 @@ public sealed class LaneMergeOriginClassifier
             var kept=source.Where(Main).ToArray();
             if(side.Length==0||kept.Length==0)
                 return Missing("Upstream physical predecessors have no surviving native lane identity.");
-            var sideLengths=side.Select(p=>LaneTraceDistance.Positive(new LanePolyline(p.Points).Length,$"Native lane {p.PrefabUid:X16}:{p.EntryOrder}->{p.ExitOrder}")).ToArray();
-            var keptLengths=kept.Select(p=>LaneTraceDistance.Positive(new LanePolyline(p.Points).Length,$"Native lane {p.PrefabUid:X16}:{p.EntryOrder}->{p.ExitOrder}")).ToArray();
+            var sideLengths=side.Select(p=>LaneTraceDistance.Positive(new LanePolyline(p.Points, p.SegmentStarts).Length,$"Native lane {p.PrefabUid:X16}:{p.EntryOrder}->{p.ExitOrder}")).ToArray();
+            var keptLengths=kept.Select(p=>LaneTraceDistance.Positive(new LanePolyline(p.Points, p.SegmentStarts).Length,$"Native lane {p.PrefabUid:X16}:{p.EntryOrder}->{p.ExitOrder}")).ToArray();
             double nextMax=Math.Max(a+sideLengths.Max(),b+keptLengths.Max());
             double nextMin=Math.Max(aMin+sideLengths.Min(),bMin+keptLengths.Min());
             if(nextMax>500)

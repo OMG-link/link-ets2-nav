@@ -57,17 +57,20 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null)
             bool fixedStation = projected.SignProjections!.TryReference(road, out var reference);
             if (projected.SignProjections.FixedStations && !fixedStation) break;
             double length = RouteGeometry.Length(reference);
+            LanePolyline? line = null;
+            RouteEdge? sampledRoad = null;
             foreach(var sign in projected.SignProjections.On(road))
             {
                 originals.TryGetValue(sign.SignId,out var original);
                 if(sign.Action.Urban!=true&&original?.Action.Urban!=true)continue;
-                var at = fixedStation ? null : SpeedLimitGeometry.Nearest(sign.Position, road);
+                var at = fixedStation ? null : SpeedLimitGeometry.Nearest(sign.Position,
+                    sampledRoad ??= road with { Points = SampledGeometry.Expand(road.Points) });
                 if(!fixedStation && at is not {Error:<=18,Vertical:<=3})
                 {warnings.Add("City entrance sign skipped: "+sign.SignId+"; the hookup did not match the current route geometry.");continue;}
                 onRoute.Add(sign.SignId);
                 if(sign.Action.Urban!=true||sign.Action.Unsupported||original?.TemplateOverride==true||original?.OwnershipAmbiguous==true)
                 {warnings.Add("City entrance sign skipped: "+sign.SignId+"; the rule, template, ownership or direction could not be verified.");continue;}
-                var heading = fixedStation ? new LanePolyline(reference.Points).Heading(sign.AlongMeters) : at!.Value.Heading;
+                var heading = fixedStation ? (line ??= new LanePolyline(reference.Points, reference.SegmentStarts)).Heading(sign.AlongMeters) : at!.Value.Heading;
                 float? side=original is null?null:Vector3.Cross(heading,original.Position-sign.Position).Y;
                 landmarks.Add(new(sign.SignId,road.Id,road.StartNodeUid,road.EndNodeUid,
                     along+(fixedStation || road.ObservedLane is not null ? sign.AlongMeters : at!.Value.Along),sign.Position,

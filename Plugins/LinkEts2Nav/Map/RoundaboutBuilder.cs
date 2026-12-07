@@ -10,6 +10,11 @@ public sealed record RoundaboutStructure(string Id, IReadOnlyList<ulong> PrefabU
     IReadOnlyList<RoundaboutCurveKey> Ring, IReadOnlyList<Vector3> Geometry,
     double Circularity, IReadOnlyList<RoundaboutExit> Exits)
 {
+    private readonly IReadOnlyList<Vector3> suppliedGeometry = Geometry;
+    internal IReadOnlyDictionary<RoundaboutCurveKey, RoundaboutCurve>? RingCurves { get; init; }
+    public IReadOnlyList<Vector3> Geometry => RingCurves is { } curves
+        ? RoundaboutLaneGeometry.Build(curves, Ring).Points : suppliedGeometry;
+
     public IReadOnlyList<RoundaboutEntryPort> EntryPorts { get; init; } = [];
     public IReadOnlyList<RoundaboutExitPort> ExitPorts { get; init; } = [];
     public RoundaboutBearingFrame? BearingFrame { get; init; }
@@ -92,7 +97,7 @@ public sealed class RoundaboutBuilder
             DirectionChecks.Add(check);
             if(check.OppositeWalk)continue;
             var members = ring.Select(k => graph[k].PrefabUid).OfType<ulong>().Distinct().Order().ToArray();
-            var structure = Assemble(ring, members, points, quality, cancellationToken);
+            var structure = Assemble(ring, members, quality, cancellationToken);
             if (structure is not null) return structure with{DirectionCheck=check,LaneGeometry=laneGeometry.Info};
         }
         return null;
@@ -111,19 +116,19 @@ public sealed class RoundaboutBuilder
         var check=RoundaboutDirection.Check(graph,ring,token);DirectionChecks.Add(check);
         // Explicit reviewed declarations retain authority; expose any contradiction
         // rather than silently changing the user-maintained exception database.
-        var assembled=Assemble(ring,members,points,Circularity(points),token);
+        var assembled=Assemble(ring,members,Circularity(points),token);
         return assembled is null?null:assembled with {DirectionCheck=check,LaneGeometry=laneGeometry.Info};
     }
 
     private RoundaboutStructure? Assemble(RoundaboutCurveKey[] ring, ulong[] members,
-        Vector3[] points, double quality, CancellationToken token)
+        double quality, CancellationToken token)
     {
         // Multiple lane rings of the same prefab set identify one physical roundabout.
         var id = string.Join("/", members.Select(uid => $"{uid:X16}"));
         var ports = RoundaboutPorts.Build(RingOwners(ring), ring, members, token);
         var exits = ports.Exits.Select(p => new RoundaboutExit(p.BoundaryNodeUid, p.Branches)).ToArray();
-        return new(id, members, ring, points, quality, exits)
-        { EntryPorts=ports.Entries, ExitPorts=ports.Exits, RingLength=ports.Length,
+        return new(id, members, ring, [], quality, exits)
+        { RingCurves=ring.ToDictionary(key => key, key => graph[key]), EntryPorts=ports.Entries, ExitPorts=ports.Exits, RingLength=ports.Length,
           BearingFrame=ports.Frame,InternalNodes=ports.InternalNodes };
     }
 
@@ -219,8 +224,9 @@ public sealed class RoundaboutBuilder
                 }
             }
         }
-        double distance = Math.Min(3, candidates.Min(c => Length(c.Points)) * .2);
-        return candidates.Select(c => (c.Key, Angle: Angle(tangent, Ahead(c.Points, distance) - c.Points[0])))
+        var samples = candidates.Select(candidate => (candidate.Key, Points: SampledGeometry.Expand(candidate.Points))).ToArray();
+        double distance = Math.Min(3, samples.Min(c => Length(c.Points)) * .2);
+        return samples.Select(c => (c.Key, Angle: Angle(tangent, Ahead(c.Points, distance) - c.Points[0])))
             .OrderBy(c => current.LeftHandTraffic ? -c.Angle : c.Angle)
             .ThenBy(c => c.Key.ItemUid).ThenBy(c => c.Key.CurveIndex).First().Key;
     }

@@ -46,7 +46,7 @@ public sealed class LaneMergeDetector
                     &&selected.EntryLane==m.Ending.EntryLane&&selected.ExitNodeUid==m.Ending.ExitNodeUid;
                 string id=$"lane-merge:{m.Ending.PrefabUid:X16}:{m.Ending.CurveIndices[^1]}:{m.Ending.EntryNodeUid:X16}:{m.Ending.EntryLane}:visit:{visit}";
                 if(m.Left is not null&&m.Kind!=LaneMergeKind.LaneReduction&&!usesEnding)continue;
-                var projected=new LanePolyline(edge.Points).Project(m.Position);
+                var projected=new LanePolyline(edge.Points, edge.SegmentStarts).Project(m.Position);
                 double distance=offset+projected.Along;
                 if(projected.Error>15)continue;
                 result.Add(new(id,m.Ending.PrefabUid,m.Left is null?null:m.Ending.EntryNodeUid,m.Left is null?null:m.Ending.EntryLane,
@@ -55,7 +55,7 @@ public sealed class LaneMergeDetector
                     {SourceVisitIndex=visit,EndDistanceMeters=distance,ApproachLaneCount=ApproachCount(m),Origin=m.Origin,JunctionId="prefab:"+NativeLaneGraph.Prefab(edge),
                         SurvivingEntryOrders=m.SurvivingOrders,AllIncomingLanesDie=m.AllIncomingDie});
             }
-            offset+=new LanePolyline(edge.Points).Length;
+            offset+=new LanePolyline(edge.Points, edge.SegmentStarts).Length;
         }
         return result.DistinctBy(m=>m.Id).OrderBy(m=>m.DistanceMeters).ToArray();
     }
@@ -87,7 +87,7 @@ public sealed class LaneMergeDetector
                 while(xi>0&&yi>0&&Horizontal(x.Points[xi-1]-y.Points[yi-1])<.0001){xi--;yi--;}
                 if(x.CurveStartPointIndices.Count==x.CurveIndices.Count)xi=x.CurveStartPointIndices[^common];
                 if(y.CurveStartPointIndices.Count==y.CurveIndices.Count)yi=y.CurveStartPointIndices[^common];
-                var xp=new LanePolyline(x.Points);var yp=new LanePolyline(y.Points);
+                var xp=new LanePolyline(x.Points, x.SegmentStarts);var yp=new LanePolyline(y.Points, y.SegmentStarts);
                 double xa=xp.Along[xi],ya=yp.Along[yi];
                 var direction=NativeMergeContinuity.Read(x,y,common,continuity.GetValueOrDefault(x.PrefabUid),edge.LanePaths);
                 if(direction is null)continue;
@@ -117,20 +117,50 @@ internal sealed class LanePolyline
     public IReadOnlyList<Vector3> Points { get; }
     public double[] Along { get; }
     public double Length=>Along.Length==0?0:Along[^1];
-    public LanePolyline(IEnumerable<Vector3> points)
+    private readonly IReadOnlyList<int> breaks;
+    public LanePolyline(IEnumerable<Vector3> points, IReadOnlyList<int>? segmentStarts = null)
     {
-        Points=points.ToArray();Along=new double[Points.Count];
-        for(int i=1;i<Points.Count;i++)Along[i]=Along[i-1]+Vector3.Distance(Points[i-1],Points[i]);
+        breaks = segmentStarts ?? (points as SampledGeometry)?.SegmentStarts ?? [];
+        Points = points switch
+        {
+            SampledGeometry geometry => geometry.ToArray(),
+            Vector3[] array => array,
+            _ => points.ToArray()
+        };
+        Along = new double[Points.Count];
+        int seam = 0;
+        for (int i = 1; i < Points.Count; i++)
+        {
+            Along[i] = Along[i - 1];
+            if (seam < breaks.Count && breaks[seam] == i) seam++;
+            else Along[i] += RouteGeometry.SegmentLength(Points[i - 1], Points[i]);
+        }
     }
     public Vector3 At(double along)
     {
         if(Points.Count==0)return default;if(along<=0)return Points[0];if(along>=Length)return Points[^1];
-        int i=Array.BinarySearch(Along,along);if(i>=0)return Points[i];i=~i;
+        int i=Array.BinarySearch(Along,along);
+        if (i >= 0)
+        {
+            while (i + 1 < Along.Length && Along[i + 1] == along) i++;
+            return Points[i];
+        }
+        i=~i;
         double length=Along[i]-Along[i-1];return Vector3.Lerp(Points[i-1],Points[i],length>0?(float)((along-Along[i-1])/length):0);
     }
     public Vector3 Heading(double along)
     {
-        var delta=At(Math.Min(Length,along+1))-At(Math.Max(0,along-1));delta.Y=0;
+        if (Points.Count < 2) return Vector3.Zero;
+        int start = 0, end = Points.Count - 1;
+        foreach (int seam in breaks)
+        {
+            if (Along[seam] > along) { end = seam - 1; break; }
+            start = seam;
+        }
+        var before = along - 1 <= Along[start] ? Points[start] : At(along - 1);
+        var after = along + 1 >= Along[end] ? Points[end] : At(along + 1);
+        var delta = after - before;
+        delta.Y = 0;
         return delta.LengthSquared()>.000001?Vector3.Normalize(delta):Vector3.Zero;
     }
     public (double Along,double Error) Project(Vector3 point,double minimum=0,double maximum=double.PositiveInfinity)
@@ -138,11 +168,11 @@ internal sealed class LanePolyline
         (double Along,double Error) best=(0,double.PositiveInfinity);
         for(int i=1;i<Points.Count;i++)
         {
-            if(Along[i]<minimum||Along[i-1]>maximum)continue;
+            if (Along[i] <= Along[i - 1] || Along[i] < minimum || Along[i - 1] > maximum) continue;
             var d=Points[i]-Points[i-1];float len=d.X*d.X+d.Z*d.Z;if(len<.000001)continue;
             float t=Math.Clamp(((point.X-Points[i-1].X)*d.X+(point.Z-Points[i-1].Z)*d.Z)/len,0,1);
             double at=Along[i-1]+t*(Along[i]-Along[i-1]);at=Math.Clamp(at,minimum,Math.Min(maximum,Length));
-            var p=At(at);double error=new Vector2(point.X-p.X,point.Z-p.Z).Length();
+            var p=Vector3.Lerp(Points[i - 1], Points[i], (float)((at - Along[i - 1]) / (Along[i] - Along[i - 1])));double error=new Vector2(point.X-p.X,point.Z-p.Z).Length();
             if(error<best.Error)best=(at,error);
         }
         return best;

@@ -1,4 +1,5 @@
 using System.Numerics;
+using LinkEts2Nav.Core;
 namespace LinkEts2Nav.Map;
 
 public sealed record RoundaboutEntryPort(ulong NodeUid,Vector3 Position)
@@ -36,10 +37,10 @@ public static class RoundaboutPorts
         foreach(var key in ring)
         {
             token.ThrowIfCancellationRequested();
-            var points=graph[key].Points;
+            var points = SampledGeometry.Expand(graph[key].Points);
             for(int i=1;i<points.Count;i++)
             {
-                var a=points[i-1];var b=points[i];double length=Vector3.Distance(a,b);
+                var a=points[i-1];var b=points[i];double length=RouteGeometry.SegmentLength(a,b);
                 weight+=length;centerX+=((double)a.X+b.X)*.5*length;centerZ+=((double)a.Z+b.Z)*.5*length;
                 area+=(double)(a.X-origin.X)*(b.Z-origin.Z)-(double)(b.X-origin.X)*(a.Z-origin.Z);
             }

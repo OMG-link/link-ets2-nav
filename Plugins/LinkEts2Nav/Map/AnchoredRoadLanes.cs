@@ -71,7 +71,7 @@ internal sealed class AnchoredRoadLanes
                 var chord = Vector3.Lerp(midline[i],midline[i + 1],fraction);
                 chordError = Math.Max(chordError,Vector3.Distance(chord,Point((i + fraction) / intervals)));
             }
-            return new(midline, uncertainty + chordError, stable);
+            return new(new UniformCurveGeometry(intervals, i => Point((float)i / intervals)), uncertainty + chordError, stable);
         }
     }
 

@@ -56,8 +56,11 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
     private string? connectionFailureSignature;
     private DateTimeOffset reportedAt;
 
+    internal (RouteComponent Path, int? Visit) RouteLocation { get; private set; }
+
     public NavigationDiagnostic Process(GameDataSnapshot data, NearbyMapSnapshot nearby, DateTimeOffset now)
     {
+        RouteLocation = (RouteComponent.Empty, null);
         if (guidance is not null) return Collect(data, nearby, now);
         Coordinator.Observe(data, now);
         if (Coordinator.LastQueued("navigation") is null) lastSpoken = null;
@@ -84,7 +87,6 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             return Suspend("等待有效的行驶数据。", now, "Waiting for valid driving data.");
         if (data.RouteAvailability != RouteAvailability.Available)
         {
-            if(data.RouteAvailability == RouteAvailability.None)paths?.ResetObservedLanes();
             return Suspend(data.RouteAvailability == RouteAvailability.None
                 ? "未设置游戏导航路线，转向提示暂挂。" : "等待有效的游戏导航路线。", now,
                 data.RouteAvailability == RouteAvailability.None ? "No game route set; turn prompts suspended." : "Waiting for a valid game route.");
@@ -99,7 +101,6 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         var sdkRoute=stable.FullRoute;
         if(laneSession!=data.SessionId || laneGeneration!=stable.GeometryGeneration)
         {
-            paths!.ResetObservedLanes();
             laneSession=data.SessionId;laneGeneration=stable.GeometryGeneration;
         }
         if(structureFirstNodeOrdinal!=stable.FirstNodeOrdinal)
@@ -133,6 +134,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         }
         foreach(var component in components)StructureFor(component);
         var (route, along, visit) = paths!.MatchRouteVisit(position, vehicle.ForwardDirection, sdkRoute, currentNode);
+        RouteLocation = (route, visit);
         bool yardApproach=false;double exitDistance=0;
         if(along is null)
         {

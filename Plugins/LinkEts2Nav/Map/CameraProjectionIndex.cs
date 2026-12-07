@@ -48,12 +48,12 @@ internal sealed class CameraProjectionIndex
                     continue;
                 }
                 if (source is not SingleNodeItem placed || !CameraSource.IsSource(placed))
-                    throw new NavigationContractException($"Invalid source type for camera {identity}.");
+                    throw new AssociationGeometryMismatch(true, $"Invalid source type for camera {identity}.");
                 if (objects.ResolveNode(placed.Node, missing) is not { } node) continue;
                 if (!currentSources.TryGetValue(placed.Uid, out var candidates))
                     currentSources.Add(placed.Uid, candidates = CameraSource.Read(data, placed, node).ToArray());
                 var camera = candidates.SingleOrDefault(candidate => candidate.Id == identity.ToString());
-                cameras.Add(camera ?? throw new NavigationContractException($"Cached camera locator {identity} is absent."));
+                cameras.Add(camera ?? throw new AssociationGeometryMismatch(true, $"Cached camera locator {identity} is absent."));
             }
 
             if (missing.Count != 0 || item is null)
@@ -67,7 +67,7 @@ internal sealed class CameraProjectionIndex
                 uid => objects.Node(uid), missing: uid =>
                 {
                     if (!objects.KnowsItem(uid)) missing.Add(new(MapObjectKind.PublishedItem, uid));
-                });
+                }, materialize: cameras.Count != 0);
             CameraLane[] lanes = item switch
             {
                 Road road => raw.Lanes(road.Uid).Where(lane => lane.PlayerAllowed).ToArray(),
@@ -78,7 +78,7 @@ internal sealed class CameraProjectionIndex
                 if (raw.Lanes(owner.Uid).Select(lane => CameraCoverage.FirstEntry(camera, lane, raw.Incoming))
                     .Count(entry => entry.HasValue) == 0 &&
                     missing.Count == 0)
-                    throw new NavigationContractException($"Camera cache and window disagree for {camera.Id}, component {owner.Uid:X16}.");
+                    throw new AssociationGeometryMismatch(true, $"Camera cache and window disagree for {camera.Id}, component {owner.Uid:X16}.");
             var prepared = lanes.GroupBy(lane => LimitEdgeKey.Of(lane.Passage))
                 .Select(group => (group.Key, Passage: BuildPassage(group.ToArray(), cameras, raw.Incoming))).ToArray();
             if (missing.Count != 0) { AddPending(); continue; }
@@ -96,8 +96,14 @@ internal sealed class CameraProjectionIndex
     {
         bool prefab = lanes[0].Passage.Id.StartsWith("prefab:", StringComparison.Ordinal);
         var reference = prefab ? lanes.MinBy(lane => lane.Length)! : lanes[0];
-        var geometry = reference.Passage with { Points = reference.Points, SegmentStarts = [],
-            ObservedLane = null, ProjectionLanes = [] };
+        var passage = reference.Passage;
+        var geometry = ReferenceEquals(passage.Points, reference.ReferencePoints) &&
+            passage.SegmentStarts.SequenceEqual(reference.Breaks) && passage.ObservedLane is null
+            ? passage : passage with { Points = reference.ReferencePoints, SegmentStarts = reference.Breaks, ObservedLane = null };
+        if (cameras.Count == 0) return new(geometry, []);
+        var samples = lanes.ToDictionary(lane => lane, lane => lane with { Points = SampledGeometry.Expand(lane.Points) },
+            (IEqualityComparer<CameraLane>)ReferenceEqualityComparer.Instance);
+        var sampledReference = geometry with { Points = samples[reference].Points };
         var events = new List<CameraPassageEvent>();
         foreach (var camera in cameras.DistinctBy(camera => camera.Id))
         {
@@ -106,7 +112,7 @@ internal sealed class CameraProjectionIndex
             double shortestLength = double.PositiveInfinity;
             foreach (var lane in lanes)
             {
-                if (CameraCoverage.FirstEntry(camera, lane, predecessors) is not { } entry) continue;
+                if (CameraCoverage.FirstEntry(camera, samples[lane], _ => predecessors?.Invoke(lane) ?? []) is not { } entry) continue;
                 if (ReferenceEquals(lane, reference))
                 {
                     referenceEntry = entry;
@@ -124,9 +130,9 @@ internal sealed class CameraProjectionIndex
                 continue;
             }
             if (shortestEntry is not { } otherEntry) continue;
-            if (RouteGeometry.ProjectOnEdge(geometry, otherEntry.Position) is not { } point)
+            if (RouteGeometry.ProjectOnEdge(sampledReference, otherEntry.Position) is not { } point)
                 throw new NavigationContractException($"Camera {camera.Id}: passage {geometry.Id} has no reference segment.");
-            var position = Vector3.Lerp(geometry.Points[point.Segment], geometry.Points[point.Segment + 1], (float)point.Fraction);
+            var position = Vector3.Lerp(sampledReference.Points[point.Segment], sampledReference.Points[point.Segment + 1], (float)point.Fraction);
             events.Add(new(camera, otherEntry, new(position, point.Along, point.Segment, point.Fraction)));
         }
         return new(geometry, events.OrderBy(entry => entry.ActionPoint.Along)

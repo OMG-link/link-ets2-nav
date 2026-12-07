@@ -11,7 +11,8 @@ internal sealed record CameraRouteQuery(IReadOnlyList<RouteEdge> Path, IReadOnly
     int Visit, Vector3 Position, (double Along, int Segment, double Fraction) Sample, double Along,
     IReadOnlyList<CameraRouteEvent> Events)
 {
-    internal static CameraRouteQuery? Build(CameraProjectionIndex index, RoadPathSource paths, GameDataSnapshot game)
+    internal static CameraRouteQuery? Build(CameraProjectionIndex index, RoadPathSource paths, GameDataSnapshot game,
+        (RouteComponent Path, int? Visit)? routeLocation = null)
     {
         if (game.Vehicle is not { } vehicle) return null;
         var position = new Vector3((float)vehicle.X, (float)vehicle.Y, (float)vehicle.Z);
@@ -19,11 +20,19 @@ internal sealed record CameraRouteQuery(IReadOnlyList<RouteEdge> Path, IReadOnly
         int? visit;
         if (game.RouteAvailability == RouteAvailability.Available)
         {
-            var stable = game.NavigationRoute;
-            var route = stable.FullRoute.Availability == RouteAvailability.Available ? stable.FullRoute : game.Route;
-            var match = paths.MatchRouteVisit(position, vehicle.ForwardDirection, route, stable.CurrentNodeIndex);
-            path = match.Path;
-            visit = match.Visit;
+            if (routeLocation is { } located)
+            {
+                path = located.Path;
+                visit = located.Visit;
+            }
+            else
+            {
+                var stable = game.NavigationRoute;
+                var route = stable.FullRoute.Availability == RouteAvailability.Available ? stable.FullRoute : game.Route;
+                var match = paths.MatchRouteVisit(position, vehicle.ForwardDirection, route, stable.CurrentNodeIndex);
+                path = match.Path;
+                visit = match.Visit;
+            }
         }
         else if (game.RouteAvailability == RouteAvailability.None)
         {

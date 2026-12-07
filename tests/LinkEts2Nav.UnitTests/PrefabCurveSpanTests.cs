@@ -44,7 +44,7 @@ public sealed class PrefabCurveSpanTests
     }
 
     [Fact]
-    public void NativeCurveIndicesReferToTheActualRepresentativePolylineAfterPlacementAndGrading()
+    public void NativeCurveIndicesReferToTheActualRepresentativePolylineAfterNativePlacement()
     {
         var descriptor=new PrefabDescriptor
         {
@@ -60,7 +60,7 @@ public sealed class PrefabCurveSpanTests
         Assert.Equal(new[]{0,1},path.NativeCurveSpans.Select(p=>p.CurveIndex));
         Assert.Equal(0,path.NativeCurveSpans[0].PointIndex);
         var second=path.Points[path.NativeCurveSpans[1].PointIndex];
-        Assert.Equal(1000,second.X,3);Assert.Equal(950,second.Z,3);Assert.Equal(15,second.Y,3);
+        Assert.Equal(1000,second.X,3);Assert.Equal(950,second.Z,3);Assert.Equal(10,second.Y,3);
         Assert.Equal(prefab.Nodes[0].Position,path.Points[0]);
     }
 }

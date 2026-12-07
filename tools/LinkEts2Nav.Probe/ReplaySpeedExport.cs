@@ -114,7 +114,7 @@ internal static class ReplaySpeedExport
         for (int i = 0; i < path.Count; i++)
         {
             var edge = path[i];
-            var points = edge.Points.Concat(edge.ProjectionLanes.SelectMany(lane => lane.Lane.Points)).ToArray();
+            var points = edge.Points.Concat(edge.LanePaths.SelectMany(lane => lane.Points)).ToArray();
             var min = points.Aggregate(Vector3.Min);
             var max = points.Aggregate(Vector3.Max);
             double width = edge.ReferenceHalfWidthMeters is { } halfWidth && double.IsFinite(halfWidth)
@@ -158,11 +158,11 @@ internal static class ReplaySpeedExport
             if (relevant && (!contains || metadata is null || country?.Issue is {} issue && issue is not UndeterminedRoadCountry))
                 throw Missing(frame, "The restored path is missing speed-limit map data.",
                     new { edge.Id, edge.StartNodeUid, edge.EndNodeUid, issue = country?.Issue?.Reason });
-            edges.Add(new(edge.Id, edge.StartNodeUid, edge.EndNodeUid, edge.Points, edge.SegmentStarts, edge.ReferenceHalfWidthMeters,
+            edges.Add(new(edge.Id, edge.StartNodeUid, edge.EndNodeUid, SampledGeometry.Expand(edge.Points), edge.SegmentStarts, edge.ReferenceHalfWidthMeters,
                 edge.ObservedLane is { } observed ? ReplayLane.Capture(observed) : null,
-                edge.ProjectionLanes.Select(lane => new ReplayProjectionLane(ReplayLane.Capture(lane.Lane), lane.Stations)).ToArray(),
+                edge.LanePaths.Select(lane => new ReplayProjectionLane(ReplayLane.Capture(lane), null)).ToArray(),
                 contains, contains ? signs.On(edge) : [], country?.Value, country?.Issue is UndeterminedRoadCountry,
-                metadata?.ClassFor(edge), fixedStation, fixedStation ? new(reference.Points, reference.SegmentStarts) : null));
+                metadata?.ClassFor(edge), fixedStation, fixedStation ? new(SampledGeometry.Expand(reference.Points), reference.SegmentStarts) : null));
         }
         var keys = edges.Where(edge => edge.Country is not null)
             .SelectMany(edge => new[] { edge.Country + "/" + edge.SpeedClass, edge.Country + "/motorway" }).ToHashSet(StringComparer.Ordinal);

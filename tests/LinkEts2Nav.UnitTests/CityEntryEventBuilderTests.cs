@@ -16,13 +16,13 @@ public sealed class CityEntryEventBuilderTests
         =>new CityEntryEventBuilder().Build([Road],player,ProjectedSignBuilder.Build(data,[],TestContext.Current.CancellationToken));
 
     [Theory]
-    [InlineData(2,false,false,false,0)]
+    [InlineData(2,false,false,false,1)]
     [InlineData(32,false,false,false,1)]
     [InlineData(2,true,false,false,1)]
-    [InlineData(2,false,true,false,1)]
+    [InlineData(2,false,true,false,2)]
     [InlineData(32,false,true,false,2)]
     [InlineData(2,false,false,true,1)]
-    public void DriverTakingAnotherNativeBranchWithdrawsItsFutureCityAnnouncement(int x,bool unloadSign,bool announceBeforeFork,bool innerCity,int expected)
+    public void FixedRouteDoesNotSwitchLegacyCityEventsWithTheObservedLane(int x,bool unloadSign,bool announceBeforeFork,bool innerCity,int expected)
     {
         var now=DateTimeOffset.UnixEpoch;
         var passage=NativeReturnPassageTests.ServiceLanes(true,detour:true,sharedSuffix:true,longitudinalScale:40);

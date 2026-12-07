@@ -206,10 +206,9 @@ public sealed class DirectedPathMatcherTests
     }
 
     [Fact]
-    public void RegisteredRouteGeometryUsesCurrentMatcherSettingsAndChecksReplacedVisits()
+    public void RouteGeometryUsesCurrentMatcherSettingsAndChecksReplacedVisits()
     {
         List<RouteEdge> route=[Road(Point(0),Point(50))];
-        DirectedPathMatcher.RegisterComponent(route);
         Assert.Null(new DirectedPathMatcher(3).ProjectDistance(Point(20,4),Forward,route));
         Assert.Equal(20,new DirectedPathMatcher(5).ProjectDistance(Point(20,4),Forward,route)!.Value,4);
         route[0]=Road(Point(0,30),Point(50,30));

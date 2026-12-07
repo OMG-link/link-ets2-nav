@@ -24,17 +24,6 @@ public sealed class RouteComponent : IReadOnlyList<RouteEdge>
         SourceNodeIndices = Array.AsReadOnly(ranges.Select(range => range.Start).ToArray());
     }
 
-    private RouteComponent(RouteComponent original, int visit, RouteEdge road)
-    {
-        roads = (RouteEdge[])original.roads.Clone();
-        roads[visit] = road;
-        sourceNodeCount = original.sourceNodeCount;
-        SourceNodeRanges = original.SourceNodeRanges;
-        SourceNodeIndices = original.SourceNodeIndices;
-    }
-
-    internal RouteComponent WithLane(int visit, RouteEdge road) => new(this, visit, road);
-
     /// <summary>Excludes consumed visits while retaining their geometry and mileage.</summary>
     public int FirstLiveVisit(int currentNodeIndex)
     {

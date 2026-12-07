@@ -100,8 +100,12 @@ public sealed class SpeechTriggerScheduler
     private static bool Due(GuidanceSourcePlan plan,SpeechTrigger trigger,bool observed,DateTimeOffset now,double speed)
     {
         if(observed)return true;
+        // Distances accumulated on different references can differ at a shared station
+        // by a fraction of a world-coordinate sample's precision.
+        const double stationTolerance = .0001;
         bool deadlinePassed=trigger.Kind==SpeechTriggerKind.SequenceEnd||trigger.StrictCrossing
-            ?trigger.AlongMeters<plan.PlayerAlongMeters:trigger.AlongMeters<=plan.PlayerAlongMeters;
+            ?trigger.AlongMeters<plan.PlayerAlongMeters-stationTolerance
+            :trigger.AlongMeters<=plan.PlayerAlongMeters+stationTolerance;
         if(deadlinePassed)return true;
         if(trigger.Window is not {} window||plan.PlayerAlongMeters<window.StartAlongMeters
             ||window.StrictStart&&plan.PlayerAlongMeters==window.StartAlongMeters)return false;

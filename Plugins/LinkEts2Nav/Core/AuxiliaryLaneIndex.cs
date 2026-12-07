@@ -101,7 +101,7 @@ public sealed class AuxiliaryLaneIndex
                 {
                     int common=0;while(common<Math.Min(sidePath.CurveIndices.Count,main.CurveIndices.Count)&&sidePath.CurveIndices[common]==main.CurveIndices[common])common++;
                     if(common==0||common>=sidePath.CurveIndices.Count||sidePath.CurveStartPointIndices.Count!=sidePath.CurveIndices.Count)continue;
-                    var at=new LanePolyline(edge.Points).Project(sidePath.Points[sidePath.CurveStartPointIndices[common]]);
+                    var at=new LanePolyline(edge.Points, edge.SegmentStarts).Project(sidePath.Points[sidePath.CurveStartPointIndices[common]]);
                     if(at.Error<=15)positions.Add(at.Along);
                 }
                 if(positions.Count==0)continue;
@@ -123,7 +123,7 @@ public sealed class AuxiliaryLaneIndex
             if(!seeds.Add(id))return;
             var initial=Read(side);
             System.Numerics.Vector3? queryAnchor=origin.Points.Count>1
-                ?new LanePolyline(origin.Points).At(sections.FirstOrDefault()?.StartMeters??0):null;
+                ?new LanePolyline(origin.Points, origin.SegmentStarts).At(sections.FirstOrDefault()?.StartMeters??0):null;
             var pending=new Stack<WalkState>();pending.Push(new(origin,side,main,count,sections,length,[]));
             void Missing(string reason,MapQueryIssue? issue=null)
             {
@@ -186,7 +186,7 @@ public sealed class AuxiliaryLaneIndex
                         {
                             int common=0;while(common<Math.Min(s.CurveIndices.Count,m.CurveIndices.Count)&&s.CurveIndices[^(common+1)]==m.CurveIndices[^(common+1)])common++;
                             if(common==0||common>=Math.Min(s.CurveIndices.Count,m.CurveIndices.Count)||s.CurveStartPointIndices.Count!=s.CurveIndices.Count)continue;
-                            var at=new LanePolyline(edge.Points).Project(s.Points[s.CurveStartPointIndices[^common]]);
+                            var at=new LanePolyline(edge.Points, edge.SegmentStarts).Project(s.Points[s.CurveStartPointIndices[^common]]);
                             if(at.Error<=15){positions.Add(at.Along);commands.Add(MergeBlinkerDirection.Classify(s,m,common));}
                         }
                         if(positions.Count>0)

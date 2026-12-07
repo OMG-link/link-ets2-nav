@@ -106,18 +106,29 @@ public sealed class GameDataManager:IDisposable
             signCacheDirectory ?? DefaultSignCacheDirectory) { ForceSignCacheRebuild = forceSignCacheRebuild };
 
     internal SignComponentAssociations PrepareSignAssociations(CancellationToken token, Action<string>? report = null)
+        => PrepareAssociations(token, report);
+
+    internal void RebuildAssociations(AssociationGeometryMismatch mismatch, CancellationToken token)
+    {
+        System.Diagnostics.Trace.WriteLine(mismatch.Message);
+        PrepareAssociations(token, null, rebuildSigns: !mismatch.Camera, rebuildCameras: mismatch.Camera);
+    }
+
+    private SignComponentAssociations PrepareAssociations(CancellationToken token, Action<string>? report,
+        bool rebuildSigns = false, bool rebuildCameras = false)
     {
         lock (preparation)
         {
-            if (signAssociations is not null && cameraAssociations is not null) return signAssociations;
+            if (!rebuildSigns && !rebuildCameras && signAssociations is not null && cameraAssociations is not null)
+                return signAssociations;
             Prepare(token);
             report ??= message => System.Diagnostics.Trace.WriteLine(message);
             byte[] Fingerprint() => SignAssociationInputs.Fingerprint(mapPath, mount!.ArchivePaths, mods, token);
             Func<byte[]>? fingerprint = mount is null ? null : Fingerprint;
-            var existingSigns = signAssociations ?? (ForceSignCacheRebuild ? null :
+            var existingSigns = rebuildSigns ? null : signAssociations ?? (ForceSignCacheRebuild ? null :
                 SignComponentAssociations.TryOpen(signCacheDirectory, fingerprint, token, report));
-            var existingCameras = cameraAssociations;
-            if (existingCameras is null && SignComponentAssociations.TryOpen(signCacheDirectory, fingerprint, token, report,
+            var existingCameras = rebuildCameras ? null : cameraAssociations;
+            if (!rebuildCameras && existingCameras is null && SignComponentAssociations.TryOpen(signCacheDirectory, fingerprint, token, report,
                 version: CameraComponentAssociations.BuildVersion, camera: true) is { } storedCameras)
                 existingCameras = new(storedCameras);
             var input = new Lazy<SignAssociationMap>(() =>
@@ -353,13 +364,10 @@ public sealed class GameDataManager:IDisposable
             return descriptor;
         }
     }
-    internal PrefabSignLocator GetPrefabSignLocator(Prefab prefab, int ordinal)
+    internal PrefabSignLocator? FindPrefabSignLocator(Prefab prefab, int ordinal)
     {
         var locator = SignAssociationMap.ReadLocators(this, prefab).ElementAtOrDefault(ordinal);
-        if (locator.Id.Uid != prefab.Uid)
-            throw new LinkEts2Nav.Core.NavigationContractException(
-                $"Associated locator {prefab.Uid:X16}:{ordinal} is absent from its native PPD.");
-        return locator;
+        return locator.Id.Uid == prefab.Uid ? locator : null;
     }
 
     public TruckLib.Models.Model GetModelDescription(string path)=>Projection("model-description",GameResourceStore.Key(path),()=>TruckLib.Models.Model.Open(path,resources));

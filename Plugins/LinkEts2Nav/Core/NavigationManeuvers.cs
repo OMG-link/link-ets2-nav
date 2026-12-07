@@ -176,7 +176,7 @@ public sealed class NavigationManeuverDetector
             if(current.ReturnsToEntry&&current.LanePaths.Any(p=>p.CurveIndices.Count>0&&p.LengthMeters>.001
                 &&p.EntryNodeUid==current.StartNodeUid&&p.ExitNodeUid==current.EndNodeUid))
             {
-                if(end>=vehicleAlong && (current.ObservedLane is {} observed?ReversesHeading(observed):current.LanePaths.All(ReversesHeading)))
+                if(end>=vehicleAlong && (current.LanePaths.MinBy(lane => lane.LengthMeters) is { } reference && ReversesHeading(reference)))
                     result.Add(new("return:"+current.Id,ManeuverKind.UTurn,offset-vehicleAlong,current.Id,current.Id)
                         {JunctionId="prefab:"+PrefabKey(current),EntryDistanceMeters=offset-vehicleAlong,EndDistanceMeters=end-vehicleAlong,
                             JunctionLaneInstruction=JunctionInstruction(current,ManeuverKind.UTurn),
@@ -624,7 +624,7 @@ public sealed class NavigationManeuverDetector
         }
         else
         {
-            var path=new LanePolyline(lane.Points);
+            var path=new LanePolyline(lane.Points, lane.SegmentStarts);
             entry=path.Heading(0);exit=path.Heading(path.Length);
         }
         var a=new Vector2(entry.X,entry.Z);var b=new Vector2(exit.X,exit.Z);

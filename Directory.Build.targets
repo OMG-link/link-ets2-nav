@@ -17,6 +17,10 @@
   <PropertyGroup Condition="'$(NavShowUpstreamWarnings)' != 'true' And '$(NavIsUpstreamProject)' == 'true'">
     <NoWarn>$(NoWarn);CS0114;CS0414;CS0618;CS0649;CS4014;CS8600;CS8601;CS8602;CS8603;CS8604;CS8618;CS8622;CS8625;CS8629;CA1416</NoWarn>
   </PropertyGroup>
+  <ItemGroup Condition="'$(NavIsUpstreamProject)' == 'true' And '$(MSBuildProjectName)' == 'ETS2LA.Translations'">
+    <PackageReference Include="MySqlConnector" Version="2.6.1" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="9.0.23" />
+  </ItemGroup>
   <!-- Advisory-specific suppression also covers warnings propagated to our projects.
        Audit remains enabled so newly reported vulnerabilities still surface. -->
   <ItemGroup Condition="'$(NavShowUpstreamWarnings)' != 'true'">
@@ -89,6 +93,7 @@
     <Compile Include="$(NavOverrides)TruckLibSerializerFactory.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)dev-host/TruckLibNodeDictionary.cs" Link="ScsMap/Collections/NodeDictionary.cs" />
     <PackageReference Remove="TruckLib.HashFs" />
+    <PackageReference Update="Microsoft.SourceLink.GitHub" Version="10.0.402" />
     <PackageReference Update="TruckLib.Models" Version="0.4.3" />
     <ProjectReference Include="$(MSBuildThisFileDirectory)dev-host/TruckLib.HashFs/TruckLib.HashFs/TruckLib.HashFs.csproj" />
   </ItemGroup>

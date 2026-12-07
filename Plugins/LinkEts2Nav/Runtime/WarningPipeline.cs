@@ -163,8 +163,8 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
         }
         }
         PlayerStatus state = nativeCameras
-            ? query is null ? new("??????????????", "Waiting for a continuous route and camera projections.")
-                : new("?????????????", "Camera warnings use the confirmed route.")
+            ? query is null ? new("等待连续路线与测速探头投影。", "Waiting for a continuous route and camera projections.")
+                : new("测速预警按已确认路线运行。", "Camera warnings use the confirmed route.")
             : nearby.Cameras.Count > 0 && nearby.Cameras.All(c => c.NonEnforcing)
             ? new("附近探头识别运行中；当前目标均按配置暂记不测速，不播报预警。", "Nearby camera detection active; all targets are configured as non-enforcing.")
             : nearby.Cameras.Any(c => c.DirectionVerified)

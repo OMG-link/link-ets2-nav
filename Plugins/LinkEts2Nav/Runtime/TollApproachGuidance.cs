@@ -88,8 +88,7 @@ internal sealed class TollApproachGuidance
 
             if (!speech.TryGetValue(maneuver.Id, out var planner))
                 speech.Add(maneuver.Id, planner = new(Source));
-            // The gate is the origin of this visit's speech plan. Updating a lane's
-            // distance moves the truck in that frame and preserves all stage IDs.
+            // The gate is the origin of this visit's speech plan and preserves all stage IDs.
             double gate = maneuver.DistanceMeters;
             var plan = planner.Build(data.SessionId, data.Route.Revision, data.Vehicle!.ReceivedAt,
                 -gate, [maneuver], true, false, false, guidance.Scheduler, initialBoundaryAlong: boundary - gate);
@@ -113,9 +112,12 @@ internal sealed class TollApproachGuidance
             foreach (var passage in plans.GetValue(component, candidate => Build(candidate, map)))
             {
                 if (passage.Visit < first || station > passage.Exit) continue;
-                double? remaining = station is {} at && at < passage.Entry
-                    ? passage.Graph.FromEntryMeters + passage.Entry - at
-                    : passage.Graph.FromPosition(position, heading);
+                double? remaining = station switch
+                {
+                    double at when at < passage.Entry => passage.Graph.FromEntryMeters + passage.Entry - at,
+                    double at => passage.Graph.RemainingOnReference(at - passage.Entry, position, heading),
+                    _ => passage.Graph.FromPosition(position, heading)
+                };
                 if (remaining is not > 0) continue;
                 var edge = component[passage.Visit];
                 long visit = route.FirstNodeOrdinal + component.SourceNodeIndices[passage.Visit];

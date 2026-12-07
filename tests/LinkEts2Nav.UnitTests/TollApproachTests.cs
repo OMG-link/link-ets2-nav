@@ -52,6 +52,19 @@ public sealed class TollApproachTests
         Assert.Null(passage.FromPosition(P(39, 8), Vector3.UnitX));
         Assert.Null(passage.FromPosition(P(55), Vector3.UnitX));
         Assert.Null(passage.FromPosition(P(35), -Vector3.UnitX));
+        Assert.Null(passage.RemainingOnReference(15, P(15), Vector3.UnitX));
+        Assert.Equal(13, passage.RemainingOnReference(35, P(35), Vector3.UnitX)!.Value, 2);
+        Assert.Null(passage.RemainingOnReference(39, P(39, 8), Vector3.UnitX));
+    }
+
+    [Fact]
+    public void DifferentGatedLanesUseTheSameActionStationOnAConfirmedPassage()
+    {
+        var (edge, gates) = Plaza(bypassRejoins: true, bypassHasGate: true);
+        var passage = Assert.IsType<TollRoutePassage>(TollRoutePassage.Build(edge, gates));
+        Assert.Equal(9, passage.RemainingOnReference(39, P(39), Vector3.UnitX)!.Value, 2);
+        Assert.Equal(9, passage.RemainingOnReference(39, P(39, 8), Vector3.UnitX)!.Value, 2);
+        Assert.Equal(0, passage.RemainingOnReference(48, P(48, 8), Vector3.UnitX)!.Value, 2);
     }
 
     [Theory]

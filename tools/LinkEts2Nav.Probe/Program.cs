@@ -10,6 +10,8 @@ if (args.FirstOrDefault() == "replay")
     return ReplayCommand.Run(args[1..], Console.Out, Console.Error);
 if (args.FirstOrDefault() == "audit-road-navigation")
     return RoadNavigationAudit.Run(args[1..]);
+if (args.FirstOrDefault() == "audit-camera-associations")
+    return CameraAssociationAudit.Run(args[1..]);
 if (args.FirstOrDefault() == "audit-sign-associations")
     return SignAssociationAudit.Run(args[1..]);
 if (args.FirstOrDefault() == "audit-traffic-signals")
@@ -26,6 +28,7 @@ if (args.FirstOrDefault() == "audit-junction-lanes-v21")
 
 if (args.Length == 0 || args.Contains("--help"))
 {
+    Console.WriteLine("\u6d4b\u901f\u63a2\u5934\u8986\u76d6\u5ba1\u8ba1\uff1aaudit-camera-associations --help");
     Console.WriteLine("Usage: LinkEts2Nav.Probe --game-path <ETS2 directory> --x <world X> --z <world Z> [--radius 1000] [--game-log <game.log.txt>] [--archive <name.scs> ...] [--inspect-model <virtual PMG path>]");
     Console.WriteLine("City names: --game-path <ETS2 directory> --export-city-names <UTF8 file> [--country iceland] [--game-log <game.log.txt>].");
     Console.WriteLine("Map place-name inventory: --game-path <directory> --export-map-names <output directory> [--game-log <game.log.txt>].");

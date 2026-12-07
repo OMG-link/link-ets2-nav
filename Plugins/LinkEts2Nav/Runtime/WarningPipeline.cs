@@ -17,6 +17,8 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
     private SpeedLimitResolver? speedLimits;
     private SpeedLimitData? projectedLimits;
     private string? lastWarning;
+    private string? cameraFrame;
+    private readonly Dictionary<string, (double Along, CameraObservation Camera)> activeVisits = new(StringComparer.Ordinal);
 
     public NavDiagnosticSnapshot Process(GameDataSnapshot data, NearbyMapSnapshot nearby, DateTimeOffset now)
     {
@@ -45,6 +47,42 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
         var candidates = new List<CameraCandidate>();
         var unknownCameras = new List<CameraCandidate>();
         var diagnostics = new List<CameraDiagnostic>();
+        bool nativeCameras = nearby.CameraProjections is not null;
+        var query = nearby.CameraProjections is { } index && usableRoute ? CameraRouteQuery.Build(index, paths!, data) : null;
+        double? fixedAlong = null;
+        string? fixedFrame = null;
+        if (query is not null)
+        {
+            fixedAlong = progress.Update(data.SessionId, query.References, query.Along);
+            double origin = fixedAlong.Value - query.Along;
+            fixedFrame = $"camera:{data.SessionId}:{progress.Frame}";
+            if (cameraFrame != fixedFrame) { activeVisits.Clear(); cameraFrame = fixedFrame; }
+            var excluded = nearby.Cameras.Where(camera => camera.NonEnforcing).Select(camera => camera.Id).ToHashSet(StringComparer.Ordinal);
+            foreach (var target in query.Events)
+            {
+                var camera = target.Camera;
+                if (excluded.Contains(camera.Id)) continue;
+                double along = origin + target.Along;
+                string id = FormattableString.Invariant($"{camera.Id}:visit:{progress.Frame}:{along:F3}");
+                double distance = target.Along - query.Along;
+                if (distance < 0) continue;
+                activeVisits[id] = (along, camera);
+                var speed = speedLimits!.ResolveCameraEvent(data, query, target);
+                var approach = hasRoute ? CameraApproach.RouteAhead : CameraApproach.UnavoidableAhead;
+                var direct = Vector3.Distance(position, target.ActionPoint.Position);
+                candidates.Add(new(id, approach, direct, distance) { SpeedLimitKph = speed.Kph, ReferenceVisit = true });
+                diagnostics.Add(new(camera.Id, camera.Hookup, direct, true,
+                    FormattableString.Invariant($"Passage {target.Passage.Id} visit {target.Visit}; entry {target.Entry.Position}; action point {target.ActionPoint.Position}; station {target.ActionPoint.Along:F2} m."),
+                    distance, camera.SourceDescriptor, camera.ModelVariant, camera.MetadataFingerprint, null, speed.Kph, speed.Reason));
+            }
+            foreach (var (id, tracked) in activeVisits.ToArray())
+            {
+                if (excluded.Contains(tracked.Camera.Id)) { activeVisits.Remove(id); continue; }
+                if (tracked.Along >= fixedAlong.Value) continue;
+                candidates.Add(new(id, CameraApproach.Behind, 0, tracked.Along - fixedAlong.Value) { ReferenceVisit = true });
+                activeVisits.Remove(id);
+            }
+        }
         foreach (var camera in nearby.Cameras)
         {
             double directDistance = Vector3.Distance(position, camera.MonitoredPosition);
@@ -54,6 +92,14 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
                     "Warning suppressed by the matching non-enforcing profile: " + camera.NonEnforcingEvidence,
                     SourceDescriptor: camera.SourceDescriptor, Variant: camera.ModelVariant,
                     MetadataFingerprint: camera.MetadataFingerprint, SpeedLimitReason: "Configured as non-enforcing"));
+                continue;
+            }
+            if (nativeCameras)
+            {
+                if (!diagnostics.Any(result => result.Id == camera.Id))
+                    diagnostics.Add(new(camera.Id, camera.Hookup, directDistance, camera.DirectionVerified,
+                        query is null ? "Waiting for continuous route or camera projection" : "No camera entry on a permitted lane of the confirmed route",
+                        SourceDescriptor: camera.SourceDescriptor, Variant: camera.ModelVariant, MetadataFingerprint: camera.MetadataFingerprint));
                 continue;
             }
             var candidate = new CameraCandidate(camera.Id, CameraApproach.Unknown, directDistance);
@@ -93,11 +139,18 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
             .Concat(uncalibrated.GetPlans(proximitySnapshot, now)).ToArray();
         if(guidance is not null)
         {
-            var path=paths!.GetPath(position,vehicle.ForwardDirection,data.Route,data.RouteAvailability);
-            var local=matcher.ProjectDistance(position,vehicle.ForwardDirection,path);
-            double? playerAlong=local is {} value?progress.Update(data.SessionId,path,value):null;
-            guidance.PublishLandmarks(proximitySnapshot,plans,engine.PassedEncounters.Concat(uncalibrated.PassedEncounters).ToArray(),
-                playerAlong,playerAlong is null?null:"camera:"+progress.Frame,nearby.Cameras);
+            double? playerAlong = fixedAlong;
+            string? frame = fixedFrame;
+            if (!nativeCameras)
+            {
+                var path=paths!.GetPath(position,vehicle.ForwardDirection,data.Route,data.RouteAvailability);
+                var local=matcher.ProjectDistance(position,vehicle.ForwardDirection,path);
+                playerAlong=local is {} value?progress.Update(data.SessionId,path,value):null;
+                frame=playerAlong is null?null:"camera:"+progress.Frame;
+            }
+            guidance.PublishLandmarks(nativeCameras ? warningSnapshot with { IsActive = warningSnapshot.IsActive && query is not null } : proximitySnapshot,
+                plans,engine.PassedEncounters.Concat(uncalibrated.PassedEncounters).ToArray(),playerAlong,frame,nearby.Cameras,
+                fixedReference:nativeCameras);
             lastWarning=guidance.LastQueued("landmarks")??lastWarning;
         }
         else
@@ -109,7 +162,10 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
             lastWarning = $"{warning.CameraId} | {warning.StageDistanceMeters:F0} m stage | actual distance {warning.DistanceMeters:F0} m | {warning.DistanceKind}";
         }
         }
-        PlayerStatus state = nearby.Cameras.Count > 0 && nearby.Cameras.All(c => c.NonEnforcing)
+        PlayerStatus state = nativeCameras
+            ? query is null ? new("??????????????", "Waiting for a continuous route and camera projections.")
+                : new("?????????????", "Camera warnings use the confirmed route.")
+            : nearby.Cameras.Count > 0 && nearby.Cameras.All(c => c.NonEnforcing)
             ? new("附近探头识别运行中；当前目标均按配置暂记不测速，不播报预警。", "Nearby camera detection active; all targets are configured as non-enforcing.")
             : nearby.Cameras.Any(c => c.DirectionVerified)
             ? new("预警运行中；已校准目标按路线预警，未校准目标仅作500米接近提醒。", "Warnings active; calibrated cameras use route matching, uncalibrated cameras use 500 m approach alerts.")
@@ -123,7 +179,7 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
 
     public void Reset()
     {
-        engine.Reset();progress.Reset();
+        engine.Reset();progress.Reset();activeVisits.Clear();cameraFrame=null;
         uncalibrated.Reset();
         planner?.ClearPlan();guidance?.Suspend("landmarks");
         previousMap = null;

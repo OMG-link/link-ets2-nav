@@ -24,11 +24,14 @@ public static class LoadedMapItems
                 }
     }
 
+    public static bool RetainSupplementSigns(Compound compound)
+        => RetainSupplementSources(compound, _ => false);
+
     /// <summary>
     /// Prunes a newly deserialized supplement container before publication. Never call on host-owned items.
     /// Child nodes retain their original owner, position, rotation and item references.
     /// </summary>
-    public static bool RetainSupplementSigns(Compound compound)
+    public static bool RetainSupplementSources(Compound compound, Func<Model, bool>? keepHookedModel = null)
     {
         var visited=new HashSet<Compound>(ReferenceEqualityComparer.Instance);
         bool Trim(Compound current)
@@ -36,7 +39,7 @@ public static class LoadedMapItems
             if(!visited.Add(current))throw new InvalidDataException($"Compound {current.Uid:X16}: repeated object reference in the supplement hierarchy.");
             foreach(var item in current.MapItems.Values.ToArray())
             {
-                bool keep=item is Sign||item is Compound nested&&Trim(nested);
+                bool keep=item is Sign||item is Model { ModelHookups: true } model && (keepHookedModel?.Invoke(model) ?? true)||item is Compound nested&&Trim(nested);
                 if(!keep)current.MapItems.Remove(item.Uid);
             }
             var nodes=current.MapItems.Values.OfType<SingleNodeItem>().Select(i=>i.Node.Uid).ToHashSet();

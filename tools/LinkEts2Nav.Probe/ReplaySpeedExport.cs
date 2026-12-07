@@ -77,15 +77,33 @@ internal static class ReplaySpeedExport
             using var source = new RoadPathSource(map, retry: false);
             var route = new RouteSnapshot(frame.Nodes!, row.Route.Revision, row.Route.Availability,
                 row.Route.ReceivedAt, row.Route.MayBeTruncated);
-            var path = source.GetPath(position, vehicle.ForwardDirection, route, row.RouteAvailability);
-            if (path.Count == 0)
-                throw Missing(frame, "No continuous road path could be restored at the recorded pose.",
-                    new { nodeUids = route.Nodes.Take(8).Select(node => node.Uid), sectors, mapIssues = source.MapIssues.Take(4).Select(issue => issue.Reason) });
-            var localPath = LocalPath(path, position, camera.MonitoringPosition);
-            var speedPath = Capture(frame, map.SpeedLimits, localPath, position, vehicle.ForwardDirection, camera);
+            CameraSpeedStations? stations = null;
+            IReadOnlyList<RouteEdge> localPath;
+            if (observation.TriggerDistanceMeters > 0 && map.CameraProjections is { } index && map.SpeedLimits.SignProjections is { } signs)
+            {
+                var game = new GameDataSnapshot(vehicle, route, row.RouteAvailability, "replay", true);
+                var query = CameraRouteQuery.Build(index, source, game);
+                var target = query?.Events.FirstOrDefault(candidate =>
+                    candidate.Camera.Id == cameraId && candidate.Along >= query.Along);
+                if (query is null || target is null)
+                    throw Missing(frame, "No camera event is ready on the recorded route.", new { cameraId });
+                stations = SpeedLimitResolver.ReferenceStations(signs, query, target)
+                    ?? throw Missing(frame, "The route camera entry is missing sign reference mileage.", new { cameraId });
+                camera = new(cameraId, target.ActionPoint.Position, target.Camera.TravelDirection);
+                localPath = query.Path;
+            }
+            else
+            {
+                var path = source.GetPath(position, vehicle.ForwardDirection, route, row.RouteAvailability);
+                if (path.Count == 0)
+                    throw Missing(frame, "No continuous road path could be restored at the recorded pose.",
+                        new { nodeUids = route.Nodes.Take(8).Select(node => node.Uid), sectors, mapIssues = source.MapIssues.Take(4).Select(issue => issue.Reason) });
+                localPath = LocalPath(path, position, camera.MonitoringPosition);
+            }
+            var speedPath = Capture(frame, map.SpeedLimits, localPath, position, vehicle.ForwardDirection, camera, stations);
             string signature = JsonSerializer.Serialize(speedPath, ReplayFixture.Json);
             if (pathIndices.TryAdd(signature, paths.Count)) paths.Add(speedPath);
-            samples.Add(new(row.Sequence, position, vehicle.ForwardDirection, vehicle.CurrentSpeedLimitKph, camera, pathIndices[signature]));
+            samples.Add(new(row.Sequence, position, vehicle.ForwardDirection, vehicle.CurrentSpeedLimitKph, camera, pathIndices[signature], stations));
         }
         return new(ReplayFixture.Schema, ReplayFixture.Speed, first.ResourceId, version + "+" + revision, paths.ToArray(), samples.ToArray());
     }
@@ -113,14 +131,14 @@ internal static class ReplaySpeedExport
     }
 
     private static SpeedReplayPath Capture(ReplayFrame frame, SpeedLimitData limits, IReadOnlyList<RouteEdge> path,
-        Vector3 position, Vector3 heading, MonitoredCamera camera)
+        Vector3 position, Vector3 heading, MonitoredCamera camera, CameraSpeedStations? stations)
     {
         if (limits.SignProjections is not { } signs || limits.RegionIndex is null || limits.Error is not null)
             throw Missing(frame, "The map does not provide speed-limit inputs.", new { limits.Error });
 
         var matcher = new DirectedPathMatcher();
-        var start = matcher.MatchVisit(position, heading, path);
-        var end = matcher.MatchVisit(camera.MonitoringPosition, camera.TravelDirection, path);
+        var start = stations is { } fixedStart ? (Visit: fixedStart.FirstVisit, Along: fixedStart.Start) : matcher.MatchVisit(position, heading, path);
+        var end = stations is { } fixedEnd ? (Visit: fixedEnd.LastVisit, Along: fixedEnd.Goal) : matcher.MatchVisit(camera.MonitoringPosition, camera.TravelDirection, path);
         if (start is null || end is null)
             throw Missing(frame, "The recorded vehicle and monitor could not both be projected onto a restored path.", new { camera.Id });
 

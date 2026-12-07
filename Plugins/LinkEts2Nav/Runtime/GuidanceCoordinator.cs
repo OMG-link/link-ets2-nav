@@ -131,13 +131,13 @@ public sealed class GuidanceCoordinator
     }
     public void PublishLandmarks(WarningSnapshot snapshot,IReadOnlyList<PlannedCameraWarning> plans,
         IReadOnlyList<CameraPassage>? passages=null,double? cameraPlayerAlong=null,string? cameraFrame=null,
-        IReadOnlyList<CameraObservation>? observations=null)
+        IReadOnlyList<CameraObservation>? observations=null, bool fixedReference = false)
     {
         EnsureSession(snapshot.SessionId);
         var route=Timeline.Sources.FirstOrDefault(p=>p.Source=="navigation"&&p.Active
             &&p.ObservedAt==snapshot.ObservedAt&&p.CoordinateFrame is not null);
-        double playerAlong=route?.PlayerAlongMeters??cameraPlayerAlong??0;
-        string? frame=route?.CoordinateFrame??cameraFrame;
+        double playerAlong = fixedReference ? cameraPlayerAlong ?? 0 : route?.PlayerAlongMeters ?? cameraPlayerAlong ?? 0;
+        string? frame = fixedReference ? cameraFrame : route?.CoordinateFrame ?? cameraFrame;
         var input=new List<EnvironmentPreviewEvent>();
         var kinds=new Dictionary<string,WarningDistanceKind>();
         foreach(var group in plans.GroupBy(p=>(p.CameraId,p.Kind,p.EncounterRevision)))
@@ -159,7 +159,8 @@ public sealed class GuidanceCoordinator
         {
             string id=$"landmark:{passage.CameraId}:{passage.Kind}:{passage.EncounterRevision}";
             input.RemoveAll(e=>e.Id==id);
-            input.Add(new(id,CameraChain(passage.Kind,passage.CameraId),playerAlong,null,_=>"",Ended:true,PhysicalEnd:Boundary(passage.CameraId,passage.Kind)));
+            input.Add(new(id,CameraChain(passage.Kind,passage.CameraId),playerAlong,null,_=>"",Ended:true,
+                PhysicalEnd:fixedReference ? new RouteSpeechEnd(playerAlong) : Boundary(passage.CameraId,passage.Kind)));
         }
         // A live calibration change also cancels this camera's retained pending series.
         // Keep its original boundary rather than inventing a physical passage.
@@ -180,6 +181,7 @@ public sealed class GuidanceCoordinator
             {CoordinateFrame=frame});
         SpeechEndBoundary? Boundary(string id,CameraWarningKind kind)
         {
+            if (fixedReference) return null;
             var camera=observations?.FirstOrDefault(c=>c.Id==id);
             if(camera is null)return null;
             return kind==CameraWarningKind.Calibrated

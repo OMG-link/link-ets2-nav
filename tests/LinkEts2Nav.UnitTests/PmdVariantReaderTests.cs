@@ -28,7 +28,7 @@ public sealed class PmdVariantReaderTests
         Assert.Throws<InvalidDataException>(() => PmdVariantReader.ReadVisibleParts(bytes, "default"));
     }
 
-    private static byte[] Pmd()
+    internal static byte[] Pmd()
     {
         var bytes = new byte[144];
         PutInt(bytes, 0, 4); PutInt(bytes, 16, 2); PutInt(bytes, 20, 2); PutInt(bytes, 24, 2);

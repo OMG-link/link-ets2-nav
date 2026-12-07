@@ -27,13 +27,13 @@ public sealed class LoadedMapItemsTests
     {
         var map=new TruckLib.ScsMap.Map();var compound=Compound.Add(map,Vector3.Zero);
         var nested=Compound.Add(compound,new(10,0,20));var sign=Sign.Add(nested,new(12,1,23),"town");
-        var decoration=Model.Add(compound,new(20,0,30),"decoration",default,default);decoration.ModelHookups=true;
+        var decoration=Model.Add(compound,new(20,0,30),"decoration",default,default);decoration.ModelHookups=false;
         var enabledDecoration=Model.Add(compound,new(30,0,40),"enabled",default,default);enabledDecoration.ModelHookups=true;
-        for(int i=0;i<64;i++)Model.Add(nested,new(50+i,0,40),"decoration",default,default);
+        for(int i=0;i<64;i++)Model.Add(nested,new(50+i,0,40),"decoration",default,default).ModelHookups=false;
         var position=sign.Node.Position;var owner=sign.Node.Parent;
-        Assert.True(LoadedMapItems.RetainSupplementSigns(compound));
+        Assert.True(LoadedMapItems.RetainSupplementSources(compound));
         Assert.DoesNotContain(decoration.Uid,compound.MapItems.Keys);Assert.DoesNotContain(decoration.Node.Uid,compound.Nodes.Keys);
-        Assert.DoesNotContain(enabledDecoration.Uid,compound.MapItems.Keys);Assert.Same(sign,nested.MapItems[sign.Uid]);
+        Assert.Same(enabledDecoration,compound.MapItems[enabledDecoration.Uid]);Assert.Same(enabledDecoration.Node,compound.Nodes[enabledDecoration.Node.Uid]);Assert.Same(sign,nested.MapItems[sign.Uid]);
         Assert.Equal(position,sign.Node.Position);Assert.Same(owner,sign.Node.Parent);
         Assert.Same(sign.Node,nested.Nodes[sign.Node.Uid]);
         Assert.True(nested.MapItems.EnsureCapacity(0)<64);Assert.True(nested.Nodes.EnsureCapacity(0)<64);
@@ -44,6 +44,6 @@ public sealed class LoadedMapItemsTests
     {
         var map=new TruckLib.ScsMap.Map();var compound=Compound.Add(map,Vector3.Zero);
         var decoration=Model.Add(compound,Vector3.One,"decoration",default,default);decoration.ModelHookups=false;
-        Assert.False(LoadedMapItems.RetainSupplementSigns(compound));Assert.Empty(compound.MapItems);Assert.Empty(compound.Nodes);
+        Assert.False(LoadedMapItems.RetainSupplementSources(compound));Assert.Empty(compound.MapItems);Assert.Empty(compound.Nodes);
     }
 }

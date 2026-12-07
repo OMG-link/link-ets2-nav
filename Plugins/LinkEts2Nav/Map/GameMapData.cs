@@ -18,8 +18,8 @@ public sealed class GameMapData
     private readonly NativeNodeConnections connections = new();
     private readonly UnresolvedItemReferenceCounts hostReferenceCounts = UnresolvedItemReferenceCounts.Empty;
     private readonly Dictionary<ulong, int> extraReferenceCounts = [];
-    private readonly IReadOnlyDictionary<ulong, Sign> hostSigns;
-    private ImmutableDictionary<ulong, Sign> extraSigns = ImmutableDictionary<ulong, Sign>.Empty;
+    private readonly IReadOnlyDictionary<ulong, SingleNodeItem> hostSources;
+    private ImmutableDictionary<ulong, SingleNodeItem> extraSources = ImmutableDictionary<ulong, SingleNodeItem>.Empty;
     private ImmutableHashSet<ulong> discardedItems = ImmutableHashSet<ulong>.Empty;
     private ImmutableDictionary<SectorCoordinate,Sector> extraSectors=ImmutableDictionary<SectorCoordinate,Sector>.Empty;
     private ImmutableDictionary<ulong,MapItem> extraItems=ImmutableDictionary<ulong,MapItem>.Empty;
@@ -38,7 +38,7 @@ public sealed class GameMapData
     {
         basis=map;
         this.retainSupplementHistory=retainSupplementHistory;
-        hostSigns = map is null ? ReadOnlyDictionary<ulong, Sign>.Empty : NestedSigns(map).ToDictionary(sign => sign.Uid);
+        hostSources = map is null ? ReadOnlyDictionary<ulong, SingleNodeItem>.Empty : NestedSources(map).ToDictionary(sign => sign.Uid);
         if(map is not null)
         {
             var unresolvedItems = new List<ulong>();
@@ -55,7 +55,7 @@ public sealed class GameMapData
         Sectors=new OverlayDictionary<SectorCoordinate,Sector>(map?.Sectors??[],()=>extraSectors);
     }
     public T? GetItem<T>(ulong uid) where T:MapItem=>GetItem(uid) as T;
-    public MapItem? GetItem(ulong uid)=>Items.GetValueOrDefault(uid) ?? hostSigns.GetValueOrDefault(uid) ?? extraSigns.GetValueOrDefault(uid);
+    public MapItem? GetItem(ulong uid)=>Items.GetValueOrDefault(uid) ?? hostSources.GetValueOrDefault(uid) ?? extraSources.GetValueOrDefault(uid);
 
     internal PublishedMapObjects CaptureObjects()
     {
@@ -64,17 +64,17 @@ public sealed class GameMapData
             if (publishedObjects is not null) return publishedObjects;
             var items = extraItems;
             var nodes = extraNodes;
-            var signs = extraSigns;
+            var sources = extraSources;
             return publishedObjects = new PublishedMapObjects(
                 uid => basis?.MapItems.GetValueOrDefault(uid) ?? items.GetValueOrDefault(uid) ??
-                    hostSigns.GetValueOrDefault(uid) ?? signs.GetValueOrDefault(uid),
+                    hostSources.GetValueOrDefault(uid) ?? sources.GetValueOrDefault(uid),
                 uid => basis?.Nodes.TryGetValue(uid, out var node) == true ? node : nodes.GetValueOrDefault(uid),
                 discardedItems);
         }
     }
 
-    private static IEnumerable<Sign> NestedSigns(NativeMap map) =>
-        LoadedMapItems.Enumerate(map.MapItems.Values.OfType<Compound>()).OfType<Sign>()
+    private static IEnumerable<SingleNodeItem> NestedSources(NativeMap map) =>
+        LoadedMapItems.Enumerate(map.MapItems.Values.OfType<Compound>()).Where(CameraSource.IsSource).OfType<SingleNodeItem>()
             .Where(sign => !map.MapItems.ContainsKey(sign.Uid));
     public INode? GetNode(ulong uid)=>Nodes.GetValueOrDefault(uid);
 
@@ -153,10 +153,10 @@ public sealed class GameMapData
             extraItems=items.ToImmutable();
             extraNodes=nodes.ToImmutable();
             extraSectors=sectors.ToImmutable();
-            var nested = (retainSupplementHistory ? extraSigns : ImmutableDictionary<ulong, Sign>.Empty).ToBuilder();
-            foreach (var sign in NestedSigns(map))
+            var nested = (retainSupplementHistory ? extraSources : ImmutableDictionary<ulong, SingleNodeItem>.Empty).ToBuilder();
+            foreach (var sign in NestedSources(map))
                 nested.TryAdd(sign.Uid, sign);
-            extraSigns = nested.ToImmutable();
+            extraSources = nested.ToImmutable();
             if (!retainSupplementHistory) discardedItems = ImmutableHashSet<ulong>.Empty;
             if (discarded is not null) discardedItems = discardedItems.Union(discarded);
             typed.Clear();

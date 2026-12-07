@@ -9,7 +9,7 @@ public sealed record GameResourceDefinition(string Resource,Unit Unit,string Des
 /// <summary>Shared structured projections of the model, sign, prefab and hookup catalogues.</summary>
 public sealed class WorldDefinitionIndex
 {
-    public IReadOnlyDictionary<string,(float MeasurementDistance,bool ReverseDirection)> Cameras {get;}
+    public IReadOnlyDictionary<string,SpeedCameraParameters> Cameras {get;}
     public IReadOnlyDictionary<string,GameResourceDefinition> Models {get;}
     public IReadOnlyDictionary<string,GameResourceDefinition> Signs {get;}
     public IReadOnlyDictionary<string,GameResourceDefinition> Prefabs {get;}
@@ -17,7 +17,7 @@ public sealed class WorldDefinitionIndex
     internal SemaphoreProfileIndex SignalProfiles { get; }
     internal WorldDefinitionIndex(GameDataManager data)
     {
-        var cameras=new Dictionary<string,(float,bool)>(StringComparer.Ordinal);
+        var cameras=new Dictionary<string,SpeedCameraParameters>(StringComparer.Ordinal);
         var models=new Dictionary<string,GameResourceDefinition>(StringComparer.Ordinal);
         var signs=new Dictionary<string,GameResourceDefinition>(StringComparer.Ordinal);
         var prefabs=new Dictionary<string,GameResourceDefinition>(StringComparer.Ordinal);
@@ -31,7 +31,12 @@ public sealed class WorldDefinitionIndex
                 {
                     unit.Attributes.TryGetValue("measurement_distance",out var distance);
                     unit.Attributes.TryGetValue("reverse_direction",out var reverse);
-                    cameras[unit.Name]=CameraValues((object?)distance,(object?)reverse);
+                    unit.Attributes.TryGetValue("trigger_distance",out var radius);
+                    var (measurement, reversed) = CameraValues((object?)distance, (object?)reverse);
+                    float trigger = Convert.ToSingle((object?)radius, CultureInfo.InvariantCulture);
+                    if (!float.IsFinite(trigger) || trigger < 0)
+                        throw new InvalidDataException($"Invalid trigger distance for speed camera {unit.Name}.");
+                    cameras[unit.Name] = new(measurement, trigger, reversed);
                 }
             });
         foreach(string path in data.GetFiles("/def/world/").Where(p=>p.EndsWith(".sii",StringComparison.OrdinalIgnoreCase)&&
@@ -52,7 +57,7 @@ public sealed class WorldDefinitionIndex
                 foreach (var unit in document.OfClass("tr_semaphore_model"))
                     signalModels[unit.Name] = (unit, path);
             });
-        Cameras=new ReadOnlyDictionary<string,(float,bool)>(cameras);
+        Cameras=new ReadOnlyDictionary<string,SpeedCameraParameters>(cameras);
         Models=new ReadOnlyDictionary<string,GameResourceDefinition>(models);
         Signs=new ReadOnlyDictionary<string,GameResourceDefinition>(signs);
         Prefabs=new ReadOnlyDictionary<string,GameResourceDefinition>(prefabs);

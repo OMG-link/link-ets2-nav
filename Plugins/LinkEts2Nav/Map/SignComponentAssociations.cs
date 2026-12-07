@@ -26,6 +26,7 @@ internal sealed class SignComponentAssociations
 {
     // Bump in the same commit as any change to the set of pairs produced from identical inputs.
     internal const int BuildVersion = 2;
+    private const ulong CameraMagic = 0x314D414356414E; // NAVCAM1
     private const ulong Magic = 0x314E47495356414E; // NAVSIGN1
     private const int PairBytes = sizeof(ulong) * 2 + sizeof(int);
     private const int DigestBytes = 32;
@@ -44,9 +45,31 @@ internal sealed class SignComponentAssociations
     internal IEnumerable<ulong> Components(SignIdentity sign) => bySign[sign];
     internal IEnumerable<SignIdentity> Signs(ulong component) => byComponent[component];
 
+    internal static SignComponentAssociations? TryOpen(string? directory, Func<byte[]>? fingerprint,
+        CancellationToken token, Action<string>? report, int version = BuildVersion, bool camera = false)
+    {
+        token.ThrowIfCancellationRequested();
+        if (directory is null || fingerprint is null) return null;
+        var clock = Stopwatch.StartNew();
+        byte[] identity = fingerprint();
+        SignComponentAssociations cached;
+        try { cached = new(Read(CacheFile(directory, identity, version, camera), identity, version, token, camera)); }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or InvalidDataException or EndOfStreamException)
+        { return null; }
+        token.ThrowIfCancellationRequested();
+        if (!identity.AsSpan().SequenceEqual(fingerprint()))
+            throw new InvalidDataException("Map inputs changed while opening component associations.");
+        report?.Invoke($"{(camera ? "Camera" : "Sign")} association cache hit: {cached.Pairs.Count} pairs in {clock.Elapsed.TotalSeconds:F3}s.");
+        return cached;
+    }
+
+    private static string CacheFile(string directory, byte[] identity, int version, bool camera)
+        => Path.Combine(directory, $"{Convert.ToHexString(identity)}{(camera ? ".camera" : "")}.v{version}.bin");
+
     internal static SignComponentAssociations OpenOrBuild(string? directory, Func<byte[]>? fingerprint,
         Func<SignComponentPair[]> build, CancellationToken token, Action<string>? report = null,
-        int version = BuildVersion, Action<SignComponentAssociations>? validate = null, bool forceRebuild = false)
+        int version = BuildVersion, Action<SignComponentAssociations>? validate = null, bool forceRebuild = false,
+        bool camera = false)
     {
         token.ThrowIfCancellationRequested();
         if (directory is null || fingerprint is null)
@@ -59,7 +82,8 @@ internal sealed class SignComponentAssociations
 
         var clock = Stopwatch.StartNew();
         byte[] identity = fingerprint();
-        string file = Path.Combine(directory, $"{Convert.ToHexString(identity)}.v{version}.bin");
+        string kind = camera ? "Camera" : "Sign";
+        string file = CacheFile(directory, identity, version, camera);
         void CheckInputs()
         {
             token.ThrowIfCancellationRequested();
@@ -70,12 +94,12 @@ internal sealed class SignComponentAssociations
         SignComponentAssociations? cached = null;
         if (!forceRebuild)
         {
-            try { cached = new(Read(file, identity, version, token)); }
+            try { cached = new(Read(file, identity, version, token, camera)); }
             catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or InvalidDataException or EndOfStreamException) { }
         }
         if (cached is not null)
         {
-            report?.Invoke($"Sign association cache hit: {cached.Pairs.Count} pairs in {clock.Elapsed.TotalSeconds:F3}s.");
+            report?.Invoke($"{kind} association cache hit: {cached.Pairs.Count} pairs in {clock.Elapsed.TotalSeconds:F3}s.");
             validate?.Invoke(cached);
             CheckInputs();
             return cached;
@@ -91,7 +115,7 @@ internal sealed class SignComponentAssociations
             {
                 using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
                 using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                writer.Write(Magic);
+                writer.Write(camera ? CameraMagic : Magic);
                 writer.Write(version);
                 writer.Write(identity);
                 writer.Write(pairs.Length);
@@ -107,22 +131,22 @@ internal sealed class SignComponentAssociations
                 writer.Flush();
                 stream.Flush(flushToDisk: true);
             }
-            var validated = new SignComponentAssociations(Read(temporary, identity, version, token));
+            var validated = new SignComponentAssociations(Read(temporary, identity, version, token, camera));
             TimeSpan writeElapsed = clock.Elapsed;
             validate?.Invoke(validated);
             CheckInputs();
             File.Move(temporary, file, overwrite: true);
-            report?.Invoke($"Sign association cache write and validation: {validated.Pairs.Count} pairs in {writeElapsed.TotalSeconds:F3}s.");
+            report?.Invoke($"{kind} association cache write and validation: {validated.Pairs.Count} pairs in {writeElapsed.TotalSeconds:F3}s.");
             return validated;
         }
         finally { File.Delete(temporary); }
     }
 
-    private static SignComponentPair[] Read(string file, byte[] identity, int version, CancellationToken token)
+    private static SignComponentPair[] Read(string file, byte[] identity, int version, CancellationToken token, bool camera)
     {
         using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         using var reader = new BinaryReader(stream);
-        if (reader.ReadUInt64() != Magic || reader.ReadInt32() != version ||
+        if (reader.ReadUInt64() != (camera ? CameraMagic : Magic) || reader.ReadInt32() != version ||
             !reader.ReadBytes(DigestBytes).AsSpan().SequenceEqual(identity))
             throw new InvalidDataException("Invalid sign association cache identity.");
         int count = reader.ReadInt32();
@@ -138,9 +162,9 @@ internal sealed class SignComponentAssociations
             stream.ReadExactly(row);
             hash.AppendData(row);
             var pair = ReadPair(row);
-            if (pair.Sign.Uid == 0 || pair.Component == 0 || pair.Sign.Locator < -1 ||
+            if (pair.Sign.Uid == 0 || pair.Component == 0 || pair.Sign.Locator < (camera ? 0 : -1) ||
                 i > 0 && (pair.Sign.CompareTo(pairs[i - 1].Sign) < 0 ||
-                    pair.Sign == pairs[i - 1].Sign && (version >= 2 || pair.Component <= pairs[i - 1].Component)))
+                    pair.Sign == pairs[i - 1].Sign && (!camera && version >= 2 || pair.Component <= pairs[i - 1].Component)))
                 throw new InvalidDataException("Invalid or unordered sign association cache record.");
             pairs[i] = pair;
         }
@@ -265,6 +289,21 @@ internal sealed class SignComponentGrid
             if (owner != 0) pairs.Add(new(sign.Id, owner));
         }
         return pairs.Distinct().OrderBy(pair => pair.Sign).ThenBy(pair => pair.Component).ToArray();
+    }
+
+    internal IEnumerable<ulong> SphereCandidates(Vector3 center, double radius)
+    {
+        var seen = new HashSet<ulong>();
+        for (int x = Cell(center.X - radius); x <= Cell(center.X + radius); x++)
+        for (int z = Cell(center.Z - radius); z <= Cell(center.Z + radius); z++)
+            if (cells.TryGetValue((x, z), out var candidates))
+                foreach (ulong uid in candidates)
+                {
+                    var bounds = components[uid].Bounds;
+                    if (bounds.MinX <= center.X + radius && bounds.MaxX >= center.X - radius &&
+                        bounds.MinZ <= center.Z + radius && bounds.MaxZ >= center.Z - radius && seen.Add(uid))
+                        yield return uid;
+                }
     }
 
     private static int Cell(double value) => checked((int)Math.Floor(value / CellSize));

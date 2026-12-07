@@ -2,8 +2,6 @@ using System.Collections.ObjectModel;
 using System.Numerics;
 using LinkEts2Nav.Core;
 using LinkEts2Nav.Runtime;
-using System.Security.Cryptography;
-using System.Text;
 using TruckLib;
 using TruckLib.ScsMap;
 using ScsMap = TruckLib.ScsMap.Map;
@@ -34,6 +32,7 @@ public sealed record NearbyMapSnapshot(ScsMap Map, IReadOnlyList<CameraObservati
     internal PublishedMapObjects? PublishedObjects { get; init; }
     internal IReadOnlyDictionary<ulong, MissingMapObjects> PendingSignProjections { get; init; } =
         ReadOnlyDictionary<ulong, MissingMapObjects>.Empty;
+    internal CameraProjectionIndex? CameraProjections { get; init; }
     public FerryJourneyIndex? Ferries {get;init;}
     public IReadOnlyList<FreeNavigationArea> FreeNavigationAreas { get; init; } = [];
     public TrafficSignalMap TrafficSignals {get;init;}=TrafficSignalMap.Empty;
@@ -66,6 +65,7 @@ public sealed class NearbyCameraScanner
     private CompanyPlaceIndex companies=CompanyPlaceIndex.Empty;
     private SpeedLimitData speedLimits = SpeedLimitData.Empty;
     private PublishedMapObjects? publishedObjects;
+    private CameraProjectionIndex? cameraProjections;
     private IReadOnlyDictionary<ulong, MissingMapObjects> pendingSignProjections = ReadOnlyDictionary<ulong, MissingMapObjects>.Empty;
     private RoadNameIndex? roadNames;
     private IReadOnlyList<RoundaboutStructure> roundabouts = [];
@@ -230,6 +230,7 @@ public sealed class NearbyCameraScanner
                     .SelectMany(r=>Enumerable.Range(0,Math.Clamp((int)Math.Ceiling(r.Length/100),1,256)+1)
                         .Select(i=>r.InterpolateCurve((float)i/Math.Clamp((int)Math.Ceiling(r.Length/100),1,256)).Position))).Append(playerPosition),cancellationToken);
             var builtLimits = signWindow.Build(junctions,regionData,cancellationToken);
+            var builtCameras = CameraProjectionIndex.Build(data, nextMap, objects, junctions, signWindow.CameraGeometryPending, cancellationToken);
             var builtSignals = TrafficSignalMap.ForPlayer(signalPrefabs);
             tollGates = new(gates);
             // One annotated geometry graph per map version, shared with navigation consumers.
@@ -247,6 +248,7 @@ public sealed class NearbyCameraScanner
             freeNavigationAreas = areas;
             junctionDiagnostics = issues.Distinct().ToArray();
             speedLimits = builtLimits;
+            cameraProjections = builtCameras;
             publishedObjects = objects;
             pendingSignProjections = signWindow.Pending;
             trafficSignals = builtSignals;
@@ -273,54 +275,15 @@ public sealed class NearbyCameraScanner
             cancellationToken.ThrowIfCancellationRequested();
             if (item.Node is not Node node) continue;
             if (!coverage.Contains(node.Position, 100)) continue;
-            string? descriptor = null;
-            Vector3 scale = Vector3.One;
-            string variant = "default";
-            if (item is ScsModel modelItem)
-            {
-                descriptor=data.World.Models.GetValueOrDefault(modelItem.Name.ToString())?.Descriptor;
-                scale = modelItem.Scale;
-                variant = modelItem.Variant.ToString();
-            }
-            else if (item is Sign signItem)
-            {
-                descriptor=data.World.Signs.GetValueOrDefault(signItem.Model.ToString())?.Descriptor;
-                variant = signItem.Variant.ToString();
-                if (signItem.FollowRoadDir)
-                {
-                    diagnostics.Add($"Sign {item.Uid:x}: runtime FollowRoadDir placement cannot be reproduced yet.");
-                    continue;
-                }
-            }
-            if (descriptor == null) continue;
-            if (string.IsNullOrEmpty(variant)) variant = "default";
-            var locators = data.GetModelLocators(descriptor);
-            if (locators.Count == 0) continue;
-            var active = data.GetModelVariant(descriptor, variant);
-            foreach (var locator in locators)
-            {
-                if (!active.Visible.Contains(locator.PartIndex)) continue;
-                Vector3 worldPosition = node.Position + Vector3.Transform(locator.Position * scale, node.Rotation);
-                if (!coverage.Contains(worldPosition)) continue;
-                var worldRotation = Quaternion.Normalize(node.Rotation * locator.Rotation);
-                // Axis sign is deliberately unverified until in-game calibration.
-                Vector3 direction = Vector3.Transform(-Vector3.UnitZ, worldRotation);
-                if (locator.ReverseDirection) direction = -direction;
-                cameras.Add(new CameraObservation($"{item.Uid:x}:{locator.Name}", worldPosition,
-                    worldPosition, direction, false, descriptor, locator.Hookup)
-                {
-                    LocatorName = locator.Name,
-                    ModelVariant = variant,
-                    ActivePartVerified = true,
-                    MetadataFingerprint = Fingerprint(descriptor, variant, locator, active.Fingerprint),
-                    LocalToWorld = Matrix4x4.CreateScale(locator.Scale) * Matrix4x4.CreateFromQuaternion(locator.Rotation) * Matrix4x4.CreateScale(scale) * Matrix4x4.CreateFromQuaternion(node.Rotation),
-                    MeasurementDistanceMeters = locator.MeasurementDistance,
-                    ReverseDirection = locator.ReverseDirection,
-                    LocatorRotation = worldRotation
-                });
-            }
+            foreach (var camera in CameraSource.Read(data, item, node, diagnostics))
+                if (coverage.Contains(camera.LocatorPosition)) cameras.Add(camera);
         }
-        return new NearbyMapSnapshot(map, cameras, diagnostics.Distinct().ToArray(), loadedSectors) { ReadySectors=loadedSectors,EmptySectors=emptySectors,Coverage=coverage,MissingConnection=missingConnection,MapIssues=mapIssues,Data=data, RoadNames=roadNames, Companies=companies, NativeGraph=nativeGraph,Components=components,RoadStructures=roadStructures,Roundabouts=roundabouts, PrefabPaths = junctionGeometry, SpeedLimits = speedLimits, PublishedObjects = publishedObjects, PendingSignProjections = pendingSignProjections, Ferries=Ferries, FreeNavigationAreas = freeNavigationAreas,TrafficSignals=trafficSignals,TollGates=tollGates };
+        if (cameraProjections is not null)
+        {
+            var seen = cameras.Select(camera => camera.Id).ToHashSet(StringComparer.Ordinal);
+            cameras.AddRange(cameraProjections.Observations.Values.Where(camera => seen.Add(camera.Id)));
+        }
+        return new NearbyMapSnapshot(map, cameras, diagnostics.Distinct().ToArray(), loadedSectors) { ReadySectors=loadedSectors,EmptySectors=emptySectors,Coverage=coverage,MissingConnection=missingConnection,MapIssues=mapIssues,Data=data, RoadNames=roadNames, Companies=companies, NativeGraph=nativeGraph,Components=components,RoadStructures=roadStructures,Roundabouts=roundabouts, PrefabPaths = junctionGeometry, SpeedLimits = speedLimits, PublishedObjects = publishedObjects, PendingSignProjections = pendingSignProjections, CameraProjections = cameraProjections, Ferries=Ferries, FreeNavigationAreas = freeNavigationAreas,TrafficSignals=trafficSignals,TollGates=tollGates };
     }
 
     private static List<SingleNodeItem> FindCameraCandidates(ScsMap map, CancellationToken cancellationToken)
@@ -351,20 +314,6 @@ public sealed class NearbyCameraScanner
         for (int x = minX; x <= maxX; x++)
             for (int z = minZ; z <= maxZ; z++) result.Add(new(x, z));
         return result.ToArray();
-    }
-
-    private static string Fingerprint(string descriptor, string variant, SpeedCameraLocator locator, string pmdHash)
-    {
-        using var buffer = new MemoryStream();
-        using (var writer = new BinaryWriter(buffer, Encoding.UTF8, leaveOpen: true))
-        {
-            writer.Write(descriptor); writer.Write(variant); writer.Write(locator.Name); writer.Write(locator.Hookup);
-            writer.Write(locator.Position.X); writer.Write(locator.Position.Y); writer.Write(locator.Position.Z);
-            writer.Write(locator.Rotation.X); writer.Write(locator.Rotation.Y); writer.Write(locator.Rotation.Z); writer.Write(locator.Rotation.W);
-            writer.Write(locator.PartIndex); writer.Write(locator.Scale); writer.Write(locator.MeasurementDistance); writer.Write(locator.ReverseDirection);
-            writer.Write(pmdHash);
-        }
-        return Convert.ToHexString(SHA256.HashData(buffer.GetBuffer().AsSpan(0, checked((int)buffer.Length))));
     }
 
     /// <summary>SII attributes are parsed dynamic values, not necessarily source strings.</summary>

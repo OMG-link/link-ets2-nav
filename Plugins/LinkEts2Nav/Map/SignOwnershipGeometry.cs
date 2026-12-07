@@ -111,7 +111,7 @@ internal sealed class SignOwnershipGeometry
     internal static Vector3 Horizontal(Vector3 vector) => new(vector.X, 0, vector.Z);
     internal static Vector3 RightOf(Vector3 heading) => new(-heading.Z, 0, heading.X);
 
-    private static Vector3[] Offset(IReadOnlyList<Vector3> points, double offset)
+    internal static Vector3[] Offset(IReadOnlyList<Vector3> points, double offset)
     {
         var result = new Vector3[points.Count];
         for (int i = 0; i < points.Count; i++)

@@ -36,6 +36,7 @@ public sealed class GameDataManager:IDisposable
     private readonly string? signCacheDirectory;
     private bool ForceSignCacheRebuild { get; init; }
     private SignComponentAssociations? signAssociations;
+    private CameraComponentAssociations? cameraAssociations;
     private long parses;
     private SpeedLimitDefinitionReader? speedLimits;
     private CompanyPlaceReader? companies;
@@ -108,24 +109,48 @@ public sealed class GameDataManager:IDisposable
     {
         lock (preparation)
         {
-            if (signAssociations is not null) return signAssociations;
+            if (signAssociations is not null && cameraAssociations is not null) return signAssociations;
             Prepare(token);
             report ??= message => System.Diagnostics.Trace.WriteLine(message);
             byte[] Fingerprint() => SignAssociationInputs.Fingerprint(mapPath, mount!.ArchivePaths, mods, token);
-            return signAssociations = SignComponentAssociations.OpenOrBuild(signCacheDirectory,
-                mount is null ? null : Fingerprint, Build, token, report, forceRebuild: ForceSignCacheRebuild);
-
-            SignComponentPair[] Build()
+            Func<byte[]>? fingerprint = mount is null ? null : Fingerprint;
+            var existingSigns = signAssociations ?? (ForceSignCacheRebuild ? null :
+                SignComponentAssociations.TryOpen(signCacheDirectory, fingerprint, token, report));
+            var existingCameras = cameraAssociations;
+            if (existingCameras is null && SignComponentAssociations.TryOpen(signCacheDirectory, fingerprint, token, report,
+                version: CameraComponentAssociations.BuildVersion, camera: true) is { } storedCameras)
+                existingCameras = new(storedCameras);
+            var input = new Lazy<SignAssociationMap>(() =>
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                // Injected maps can supply the native input directly when there is no mounted archive.
-                var input = mount is null && !FileExists(mapPath) && !DirectoryExists(mapPath)
+                var map = mount is null && !FileExists(mapPath) && !DirectoryExists(mapPath)
                     ? new SignAssociationMap(this, Map.NativeBase ?? new NativeMap())
-                    : SignAssociationMap.Read(this, token);
-                report($"Sign association map read: {clock.Elapsed.TotalSeconds:F3}s.");
-                return input.Build(token, report);
-            }
+                    : SignAssociationMap.Read(this, token, retainCameraSources: existingCameras is null);
+                report($"Association map read: {clock.Elapsed.TotalSeconds:F3}s.");
+                return map;
+            });
+            var grid = new Lazy<SignComponentGrid>(() =>
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var result = new SignComponentGrid(input.Value.ReadComponentShapes(token), token);
+                report($"Association geometry and grid: {clock.Elapsed.TotalSeconds:F3}s.");
+                return result;
+            });
+            var signs = existingSigns ?? SignComponentAssociations.OpenOrBuild(signCacheDirectory, fingerprint,
+                () => input.Value.Build(grid, token, report), token, report, forceRebuild: true);
+            var cameras = existingCameras ?? new CameraComponentAssociations(SignComponentAssociations.OpenOrBuild(
+                signCacheDirectory, fingerprint, () => World.Cameras.Count == 0 ? [] :
+                    CameraComponentAssociations.Build(this, input.Value, grid.Value, token, report),
+                token, report, version: CameraComponentAssociations.BuildVersion, camera: true, forceRebuild: true));
+            cameraAssociations = cameras;
+            return signAssociations = signs;
         }
+    }
+
+    internal CameraComponentAssociations PrepareCameraAssociations(CancellationToken token, Action<string>? report = null)
+    {
+        _ = PrepareSignAssociations(token, report);
+        return cameraAssociations!;
     }
 
     internal static string? ReadGameVersion(string gamePath)
@@ -391,6 +416,10 @@ public sealed class GameDataManager:IDisposable
             if (signAssociations is { } associations)
                 foreach (var sign in LoadedMapItems.Enumerate(map.MapItems.Values).OfType<Sign>())
                     if (associations.Components(new(sign.Uid)).Any()) SpeedLimits.PrepareSignText(sign);
+            if (cameraAssociations is { } cameras)
+                foreach (var source in LoadedMapItems.Enumerate(map.MapItems.Values).Where(CameraSource.IsSource).OfType<SingleNodeItem>())
+                    if (cameras.ContainsSource(source.Uid) && source.Node is Node node)
+                        foreach (var _ in CameraSource.Read(this, source, node)) { }
             foreach (var prefab in map.MapItems.Values.OfType<Prefab>())
             {
                 if (SignAssociationMap.Resource(this, prefab) is { } resource)
@@ -510,7 +539,7 @@ public sealed class GameDataManager:IDisposable
                 case TruckLib.ScsMap.Model { ModelHookups: true }:
                 case Sign or Company or CityArea or TrafficArea:
                     return true;
-                case Compound compound when LoadedMapItems.RetainSupplementSigns(compound):
+                case Compound compound when LoadedMapItems.RetainSupplementSources(compound):
                     return true;
                 default:
                     DiscardedItems.Add(item.Uid);

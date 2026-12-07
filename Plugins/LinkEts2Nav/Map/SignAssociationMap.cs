@@ -13,10 +13,10 @@ internal sealed class SignAssociationMap(GameDataManager data, NativeMap map)
 {
     internal NativeMap Native => map;
 
-    internal static SignAssociationMap Read(GameDataManager data, CancellationToken token)
+    internal static SignAssociationMap Read(GameDataManager data, CancellationToken token, bool retainCameraSources = false)
     {
         using var evidence = new SectorReadEvidence();
-        var map = new InputMap(evidence, token);
+        var map = new InputMap(evidence, token, model => retainCameraSources && CameraSource.HasLocators(data, model));
         var files = data.SequentialMapReads();
         if (!files.FileExists(data.MapPath) && !files.DirectoryExists(data.MapPath))
             throw new FileNotFoundException($"The mounted map {data.MapPath} is missing.", data.MapPath);
@@ -28,15 +28,13 @@ internal sealed class SignAssociationMap(GameDataManager data, NativeMap map)
         return new(data, map);
     }
 
-    internal SignComponentPair[] Build(CancellationToken token, Action<string> report)
+    internal SignComponentPair[] Build(Lazy<SignComponentGrid> grid, CancellationToken token, Action<string> report)
     {
-        var clock = Stopwatch.StartNew();
         var signs = ReadSignPositions(token);
-        var grid = new SignComponentGrid(ReadComponentShapes(token), token);
-        report($"Sign association geometry and grid: {signs.Length} signs in {clock.Elapsed.TotalSeconds:F3}s.");
-        clock.Restart();
-        var pairs = grid.Match(signs, token);
-        report($"Sign association match: {pairs.Length} pairs in {clock.Elapsed.TotalSeconds:F3}s.");
+        var index = grid.Value;
+        var clock = Stopwatch.StartNew();
+        var pairs = index.Match(signs, token);
+        report($"Sign association match: {signs.Length} placements, {pairs.Length} pairs in {clock.Elapsed.TotalSeconds:F3}s.");
         return pairs;
     }
 
@@ -123,7 +121,7 @@ internal sealed class SignAssociationMap(GameDataManager data, NativeMap map)
             throw new NavigationContractException($"Sign association input {item.Uid:X16} needs physical node {node?.Uid:X16}.");
     }
 
-    private sealed class InputMap(SectorReadEvidence evidence, CancellationToken token) : NativeMap
+    private sealed class InputMap(SectorReadEvidence evidence, CancellationToken token, Func<Model, bool> keepCamera) : NativeMap
     {
         protected override void OnSectorLoading(Sector sector, int index, int total)
         {
@@ -147,7 +145,9 @@ internal sealed class SignAssociationMap(GameDataManager data, NativeMap map)
                     prefab.VegetationSpheres = null;
                     return true;
                 case Compound compound:
-                    return LoadedMapItems.RetainSupplementSigns(compound);
+                    return LoadedMapItems.RetainSupplementSources(compound, keepCamera);
+                case Model { ModelHookups: true } model:
+                    return keepCamera(model);
                 default:
                     return item is Sign;
             }

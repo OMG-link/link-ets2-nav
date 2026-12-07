@@ -27,6 +27,10 @@ public static class PmgLocatorReader
         IReadOnlyDictionary<string, (float MeasurementDistance, bool ReverseDirection)> definitions)
         =>Read(ReadMetadata(stream),definitions);
 
+    internal static IReadOnlyList<SpeedCameraLocator> Read(Stream stream,
+        IReadOnlyDictionary<string, SpeedCameraParameters> definitions)
+        => Read(ReadMetadata(stream), definitions);
+
     /// <summary>Includes named model anchors and non-camera hooks. Callers still resolve selected-part visibility.</summary>
     public static IReadOnlyList<ModelLocator> ReadAll(Stream stream)=>ReadLocators(ReadMetadata(stream),null);
     public static IReadOnlyList<ModelLocator> ReadAll(ReadOnlySpan<byte> bytes)=>ReadLocators(bytes,null);
@@ -73,12 +77,17 @@ public static class PmgLocatorReader
 
     public static IReadOnlyList<SpeedCameraLocator> Read(ReadOnlySpan<byte> bytes,
         IReadOnlyDictionary<string, (float MeasurementDistance, bool ReverseDirection)> definitions)
+        => Read(bytes, definitions.ToDictionary(pair => pair.Key,
+            pair => new SpeedCameraParameters(pair.Value.MeasurementDistance, 0, pair.Value.ReverseDirection), StringComparer.Ordinal));
+
+    private static IReadOnlyList<SpeedCameraLocator> Read(ReadOnlySpan<byte> bytes,
+        IReadOnlyDictionary<string, SpeedCameraParameters> definitions)
         =>ReadLocators(bytes,hookup=>hookup is not null&&definitions.ContainsKey(hookup)).Select(locator=>
         {
             var definition=definitions[locator.Hookup!];
             return new SpeedCameraLocator(locator.Index.ToString(System.Globalization.CultureInfo.InvariantCulture),locator.Hookup!,
                 locator.Position,locator.Rotation,definition.MeasurementDistance,definition.ReverseDirection)
-                {PartIndex=locator.PartIndex,Scale=locator.Scale};
+                {PartIndex=locator.PartIndex,Scale=locator.Scale, TriggerDistance=definition.TriggerDistance};
         }).ToArray();
 
     private static IReadOnlyList<ModelLocator> ReadLocators(ReadOnlySpan<byte> bytes,Func<string?,bool>? include)

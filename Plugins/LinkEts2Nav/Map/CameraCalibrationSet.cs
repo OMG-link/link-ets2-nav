@@ -46,12 +46,20 @@ public sealed class CameraCalibrationSet
         catch (JsonException ex) { throw new InvalidDataException("Invalid camera calibration JSON: " + ex.Message, ex); }
     }
 
+    internal CameraObservation ApplyNative(CameraObservation camera)
+        => EntryFor(camera) is { NonEnforcing: true } entry
+            ? camera with { NonEnforcing = true, NonEnforcingEvidence = entry.Evidence }
+            : camera;
+
+    private Entry? EntryFor(CameraObservation camera)
+        => camera.ActivePartVerified && entries.TryGetValue((camera.SourceDescriptor, camera.Hookup,
+            camera.LocatorName, camera.ModelVariant), out var entry) &&
+            StringComparer.OrdinalIgnoreCase.Equals(camera.MetadataFingerprint, entry.MetadataFingerprint) ? entry : null;
+
     public CameraObservation Apply(CameraObservation camera)
     {
         // Incoming unverified placement remains unverified unless every binding matches.
-        if (!camera.ActivePartVerified || !entries.TryGetValue((camera.SourceDescriptor, camera.Hookup,
-                camera.LocatorName, camera.ModelVariant), out var entry)
-            || !StringComparer.OrdinalIgnoreCase.Equals(camera.MetadataFingerprint, entry.MetadataFingerprint))
+        if (EntryFor(camera) is not { } entry)
             return camera with { DirectionVerified = false, NonEnforcing = false, NonEnforcingEvidence = null };
         if (entry.NonEnforcing)
             return camera with { DirectionVerified = false, NonEnforcing = true, NonEnforcingEvidence = entry.Evidence };

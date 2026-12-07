@@ -22,6 +22,7 @@ internal static class AssociatedSignProjection
         private readonly IReadOnlyDictionary<ulong, PrefabPlayerProjection> access;
 
         internal IReadOnlyDictionary<ulong, MissingMapObjects> Pending { get; }
+        internal Dictionary<ulong, MapObjectKey[]> CameraGeometryPending { get; } = [];
 
         internal Window(GameDataManager data, NativeMap currentMap, PublishedMapObjects objects,
             CancellationToken token)
@@ -36,22 +37,22 @@ internal static class AssociatedSignProjection
             var resolved = new List<ResolvedSign>();
             var components = new Dictionary<ulong, (MapItem? Item, HashSet<MapObjectKey> Missing)>();
             var readyPrefabs = new HashSet<ulong>();
+            var cameraAssociations = data.PrepareCameraAssociations(token);
             foreach (ulong uid in current.Order())
             {
                 var identities = associations.Signs(uid).ToArray();
-                if (identities.Length == 0) continue;
+                bool hasCamera = currentMap.MapItems[uid] is Prefab && cameraAssociations.Cameras(uid).Any();
+                if (identities.Length == 0 && !hasCamera) continue;
                 token.ThrowIfCancellationRequested();
                 var missing = new HashSet<MapObjectKey>();
                 var component = Component(uid);
                 missing.UnionWith(component.Missing);
                 if (component.Item is Prefab) CollectPrefabDependencies(uid, missing, Component, token);
+                if (hasCamera && missing.Count != 0) CameraGeometryPending.Add(uid, missing.ToArray());
+                if (missing.Count == 0 && component.Item is Prefab) readyPrefabs.Add(uid);
                 var signs = identities.Select(id => ResolveSign(id, missing)).OfType<ResolvedSign>().ToArray();
-                if (missing.Count != 0) pending.Add(uid, missing);
-                else
-                {
-                    resolved.AddRange(signs);
-                    if (component.Item is Prefab) readyPrefabs.Add(uid);
-                }
+                if (identities.Length > 0 && missing.Count != 0) pending.Add(uid, missing);
+                else resolved.AddRange(signs);
             }
 
             Pending = pending.ToDictionary(pair => pair.Key, pair => new MissingMapObjects(pair.Value,
@@ -191,7 +192,7 @@ internal static class AssociatedSignProjection
         return result.Where(s => !duplicates.Contains(s.Id)).ToArray();
     }
 
-    private static IReadOnlyDictionary<ulong, PrefabPlayerProjection> BuildPrefabAccess(GameDataManager data,
+    internal static IReadOnlyDictionary<ulong, PrefabPlayerProjection> BuildPrefabAccess(GameDataManager data,
         IReadOnlyDictionary<ulong, MapItem> inputs, HashSet<ulong> components, CancellationToken token)
     {
         var sources = new List<PrefabPermissionSource>();

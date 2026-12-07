@@ -87,6 +87,33 @@ public sealed class SpeechSeriesContractTests
         c.PublishLandmarks(snapshot,[],[new("camera",CameraWarningKind.Calibrated,0)],observations:[camera]);c.Tick(data,Now);
         Assert.Empty(manager.Pending);
     }
+    [Fact]
+    public async Task ReferenceCameraWithdrawsPendingSpeechOnlyAfterPassingTheFixedStation()
+    {
+        await using var manager = new GuidancePlaybackManager(null, new NoPlayer(), () => null);
+        var coordinator = new GuidanceCoordinator(playback: manager);
+        var session = new WarningSnapshot("s", "r", true, true, Now, []);
+        var data = new GameDataSnapshot(new(0, 0, 0, 0, 10, 1000, true, false, 1, Now),
+            RouteSnapshot.Parse([], Now), RouteAvailability.None, "s", true);
+        const string visit = "camera:visit:1:200.000";
+
+        void Publish(double along, IReadOnlyList<CameraPassage>? passed = null)
+        {
+            PlannedCameraWarning[] plans = passed is null
+                ? [new(visit, 200, 200 - along, WarningDistanceKind.Road, 0)] : [];
+            coordinator.PublishLandmarks(session, plans, passed, along, "camera:1", fixedReference: true);
+            coordinator.Tick(data, Now);
+        }
+
+        Publish(50);
+        Assert.Single(manager.Pending);
+        Assert.Equal(200, Assert.Single(coordinator.Timeline.Sources[0].Sequences).EndAlongMeters);
+        Publish(200);
+        Assert.Single(manager.Pending);
+        Publish(200.01, [new(visit, CameraWarningKind.Calibrated, 0)]);
+        Assert.Empty(manager.Pending);
+    }
+
     private sealed class NoPlayer:IGuidanceAudioPlayer
     {public Task PlayAsync(string file,CancellationToken token)=>throw new InvalidOperationException("Audio is deliberately unavailable.");}
     [Fact]

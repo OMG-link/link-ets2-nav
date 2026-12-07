@@ -3,6 +3,8 @@ using LinkEts2Nav.Core;
 using LinkEts2Nav.Runtime;
 namespace LinkEts2Nav.Map;
 
+internal readonly record struct CameraSpeedStations(int FirstVisit, double Start, int LastVisit, double Goal);
+
 /// <summary>Simulates temporary limits only along the selected player-to-camera path.</summary>
 public sealed class SpeedLimitResolver
 {
@@ -61,6 +63,52 @@ public sealed class SpeedLimitResolver
                 return Unavailable("The vehicle or camera did not project onto the forward sign reference path",
                     MapQueryFailureKind.Ambiguous, camera.MonitoringPosition);
         }
+        return ResolveBetween(position, currentSdkKph, camera, original, route, start!.Value, goal!.Value,
+            fixedRoute ? player.Value.Visit : null, fixedRoute ? monitor.Value.Visit : null);
+    }
+
+    internal SpeedLimitResult ResolveCameraEvent(GameDataSnapshot game, CameraRouteQuery query, CameraRouteEvent target)
+    {
+        var camera = new MonitoredCamera(target.Camera.Id, target.ActionPoint.Position, target.Camera.TravelDirection);
+        if (data.Error is not null)
+            return Unavailable(data.Error, MapQueryFailureKind.DefinitionUnavailable, camera.MonitoringPosition);
+        var stations = ReferenceStations(data.SignProjections!, query, target);
+        return stations is { } ready
+            ? ResolveOnStations(query.Position, game.Vehicle?.CurrentSpeedLimitKph, camera, query.Path, ready)
+            : Unavailable("Sign projections for the route section have not loaded",
+                MapQueryFailureKind.DefinitionUnavailable, camera.MonitoringPosition,
+                missingProjection?.Invoke(query.Path.Skip(query.Visit).Take(target.Visit - query.Visit + 1)
+                    .First(edge => !data.SignProjections!.TryReference(edge, out _))));
+    }
+
+    internal static CameraSpeedStations? ReferenceStations(ProjectedSignIndex signs, CameraRouteQuery query, CameraRouteEvent target)
+    {
+        var original = query.Path;
+        for (int i = query.Visit; i <= target.Visit; i++)
+            if (!signs.TryReference(original[i], out _)) return null;
+        var references = original.Select(signs.ReferenceOrOriginal).ToArray();
+        double Station(int visit, int segment, double fraction)
+        {
+            var edge = references[visit];
+            if (segment + 1 >= edge.Points.Count || edge.Points.Count != query.References[visit].Points.Count)
+                throw new NavigationContractException($"The sign and camera references disagree for {edge.Id}.");
+            return references.Take(visit).Sum(RouteGeometry.Length) + RouteGeometry.StationAt(edge, segment, fraction);
+        }
+        return new(query.Visit, Station(query.Visit, query.Sample.Segment, query.Sample.Fraction),
+            target.Visit, Station(target.Visit, target.ActionPoint.Segment, target.ActionPoint.Fraction));
+    }
+
+    internal SpeedLimitResult ResolveOnStations(Vector3 position, double? currentSdkKph, MonitoredCamera camera,
+        IReadOnlyList<RouteEdge> original, CameraSpeedStations stations)
+        => ResolveBetween(position, currentSdkKph, camera, original,
+            original.Select(data.SignProjections!.ReferenceOrOriginal).ToArray(),
+            stations.Start, stations.Goal, stations.FirstVisit, stations.LastVisit);
+
+    private SpeedLimitResult ResolveBetween(Vector3 position, double? currentSdkKph, MonitoredCamera camera,
+        IReadOnlyList<RouteEdge> original, IReadOnlyList<RouteEdge> route, double start, double goal,
+        int? firstVisit, int? lastVisit)
+    {
+        var projections = data.SignProjections!;
         int? temporary=currentSdkKph is >0 and <=300?(int)Math.Round(currentSdkKph.Value):null;
         bool unknown=temporary is null;bool? urban=null,motorway=null;
         string reason=temporary.HasValue?"Initialized from the current SDK speed limit":"No initial speed limit is available";
@@ -69,13 +117,13 @@ public sealed class SpeedLimitResolver
         {
             var road=route[visit];
             double length=RouteGeometry.Length(road);
-            if(fixedRoute ? visit > monitor.Value.Visit : offset > goal.Value + .01) break;
-            if(fixedRoute ? visit >= player.Value.Visit : offset + length >= start.Value - .01)
+            if(lastVisit is int end ? visit > end : offset > goal + .01) break;
+            if(firstVisit is int begin ? visit >= begin : offset + length >= start - .01)
             {
                 if(!reachedPlayer)
                 {
                     reachedPlayer=true;
-                    source=new(visit,Math.Max(0,start.Value-offset),position);
+                    source=new(visit,Math.Max(0,start-offset),position);
                 }
                 if(!projections.Contains(original[visit]))return Unavailable("Sign projections for the route section have not loaded",
                     MapQueryFailureKind.DefinitionUnavailable,camera.MonitoringPosition,missingProjection?.Invoke(road));
@@ -88,8 +136,8 @@ public sealed class SpeedLimitResolver
                 {
                     double at=offset+item.At!.Value;
                     bool outside = fixedStation
-                        ? at + StationPrecision < start.Value || at + StationPrecision >= goal.Value
-                        : at <= start.Value + .01 || at > goal.Value + .01;
+                        ? at + StationPrecision < start || at + StationPrecision >= goal
+                        : at <= start + .01 || at > goal + .01;
                     if(outside||lastSign==item.Sign.SignId)continue;
                     lastSign=item.Sign.SignId;var action=item.Sign.Action;
                     if(action.Unsupported){unknown=true;reason="Route sign is unverified: "+lastSign;continue;}
@@ -102,7 +150,7 @@ public sealed class SpeedLimitResolver
                     reason=(action.Reset&&!action.SetKph.HasValue?"Limit cancellation sign ":"Route sign ")+lastSign;
                 }
             }
-            target=new(visit,Math.Clamp(goal.Value-offset,0,length),camera.MonitoringPosition);offset+=length;
+            target=new(visit,Math.Clamp(goal-offset,0,length),camera.MonitoringPosition);offset+=length;
         }
         if(unknown)return Unavailable(reason,MapQueryFailureKind.DefinitionUnavailable,camera.MonitoringPosition);
         return Compose(route,source,target,temporary,urban,motorway,reason);

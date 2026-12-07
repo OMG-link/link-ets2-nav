@@ -227,8 +227,8 @@ public sealed class NavPlugin : Plugin
                     calibrationCheck = now.AddSeconds(5);
                     calibrations = CameraCalibrationSet.Load(calibrationPath);
                     logOutput.Change("calibration", calibrations.Count == 0
-                        ? "Calibration is empty or missing. Active cameras only provide uncalibrated 500 m approach alerts. Configuration: " + calibrationPath
-                        : $"Loaded {calibrations.Count} model calibration entries.", now);
+                        ? "No configured non-enforcing camera exceptions. Configuration: " + calibrationPath
+                        : $"Loaded {calibrations.Count} camera resource records for exception matching.", now);
                 }
                 var currentInstallation = currentGame();
                 if (currentInstallation is null || currentInstallation.Type != GameType.EuroTruckSimulator2 || (!standalone && !currentInstallation.IsParsed))
@@ -373,7 +373,7 @@ public sealed class NavPlugin : Plugin
                     token.ThrowIfCancellationRequested();
                     mapScanner.ObserveRoute(latest.NavigationRoute.GeometryGeneration);
                     hostSession.Observe(latest, DateTimeOffset.UtcNow, mapScanner);
-                    var calibrated = nearby with { Cameras = nearby.Cameras.Select(calibrations.Apply).ToArray() };
+                    var calibrated = nearby with { Cameras = nearby.Cameras.Select(calibrations.ApplyNative).ToArray() };
                     var navigationDiagnostic=navigation.Process(latest,calibrated,DateTimeOffset.UtcNow);
                     source.Store.ExpectFerry(navigation.ExpectedFerry);
                     var diagnostic=pipeline.Process(latest,calibrated,DateTimeOffset.UtcNow) with{Navigation=navigationDiagnostic,

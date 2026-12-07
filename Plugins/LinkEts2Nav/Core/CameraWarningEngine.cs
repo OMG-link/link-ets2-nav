@@ -23,6 +23,7 @@ public sealed record CameraCandidate(
 {
     public string? MatchFailure { get; init; }
     public int? SpeedLimitKph { get; init; }
+    internal bool ReferenceVisit { get; init; }
     // A conservative route-length bound, never an asserted complete road distance.
     public double? RouteDistanceLowerBoundMeters { get; init; }
 }
@@ -69,6 +70,7 @@ public sealed record PlannedCameraWarning(
 /// </summary>
 public sealed class CameraWarningEngine
 {
+    private readonly HashSet<string> finishedReferences = new(StringComparer.Ordinal);
     public IReadOnlyList<CameraPassage> PassedEncounters { get; private set; } = [];
     private readonly double[] stages;
     private readonly CameraWarningKind kind;
@@ -135,9 +137,18 @@ public sealed class CameraWarningEngine
             double lowerBound = candidate.RouteDistanceLowerBoundMeters ?? 0;
             if (!double.IsFinite(lowerBound) || lowerBound < 0) continue;
             double triggerDistance = Math.Max(distance, lowerBound);
+            if (candidate.ReferenceVisit)
+            {
+                if (distance < 0 && firstConfirmedDistances.ContainsKey(candidate.Id) && finishedReferences.Add(candidate.Id))
+                {
+                    passed.Add(new(candidate.Id, kind, 0));
+                    consumed[candidate.Id] = AllStages;
+                }
+                if (finishedReferences.Contains(candidate.Id)) continue;
+            }
             // Hysteresis: a proven approach/pass must enter the 20 m vicinity before
             // leaving >=50 m can rearm. Large distance alone cannot repeat a warning.
-            if (candidate.EuclideanDistanceMeters <= PassageRadiusMeters
+            if (!candidate.ReferenceVisit && candidate.EuclideanDistanceMeters <= PassageRadiusMeters
                 && (candidate.Approach == CameraApproach.Behind
                     || candidate.Approach == required && triggerDistance <= PassageRadiusMeters))
                 nearPassage.Add(candidate.Id);
@@ -165,13 +176,14 @@ public sealed class CameraWarningEngine
             {
                 // A signed road projection (or an earlier ordered route chunk) proves
                 // passage. Merely entering the 20m vicinity does not finish a series.
-                if(firstConfirmedDistances.ContainsKey(candidate.Id)&&candidate.RoadDistanceMeters is not 0)
+                if(!candidate.ReferenceVisit && firstConfirmedDistances.ContainsKey(candidate.Id)&&candidate.RoadDistanceMeters is not 0)
                     passed.Add(new(candidate.Id,kind,encounters.GetValueOrDefault(candidate.Id)));
                 if (nearPassage.Contains(candidate.Id)) consumed[candidate.Id] = AllStages;
                 continue;
             }
             if (candidate.Approach != required) continue;
-            if (!double.IsFinite(distance) || distance <= 0) continue;
+            if (!double.IsFinite(distance) || distance < 0 ||
+                distance == 0 && (!candidate.ReferenceVisit || !firstConfirmedDistances.ContainsKey(candidate.Id))) continue;
 
             firstConfirmedDistances.TryAdd(candidate.Id, triggerDistance);
             consumed.TryGetValue(candidate.Id, out int mask);
@@ -223,7 +235,7 @@ public sealed class CameraWarningEngine
 
     public void Reset()
     {
-        consumed.Clear();encounters.Clear();PassedEncounters=[];
+        consumed.Clear();encounters.Clear();finishedReferences.Clear();PassedEncounters=[];
         nearPassage.Clear();
         firstConfirmedDistances.Clear();
         departedPeaks.Clear();

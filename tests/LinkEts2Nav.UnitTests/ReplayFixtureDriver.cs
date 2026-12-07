@@ -33,7 +33,9 @@ internal static class ReplayFixtureDriver
         foreach (var sample in fixture.Samples)
         {
             var (resolver, path) = paths[sample.Path];
-            yield return (sample.Frame, resolver.ResolveOnPath(sample.Position, sample.Heading, sample.SdkKph, sample.Camera, path));
+            yield return (sample.Frame, sample.Stations is { } stations
+                ? resolver.ResolveOnStations(sample.Position, sample.SdkKph, sample.Camera, path, stations)
+                : resolver.ResolveOnPath(sample.Position, sample.Heading, sample.SdkKph, sample.Camera, path));
         }
     }
 

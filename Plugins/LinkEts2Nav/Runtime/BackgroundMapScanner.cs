@@ -42,6 +42,7 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
     private readonly object gate = new();
     private readonly MapRetryCoordinator retries;
     private readonly SignProjectionWaits signWaits;
+    private readonly CameraProjectionWaits cameraWaits;
     public IMapRetryScheduler Retries=>retries;
     private long? routeScope;
     private MapScanRequest? inFlight;
@@ -67,6 +68,7 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
         stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         retries=new MapRetryCoordinator();
         signWaits=new(retries);
+        cameraWaits=new(retries);
         this.factory = factory ?? (request => new OfficialBackend(request,stop.Token,()=>RefreshRoute(request.ResourceId)));
         worker = Task.Run(WorkAsync);
     }
@@ -171,8 +173,10 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
             if (adopted.Map is {} map)
             {
                 signWaits.BeforeAdopt(map);
+                cameraWaits.BeforeAdopt(map);
                 retries.Adopt(map,mapRevision);
                 var projected = signWaits.AfterAdopt(map);
+                cameraWaits.AfterAdopt(projected);
                 lock (gate)
                     if (ReferenceEquals(state.Map, map)) state = state with { Map = projected };
             }
@@ -184,6 +188,7 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
             if (state.Map is {} current)
             {
                 var projected = signWaits.AfterAdopt(current);
+                cameraWaits.AfterAdopt(projected);
                 if (!ReferenceEquals(current, projected)) state = state with { Map = projected };
             }
             return state;

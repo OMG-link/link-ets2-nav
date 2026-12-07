@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Numerics;
 using System.Text;
+using LinkEts2Nav.Core;
 using LinkEts2Nav.Map;
 using LinkEts2Nav.Runtime;
 using TruckLib;
@@ -176,6 +178,94 @@ public sealed class MapReadDeduplicationTests
             Assert.Contains(ready.SpeedLimits.SignProjections.On(edge), projected => projected.SignId == sign.Uid.ToString("X16"));
         }
         finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public void ACameraSourcePublishedFromAnotherSectorCompletesTheExistingOwnerWait()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "camera-publication-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var token = TestContext.Current.CancellationToken;
+            var native = new TruckLib.ScsMap.Map();
+            var road = Road.Add(native, new(3900, 0, 3995), new(3999, 0, 3995), default);
+            road.RoadType = "test";
+            var container = Compound.Add(native, new(3940, 0, 4001));
+            var sign = Sign.Add(container, container.Node.Position, "camera");
+            sign.Node.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 2);
+            native.Save(Path.Combine(root, "map"), "europe");
+            Write("def/world/road_look.sii",
+                "SiiNunit { road_look : road.test { lanes_left[]: traffic_lane.local lanes_right[]: traffic_lane.local lanes_right[]: traffic_lane.local } }");
+            Write("def/world/sign.camera.sii",
+                "SiiNunit { sign_model : sign.camera { model_desc: \"/model/camera.pmd\" } }");
+            Write("unit/hookup/camera.sii",
+                "SiiNunit { speed_camera : speedcam.test {\n measurement_distance: 0.0\n trigger_distance: 2.0\n } }");
+            File.WriteAllBytes(Local("model/camera.pmd"), PmdVariantReaderTests.Pmd());
+            File.WriteAllBytes(Local("model/camera.pmg"), Pmg());
+
+            var files = new Files(root);
+            using var data = new GameDataManager(files);
+            var associations = data.PrepareCameraAssociations(token);
+            Assert.Contains(new CameraIdentity(sign.Uid, 0), associations.Cameras(road.Uid));
+            var ownerWindow = data.ReadWindow([new(0, 0)]);
+            var owner = Assert.IsType<Road>(data.Map.GetItem(road.Uid));
+            var passage = data.GetRoadNavigation(owner)!.Edge(true);
+            var retries = new MapRetryCoordinator();
+            var waits = new CameraProjectionWaits(retries);
+
+            NearbyMapSnapshot Publish(long revision)
+            {
+                long reads = data.Statistics.ResourceReads;
+                var objects = data.Map.CaptureObjects();
+                var projection = CameraProjectionIndex.Build(data, ownerWindow, objects, [], new Dictionary<ulong, MapObjectKey[]>(), token);
+                var snapshot = new NearbyMapSnapshot(ownerWindow, [], [], [])
+                    { CameraProjections = projection, PublishedObjects = objects };
+                waits.BeforeAdopt(snapshot);
+                retries.Adopt(snapshot, revision);
+                waits.AfterAdopt(snapshot);
+                Assert.Equal(reads, data.Statistics.ResourceReads);
+                return snapshot;
+            }
+
+            var first = Publish(1);
+            Assert.Contains(new MapObjectKey(MapObjectKind.PublishedItem, sign.Uid), first.CameraProjections!.Pending[road.Uid].Keys);
+            Assert.Null(first.CameraProjections.For(passage));
+            using var waiting = retries.Query<CameraProjectionIndex>($"camera-projection:{road.Uid:X16}",
+                _ => throw new InvalidOperationException("Expected the existing camera wait."), token).Retry!;
+            data.ReadWindow([new(0, 1)]);
+            var second = Publish(2);
+            Assert.Same(second.CameraProjections, waiting.Capture().Result.Value);
+            Assert.Empty(second.CameraProjections!.Pending);
+            var projected = Assert.Single(second.CameraProjections.For(passage)!.Events);
+            Assert.Equal(new CameraIdentity(sign.Uid, 0).ToString(), projected.Camera.Id);
+            Assert.NotEqual(projected.Entry.Position, projected.ActionPoint.Position);
+            Assert.Same(data.GetRoadNavigation(owner)!.Forward.Points, passage.Points);
+            Assert.Empty(second.CameraProjections.For(data.GetRoadNavigation(owner)!.Edge(false))!.Events);
+            Assert.Null(first.PublishedObjects!.Item(sign.Uid));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+
+        string Local(string path)
+        {
+            var file = Path.Combine(root, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            return file;
+        }
+
+        void Write(string path, string text) => File.WriteAllText(Local(path), text);
+
+        static byte[] Pmg()
+        {
+            var hookup = Encoding.ASCII.GetBytes("speedcam.test\0");
+            var bytes = new byte[180 + hookup.Length];
+            new byte[] { 0x15, (byte)'g', (byte)'m', (byte)'P' }.CopyTo(bytes, 0);
+            void Put(int offset, int value) => BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), value);
+            Put(8, 1); Put(20, 1); Put(76, 112); Put(80, 136); Put(88, 180); Put(92, hookup.Length);
+            Put(128, 1); Put(156, BitConverter.SingleToInt32Bits(1)); Put(160, BitConverter.SingleToInt32Bits(1));
+            hookup.CopyTo(bytes, 180);
+            return bytes;
+        }
     }
 
     [Fact]

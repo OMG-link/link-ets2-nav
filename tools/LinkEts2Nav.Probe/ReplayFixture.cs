@@ -42,7 +42,7 @@ internal sealed record SpeedReplayPath(SpeedReplayEdge[] Edges, IReadOnlyList<Li
     IReadOnlyDictionary<string, TruckSpeedLimit> Limits);
 
 internal sealed record SpeedReplaySample(long Frame, Vector3 Position, Vector3 Heading, double? SdkKph,
-    MonitoredCamera Camera, int Path);
+    MonitoredCamera Camera, int Path, CameraSpeedStations? Stations = null);
 
 internal sealed record SpeedReplayFixture(int Schema, string Component, string ResourceId, string GameBuild,
     SpeedReplayPath[] Paths, SpeedReplaySample[] Samples);

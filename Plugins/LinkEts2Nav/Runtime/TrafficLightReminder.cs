@@ -131,11 +131,11 @@ public sealed class TrafficLightReminderPolicy
     private DateTimeOffset? stoppedAt;
     private bool clockVerified,notified;
     private long cycle;
-    public TrafficLightDecision Update(GameDataSnapshot data,TrafficSignalSelection? selection,DateTimeOffset now,string missingReason,bool audioReady=true)
+    public TrafficLightDecision Update(GameDataSnapshot data,TrafficSignalSelection? selection,DateTimeOffset now,string missingReason)
     {
         if(session!=data.SessionId){Reset();session=data.SessionId;}
         if(!data.IsVehicleUsable||data.Vehicle is not {SdkActive:true,Paused:false} vehicle)
-        {ClearTiming();return new(new("Paused or position unavailable; reminder withdrawn"));}
+        {ClearTiming();return new(new("Paused or position unavailable; waiting for a valid sample"));}
         if(selection is null){ClearTiming();return new(new(missingReason));}
         var signal=selection.Signal;
         TrafficLightDiagnostic Diagnostic(string state,bool queued=false)=>new(state,selection.Control.Id,signal.Phase,
@@ -164,15 +164,18 @@ public sealed class TrafficLightReminderPolicy
         if(Math.Abs(vehicle.SpeedMetersPerSecond)>StoppedSpeedTolerance)
         {stoppedAt=null;return new(Diagnostic("Vehicle is still moving; reminder withheld"));}
         stoppedAt??=now;
-        if(signal.Phase!=SignalPhase.Red)return new(Diagnostic("Signal is outside the red waiting phase"));
-        if(!clockVerified||now-progressAt>TimeSpan.FromMilliseconds(500))return new(Diagnostic("Waiting to verify that the countdown advances in real seconds"));
         if(now-stoppedAt<TimeSpan.FromMilliseconds(400))return new(Diagnostic("Waiting to confirm the vehicle has stopped"));
-        if(signal.PhaseRemaining<=0)return new(Diagnostic("Red phase expired; reminder withdrawn"));
-        if(notified)return new(Diagnostic("This red phase has already been announced"));
-        if(signal.PhaseRemaining>1)return new(Diagnostic("The red phase has not reached its final second"));
-        if(!audioReady)return new(Diagnostic("The recorded reminder audio is not ready"));
+        if(notified)return new(Diagnostic("This signal cycle has already been announced"));
+        if(signal.Phase==SignalPhase.Red)
+        {
+            if(!clockVerified||now-progressAt>TimeSpan.FromMilliseconds(500))
+                return new(Diagnostic("Waiting to verify that the countdown advances in real seconds"));
+            if(signal.PhaseRemaining<=0||signal.PhaseRemaining>1)
+                return new(Diagnostic("Waiting for the final second of the red phase"));
+        }
+        else if(signal.Phase!=SignalPhase.Green)return new(Diagnostic("Signal is outside the red-to-green reminder window"));
         notified=true;
-        return new(Diagnostic("Scheduled the upcoming green signal reminder",true),selection.Control.Id+":red:"+cycle);
+        return new(Diagnostic("Scheduled the green signal reminder",true),selection.Control.Id+":cycle:"+cycle);
     }
     internal void Reset()
     {
@@ -202,18 +205,18 @@ public sealed class TrafficLightReminderRuntime
     }
     public TrafficLightDiagnostic Process(GameDataSnapshot data,NearbyMapSnapshot map,NavigationDiagnostic navigation,DateTimeOffset now)
     {
-        if(!enabled){guidance.WithdrawNotifications(Source);return new("Experimental reminder disabled");}
+        if(!enabled)return new("Experimental reminder disabled");
+        if(guidance.IsJourneyEndFrame(data))return new("The journey ended in this sample");
         string reason="Waiting for vehicle and signal group data";
-        var selected=data.IsVehicleUsable?binder.Match(data,map,navigation,out reason):null;
-        var decision=policy.Update(data,selected,now,reason,guidance.IsPrepared(Cue));
-        // A preparation notice expires when the binding, red phase or waiting condition no longer applies.
+        var selected=GuidanceCoordinator.IsPositionUsable(data,now)
+            &&(data.RouteAvailability!=RouteAvailability.Available||navigation.LaneRoute is not null)
+            ?binder.Match(data,map,navigation,out reason):null;
+        var decision=policy.Update(data,selected,now,reason);
         if(decision.NoticeId is {} id)guidance.Notify(Source, data.SessionId, new(id, Cue.Text) { Content = Cue.Content });
-        else if(decision.Diagnostic.State!="This red phase has already been announced")guidance.WithdrawNotifications(Source);
         return decision.Diagnostic;
     }
     public TrafficLightDiagnostic Suspend(GameDataSnapshot data,DateTimeOffset now,string reason)
     {
-        guidance.WithdrawNotifications(Source);
         return policy.Update(data,null,now,reason).Diagnostic;
     }
 

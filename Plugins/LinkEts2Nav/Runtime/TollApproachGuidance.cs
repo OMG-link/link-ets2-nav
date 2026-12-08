@@ -29,7 +29,7 @@ internal sealed class TollApproachGuidance
         }
         if (!map.HasGates)
         {
-            Withdraw(guidance);
+            guidance.Suspend(Source);
             return [];
         }
         var component = player.Structure.Route as RouteComponent

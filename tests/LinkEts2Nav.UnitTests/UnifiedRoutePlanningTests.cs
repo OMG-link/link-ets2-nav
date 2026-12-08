@@ -52,7 +52,59 @@ public sealed class UnifiedRoutePlanningTests
     }
 
     [Fact]
-    public async Task CameraGapDefersPendingAndOnlyPassingTheSharedActionPointEndsTheVisit()
+    public void CameraMapRetryReplansOnlyTheMissingWarningOnTheNextValidPosition()
+    {
+        var map = new TruckLib.ScsMap.Map();
+        var first = Road.Add(map, P(0), P(300), default);
+        var second = first.Append(P(600));
+        var ready = Camera("ready",260);
+        var waiting = Camera("waiting",505);
+        var projections = Projections([first],[ready]);
+        var missing = new MapObjectKey(MapObjectKind.Item,123);
+        projections.Pending.Add(second.Uid,new([missing],"camera association source"));
+        var retries = new MapRetryCoordinator();
+        var waits = new CameraProjectionWaits(retries);
+        var initial = new NearbyMapSnapshot(map,[ready,waiting],[],[]) {CameraProjections=projections,Retries=retries};
+        waits.BeforeAdopt(initial);
+        retries.Adopt(initial,1);
+        waits.AfterAdopt(initial);
+        using var retry = retries.Query<CameraProjectionIndex>($"camera-projection:{second.Uid:X16}",
+            _=>throw new InvalidOperationException("The camera publisher must register this retry.")).Retry!;
+        var route = RouteSnapshot.Parse([new(first.Node.Uid,600,60),new(second.Node.Uid,300,30),
+            new(second.ForwardNode.Uid,0,0)],Now);
+        var guidance = new GuidanceCoordinator();
+        using var runtime = new NavigationRuntime(guidance:guidance);
+        var queued = new List<QueuedGuidanceSpeech>();
+        guidance.Queued += speech => {if(speech.Source=="landmarks")queued.Add(speech);};
+
+        Tick(initial,Pose(route,100,Now));
+        Assert.Contains("ready",Assert.Single(queued).EventId);
+        Assert.False(retry.Capture().Result.IsSuccess);
+
+        map.MapItems.Add(missing.Uid,new Road{Uid=missing.Uid});
+        var full = initial with {CameraProjections=Projections([first,second],[ready,waiting])};
+        waits.BeforeAdopt(full);
+        retries.Adopt(full,2);
+        Assert.Same(full.CameraProjections,retry.Capture().Result.Value);
+        waits.AfterAdopt(full);
+        var invalid = Pose(route,120,Now) with {IsVehicleUsable=false};
+        Tick(full,invalid);
+        Assert.Single(queued);
+        Tick(full,Pose(route,270,Now));
+        var afterRetry = Assert.Single(queued.Where(cue=>cue.EventId.Contains("waiting",StringComparison.Ordinal)));
+        Assert.Contains("waiting",afterRetry.EventId);
+        Assert.Equal(2,queued.Count);
+
+        void Tick(NearbyMapSnapshot window,GameDataSnapshot frame)
+        {
+            guidance.Observe(frame,Now,processJourney:false);
+            runtime.ProcessFrame(frame,window,Now);
+            guidance.Tick(frame,Now);
+        }
+    }
+
+    [Fact]
+    public async Task CameraGapKeepsPendingUntilPassingTheSharedActionPoint()
     {
         var map = new TruckLib.ScsMap.Map();
         var first = Road.Add(map, P(0), P(300), default);
@@ -74,7 +126,7 @@ public sealed class UnifiedRoutePlanningTests
         var waiting = Tick(gap, 200);
         Assert.Contains("等待", Assert.Single(waiting.Cameras).Decision);
         Assert.Empty(Landmarks().Sequences);
-        Assert.DoesNotContain(player.Pending, cue => cue.SequenceId == id);
+        Assert.Contains(player.Pending, cue => cue.SequenceId == id);
         var resumed = Tick(full, 400);
         Assert.Equal(before.VisitId, Assert.Single(resumed.Cameras).VisitId);
         Assert.Equal(id, Assert.Single(Landmarks().Sequences).Id);
@@ -238,7 +290,7 @@ public sealed class UnifiedRoutePlanningTests
     }
 
     [Fact]
-    public void NoSdkRouteUsesTheUniqueForwardPassageAndHonorsNonEnforcingConfiguration()
+    public void NoSdkRouteUsesTheUniqueForwardPassage()
     {
         var map = new TruckLib.ScsMap.Map();
         var road = Road.Add(map, P(0), P(700), default);
@@ -250,10 +302,6 @@ public sealed class UnifiedRoutePlanningTests
         guidance.Observe(data, Now, processJourney: false);
         var first = runtime.ProcessFrame(data, nearby, Now);
         Assert.Equal(400, Assert.Single(first.Cameras).RoadDistanceMeters!.Value, 3);
-        var muted = runtime.ProcessFrame(data, nearby with { Cameras = [camera with { NonEnforcing = true }] }, Now);
-        Assert.Contains("non-enforcing", Assert.Single(muted.Cameras).Decision);
-        Assert.All(Assert.Single(guidance.Timeline.Sources, source => source.Source == "landmarks").Sequences,
-            sequence => Assert.True(sequence.Ended));
         Assert.Equal(1, runtime.CameraStructureBuildCount);
     }
 

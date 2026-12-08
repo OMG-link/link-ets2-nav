@@ -6,7 +6,7 @@ internal sealed class NavigationHostSession(
     TrafficLightReminderRuntime trafficLights,
     GameSnapshotStore snapshots)
 {
-    private enum Transition { VehicleSession, FerryArrival, MapUnload, MapSourceChange }
+    private enum Transition { VehicleSession, FerryArrival, MapUnload }
 
     private string? sessionId;
 
@@ -28,19 +28,18 @@ internal sealed class NavigationHostSession(
 
     internal void UnloadMap(BackgroundMapScanner scanner) => Apply(Transition.MapUnload, scanner, sessionId);
 
-    internal void ChangeMapSource(BackgroundMapScanner scanner) => Apply(Transition.MapSourceChange, scanner, sessionId);
-
     private void Apply(Transition transition, BackgroundMapScanner? scanner, string? nextSessionId, VerifiedFerryArrival? arrival = null)
     {
         // On map changes, discard ingress samples before they can seed a new route or ferry expectation.
-        if (transition is Transition.MapUnload or Transition.MapSourceChange)
+        if (transition == Transition.MapUnload)
             snapshots.ResetMapState();
 
-        // Invalidate pending windows and stop old playback before clearing their consumers.
+        // Discard old scan work before relocating navigation to the next spatial context.
         scanner?.Invalidate();
-        if (transition != Transition.FerryArrival || arrival is null || !guidance.TryResumeAfterFerry(arrival))
-            guidance.ResetForSession(nextSessionId);
-        navigation.Reset();
-        trafficLights.Reset();
+        bool continued = transition == Transition.FerryArrival && arrival is not null && guidance.TryResumeAfterFerry(arrival);
+        if (!continued) guidance.ResetForSession(nextSessionId);
+        if (continued) navigation.ResumeAfterFerry(arrival!.CurrentSessionId);
+        else navigation.Reset();
+        if (!continued) trafficLights.Reset();
     }
 }

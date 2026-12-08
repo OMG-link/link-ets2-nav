@@ -162,7 +162,7 @@ public sealed class TollApproachTests
         var approach = new RouteEdge("approach", 9, 1, [P(-1400), P(0)]);
         RouteSnapshot Route(ulong end, int length, DateTimeOffset time)
             => RouteSnapshot.Parse([new(9, length + 100, 50), new(1, 100, 10), new(end, 0, 0)], time);
-        var sdk = Route(2, 1400, Now);
+        var sdk = Route(2, 1400, Now) with { MayBeTruncated = true };
         var component = new RouteComponent([approach, toll], [(0, 1), (1, 2)], 3);
         var bypass = new RouteComponent([approach, toll with { EndNodeUid = 3 }], [(0, 1), (1, 2)], 3);
         await using var playback = new GuidancePlaybackManager(null, new NeverPlay(), () => null,
@@ -189,6 +189,9 @@ public sealed class TollApproachTests
         var farther = RouteSnapshot.Parse([new(9, 1600, 60), new(1, 200, 20), new(2, 100, 10), new(4, 0, 0)], Now.AddSeconds(3));
         Frame(3, farther, refreshed, Plaza(true, true).Map, -451);
         Assert.Equal(3, spoken.Count);
+        var pending = Assert.Single(playback.Pending);
+        Frame(3, farther, refreshed, TollGateMap.Empty, -450);
+        Assert.Equal(pending,Assert.Single(playback.Pending));
         Frame(4, farther, refreshed, map, -151);
         Frame(5, farther, refreshed, map, -51);
         Frame(6, farther, refreshed, map, 39, 8);

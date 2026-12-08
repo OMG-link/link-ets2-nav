@@ -48,11 +48,11 @@ public sealed class NavigationJourneyTrackerTests
     }
     [Theory]
     [InlineData(100)] [InlineData(5000)]
-    public void NavigationClosureClearsTheJourneyWithoutAnyArrivalNotice(double remaining)
+    public void NavigationClosureEmitsOneJourneyEndNotice(double remaining)
     {
         var tracker=new NavigationJourneyTracker();tracker.Update(Data(0,remaining),Now);
         var cleared=tracker.Update(Data(1,0,availability:RouteAvailability.None),Now.AddSeconds(1));
-        Assert.True(cleared.Ended);Assert.True(cleared.WithdrawNotices);Assert.Null(cleared.Notice);
+        Assert.True(cleared.Ended);Assert.Equal(NavigationJourneyNoticeKind.End,cleared.Notice!.Kind);
         Assert.Null(tracker.Update(Data(2,0,availability:RouteAvailability.None),Now.AddSeconds(2)).Notice);
         Assert.Equal(NavigationJourneyNoticeKind.Start,tracker.Update(Data(3,1000),Now.AddSeconds(3)).Notice!.Kind);
     }

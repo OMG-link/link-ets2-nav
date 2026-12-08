@@ -132,10 +132,11 @@ public sealed class FerryTravelTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void HostResumesAVerifiedFerryJourneyAndReplansOnlyForANewGoal(bool changedGoal)
+    public async Task HostResumesAVerifiedFerryJourneyAndReplansOnlyForANewGoal(bool changedGoal)
     {
         var store = Store();
-        var guidance = new GuidanceCoordinator { JourneyEstimateProvider = _ => new(1000, 60, null) };
+        await using var playback = new GuidancePlaybackManager(null,new NoAudio(),()=>null);
+        var guidance = new GuidanceCoordinator(playback:playback) { JourneyEstimateProvider = _ => new(1000, 60, null) };
         var warnings = new WarningPlans();
         var host = new NavigationHostSession(guidance, new(guidance: guidance, warnings: new(warnings, guidance)), new(guidance, new()), store);
         var spoken = new List<string>();
@@ -152,10 +153,11 @@ public sealed class FerryTravelTests
         Assert.Single(spoken);
         Assert.False(host.Observe(arrived, now, null));
         Assert.False(host.Observe(arrived, now, null));
-        Assert.Equal(2, warnings.Clears);
+        Assert.Equal(1, warnings.Clears);
         string start = NavigationJourneyPrompts.Format(NavigationJourneyNoticeKind.Start, 1000, 60);
         string replan = NavigationJourneyPrompts.Format(NavigationJourneyNoticeKind.Replanned, 1000, 60);
         Assert.Equal(changedGoal ? new[] { start, replan } : [start], spoken);
+        Assert.Equal(changedGoal ? replan : start,Assert.Single(playback.Pending).Text);
     }
 
     [Fact]
@@ -249,8 +251,7 @@ public sealed class FerryTravelTests
         Assert.NotEmpty(playback.Pending);
         long scope = scanner.Retries.ScopeVersion;
 
-        if (unload) host.UnloadMap(scanner);
-        else host.ChangeMapSource(scanner);
+        host.UnloadMap(scanner);
 
         var cleared = store.Capture(Now);
         Assert.Equal(before.SessionId, cleared.SessionId);

@@ -41,7 +41,6 @@ public static class ReplayCapture
             if (installation is not null)
                 await Optional(Path.Combine(installation.DocumentsPath, "game.log.txt"), "game-log.txt");
             else missing.Add("game-log.txt: current game unavailable");
-            await Optional(Path.Combine(AppContext.BaseDirectory, "Settings", "LinkEts2Nav.CameraCalibrations.json"), "camera-calibrations.json");
             await File.WriteAllTextAsync(Path.Combine(partial, "comment.txt"), comment ?? "");
             await File.WriteAllTextAsync(Path.Combine(partial, "incident.json"), JsonSerializer.Serialize(new
             {

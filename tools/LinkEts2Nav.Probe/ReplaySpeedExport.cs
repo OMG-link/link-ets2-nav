@@ -70,7 +70,7 @@ internal static class ReplaySpeedExport
             if (observations.Length > 1)
                 throw new InvalidDataException($"{frame.File}:{frame.Line}: camera {cameraId} appears more than once.");
             var observation = observations.SingleOrDefault();
-            if (observation is not { DirectionVerified: true, NonEnforcing: false })
+            if (observation is not { DirectionVerified: true })
                 throw Missing(frame, "The selected calibrated camera is absent, unverified or non-enforcing.", new { cameraId });
             var camera = new MonitoredCamera(cameraId, observation.MonitoredPosition, observation.TravelDirection);
             var position = new Vector3((float)vehicle.X, (float)vehicle.Y, (float)vehicle.Z);

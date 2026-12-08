@@ -67,6 +67,12 @@ internal sealed class NavigationRouteProgress
             confirmedAhead, continuationEnd, componentEnd, currentJunction, lastActionEnd, next);
     }
 
+    internal void ResumeAfterFerry(string nextSession)
+    {
+        session = nextSession;
+        tracker.ResumeAfterFerry(nextSession);
+    }
+
     public void Reset()
     {
         tracker.Reset();

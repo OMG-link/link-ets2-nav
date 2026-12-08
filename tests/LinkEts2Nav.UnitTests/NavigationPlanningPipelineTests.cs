@@ -30,7 +30,7 @@ public sealed class NavigationPlanningPipelineTests
     }
 
     [Fact]
-    public async Task AnUnresolvedPreviousExitWithdrawsAQueuedBriefingAndRefinementResumesItAtTheExit()
+    public async Task AnUnresolvedPreviousExitKeepsAnAlreadyQueuedBriefingWithoutTriggeringItAgain()
     {
         await using var playback = new GuidancePlaybackManager(null, new NeverPlay(), () => null,
             cancellationToken: TestContext.Current.CancellationToken);
@@ -54,7 +54,7 @@ public sealed class NavigationPlanningPipelineTests
         Assert.Null(targetEvidence.FirstAlong);
         guidance.Publish(blocked);
         guidance.Tick(frame, Now);
-        Assert.Empty(playback.Pending);
+        Assert.Equal(targetEvidence.EventId,Assert.Single(playback.Pending).EventId);
 
         var refined = Plan(previous with { EndDistanceMeters = 240 }, target);
         var ready = Assert.Single(refined.ActionPlanning, action => action.EventId == targetEvidence.EventId);
@@ -64,7 +64,7 @@ public sealed class NavigationPlanningPipelineTests
         guidance.Publish(refined);
         guidance.UpdateProgress("navigation", frame.SessionId, 240, Now, true);
         guidance.Tick(frame, Now);
-        Assert.DoesNotContain(playback.Pending, item => item.EventId == targetEvidence.EventId);
+        Assert.DoesNotContain(guidance.LatestTriggers,r=>r.Disposition==TriggerDisposition.Queued&&r.Event.Id==targetEvidence.EventId);
         guidance.UpdateProgress("navigation", frame.SessionId, 241, Now, true);
         guidance.Tick(frame, Now);
         Assert.Contains(playback.Pending, item => item.EventId == targetEvidence.EventId);
@@ -104,7 +104,7 @@ public sealed class NavigationPlanningPipelineTests
         guidance.Publish(withGate);
         guidance.UpdateProgress("navigation", frame.SessionId, 300, Now, true);
         guidance.Tick(frame, Now);
-        Assert.Empty(playback.Pending);
+        Assert.Equal(targetEvidence.EventId,Assert.Single(playback.Pending).EventId);
 
         double along = detour ? 250 : 301;
         guidance.Publish(Plan(along));

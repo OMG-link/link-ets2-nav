@@ -94,6 +94,43 @@ public sealed class BackgroundMapScannerTests
         Assert.Null(scanner.AdoptReady().Map);Assert.Same(estimator,scanner.AdoptReady().JourneyEstimator);
     }
     [Fact]
+    public async Task InitialMapPreparationAndRetryPreservePendingSpeech()
+    {
+        int loads = 0;
+        await using var scanner = new BackgroundMapScanner(_ =>
+            Interlocked.Increment(ref loads) == 1 ? throw new IOException("first load failed")
+                : new Backend((_,_)=>Map("ready")),TestContext.Current.CancellationToken);
+        await using var playback = new GuidancePlaybackManager(null,new NoPlayback(),()=>null);
+        var guidance = new GuidanceCoordinator(playback:playback);
+        var store = new GameSnapshotStore();
+        using var navigation = new NavigationRuntime(guidance:guidance);
+        var host = new NavigationHostSession(guidance,navigation,new(guidance,new()),store);
+        var now = DateTimeOffset.UtcNow;
+        var frame = store.Capture(now);
+        host.Observe(frame,now,null,processJourney:false);
+        guidance.Notify("status",frame.SessionId,new("queued","queued"));
+        Assert.True(scanner.Prepare(Request(),now));
+        await WaitFor(()=>scanner.AdoptReady().Error is not null);
+        long scope = scanner.Retries.ScopeVersion;
+        host.Observe(frame,now,scanner,processJourney:false);
+        Assert.Equal("queued",Assert.Single(playback.Pending).Text);
+        Assert.True(scanner.Prepare(Request(),DateTimeOffset.UtcNow.AddSeconds(6)));
+        await WaitFor(()=>scanner.AdoptReady().IsPrepared);
+        host.Observe(frame,now,scanner,processJourney:false);
+        Assert.Equal(2,loads);
+        Assert.Equal(scope,scanner.Retries.ScopeVersion);
+        Assert.Equal("queued",Assert.Single(playback.Pending).Text);
+        host.UnloadMap(scanner);
+        Assert.Equal(scope+1,scanner.Retries.ScopeVersion);
+        Assert.Empty(playback.Pending);
+    }
+
+    private sealed class NoPlayback : IGuidanceAudioPlayer
+    {
+        public Task PlayAsync(string file,CancellationToken token) => throw new InvalidOperationException("Audio is unavailable.");
+    }
+
+    [Fact]
     public async Task PreparationWithoutPositionCreatesBackendButDoesNotScanAndIsReused()
     {
         int created = 0, reads = 0;

@@ -9,6 +9,7 @@ public sealed class RouteProgressTracker
     private string? session;
     private long frame;
     public string Frame=>frame.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    internal void ResumeAfterFerry(string nextSession) => session = nextSession;
     public void Reset(){previous.Clear();session=null;frame++;}
     public double Update(string sessionId,IReadOnlyList<RouteEdge> route,double localAlong)
         =>Update(sessionId,route,localAlong,null);

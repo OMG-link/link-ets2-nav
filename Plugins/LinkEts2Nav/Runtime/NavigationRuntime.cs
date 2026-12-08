@@ -80,6 +80,16 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
     {
         projection = null;
         cameraCoordinateFrame = null;
+        if (!GuidanceCoordinator.IsPositionUsable(data,now))
+        {
+            if (guidance is null)
+            {
+                Coordinator.Observe(data,now);
+                Coordinator.Tick(data,now);
+            }
+            return cameraWarnings.Collect(data, nearby, now, null, null, 0, null, NavigationRouteState.Empty) with
+            { Navigation = new("等待有效的行驶数据。") {DiagnosticState = "Waiting for valid driving data."} };
+        }
         if (cameraSession != data.SessionId)
         {
             if (cameraSession is not null) cameraWarnings.Reset();
@@ -111,13 +121,10 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
 
     private NavigationDiagnostic Collect(GameDataSnapshot data, NearbyMapSnapshot nearby, DateTimeOffset now, NavigationRouteState stable)
     {
+        var vehicle = data.Vehicle!;
         ferryProgress.Observe(data,nearby,now);
         if(ferryProgress.TakeEntryPassage() is {} entered)
             Coordinator.ObservePassage("navigation",entered,now);
-        var vehicle = data.Vehicle;
-        if (!data.IsVehicleUsable || vehicle is not { SdkActive: true, Paused: false, IsFinite: true }
-            || vehicle.SpeedMetersPerSecond < -.1 || now < vehicle.ReceivedAt || now - vehicle.ReceivedAt > TimeSpan.FromSeconds(2))
-            return Suspend("等待有效的行驶数据。", now, "Waiting for valid driving data.");
         if (mapIdentity is null || !mapIdentity.Matches(nearby))
         {
             mapIdentity=new(nearby);map=nearby.Map;
@@ -132,7 +139,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             if (data.RouteAvailability == RouteAvailability.None)
             {
                 sdkPassages.Reset();
-                tollApproach.Withdraw(Coordinator);
+                Coordinator.Suspend(TollApproachGuidance.Source);
                 LocateUnavoidable(nearby, data, position, vehicle.ForwardDirection);
             }
             return Suspend(data.RouteAvailability == RouteAvailability.None
@@ -248,7 +255,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         if(citySession!=data.SessionId){cityEntries.Reset();citySession=data.SessionId;}
         if(cityFrame!=progressFrame.CoordinateFrame)
         {
-            Coordinator.ClearSource(CityEntryEventBuilder.Kind);cityPlanner.Reset();Coordinator.ClearSource(NarrowRoadEventBuilder.Kind);
+            cityPlanner.Reset();
             narrowPlanner.Reset();cityFrame=progressFrame.CoordinateFrame;
             citySignData=null;
         }
@@ -410,6 +417,16 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         reportedAt = now;
         log?.Invoke("Navigation status: " + state.Diagnostic + (next is null ? "" :
             FormattableString.Invariant($" next={next.Kind}, by road={next.DistanceMeters:F0} m, junction={next.Id}")));
+    }
+
+    internal void ResumeAfterFerry(string nextSession)
+    {
+        cameraSession = nextSession;
+        citySession = nextSession;
+        progress.ResumeAfterFerry(nextSession);
+        eventPlanner.ResumeAfterFerry(nextSession);
+        projection = null;
+        cameraCoordinateFrame = null;
     }
 
     public void Reset()

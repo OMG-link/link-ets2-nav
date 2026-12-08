@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace LinkEts2Nav.Map;
 
-/// <summary>Explicit local transforms or non-enforcing observations, bound to exact model metadata.</summary>
+/// <summary>Explicit local transforms for offline calibration evidence, bound to exact model metadata.</summary>
 public sealed class CameraCalibrationSet
 {
     private readonly Dictionary<(string Descriptor, string Hookup, string Locator, string Variant), Entry> entries;
@@ -20,14 +20,6 @@ public sealed class CameraCalibrationSet
             if (!entries.TryAdd((entry.Descriptor, entry.Hookup, entry.Locator, entry.Variant), entry))
                 throw new InvalidDataException("Duplicate camera calibration key.");
         }
-    }
-
-    public static CameraCalibrationSet Load(string path)
-    {
-        if (!File.Exists(path)) return Empty;
-        if (new FileInfo(path).Length > 1024 * 1024)
-            throw new InvalidDataException("Camera calibration file exceeds 1 MiB.");
-        return Parse(File.ReadAllText(path));
     }
 
     public static CameraCalibrationSet Parse(string json)
@@ -46,11 +38,6 @@ public sealed class CameraCalibrationSet
         catch (JsonException ex) { throw new InvalidDataException("Invalid camera calibration JSON: " + ex.Message, ex); }
     }
 
-    internal CameraObservation ApplyNative(CameraObservation camera)
-        => EntryFor(camera) is { NonEnforcing: true } entry
-            ? camera with { NonEnforcing = true, NonEnforcingEvidence = entry.Evidence }
-            : camera;
-
     private Entry? EntryFor(CameraObservation camera)
         => camera.ActivePartVerified && entries.TryGetValue((camera.SourceDescriptor, camera.Hookup,
             camera.LocatorName, camera.ModelVariant), out var entry) &&
@@ -60,16 +47,14 @@ public sealed class CameraCalibrationSet
     {
         // Incoming unverified placement remains unverified unless every binding matches.
         if (EntryFor(camera) is not { } entry)
-            return camera with { DirectionVerified = false, NonEnforcing = false, NonEnforcingEvidence = null };
-        if (entry.NonEnforcing)
-            return camera with { DirectionVerified = false, NonEnforcing = true, NonEnforcingEvidence = entry.Evidence };
+            return camera with { DirectionVerified = false };
         var direction = Vector3.TransformNormal(Axis(entry.TravelAxis!), camera.LocalToWorld);
         var offset = Vector3.TransformNormal(new(entry.MonitoredOffset!.X, entry.MonitoredOffset.Y, entry.MonitoredOffset.Z), camera.LocalToWorld);
         var position = camera.LocatorPosition + offset;
         if (!Finite(direction) || direction.LengthSquared() < 0.001f || !Finite(position))
-            return camera with { DirectionVerified = false, NonEnforcing = false, NonEnforcingEvidence = null };
+            return camera with { DirectionVerified = false };
         return camera with { TravelDirection = Vector3.Normalize(direction), MonitoredPosition = position,
-            DirectionVerified = true, NonEnforcing = false, NonEnforcingEvidence = null };
+            DirectionVerified = true };
     }
 
     private static void Validate(Entry entry)
@@ -81,14 +66,8 @@ public sealed class CameraCalibrationSet
             || entry.Evidence.Length > 2048 || entry.MetadataFingerprint is null || entry.MetadataFingerprint.Length != 64
             || !entry.MetadataFingerprint.All(Uri.IsHexDigit))
             throw new InvalidDataException("Calibration requires descriptor, hookup, locator, variant, SHA256 fingerprint and evidence.");
-        if (entry.NonEnforcing)
-        {
-            if (entry.TravelAxis is not null || entry.MonitoredOffset is not null)
-                throw new InvalidDataException("Non-enforcing observations do not define travelAxis or monitoredOffset.");
-            return;
-        }
         if (entry.TravelAxis is null || entry.MonitoredOffset is null)
-            throw new InvalidDataException("An enforcing calibration requires travelAxis and monitoredOffset.");
+            throw new InvalidDataException("A calibration requires travelAxis and monitoredOffset.");
         _ = Axis(entry.TravelAxis);
         if (!Finite(new(entry.MonitoredOffset.X, entry.MonitoredOffset.Y, entry.MonitoredOffset.Z)))
             throw new InvalidDataException("Camera calibration offsets must be finite.");
@@ -114,7 +93,6 @@ public sealed class CameraCalibrationSet
         public required string Locator { get; init; }
         public required string Variant { get; init; }
         public required string MetadataFingerprint { get; init; }
-        public bool NonEnforcing { get; init; }
         public string? TravelAxis { get; init; }
         public Offset? MonitoredOffset { get; init; }
         public required string Evidence { get; init; }

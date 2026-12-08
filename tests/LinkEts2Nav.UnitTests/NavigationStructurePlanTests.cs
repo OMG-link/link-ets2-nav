@@ -227,7 +227,7 @@ public sealed class NavigationStructurePlanTests
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task UnlocatedVehicleDefersOnlyUnplayedSpeechFromAReplacedRoute(bool replan, bool alreadyPlayed)
+    public async Task UnlocatedVehicleKeepsPendingSpeechUntilASdkRouteReplacementIsConfirmed(bool replan, bool alreadyPlayed)
     {
         var scene=Scene();var stable=NavigationRouteState.Empty.Accept(scene.Route);
         await using var playback=new GuidancePlaybackManager(null,new SilentPlayer(),()=>alreadyPlayed ? "test-audio" : null,cancellationToken:TestContext.Current.CancellationToken);
@@ -250,9 +250,9 @@ public sealed class NavigationStructurePlanTests
             stable=stable.Accept(RouteSnapshot.Parse([scene.Route.Nodes[0],scene.Route.Nodes[1],new(straight.Node.Uid,500,20),new(straight.ForwardNode.Uid,0,0)],Now));
         }
         Step(false);
-        Assert.False(Assert.Single(coordinator.Timeline.Sources,p=>p.Source==old.Source).Active);
+        Assert.DoesNotContain(coordinator.Timeline.Sources,p=>p.Source==old.Source&&p.Active);
         Assert.Equal(!alreadyPlayed && !replan,playback.Pending.Contains(old));
-        Assert.Equal(alreadyPlayed || !replan,coordinator.Scheduler.IsConsumed(old.Source,old.TriggerId));
+        Assert.True(coordinator.Scheduler.IsConsumed(old.Source,old.TriggerId));
         Step(true);
         Assert.Equal(!alreadyPlayed && !replan,playback.Pending.Contains(old));
     }

@@ -7,6 +7,7 @@ public sealed class NavigationEventPlanner(string source = "navigation")
     private readonly EnvironmentPreviewPlanner environment=new();
     private string? session, frame;
     private double? origin;
+    internal void ResumeAfterFerry(string nextSession) => session = nextSession;
     public void Reset(){visits.Reset(null);environment.Reset();session=frame=null;origin=null;}
 
     public GuidanceSourcePlan Build(string sessionId,string routeRevision,DateTimeOffset observedAt,

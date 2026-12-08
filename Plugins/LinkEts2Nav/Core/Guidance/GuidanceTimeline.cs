@@ -57,5 +57,12 @@ public sealed class GuidanceTimeline
             ?new SpeechSequence(s.Id,s.End,s.Events,[],ended:true):s).ToArray()};
     }
     public void Clear(string source)=>sources.Remove(source);
+    internal void ResumeAfterFerry(string nextSession)
+    {
+        session = nextSession;
+        foreach (var source in sources.Keys.ToArray())
+            sources[source] = sources[source] with {SessionId=nextSession,Active=false,PrepareWhileInactive=false};
+    }
+
     public void Reset(){sources.Clear();session=null;}
 }

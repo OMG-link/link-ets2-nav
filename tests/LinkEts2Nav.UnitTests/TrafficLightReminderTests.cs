@@ -18,11 +18,11 @@ public sealed class TrafficLightReminderTests
         Assert.Equal(expected,Step(policy,.4,remaining).NoticeId is not null);
     }
     [Fact]
-    public void ExhaustedRedCountdownWithdrawsAnAlreadyPreparedReminder()
+    public void ExhaustedRedCountdownDoesNotQueueTheSameCycleAgain()
     {
         var policy=new TrafficLightReminderPolicy();
         Step(policy,0,1.4f);Step(policy,.2,1.2f);Assert.NotNull(Step(policy,.4,1).NoticeId);
-        Assert.NotEqual("This red phase has already been announced",Step(policy,1.4,0).Diagnostic.State);
+        Assert.Null(Step(policy,1.4,0).NoticeId);
     }
     private static readonly DateTimeOffset Start=DateTimeOffset.Parse("2026-11-15T00:00:00Z");
     private static readonly TrafficSignalControl Control=new(1,0,0,new(10,0,0),Vector3.UnitX,
@@ -36,8 +36,8 @@ public sealed class TrafficLightReminderTests
     private static TrafficSignalSelection Selection(double seconds,float left,SignalPhase phase=SignalPhase.Red)
         =>new(Control,new(5,new(10,0,3),Quaternion.Identity,phase,left),Start.AddSeconds(seconds),10);
     private static TrafficLightDecision Step(TrafficLightReminderPolicy policy,double seconds,float left,double speed=0,
-        SignalPhase phase=SignalPhase.Red,bool audioReady=true)
-        =>policy.Update(Data(seconds,speed),Selection(seconds,left,phase),Start.AddSeconds(seconds),"missing",audioReady);
+        SignalPhase phase=SignalPhase.Red)
+        =>policy.Update(Data(seconds,speed),Selection(seconds,left,phase),Start.AddSeconds(seconds),"missing");
 
     [Fact]
     public void CountsDownToTheObservedRedExitAndQueuesOnce()
@@ -77,7 +77,6 @@ public sealed class TrafficLightReminderTests
         Assert.Single(notices,n=>n.NoticeId is not null);
     }
     [Theory]
-    [InlineData(SignalPhase.Green)]
     [InlineData(SignalPhase.OrangeToRed)]
     [InlineData(SignalPhase.OrangeToGreen)]
     [InlineData(SignalPhase.Sleep)]
@@ -120,10 +119,11 @@ public sealed class TrafficLightReminderTests
         var second=Step(policy,10.4,1);Assert.NotNull(second.NoticeId);Assert.NotEqual(first.NoticeId,second.NoticeId);
     }
     [Fact]
-    public void TheShortWindowNeverStartsSynthesisOrQueuesUnpreparedAudio()
+    public void ASignalAlreadyGreenCanRemindOnceAfterTheStopIsConfirmed()
     {
         var policy=new TrafficLightReminderPolicy();
-        for(int i=0;i<4;i++)Assert.Null(Step(policy,i*.2,1.4f-i*.2f,audioReady:false).NoticeId);
-        Assert.NotNull(Step(policy,.8,.6f,audioReady:true).NoticeId);
+        Assert.Null(Step(policy,0,10,phase:SignalPhase.Green).NoticeId);
+        Assert.NotNull(Step(policy,.4,9.6f,phase:SignalPhase.Green).NoticeId);
+        Assert.Null(Step(policy,.6,9.4f,phase:SignalPhase.Green).NoticeId);
     }
 }

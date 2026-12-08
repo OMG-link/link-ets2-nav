@@ -45,6 +45,35 @@ public sealed class SharedSpeechPreparationTests : IDisposable
     private void Complete(Pending request,string file,string? spoken=null,SpeechAudioSource source=SpeechAudioSource.LocalSynthesis)
         =>request.Completion.SetResult(new(Clip(file),spoken??request.Utterance.Text,source,false));
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueuedAudioCanStartAfterAnUnlocatedOrPausedFrame(bool paused)
+    {
+        var worker = new Worker();
+        var player = new Player();
+        await using var queue = new SpeechAnnouncementQueue(worker,_=>{});
+        await using var playback = new GuidancePlaybackManager(queue,player,()=>null);
+        var guidance = new GuidanceCoordinator(queue,playback);
+        var trigger = TurnTrigger(false);
+        guidance.Publish(TurnPlan(trigger,10));
+        guidance.Tick(Frame,SampleTime);
+        var request = await worker.Next();
+
+        var bad = paused ? Frame with {Vehicle=Frame.Vehicle! with {Paused=true}} : Frame;
+        if(!paused) guidance.Suspend("navigation");
+        guidance.Tick(bad,SampleTime);
+        Assert.Equal(trigger.Id,Assert.Single(playback.Pending).TriggerId);
+        Assert.Empty(guidance.LatestTriggers);
+        Complete(request,"ready-during-gap");
+        Assert.Equal("ready-during-gap",await player.Next());
+
+        guidance.Publish(TurnPlan(trigger,31));
+        guidance.Tick(Frame,SampleTime);
+        Assert.Contains(guidance.LatestTriggers,r=>r.Disposition==TriggerDisposition.Ended);
+        Assert.Empty(playback.Pending);
+    }
+
     [Fact]
     public async Task WaitingExecutionWinsOverWaitingPreviewAndSharedAudioIsPreparedOnce()
     {

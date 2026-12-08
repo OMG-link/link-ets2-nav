@@ -12,15 +12,18 @@ internal sealed class TollRoutePassage
     private static readonly DirectedPathMatcher matcher = new(horizontalToleranceMeters: LaneToleranceMeters);
     private readonly IReadOnlyList<Curve> curves;
     private readonly IReadOnlyDictionary<int, double> mandatoryDistances;
+    private readonly IReadOnlyDictionary<int, double> referenceStations;
     public ulong PrefabUid { get; }
     public double? FromEntryMeters { get; }
 
     private TollRoutePassage(ulong prefabUid, IReadOnlyList<Curve> curves,
-        IReadOnlyDictionary<int, double> mandatoryDistances, double? fromEntryMeters)
+        IReadOnlyDictionary<int, double> mandatoryDistances, IReadOnlyDictionary<int, double> referenceStations,
+        double? fromEntryMeters)
     {
         PrefabUid = prefabUid;
         this.curves = curves;
         this.mandatoryDistances = mandatoryDistances;
+        this.referenceStations = referenceStations;
         FromEntryMeters = fromEntryMeters;
     }
 
@@ -47,14 +50,19 @@ internal sealed class TollRoutePassage
         var live = Reach(liveEntries, index => Next(index).Where(toExit.Contains));
         if (!exits.Overlaps(live) || live.Any(index => curves[index].MapIssue is not null)) return null;
 
-        var lines = curves.Values.Select(curve =>
+        var lines = live.Select(index => curves[index]).Select(curve =>
         {
             var count = Math.Clamp((int)Math.Ceiling(Math.Max(Vector3.Distance(curve.Start, curve.End),
                 Math.Max(curve.StartTangent.Length(), curve.EndTangent.Length())) / 2), 4, 128);
             var line = new LanePolyline(Enumerable.Range(0, count + 1).Select(i => curve.Position((float)i / count)));
             return new Curve(curve.Index, line, line.Points.Aggregate(Vector3.Min), line.Points.Aggregate(Vector3.Max));
         }).ToDictionary(curve => curve.Index);
+        var reference = edge with { Points = SampledGeometry.Expand(edge.Points) };
+        var nativeSpans = edge.NativeCurveSpans.Select((span, i) => (span, i)).ToDictionary(item => item.span.CurveIndex);
+        var referenceCurves = edge.LanePaths.FirstOrDefault(lane => ReferenceEquals(lane.Points, edge.Points))?.CurveIndices
+            ?? edge.NativeCurveSpans.Select(span => span.CurveIndex).ToArray();
         var distances = new Dictionary<int, double>();
+        var stationsOnReference = new Dictionary<int, double>();
         var queue = new PriorityQueue<int, double>();
         foreach (int index in live)
         {
@@ -63,14 +71,20 @@ internal sealed class TollRoutePassage
             var stations = gateCurves[index].Select(gate => (gate.Position, Projection: line.Project(gate.Position)))
                 .Where(point => point.Projection.Error <= BarrierSideToleranceMeters
                     && Math.Abs(line.At(point.Projection.Along).Y - point.Position.Y) <= 3)
-                .Select(point => point.Projection.Along).ToArray();
+                .OrderBy(point => point.Projection.Along).ToArray();
             if (stations.Length == 0) continue;
-            distances.Add(index, stations.Min());
-            queue.Enqueue(index, stations.Min());
+            var barrier = stations[0];
+            if (ReferenceStation(index, line.At(barrier.Projection.Along)) is not { } station) continue;
+            distances.Add(index, barrier.Projection.Along);
+            stationsOnReference.Add(index, station);
+            queue.Enqueue(index, barrier.Projection.Along);
         }
         if (distances.Count == 0) return null;
 
         var gateIndices = distances.Keys.ToHashSet();
+        double? referenceGate = referenceCurves.Where(gateIndices.Contains)
+            .Select(curve => (double?)stationsOnReference[curve]).FirstOrDefault()
+            ?? stationsOnReference.Values.Min();
         var bypass = Reach(exits.Where(index => !gateIndices.Contains(index)),
             index => previous[index].Where(before => live.Contains(before) && !gateIndices.Contains(before)));
         while (queue.TryDequeue(out int index, out double distance))
@@ -80,19 +94,33 @@ internal sealed class TollRoutePassage
             {
                 if (gateIndices.Contains(before)) continue;
                 double candidate = distance + lines[before].Line.Length;
-                if (candidate >= distances.GetValueOrDefault(before, double.PositiveInfinity)) continue;
+                double current = distances.GetValueOrDefault(before, double.PositiveInfinity);
+                if (candidate > current || candidate == current && stationsOnReference[index] >= stationsOnReference[before]) continue;
                 distances[before] = candidate;
+                stationsOnReference[before] = stationsOnReference[index];
                 queue.Enqueue(before, candidate);
             }
         }
         foreach (int index in bypass) distances.Remove(index);
-        double? entryDistance = liveEntries.All(distances.ContainsKey) ? liveEntries.Min(index => distances[index]) : null;
-        return new(geometry.PrefabUid, lines.Values.ToArray(), distances, entryDistance);
+        return new(geometry.PrefabUid, lines.Values.ToArray(), distances, stationsOnReference,
+            liveEntries.All(distances.ContainsKey) ? referenceGate : null);
+
+        double? ReferenceStation(int index, Vector3 position)
+        {
+            if (!nativeSpans.TryGetValue(index, out var span)) return RouteGeometry.ProjectOnEdge(reference, position)?.Along;
+            int start = span.span.PointIndex;
+            int end = span.i + 1 < edge.NativeCurveSpans.Count ? edge.NativeCurveSpans[span.i + 1].PointIndex : reference.Points.Count;
+            var curve = reference with { Points = reference.Points.Skip(start).Take(end - start).ToArray(), SegmentStarts = [] };
+            return RouteGeometry.ProjectOnEdge(curve, position) is { } sample
+                ? RouteGeometry.StationAt(reference, start + sample.Segment, sample.Fraction) : null;
+        }
     }
 
-    // Curves to a different outlet are rivals for position matching, even though they cannot
-    // make a bypass legal. Shared curves remain candidates until there is physical separation.
-    public double? FromPosition(Vector3 position, Vector3 heading)
+    // Live lane evidence is only needed where there is a bypass to the same outlet.
+    public double? RemainingOnReference(double station, Vector3 position, Vector3 heading)
+        => (FromEntryMeters ?? FindRequiredGateStation(position, heading)) - station;
+
+    private double? FindRequiredGateStation(Vector3 position, Vector3 heading)
     {
         var fits = new List<(int Index, double Error, double Along)>();
         foreach (var curve in curves)
@@ -105,14 +133,14 @@ internal sealed class TollRoutePassage
         }
         if (fits.Count == 0) return null;
         double nearest = fits.Min(fit => fit.Error);
-        double distance = double.PositiveInfinity;
+        double station = double.PositiveInfinity;
         foreach (var fit in fits.Where(fit => fit.Error <= nearest + PrefabLanePositionIndex.LaneSeparation))
         {
             if (!mandatoryDistances.TryGetValue(fit.Index, out double start) || start <= fit.Along)
                 return null;
-            distance = Math.Min(distance, start - fit.Along);
+            station = Math.Min(station, referenceStations[fit.Index]);
         }
-        return distance;
+        return station;
     }
 
     private static HashSet<int> Reach(IEnumerable<int> starts, Func<int, IEnumerable<int>> next)

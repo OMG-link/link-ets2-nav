@@ -137,7 +137,7 @@ public sealed class FerryTravelTests
         var store = Store();
         var guidance = new GuidanceCoordinator { JourneyEstimateProvider = _ => new(1000, 60, null) };
         var warnings = new WarningPlans();
-        var host = new NavigationHostSession(guidance, new(warnings, guidance), new(guidance: guidance), new(guidance, new()), store);
+        var host = new NavigationHostSession(guidance, new(guidance: guidance, warnings: new(warnings, guidance)), new(guidance, new()), store);
         var spoken = new List<string>();
         guidance.Queued += item => spoken.Add(item.Text);
         Assert.True(host.Observe(store.Capture(Now), Now, null));
@@ -164,9 +164,9 @@ public sealed class FerryTravelTests
         await using var scanner = new BackgroundMapScanner(cancellationToken: TestContext.Current.CancellationToken);
         await using var playback = new GuidancePlaybackManager(null, new NoAudio(), () => null, cancellationToken: TestContext.Current.CancellationToken);
         var guidance = new GuidanceCoordinator(playback: playback) { JourneyEstimateProvider = _ => new(1000, 60, null) };
-        var navigation = new NavigationRuntime(guidance: guidance);
         var warnings = new WarningPlans();
-        var host = new NavigationHostSession(guidance, new(warnings, guidance), navigation, new(guidance, new()), new());
+        var navigation = new NavigationRuntime(guidance: guidance, warnings: new(warnings, guidance));
+        var host = new NavigationHostSession(guidance, navigation, new(guidance, new()), new());
         var map = new TruckLib.ScsMap.Map();
         var road = TruckLib.ScsMap.Road.Add(map, Vector3.Zero, new(0, 0, 300), default);
         var route = RouteSnapshot.Parse([new(road.Node.Uid, 300, 30), new(road.ForwardNode.Uid, 0, 0)], Now);
@@ -204,7 +204,7 @@ public sealed class FerryTravelTests
     {
         var guidance = new GuidanceCoordinator { JourneyEstimateProvider = _ => new(1000, 60, null) };
         var store = Store();
-        var host = new NavigationHostSession(guidance, new(guidance: guidance), new(guidance: guidance), new(guidance, new()), store);
+        var host = new NavigationHostSession(guidance, new(guidance: guidance), new(guidance, new()), store);
         var spoken = new List<string>();
         guidance.Queued += item => spoken.Add(item.Text);
         var first = store.Capture(Now);
@@ -236,8 +236,8 @@ public sealed class FerryTravelTests
         store.UpdateTrafficSignals(new(Now, [new(1, Vector3.Zero, Quaternion.Identity, SignalPhase.Red, 1)]));
         var guidance = new GuidanceCoordinator(playback: playback) { JourneyEstimateProvider = _ => new(1000, 60, null) };
         var warnings = new WarningPlans();
-        var navigation = new NavigationRuntime(guidance: guidance);
-        var host = new NavigationHostSession(guidance, new(warnings, guidance), navigation, new(guidance, new()), store);
+        var navigation = new NavigationRuntime(guidance: guidance, warnings: new(warnings, guidance));
+        var host = new NavigationHostSession(guidance, navigation, new(guidance, new()), store);
         var spoken = new List<string>();
         guidance.Queued += item => spoken.Add(item.Text);
         var before = store.Capture(Now);

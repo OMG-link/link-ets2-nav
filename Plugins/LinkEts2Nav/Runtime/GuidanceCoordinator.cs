@@ -171,14 +171,18 @@ public sealed class GuidanceCoordinator
             input.RemoveAll(e=>e.Id==entry.Id);
             input.Add(new(entry.Id,entry.Description,entry.AlongMeters,null,_=>"",Ended:true,PhysicalEnd:sequence.End));
         }
-        if(environmentFrame!=frame){environment.Rebase(input);environmentFrame=frame;}
+        var retained = input.Select(e=>e.Id).ToHashSet(StringComparer.Ordinal);
+        var deferred = !fixedReference ? [] : Timeline.Sources.FirstOrDefault(p=>p.Source=="landmarks")?.Events
+            .Where(e=>e.Description=="camera" && !retained.Contains(e.Id))
+            .Select(e=>e.Id).ToArray() ?? [];
+        if(fixedReference || environmentFrame!=frame){environment.Rebase(input);environmentFrame=frame;}
         if(WillReplaceSource("landmarks",snapshot.RouteRevision))
-            environment.Reconcile(input.Select(e=>e.Id).ToHashSet(StringComparer.Ordinal),playerAlong,Scheduler,"landmarks");
+            environment.Reconcile(retained,playerAlong,Scheduler,"landmarks");
         var plan=environment.Build("landmarks",playerAlong,input,Scheduler,snapshot.IsActive);
         Publish(new("landmarks",snapshot.SessionId,snapshot.RouteRevision,playerAlong,snapshot.IsActive,snapshot.ObservedAt,
             plan.Sequences.Select(s=>new SpeechSequence(s.Id,s.End,
                 s.Events.Select(e=>e with{DistanceKind=kinds.GetValueOrDefault(e.Id)}).ToArray(),s.Triggers,s.Ended)).ToArray())
-            {CoordinateFrame=frame});
+            {CoordinateFrame=frame,DeferredEventIds=deferred});
         SpeechEndBoundary? Boundary(string id,CameraWarningKind kind)
         {
             if (fixedReference) return null;
@@ -188,6 +192,13 @@ public sealed class GuidanceCoordinator
                 ?new CameraSpeechEnd(camera.MonitoredPosition,camera.TravelDirection)
                 :new CameraSpeechEnd(camera.LocatorPosition);
         }
+    }
+
+    internal void ClearLandmarks()
+    {
+        ClearSource("landmarks");
+        environment.Reset();
+        environmentFrame=null;
     }
     // Unknown proximity notices have no proven route order or monitoring boundary;
     // they cannot be predecessors of calibrated road-camera events or each other.

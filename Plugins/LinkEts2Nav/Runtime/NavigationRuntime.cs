@@ -18,8 +18,25 @@ public sealed record NavigationDiagnostic(string State, NavigationManeuver? Next
 
 /// <summary>Collects route events for the shared coordinator. Standalone callers only prepare and inspect due text; they never play audio.</summary>
 public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
-    Action<string>? log = null,GuidanceCoordinator? guidance=null)
+    Action<string>? log = null,GuidanceCoordinator? guidance=null, WarningPipeline? warnings=null) : IDisposable
 {
+    private readonly WarningPipeline cameraWarnings = warnings ?? new(guidance: guidance);
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<RouteComponent,RouteReferenceStructure> references = new();
+    private readonly RouteProgressTracker unavoidableProgress = new();
+    private readonly SdkPassageIdentity sdkPassages = new();
+    private string? cameraSession;
+    private Dictionary<NativeRoadKey, long> unavoidableVisits = [];
+    private RouteReferenceStructure? unavoidableReference;
+    private double unavoidableOrigin;
+    private long nextUnavoidableVisit;
+    private RouteReferenceProjection? projection;
+    private double cameraOrigin;
+    private string? cameraCoordinateFrame;
+    internal int RouteLocationCount { get; private set; }
+    internal int ReferenceProjectionCount { get; private set; }
+    internal int CameraStructureBuildCount => cameraWarnings.StructureBuildCount;
+    internal CameraRouteQuery? CameraQuery => cameraWarnings.CurrentQuery;
+    internal RouteReferenceProjection? ReferenceProjection => projection;
     private readonly NavigationStructurePlanner structurePlanner = new(log);
     private readonly FerryNavigationProgress ferryProgress=new();
     private readonly TollApproachGuidance tollApproach = new();
@@ -44,27 +61,44 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
     private readonly EnvironmentPreviewPlanner cityPlanner=new();
     private readonly EnvironmentPreviewPlanner narrowPlanner=new();
     private readonly CityEntryEventBuilder cityEntries=new(log);
-    private readonly RouteProgressTracker cityProgress = new();
     private SpeedLimitData? citySignData;
     private IReadOnlyList<RouteEdge>? cityRoute;
-    private RouteEdge[] cityReferences = [];
     private string? citySession;
     private string? cityFrame;
+    private int cityPlanVisit = -1;
+    private int cityConfirmedUntilVisit;
     private TruckLib.ScsMap.Map? map;
     private RoadPathSource? paths;
     private string? lastSpoken, signature;
     private string? connectionFailureSignature;
     private DateTimeOffset reportedAt;
 
-    internal (RouteComponent Path, int? Visit) RouteLocation { get; private set; }
-
     public NavigationDiagnostic Process(GameDataSnapshot data, NearbyMapSnapshot nearby, DateTimeOffset now)
+        => ProcessFrame(data, nearby, now).Navigation!;
+
+    public NavDiagnosticSnapshot ProcessFrame(GameDataSnapshot data, NearbyMapSnapshot nearby, DateTimeOffset now)
     {
-        RouteLocation = (RouteComponent.Empty, null);
-        if (guidance is not null) return Collect(data, nearby, now);
-        Coordinator.Observe(data, now);
+        projection = null;
+        cameraCoordinateFrame = null;
+        if (cameraSession != data.SessionId)
+        {
+            if (cameraSession is not null) cameraWarnings.Reset();
+            cameraSession = data.SessionId;
+            sdkPassages.Reset();
+            unavoidableProgress.Reset();
+            unavoidableVisits.Clear();
+            unavoidableReference = null;
+        }
+        int locations = RouteLocationCount, projections = ReferenceProjectionCount, assemblies = CameraStructureBuildCount;
+        if (guidance is null) Coordinator.Observe(data, now);
         if (Coordinator.LastQueued("navigation") is null) lastSpoken = null;
-        var diagnostic = Collect(data, nearby, now);
+        var stable = Coordinator.RouteFor(data);
+        var diagnostic = Collect(data, nearby, now, stable);
+        var cameras = cameraWarnings.Collect(data, nearby, now, paths, projection, cameraOrigin, cameraCoordinateFrame,
+            stable);
+        cameras = cameras with { PlanningWork = new(RouteLocationCount - locations,
+            ReferenceProjectionCount - projections, CameraStructureBuildCount - assemblies) };
+        if (guidance is not null) return cameras with { Navigation = diagnostic };
         Coordinator.Tick(data, now);
         foreach (var due in Coordinator.LatestTriggers.Where(r => (r.Source == "navigation" || r.Source == TollApproachGuidance.Source) && r.Disposition == TriggerDisposition.Queued)
                      .OrderBy(r => r.Trigger.Priority))
@@ -72,12 +106,11 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             lastSpoken = due.Trigger.Text;
             log?.Invoke("Navigation instruction: " + lastSpoken + " current junction=" + diagnostic.Upcoming.FirstOrDefault()?.Id + "; next maneuver=" + diagnostic.Next?.Id);
         }
-        return diagnostic with { LastSpoken = lastSpoken };
+        return cameras with { Navigation = diagnostic with { LastSpoken = lastSpoken } };
     }
 
-    private NavigationDiagnostic Collect(GameDataSnapshot data, NearbyMapSnapshot nearby, DateTimeOffset now)
+    private NavigationDiagnostic Collect(GameDataSnapshot data, NearbyMapSnapshot nearby, DateTimeOffset now, NavigationRouteState stable)
     {
-        var stable=Coordinator.RouteFor(data);
         ferryProgress.Observe(data,nearby,now);
         if(ferryProgress.TakeEntryPassage() is {} entered)
             Coordinator.ObservePassage("navigation",entered,now);
@@ -85,18 +118,32 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         if (!data.IsVehicleUsable || vehicle is not { SdkActive: true, Paused: false, IsFinite: true }
             || vehicle.SpeedMetersPerSecond < -.1 || now < vehicle.ReceivedAt || now - vehicle.ReceivedAt > TimeSpan.FromSeconds(2))
             return Suspend("等待有效的行驶数据。", now, "Waiting for valid driving data.");
-        if (data.RouteAvailability != RouteAvailability.Available)
-        {
-            return Suspend(data.RouteAvailability == RouteAvailability.None
-                ? "未设置游戏导航路线，转向提示暂挂。" : "等待有效的游戏导航路线。", now,
-                data.RouteAvailability == RouteAvailability.None ? "No game route set; turn prompts suspended." : "Waiting for a valid game route.");
-        }
         if (mapIdentity is null || !mapIdentity.Matches(nearby))
         {
             mapIdentity=new(nearby);map=nearby.Map;
             paths?.Dispose();
             paths=new RoadPathSource(nearby,log);
-            structures.Clear();publishedStructure=null;routeBuildGeneration=0;
+            structures.Clear();references.Clear();publishedStructure=null;routeBuildGeneration=0;
+            unavoidableReference=null;
+        }
+        var position = new Vector3((float)vehicle.X, (float)vehicle.Y, (float)vehicle.Z);
+        if (data.RouteAvailability != RouteAvailability.Available)
+        {
+            if (data.RouteAvailability == RouteAvailability.None)
+            {
+                sdkPassages.Reset();
+                tollApproach.Withdraw(Coordinator);
+                LocateUnavoidable(nearby, data, position, vehicle.ForwardDirection);
+            }
+            return Suspend(data.RouteAvailability == RouteAvailability.None
+                ? "未设置游戏导航路线，转向提示暂挂。" : "等待有效的游戏导航路线。", now,
+                data.RouteAvailability == RouteAvailability.None ? "No game route set; turn prompts suspended." : "Waiting for a valid game route.");
+        }
+        if (unavoidableVisits.Count > 0)
+        {
+            unavoidableVisits.Clear();
+            unavoidableProgress.Reset();
+            unavoidableReference = null;
         }
         var sdkRoute=stable.FullRoute;
         if(laneSession!=data.SessionId || laneGeneration!=stable.GeometryGeneration)
@@ -113,11 +160,10 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
 #endif
         int currentNode=stable.CurrentNodeIndex;
         string routeRevision=stable.CurrentSnapshot.Revision;
-        var position = new Vector3((float)vehicle.X, (float)vehicle.Y, (float)vehicle.Z);
         var components=paths!.GetRouteComponents(sdkRoute);
         if(routeBuildGeneration!=paths.RouteStructureBuildCount)
         {
-            structures.Clear();publishedStructure=null;routeBuildGeneration=paths.RouteStructureBuildCount;
+            structures.Clear();references.Clear();publishedStructure=null;routeBuildGeneration=paths.RouteStructureBuildCount;
         }
         // Every known SDK component is planned in full before position matching.
         // Unknown map gaps keep their separate coordinate frames; they are never
@@ -132,9 +178,16 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             StructureBuildCount++;
             return built;
         }
-        foreach(var component in components)StructureFor(component);
-        var (route, along, visit) = paths!.MatchRouteVisit(position, vehicle.ForwardDirection, sdkRoute, currentNode);
-        RouteLocation = (route, visit);
+        RouteReferenceStructure ReferenceFor(RouteComponent source) => references.GetValue(source,
+            component => new(component.WithReferences(edge => RouteReferenceStructure.Reference(nearby, edge))));
+        foreach(var component in components)StructureFor((RouteComponent)ReferenceFor(component).Route);
+        RouteLocationCount++;
+        var (located, visit) = paths!.LocateRouteVisit(position, vehicle.ForwardDirection, sdkRoute, currentNode);
+        var reference = ReferenceFor(located);
+        var route = (RouteComponent)reference.Route;
+        projection = Project(reference, visit, position);
+        if (projection is { } confirmed) projection = confirmed with { PassageIds = sdkPassages.Update(route, confirmed.Visit, stable) };
+        double? along = projection?.Along;
         bool yardApproach=false;double exitDistance=0;
         if(along is null)
         {
@@ -151,16 +204,17 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
                     exitDistance=new Vector2(delta.X,delta.Z).Length();
                     if(exitDistance>0 && exitDistance<=100 && Math.Abs(delta.Y)<=3
                         && Vector3.Dot(Vector3.Normalize(new(delta.X,0,delta.Z)),vehicle.ForwardDirection)>=.5f)
-                    { route=entry.Route;along=entry.AlongMeters-exitDistance;yardApproach=true; }
+                    {
+                        var yard = ReferenceFor(entry.Route);
+                        route=(RouteComponent)yard.Route;along=yard.Starts[entry.VisitIndex]-exitDistance;yardApproach=true;
+                    }
                 }
             }
         }
         if (along is null)
         {
-            var localTolls = tollApproach.Update(Coordinator, data, stable, nearby.TollGates, components,
-                route, null, position, vehicle.ForwardDirection);
-            var diagnostic = SuspendNavigation(new("当前位置未唯一匹配连续导航道路，暂不提示转向。", "Current position does not match a unique continuous route; turn prompts suspended."), now);
-            return diagnostic with { Next = localTolls.FirstOrDefault(), Upcoming = localTolls };
+            return Suspend("当前位置未唯一匹配连续导航道路，暂不提示转向。", now,
+                "Current position does not match a unique continuous route; turn prompts suspended.");
         }
         var structure=StructureFor(route);
         if(!ReferenceEquals(publishedStructure,structure))
@@ -172,15 +226,20 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         var laneRoute=structure.Lanes;
         bool structuralUpdate=!ReferenceEquals(publishedStructure,structure)||planningSession!=data.SessionId||publishedGeneration!=stable.GeometryGeneration;
         var progressFrame = progress.Align(data.SessionId, stable.GeometryGeneration, route, structure,
-            along.Value, structuralUpdate, yardApproach);
+            along.Value, structuralUpdate, yardApproach, projection);
         double routeOrigin = progressFrame.RouteOrigin, playerAlong = progressFrame.PlayerAlong;
+        cameraOrigin = routeOrigin;
+        cameraCoordinateFrame = progressFrame.CoordinateFrame;
         var upcoming = progressFrame.Upcoming;
         var next = progressFrame.Next;
         var componentEnd = progressFrame.CurrentPassageEnd;
         var merges=structure.Merges.Select(m=>m with{DistanceMeters=m.DistanceMeters-along.Value,
             EndDistanceMeters=m.EndDistanceMeters-along.Value}).Where(m=>m.DistanceMeters>=0).ToArray();
-        var tolls = tollApproach.Update(Coordinator, data, stable, nearby.TollGates, components,
-            route, along, position, vehicle.ForwardDirection, upcoming, componentEnd - along);
+        IReadOnlyList<NavigationManeuver> tolls = [];
+        if (projection is { } tollPlayer)
+            tolls = tollApproach.Update(Coordinator, data, stable, nearby.TollGates,
+                tollPlayer, vehicle.ForwardDirection, upcoming, componentEnd - along);
+        else Coordinator.Timeline.Suspend(TollApproachGuidance.Source);
         var tollExits = tolls.Select(toll => (toll.Id, End: playerAlong + toll.DistanceMeters)).ToArray();
         bool tollConstraintsChanged = publishedTollExits.Length != tollExits.Length
             || publishedTollExits.Zip(tollExits).Any(pair => pair.First.Id != pair.Second.Id
@@ -191,7 +250,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         {
             Coordinator.ClearSource(CityEntryEventBuilder.Kind);cityPlanner.Reset();Coordinator.ClearSource(NarrowRoadEventBuilder.Kind);
             narrowPlanner.Reset();cityFrame=progressFrame.CoordinateFrame;
-            cityProgress.Reset();citySignData=null;
+            citySignData=null;
         }
         if (structuralUpdate || tollConstraintsChanged)
         {
@@ -206,30 +265,26 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             EventPlanBuildCount++;
         }
         var signData = nearby.Data is null ? nearby.SpeedLimits : nearby.SpeedLimits.RequireProjection();
-        bool signUpdate = structuralUpdate || !ReferenceEquals(citySignData, signData) || !ReferenceEquals(cityRoute, route);
         var signIndex = signData.SignProjections;
-        bool fixedStation = signIndex?.FixedStations == true;
+        bool signUpdate = structuralUpdate || !ReferenceEquals(citySignData, signData) || !ReferenceEquals(cityRoute, route)
+            || projection is { } locatedSignVisit && locatedSignVisit.Visit != cityPlanVisit && locatedSignVisit.Visit >= cityConfirmedUntilVisit;
         if (signUpdate)
         {
             citySignData = signData;
             cityRoute = route;
-            cityReferences = fixedStation
-                ? route.TakeWhile(signIndex!.Contains).Select(signIndex.ReferenceOrOriginal).ToArray()
-                : [];
+            cityPlanVisit = projection?.Visit ?? -1;
+            cityConfirmedUntilVisit = signIndex?.FixedStations == true && cityPlanVisit >= 0 ? cityPlanVisit : route.Count;
+            while (cityConfirmedUntilVisit < route.Count && signIndex!.Contains(route[cityConfirmedUntilVisit])) cityConfirmedUntilVisit++;
         }
-        double? cityLocal = fixedStation
-            ? visit is int currentVisit ? RouteGeometry.ProjectStation(cityReferences, currentVisit, position) : null
-            : along;
-        double? cityAlong = cityLocal.HasValue ? fixedStation
-            ? cityProgress.Update(data.SessionId, cityReferences, cityLocal.Value)
-            : playerAlong : null;
+        double? cityAlong = projection is { } cityVisit && (signIndex?.FixedStations != true || signIndex.Contains(route[cityVisit.Visit]))
+            ? playerAlong : null;
         if (signUpdate && cityAlong.HasValue)
         {
             var previousCityRoute=planningSession==data.SessionId&&publishedGeneration==stable.GeometryGeneration?publishedStructure?.Route as RouteComponent:null;
-            if(fixedStation || previousCityRoute is not null&&(!route.Any(e=>e.ObservedLane is not null)
+            if(signData.SignProjections?.FixedStations == true || previousCityRoute is not null&&(!route.Any(e=>e.ObservedLane is not null)
                 ||!previousCityRoute.SourceNodeIndices.SequenceEqual(route.SourceNodeIndices)))previousCityRoute=null;
-            double cityOrigin = fixedStation ? cityAlong.Value - cityLocal!.Value : routeOrigin;
-            var entries=cityEntries.Build(route,cityAlong.Value,signData,cityOrigin,nearby.PrefabPaths,previousCityRoute,out var removedEntries)
+            var entries=cityEntries.Build(route,cityAlong.Value,signData,routeOrigin,nearby.PrefabPaths,previousCityRoute,out var removedEntries,
+                    firstVisit: projection!.Visit, sharedReference: true)
                 .Select(e=>e with{Id=e.Id+"#"+progressFrame.CoordinateFrame}).ToArray();
             var withdrawn=removedEntries.Select(id=>id+"#"+progressFrame.CoordinateFrame).ToArray();
             foreach(string id in withdrawn)cityPlanner.Withdraw(id);
@@ -245,7 +300,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             Coordinator.Suspend(CityEntryEventBuilder.Kind);
         }
         else Coordinator.UpdateProgress(CityEntryEventBuilder.Kind,data.SessionId,cityAlong.Value,vehicle.ReceivedAt,true);
-        if (structuralUpdate)
+        if (signUpdate)
         {
             var narrow=NarrowRoadEventBuilder.Build(route,nearby.SpeedLimits,routeOrigin)
                 .Select(e=>e with{Id=e.Id+"#"+progressFrame.CoordinateFrame}).ToArray();
@@ -268,6 +323,35 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         if (nextAction?.Kind == ManeuverKind.ApproachTollGate) state = new(NavigationPrompts.TollApproachText, "Approaching a toll gate.");
         Report(state, nextAction, now);
         return new(state.Text, nextAction, lastSpoken) { DiagnosticState = state.Diagnostic, LaneRoute = laneRoute, LaneMerges = merges, RoadForks=structure.Forks, Upcoming = actions, ConfirmedAheadMeters = progressFrame.ConfirmedAhead, DeferredUntilJunctionExit = defer };
+    }
+
+    private RouteReferenceProjection? Project(RouteReferenceStructure reference, int? visit, Vector3 position)
+    {
+        if (visit is not null) ReferenceProjectionCount++;
+        return reference.Project(visit, position);
+    }
+
+    private void LocateUnavoidable(NearbyMapSnapshot nearby, GameDataSnapshot data, Vector3 position, Vector3 heading)
+    {
+        RouteLocationCount++;
+        var (path, visit) = paths!.LocateUnavoidableVisit(position, heading);
+        if (visit is null) return;
+        if (unavoidableReference is null || !path.Select(NativeRoadKey.Of).SequenceEqual(unavoidableReference.Route.Select(NativeRoadKey.Of)))
+        {
+            var nextVisits = new Dictionary<NativeRoadKey, long>();
+            foreach (var edge in path)
+            {
+                var key = NativeRoadKey.Of(edge);
+                nextVisits.Add(key, unavoidableVisits.TryGetValue(key, out long existing) ? existing : ++nextUnavoidableVisit);
+            }
+            unavoidableVisits = nextVisits;
+            unavoidableReference = new(path.Select(edge => RouteReferenceStructure.Reference(nearby, edge)).ToArray(),
+                path.Select(edge => nextVisits[NativeRoadKey.Of(edge)]).ToArray());
+            unavoidableOrigin = unavoidableProgress.Update(data.SessionId, unavoidableReference.Route, 0);
+        }
+        projection = Project(unavoidableReference, visit, position);
+        cameraOrigin = unavoidableOrigin;
+        cameraCoordinateFrame = "unavoidable:" + unavoidableProgress.Frame;
     }
 
     // Missing map tails are normal. A failure inside the already constructed
@@ -298,7 +382,6 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
 
     internal NavigationDiagnostic Suspend(string state, DateTimeOffset now, string diagnostic)
     {
-        tollApproach.Withdraw(Coordinator);
         return SuspendNavigation(new(state, diagnostic), now);
     }
 
@@ -312,6 +395,8 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
 
     private void SuspendSources()
     {
+        // Freeze unconsumed toll triggers while leaving already queued speech with the player.
+        Coordinator.Timeline.Suspend(TollApproachGuidance.Source);
         Coordinator.Suspend("navigation");
         Coordinator.Suspend(CityEntryEventBuilder.Kind);
         Coordinator.Suspend(NarrowRoadEventBuilder.Kind);
@@ -330,6 +415,9 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
     public void Reset()
     {
         tollApproach.Reset();
+        cameraWarnings.Reset();
+        sdkPassages.Reset();cameraSession=null;
+        references.Clear();unavoidableProgress.Reset();unavoidableVisits.Clear();unavoidableReference=null;projection=null;
         publishedTollExits = [];
         ferryProgress.Reset();
         if (guidance is null) Coordinator.Reset();
@@ -345,4 +433,6 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         paths?.Dispose();paths = null;
         lastSpoken = signature = null;
     }
+
+    public void Dispose() => Reset();
 }

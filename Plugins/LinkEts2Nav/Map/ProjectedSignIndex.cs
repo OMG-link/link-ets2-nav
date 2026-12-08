@@ -8,7 +8,10 @@ internal readonly record struct LimitEdgeKey(string Id,ulong Start,ulong End)
 }
 
 /// <summary>A sign projected onto one directed road/PPD connection, not a propagated speed interval.</summary>
-public sealed record ProjectedLimitSign(string SignId,double AlongMeters,Vector3 Position,LimitAction Action);
+public sealed record ProjectedLimitSign(string SignId,double AlongMeters,Vector3 Position,LimitAction Action)
+{
+    internal (int Segment, double Fraction)? RoadSample { get; init; }
+}
 
 internal sealed class DirectedSignEvents(IReadOnlyList<PrefabLanePath> lanes, bool matchNativeLane = false)
 {
@@ -64,6 +67,7 @@ public sealed class ProjectedSignIndex
 {
     private readonly IReadOnlyDictionary<LimitEdgeKey,DirectedSignEvents> events;
     private readonly IReadOnlyDictionary<LimitEdgeKey,RoadSpeedContext?> metadata;
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<RouteEdge, IReadOnlyList<ProjectedLimitSign>> sharedEvents = new();
     internal ProjectedSignIndex(IReadOnlyDictionary<LimitEdgeKey,DirectedSignEvents> events,
         IReadOnlyDictionary<LimitEdgeKey,RoadSpeedContext?> metadata, bool fixedStations = false)
     {
@@ -89,6 +93,27 @@ public sealed class ProjectedSignIndex
         return prepared is not null;
     }
     internal RouteEdge ReferenceOrOriginal(RouteEdge road) => TryReference(road, out var reference) ? reference : road;
+
+    internal IReadOnlyList<ProjectedLimitSign> OnReference(RouteEdge road) => sharedEvents.GetValue(road, reference =>
+    {
+        var signs = On(reference);
+        if (!signs.Any(sign => sign.RoadSample.HasValue)) return signs;
+        var mapped = new List<ProjectedLimitSign>(signs.Count);
+        RouteEdge? sampled = null;
+        foreach (var sign in signs)
+        {
+            if (sign.RoadSample is not { } location) { mapped.Add(sign); continue; }
+            sampled ??= reference with { Points = SampledGeometry.Expand(reference.Points) };
+            if (location.Segment >= sampled.Points.Count - 1)
+                throw new NavigationContractException($"The road sign sample for {sign.SignId} is outside reference {reference.Id}.");
+            mapped.Add(sign with
+            {
+                AlongMeters = RouteGeometry.StationAt(sampled, location.Segment, location.Fraction),
+                Position = Vector3.Lerp(sampled.Points[location.Segment], sampled.Points[location.Segment + 1], (float)location.Fraction)
+            });
+        }
+        return mapped;
+    });
     internal bool ShareNativeStation(RouteEdge road,string first,string second)
     {
         if(road.ObservedLane is not null||road.LanePaths.Count<2)return true;

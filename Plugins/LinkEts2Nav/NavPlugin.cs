@@ -145,7 +145,6 @@ public sealed class NavPlugin : Plugin
             ()=>Ets2LaGuidanceAudioPlayer.FallbackFile(AppContext.BaseDirectory,message=>logOutput.Event(message,DateTimeOffset.UtcNow),allowCustom:speech is null),
             message=>logOutput.Event(message,DateTimeOffset.UtcNow),token,speechUsage.Collector);
         var guidance=new GuidanceCoordinator(speech?.Queue,playback,message=>logOutput.Event(message,DateTimeOffset.UtcNow));
-        var pipeline = new WarningPipeline(speech,guidance);
         var navigation = new NavigationRuntime(speech?.Queue,
             message => logOutput.Event(message, DateTimeOffset.UtcNow),guidance);
         var signalOptions=TrafficLightReminderOptions.Load(AppContext.BaseDirectory);
@@ -179,7 +178,7 @@ public sealed class NavPlugin : Plugin
         Installation? checkedInstallation = null;
         TruckLib.ScsMap.Map? installationMap = null;
         string signature = "";
-        var hostSession = new NavigationHostSession(guidance, pipeline, navigation, trafficLightReminder, source.Store);
+        var hostSession = new NavigationHostSession(guidance, navigation, trafficLightReminder, source.Store);
         var mountCheck = DateTimeOffset.MinValue;
         var scanBusySince = DateTimeOffset.MinValue;
         const string sessionChangeNotice = "Vehicle session changed; reset targets and warnings (first connection, save load, teleport, etc.).";
@@ -372,13 +371,13 @@ public sealed class NavPlugin : Plugin
                     }
                     token.ThrowIfCancellationRequested();
                     mapScanner.ObserveRoute(latest.NavigationRoute.GeometryGeneration);
-                    hostSession.Observe(latest, DateTimeOffset.UtcNow, mapScanner);
+                    var frameTime = DateTimeOffset.UtcNow;
+                    hostSession.Observe(latest, frameTime, mapScanner);
                     var calibrated = nearby with { Cameras = nearby.Cameras.Select(calibrations.ApplyNative).ToArray() };
-                    var navigationDiagnostic=navigation.Process(latest,calibrated,DateTimeOffset.UtcNow);
+                    var diagnostic=navigation.ProcessFrame(latest,calibrated,frameTime);
                     source.Store.ExpectFerry(navigation.ExpectedFerry);
-                    var diagnostic=pipeline.Process(latest,calibrated,DateTimeOffset.UtcNow,navigation.RouteLocation) with{Navigation=navigationDiagnostic,
-                        TrafficLight=trafficLightReminder.Process(latest,calibrated,navigationDiagnostic,DateTimeOffset.UtcNow)};
-                    guidance.Tick(latest,DateTimeOffset.UtcNow);
+                    diagnostic=diagnostic with{TrafficLight=trafficLightReminder.Process(latest,calibrated,diagnostic.Navigation!,frameTime)};
+                    guidance.Tick(latest,frameTime);
                     diagnostic=diagnostic with{Guidance=guidance.Diagnostic};
                     motionTrace?.Record(latest, calibrated, diagnostic, signature, currentInstallation.Path);
                     if (latest.Vehicle is { Paused: true })

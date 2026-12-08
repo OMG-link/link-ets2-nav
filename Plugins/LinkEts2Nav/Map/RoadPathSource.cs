@@ -152,18 +152,35 @@ public sealed class RoadPathSource:IDisposable
     internal (RouteComponent Path, double? AlongMeters, int? Visit) MatchRouteVisit(
         Vector3 position, Vector3 heading, RouteSnapshot route, int currentNodeIndex = 0)
     {
-        (RouteComponent Path, double? AlongMeters, int? Visit) result = (RouteComponent.Empty, null, null);
+        var (path, visit) = FindRouteVisit(position, heading, route, currentNodeIndex, requirePhysicalOwnership: true);
+        return (path, visit is int found ? RouteGeometry.ProjectStation(path, found, position) : null, visit);
+    }
+
+    /// <summary>Locates a visit within the current SDK route for reference-line projection.</summary>
+    internal (RouteComponent Path, int? Visit) LocateRouteVisit(
+        Vector3 position, Vector3 heading, RouteSnapshot route, int currentNodeIndex)
+        => FindRouteVisit(position, heading, route, currentNodeIndex, requirePhysicalOwnership: false);
+
+    private (RouteComponent Path, int? Visit) FindRouteVisit(
+        Vector3 position, Vector3 heading, RouteSnapshot route, int currentNodeIndex, bool requirePhysicalOwnership)
+    {
+        (RouteComponent Path, int? Visit) result = (RouteComponent.Empty, null);
         foreach (var chunk in GetRouteComponents(route))
         {
             int firstVisit = FirstLiveVisit(chunk, currentNodeIndex);
-            if (!IsPositionOnPath(position, chunk, heading, firstVisit) ||
-                matcher.LocateVisit(position, heading, chunk, firstVisit) is not { } visit ||
-                RouteGeometry.ProjectStation(chunk, visit, position) is not { } along)
+            if (requirePhysicalOwnership && !IsPositionOnPath(position, chunk, heading, firstVisit) ||
+                matcher.LocateVisit(position, heading, chunk, firstVisit) is not { } visit)
                 continue;
-            if (result.Visit.HasValue) return (RouteComponent.Empty, null, null);
-            result = (chunk, along, visit);
+            if (result.Visit.HasValue) return (RouteComponent.Empty, null);
+            result = (chunk, visit);
         }
         return result;
+    }
+
+    internal (IReadOnlyList<RouteEdge> Path, int? Visit) LocateUnavoidableVisit(Vector3 position, Vector3 heading)
+    {
+        var path = CurrentRoad(position, heading);
+        return (path, matcher.LocateVisit(position, heading, path));
     }
 
     /// <summary>Locates a current SDK entry without clipping its full geometry component.</summary>

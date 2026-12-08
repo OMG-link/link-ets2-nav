@@ -21,6 +21,7 @@ internal sealed class CameraProjectionIndex
     internal Dictionary<string, CameraObservation> Observations { get; } = new(StringComparer.Ordinal);
 
     internal CameraPassageProjection? For(RouteEdge edge) => passages.GetValueOrDefault(LimitEdgeKey.Of(edge));
+    internal void Add(CameraPassageProjection passage) => passages.Add(LimitEdgeKey.Of(passage.Reference), passage);
 
     internal static CameraProjectionIndex Build(GameDataManager data, TruckLib.ScsMap.Map window, PublishedMapObjects objects,
         IReadOnlyList<RouteEdge> prefabPaths, IReadOnlyDictionary<ulong, MapObjectKey[]> prefabDependencies, CancellationToken token)
@@ -80,9 +81,9 @@ internal sealed class CameraProjectionIndex
                     missing.Count == 0)
                     throw new AssociationGeometryMismatch(true, $"Camera cache and window disagree for {camera.Id}, component {owner.Uid:X16}.");
             var prepared = lanes.GroupBy(lane => LimitEdgeKey.Of(lane.Passage))
-                .Select(group => (group.Key, Passage: BuildPassage(group.ToArray(), cameras, raw.Incoming))).ToArray();
+                .Select(group => BuildPassage(group.ToArray(), cameras, raw.Incoming)).ToArray();
             if (missing.Count != 0) { AddPending(); continue; }
-            foreach (var entry in prepared) index.passages.Add(entry.Key, entry.Passage);
+            foreach (var passage in prepared) index.Add(passage);
             foreach (var camera in cameras) index.Observations.TryAdd(camera.Id, camera);
 
             void AddPending() => index.Pending.Add(owner.Uid, new MissingMapObjects(missing.ToArray(),

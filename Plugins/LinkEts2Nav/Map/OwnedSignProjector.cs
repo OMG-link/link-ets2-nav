@@ -21,7 +21,7 @@ internal static class OwnedSignProjector
                 int segment = reference.Segment;
                 var point = Vector3.Lerp(points[segment], points[segment + 1], (float)reference.Fraction);
                 double station = Station(points, segment, reference.Fraction);
-                events.Add(Event(sign, station, point));
+                events.Add(Event(sign, station, point) with { RoadSample = (segment, reference.Fraction) });
             }
             events.UseRouteReference(edge);
         }

@@ -19,8 +19,7 @@ internal sealed class TollApproachGuidance
     private GuidanceSourcePlan? previous;
 
     public IReadOnlyList<NavigationManeuver> Update(GuidanceCoordinator guidance, GameDataSnapshot data,
-        NavigationRouteState route, TollGateMap map, IReadOnlyList<RouteComponent> components,
-        RouteComponent matched, double? along, Vector3 position, Vector3 heading,
+        NavigationRouteState route, TollGateMap map, RouteReferenceProjection player, Vector3 heading,
         IReadOnlyList<NavigationManeuver>? precedingActions = null, double? initialBoundary = null)
     {
         if (!ReferenceEquals(gates, map))
@@ -33,10 +32,9 @@ internal sealed class TollApproachGuidance
             Withdraw(guidance);
             return [];
         }
-        var candidates = along.HasValue
-            ? Find(matched, along).ToArray()
-            : components.SelectMany(component => Find(component, null)).Take(2).ToArray();
-        if (along is null && candidates.Length > 1) candidates = [];
+        var component = player.Structure.Route as RouteComponent
+            ?? throw new NavigationContractException("Toll guidance requires a confirmed SDK route passage.");
+        var candidates = Find().ToArray();
         var notices = candidates.Select(candidate =>
         {
             var known = previousNotices.FirstOrDefault(prior => prior.VisitKey == candidate.VisitKey);
@@ -88,8 +86,7 @@ internal sealed class TollApproachGuidance
 
             if (!speech.TryGetValue(maneuver.Id, out var planner))
                 speech.Add(maneuver.Id, planner = new(Source));
-            // The gate is the origin of this visit's speech plan. Updating a lane's
-            // distance moves the truck in that frame and preserves all stage IDs.
+            // The gate is the origin of this visit's speech plan and preserves all stage IDs.
             double gate = maneuver.DistanceMeters;
             var plan = planner.Build(data.SessionId, data.Route.Revision, data.Vehicle!.ReceivedAt,
                 -gate, [maneuver], true, false, false, guidance.Scheduler, initialBoundaryAlong: boundary - gate);
@@ -107,22 +104,21 @@ internal sealed class TollApproachGuidance
             }
         }
 
-        IEnumerable<Notice> Find(RouteComponent component, double? station)
+        IEnumerable<Notice> Find()
         {
-            int first = component.FirstLiveVisit(route.CurrentNodeIndex);
             foreach (var passage in plans.GetValue(component, candidate => Build(candidate, map)))
             {
-                if (passage.Visit < first || station > passage.Exit) continue;
-                double? remaining = station is {} at && at < passage.Entry
-                    ? passage.Graph.FromEntryMeters + passage.Entry - at
-                    : passage.Graph.FromPosition(position, heading);
+                if (passage.Visit < player.Visit || player.Along > passage.Exit) continue;
+                double? remaining = passage.Visit > player.Visit
+                    ? passage.Graph.FromEntryMeters + passage.Entry - player.Along
+                    : passage.Graph.RemainingOnReference(player.SegmentAlong, player.VehiclePosition, heading);
                 if (remaining is not > 0) continue;
                 var edge = component[passage.Visit];
                 long visit = route.FirstNodeOrdinal + component.SourceNodeIndices[passage.Visit];
                 string id = FormattableString.Invariant($"toll:{passage.Graph.PrefabUid:X16}:{edge.StartNodeUid:X16}:{visit}:{route.ContinuityGeneration}");
                 yield return new(id, (passage.Graph.PrefabUid, edge.StartNodeUid),
                     new(id, ManeuverKind.ApproachTollGate, remaining.Value, edge.Id, edge.Id)
-                    { EntryDistanceMeters = passage.Entry - station, EndDistanceMeters = remaining });
+                    { EntryDistanceMeters = passage.Entry - player.Along, EndDistanceMeters = remaining });
             }
         }
     }

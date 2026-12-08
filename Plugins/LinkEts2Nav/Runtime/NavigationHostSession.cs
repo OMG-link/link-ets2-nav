@@ -2,7 +2,6 @@ namespace LinkEts2Nav.Runtime;
 
 internal sealed class NavigationHostSession(
     GuidanceCoordinator guidance,
-    WarningPipeline warnings,
     NavigationRuntime navigation,
     TrafficLightReminderRuntime trafficLights,
     GameSnapshotStore snapshots)
@@ -41,7 +40,6 @@ internal sealed class NavigationHostSession(
         scanner?.Invalidate();
         if (transition != Transition.FerryArrival || arrival is null || !guidance.TryResumeAfterFerry(arrival))
             guidance.ResetForSession(nextSessionId);
-        warnings.Reset();
         navigation.Reset();
         trafficLights.Reset();
     }

@@ -252,7 +252,7 @@ public sealed class NavigationStructurePlanTests
         Step(false);
         Assert.DoesNotContain(coordinator.Timeline.Sources,p=>p.Source==old.Source&&p.Active);
         Assert.Equal(!alreadyPlayed && !replan,playback.Pending.Contains(old));
-        Assert.True(coordinator.Scheduler.IsConsumed(old.Source,old.TriggerId));
+        Assert.Equal(!replan,coordinator.Scheduler.IsConsumed(old.Source,old.TriggerId));
         Step(true);
         Assert.Equal(!alreadyPlayed && !replan,playback.Pending.Contains(old));
     }

@@ -6,5 +6,6 @@ namespace LinkEts2Nav.Runtime;
 public sealed record GuidanceNotification(string Id,string Text,int Priority=5)
 {
     /// <summary>Status notices may remain useful when position-dependent guidance is suspended.</summary>
+    internal bool IsJourneyReplan { get; init; }
     public SpeechContent? Content {get;init;}
 }

@@ -183,6 +183,91 @@ public sealed class GuidanceCoordinatorTests
         Assert.Equal("一百米处，有测速照相。",Assert.Single(queued).Text);
         Assert.Single(c.Timeline.Sources[0].Triggers);
     }
+    [Theory]
+    [InlineData(false,false)]
+    [InlineData(true,false)]
+    [InlineData(true,true)]
+    public async Task ReplanUsesLatestEstimateAndCooldownStartsAtPlayback(bool startFirst,bool timeout)
+    {
+        var clock=new PlaybackClock();
+        var player=new ReplanPlayer();
+        bool ready=false;
+        await using var playback=new GuidancePlaybackManager(null,player,()=>ready?"cue.wav":null,clock:clock);
+        var guidance=new GuidanceCoordinator(playback:playback)
+        {
+            JourneyEstimateProvider=frame=>new(frame.Route.Nodes[^1].Uid*1000,60,null)
+        };
+        GameDataSnapshot Frame(int seconds,ulong goal)
+        {
+            var at=Now.AddSeconds(seconds);
+            return Data() with {Vehicle=Data().Vehicle! with {ReceivedAt=at},
+                Route=RouteSnapshot.Parse([new(1,500,50),new(goal,0,0)],at),RouteAvailability=RouteAvailability.Available};
+        }
+        void Step(int seconds,ulong goal)
+        {
+            var frame=Frame(seconds,goal);
+            guidance.BeginFrame();
+            guidance.Observe(frame,frame.Vehicle!.ReceivedAt);
+            guidance.Tick(frame,frame.Vehicle.ReceivedAt);
+        }
+
+        Step(0,2);
+        Step(1,3);
+        Assert.Equal(NavigationJourneyPrompts.Format(NavigationJourneyNoticeKind.Replanned,3000,60),
+            Assert.Single(playback.Pending).Text);
+
+        if(startFirst)
+        {
+            ready=true;
+            playback.SetActive(true);
+            await player.Started.Task.WaitAsync(TimeSpan.FromSeconds(4),TestContext.Current.CancellationToken);
+        }
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Step(2,4);
+        Assert.Equal(2,guidance.RoutePlanVersion);
+        if(!startFirst)
+        {
+            Assert.Equal(NavigationJourneyPrompts.Format(NavigationJourneyNoticeKind.Replanned,4000,60),
+                Assert.Single(playback.Pending).Text);
+            return;
+        }
+        Assert.Empty(playback.Pending);
+
+        playback.SetActive(false);
+        if(timeout)player.Completion.SetException(new TimeoutException("old cue"));
+        else player.Completion.SetResult();
+        clock.Advance(TimeSpan.FromSeconds(4));
+        Step(6,5);
+        Assert.Equal(3,guidance.RoutePlanVersion);
+        await player.NextStarted.Task.WaitAsync(TimeSpan.FromSeconds(4),TestContext.Current.CancellationToken);
+        Assert.DoesNotContain(playback.RecentPlayback,r=>r.RequestedText==NavigationJourneyPrompts.Format(
+            NavigationJourneyNoticeKind.Replanned,3000,60));
+        Assert.Equal(NavigationJourneyPrompts.Format(NavigationJourneyNoticeKind.Replanned,5000,60),
+            guidance.LastQueued(NavigationJourneyTracker.Source));
+    }
+
+    private sealed class PlaybackClock : TimeProvider
+    {
+        private long timestamp;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Interlocked.Read(ref timestamp);
+        public void Advance(TimeSpan time) => Interlocked.Add(ref timestamp,time.Ticks);
+    }
+
+    private sealed class ReplanPlayer : IGuidanceAudioPlayer
+    {
+        internal readonly TaskCompletionSource Started=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource NextStarted=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Completion=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task PlayAsync(string file,CancellationToken token)
+        {
+            if(Started.TrySetResult())return Completion.Task.WaitAsync(token);
+            NextStarted.TrySetResult();
+            return Task.CompletedTask;
+        }
+    }
+
     [Fact]
     public async Task ForwardRouteTrimmingKeepsPendingSpeechAndReroutingClearsAllSources()
     {

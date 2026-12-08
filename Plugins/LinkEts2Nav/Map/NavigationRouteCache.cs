@@ -16,25 +16,33 @@ internal sealed record LoadedNavigationRoute(RouteSnapshot Source,NativeMap Map,
 }
 
 /// <summary>Loads only the latest trip on a background task while local scans continue.</summary>
-internal sealed class NavigationRouteCache(GameDataManager data,string indexFile,Action refresh) : IDisposable
+internal sealed class NavigationRouteCache(GameDataManager data,string indexFile,Action<long> refresh) : IDisposable
 {
     private readonly CancellationTokenSource stop=new();
     private Task<LoadedNavigationRoute>? loading;
     private CancellationTokenSource? routeStop;
     private RouteSnapshot? loadingRoute;
+    private long? loadedPlanVersion;
     private LoadedNavigationRoute? loaded;
     private NavigationSectorIndex? index;
     private FerryJourneyIndex? ferries;
 
     // Only the map scanner calls this method and publishes completed results.
-    internal LoadedNavigationRoute? Resolve(RouteSnapshot? route)
+    internal LoadedNavigationRoute? Resolve(RouteSnapshot? route,long planVersion)
     {
+        bool changedPlan = loadedPlanVersion != planVersion;
+        if(changedPlan)
+        {
+            routeStop?.Cancel();
+            loaded = null;
+            loadedPlanVersion = planVersion;
+        }
         if(loading is {IsCompleted:true} completed)
         {
             try
             {
                 var result=completed.GetAwaiter().GetResult();
-                if(route is not null&&LoadedNavigationRoute.Covers(result.Source,route))loaded=result;
+                if(!changedPlan && routeStop?.IsCancellationRequested!=true && route is not null&&LoadedNavigationRoute.Covers(result.Source,route))loaded=result;
             }
             catch(OperationCanceledException) when(routeStop?.IsCancellationRequested==true) { }
             finally
@@ -57,13 +65,15 @@ internal sealed class NavigationRouteCache(GameDataManager data,string indexFile
         if(loadingRoute is {} inFlight)
         {
             if(!LoadedNavigationRoute.Covers(inFlight,route))routeStop?.Cancel();
+            if(changedPlan)
+                _=loading!.ContinueWith(_=>refresh(planVersion),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
             return null;
         }
         var cancellation=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         routeStop=cancellation;
         loadingRoute=route;
         loading=Task.Run(()=>Read(route,cancellation.Token));
-        _=loading.ContinueWith(_=>refresh(),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+        _=loading.ContinueWith(_=>refresh(planVersion),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
         return null;
     }
 

@@ -75,6 +75,38 @@ public sealed class SharedSpeechPreparationTests : IDisposable
     }
 
     [Fact]
+    public async Task LateAudioFromBeforeTheReplanCannotSatisfyTheReusedTriggerId()
+    {
+        var worker=new Worker();
+        var player=new Player();
+        await using var queue=new SpeechAnnouncementQueue(worker,_=>{});
+        await using var playback=new GuidancePlaybackManager(queue,player,()=>null);
+        var guidance=new GuidanceCoordinator(queue,playback);
+        var point=TurnTrigger(false);
+        void Publish(ulong goal,SpeechTrigger trigger)
+        {
+            var frame=Frame with {Route=RouteSnapshot.Parse([new(1,1000,50),new(goal,0,0)],SampleTime),
+                RouteAvailability=RouteAvailability.Available};
+            guidance.BeginFrame();
+            guidance.Observe(frame,SampleTime,processJourney:false);
+            guidance.Publish(TurnPlan(trigger,10) with {RouteRevision=frame.Route.Revision});
+            guidance.Tick(frame,SampleTime);
+        }
+
+        Publish(2,point);
+        var old=await worker.Next();
+        var newPoint=point with {Text="new route turn",Content=null};
+        Publish(3,newPoint);
+        Assert.Equal(newPoint.Text,Assert.Single(playback.Pending).Text);
+        Complete(old,"old");
+        var current=await worker.Next();
+        Assert.Equal(newPoint.Text,current.Utterance.Text);
+        Assert.False(player.Heard.Reader.TryRead(out _));
+        Complete(current,"new");
+        Assert.Equal("new",await player.Next());
+    }
+
+    [Fact]
     public async Task WaitingExecutionWinsOverWaitingPreviewAndSharedAudioIsPreparedOnce()
     {
         var worker=new Worker();var player=new Player();

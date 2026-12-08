@@ -43,8 +43,9 @@ public sealed class GuidanceCoordinator
     private readonly Dictionary<string,string> playedBySource=new(StringComparer.Ordinal);
     private IReadOnlyList<GuidanceTriggerResult> latest=[];
     private readonly NavigationRouteCursor routes = new();
-    private readonly Dictionary<string,GuidanceSourcePlan> plansBeforeReplan = new(StringComparer.Ordinal);
-    private readonly Dictionary<string,long> publishedContinuity = new(StringComparer.Ordinal);
+    internal NavigationRouteState CurrentRoute => routes.Current;
+    internal long RoutePlanVersion { get; private set; }
+    private bool suppressReplanNotice;
     private readonly Dictionary<string,string> lastQueued=new(StringComparer.Ordinal);
     private readonly HashSet<(string Source,string Id)> notifications=[];
     private const string SignalSource="position-signal";
@@ -59,7 +60,15 @@ public sealed class GuidanceCoordinator
     public GuidanceCoordinator(SpeechAnnouncementQueue? cache=null,GuidancePlaybackManager? playback=null,Action<string>? log=null)
     {
         this.cache=cache;this.playback=playback;this.log=log??(_=>{});
-        if(playback is not null)playback.Played+=speech=>{lock(gate){lastPlayed=speech.Text;playedBySource[speech.Source]=speech.Text;}};
+        if(playback is not null)playback.PlaybackCompleted+= (speech, receipt) =>
+        {
+            lock(gate)
+            {
+                if(!playback.IsCurrent(receipt))return;
+                lastPlayed=receipt.SpokenText??speech.Text;
+                playedBySource[speech.Source]=lastPlayed;
+            }
+        };
     }
     public string? LastPlayed(string source){lock(gate)return playedBySource.GetValueOrDefault(source);}
     public string? LastQueued(string source)=>lastQueued.GetValueOrDefault(source);
@@ -83,19 +92,17 @@ public sealed class GuidanceCoordinator
         {
             if (activeRouteContinuity is { } previous && previous != route.ContinuityGeneration)
             {
-                foreach(var plan in Timeline.Sources)plansBeforeReplan[plan.Source]=plan;
-                ResetSpeechPlans(keepTriggerHistory: true);
+                suppressReplanNotice = ResetSpeechPlans(replanning: true);
                 pendingJourney = null;
+                nextJourneyEstimate = default;
+                journeyEstimateFailure = null;
+                RoutePlanVersion++;
             }
             activeRouteContinuity = route.ContinuityGeneration;
             journeyEndedAt = null;
         }
         return route;
     }
-    public bool WillReplaceSource(string source,string revision) =>
-        routes.Current.MatchesAvailableRevision(revision) && HasNewRoute(source);
-    private bool HasNewRoute(string source) => publishedContinuity.TryGetValue(source, out var published)
-        && published != routes.Current.ContinuityGeneration;
     public void Notify(string source,string sessionId,GuidanceNotification notification)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
@@ -122,18 +129,6 @@ public sealed class GuidanceCoordinator
         playback?.BeginUpdate();
         cache?.InvalidateRequests(PreparationChannel,plan.Source+"\u001f");
         var previous=Timeline.Sources.FirstOrDefault(p=>p.Source==plan.Source);
-        if(plansBeforeReplan.Remove(plan.Source,out var prior))previous=prior;
-        if(previous is not null&&WillReplaceSource(plan.Source,plan.RouteRevision))
-        {
-            var current=plan.Events.Select(e=>e.Id).ToHashSet(StringComparer.Ordinal);
-            var removed=previous.Events.Where(e=>!current.Contains(e.Id)&&e.AlongMeters>previous.PlayerAlongMeters)
-                .Select(e=>e.Id).ToArray();
-            Scheduler.ForgetEvents(plan.Source,removed);
-            // Do not catch up an old turn at a junction whose chosen exit just changed.
-            plan=plan with{CoordinateFrame=null};
-        }
-        if (routes.Current.MatchesAvailableRevision(plan.RouteRevision))
-            publishedContinuity[plan.Source] = routes.Current.ContinuityGeneration;
         Timeline.Publish(plan);
         if(previous is not null&&plan.ReplacedSequenceIds.Count>0)
         {
@@ -180,8 +175,6 @@ public sealed class GuidanceCoordinator
             .Where(e=>e.Description=="camera" && !retained.Contains(e.Id))
             .Select(e=>e.Id).ToArray() ?? [];
         if(fixedReference || environmentFrame!=frame){environment.Rebase(input);environmentFrame=frame;}
-        if(WillReplaceSource("landmarks",snapshot.RouteRevision))
-            environment.Reconcile(retained,playerAlong,Scheduler,"landmarks");
         var plan=environment.Build("landmarks",playerAlong,input,Scheduler,snapshot.IsActive);
         Publish(new("landmarks",snapshot.SessionId,snapshot.RouteRevision,playerAlong,snapshot.IsActive,snapshot.ObservedAt,
             plan.Sequences.Select(s=>new SpeechSequence(s.Id,s.End,
@@ -207,8 +200,6 @@ public sealed class GuidanceCoordinator
         cache?.InvalidateRequests(PreparationChannel,source+"\u001f");
         var ids=Timeline.Sources.FirstOrDefault(p=>p.Source==source)?.Events.Select(e=>e.Id).ToArray()??[];
         playback?.Withdraw(source,ids);Scheduler.ForgetEvents(source,ids);Timeline.Clear(source);
-        publishedContinuity.Remove(source);
-        plansBeforeReplan.Remove(source);
     }
     public void Suspend(string source)
     {
@@ -243,6 +234,7 @@ public sealed class GuidanceCoordinator
     internal NavigationRouteState ObserveFrame(GameDataSnapshot data,DateTimeOffset now)
     {
         EnsureSession(data.SessionId);
+        var route = IsPositionUsable(data,now) ? RouteFor(data) : routes.Current;
         bool knownRunning=data.Vehicle is {SdkActive:true,Paused:false};
         if(data.PositionSignal.IsWeak&&knownRunning)
         {
@@ -257,7 +249,7 @@ public sealed class GuidanceCoordinator
         if (knownRunning && AnalysisAudioReady is null)
             cache?.UpdateRequests(SignalSource, [new(WeakSignal.Text, WeakSignal, false, -5, null, 0)]);
         else cache?.ClearPlan(SignalSource);
-        return IsPositionUsable(data,now) ? RouteFor(data) : routes.Current;
+        return route;
     }
     internal void UpdateJourney(GameDataSnapshot data,DateTimeOffset now,NavigationRouteState route)
     {
@@ -272,7 +264,12 @@ public sealed class GuidanceCoordinator
             Notify(NavigationJourneyTracker.Source,data.SessionId,new(lifecycle.Notice!.Id,speech.Text) {Content=speech.Content});
             return;
         }
-        if(lifecycle.Notice is {} request){pendingJourney=request;nextJourneyEstimate=default;journeyEstimateFailure=null;}
+        if(lifecycle.Notice is {} request)
+        {
+            pendingJourney = request.Kind==NavigationJourneyNoticeKind.Replanned && suppressReplanNotice ? null : request;
+            nextJourneyEstimate = default;
+            journeyEstimateFailure = null;
+        }
         if(pendingJourney is not null&&data.IsVehicleUsable&&data.Vehicle is {SdkActive:true,Paused:false,IsFinite:true,SpeedMetersPerSecond:>=-.1} pose
             &&now>=pose.ReceivedAt&&now-pose.ReceivedAt<=TimeSpan.FromSeconds(2)&&data.RouteAvailability==RouteAvailability.Available&&now>=nextJourneyEstimate)
         {
@@ -282,7 +279,8 @@ public sealed class GuidanceCoordinator
                 if(estimate.Ready)
                 {
                     var speech=NavigationJourneyPrompts.Utterance(pendingJourney.Kind,estimate.WorldMeters!.Value,estimate.RealSeconds!.Value);
-                    Notify(NavigationJourneyTracker.Source,data.SessionId,new(pendingJourney.Id,speech.Text){Content=speech.Content});pendingJourney=null;
+                    Notify(NavigationJourneyTracker.Source,data.SessionId,new(pendingJourney.Id,speech.Text)
+                        {Content=speech.Content,IsJourneyReplan=pendingJourney.Kind==NavigationJourneyNoticeKind.Replanned});pendingJourney=null;
                 }
                 else
                 {
@@ -364,29 +362,29 @@ public sealed class GuidanceCoordinator
         session = null;
         nextJourneyEstimate = default;
         journeyEstimateFailure = null;
-        cache?.ClearPlan(SignalSource);
-        notifications.Clear();
-        lock(gate){playedBySource.Clear();lastPlayed=null;}
+        suppressReplanNotice = false;
     }
 
-    private void ResetSpeechPlans(bool keepTriggerHistory = false)
+    private bool ResetSpeechPlans(bool replanning = false)
     {
+        bool recentlyStarted;
+        lock(gate)
+        {
+            recentlyStarted = playback?.ResetPlan(replanning) ?? false;
+            playedBySource.Clear();
+            lastPlayed = null;
+        }
         Timeline.Reset();
-        if(!keepTriggerHistory)Scheduler.Reset();
-        playback?.Reset();
+        Scheduler.Reset();
         ClearPreparation();
+        cache?.ClearPlan(SignalSource);
         latest = [];
         lastQueued.Clear();
-        // Remember stateless notification IDs until the session ends. Replanning must not
-        // enqueue the same position episode or signal cycle again.
+        notifications.Clear();
         weakSignalId = null;
         environment.Reset();
         environmentFrame = null;
-        if(!keepTriggerHistory)
-        {
-            publishedContinuity.Clear();
-            plansBeforeReplan.Clear();
-        }
+        return recentlyStarted;
     }
 
     internal static bool IsPositionUsable(GameDataSnapshot data, DateTimeOffset now) =>

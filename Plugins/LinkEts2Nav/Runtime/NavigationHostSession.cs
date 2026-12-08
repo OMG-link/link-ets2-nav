@@ -21,7 +21,15 @@ internal sealed class NavigationHostSession(
             Apply(transition, scanner, data.SessionId, arrival);
             sessionId = data.SessionId;
         }
+        long planVersion = guidance.RoutePlanVersion;
         var route = guidance.ObserveFrame(data, now);
+        if (guidance.RoutePlanVersion != planVersion)
+        {
+            scanner?.Replan(route.GeometryGeneration);
+            trafficLights.Reset();
+            snapshots.ExpectFerry(null);
+        }
+        else scanner?.ObserveRoute(route.GeometryGeneration);
         if (processJourney) guidance.UpdateJourney(data, now, route);
         return changed;
     }

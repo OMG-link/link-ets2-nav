@@ -12,6 +12,7 @@ public sealed record MapScanRequest(string ResourceId, string SessionId, string 
     internal bool UseNavigationIndex { get; init; }
     public bool PreparationOnly { get; init; }
     public RouteSnapshot? Route { get; init; }
+    internal long RoutePlanVersion {get;init;}
     public long RouteGeneration {get;init;}
     public double NavigationRemainingMeters { get; init; }
 }
@@ -54,7 +55,7 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
     { SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite });
     private readonly Task worker;
     private string? resourceId, sessionId, requestedRoute;
-    private long generation;
+    private long generation, routePlanVersion;
     private (MapScanRequest Request,long Generation,bool RouteRefresh)? pending;
     private MapScanRequest? lastScan;
     private Vector3 requestedPosition = new(float.PositiveInfinity);
@@ -69,7 +70,7 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
         retries=new MapRetryCoordinator();
         signWaits=new(retries);
         cameraWaits=new(retries);
-        this.factory = factory ?? (request => new OfficialBackend(request,stop.Token,()=>RefreshRoute(request.ResourceId)));
+        this.factory = factory ?? (request => new OfficialBackend(request,stop.Token,version=>RefreshRoute(request.ResourceId,version)));
         worker = Task.Run(WorkAsync);
     }
 
@@ -97,6 +98,7 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
     {
         lock(gate)
         {
+            request=request with {RoutePlanVersion=routePlanVersion};
             bool newSession=resourceId!=request.ResourceId||sessionId!=request.SessionId;
             bool changedRoute=requestedRoute!=request.Route?.Revision;
             if(newSession){retries.Reset();routeScope=request.RouteGeneration;}
@@ -131,11 +133,30 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
         if(routeScope is {} previous&&previous!=routeGeneration)retries.Reset(false);
         routeScope=routeGeneration;
     }
+    internal void Replan(long routeGeneration)
+    {
+        lock(gate)
+        {
+            retries.Reset(clearWindow:false);
+            routeScope=routeGeneration;
+            generation++;
+            routePlanVersion++;
+            pending=null;
+            inFlight=null;
+            lastScan=null;
+            completedWindows.Clear();
+            requestedRoute=null;
+            requestedPosition=new(float.PositiveInfinity);
+            requestedAt=retryAfter=DateTimeOffset.MinValue;
+            state=state with { LoadedRoute=null, Error=null, IsScanning=false };
+        }
+    }
+
     public void Invalidate()
     {
         lock(gate)
         {
-            retries.Reset();generation++;resourceId=sessionId=requestedRoute=null;routeScope=null;
+            retries.Reset();generation++;routePlanVersion++;resourceId=sessionId=requestedRoute=null;routeScope=null;
             pending=null;lastScan=null;completedWindows.Clear();requestedPosition=new(float.PositiveInfinity);
             requestedAt=retryAfter=DateTimeOffset.MinValue;
             state=new(null,default,default,state.Revision,null,false);
@@ -143,11 +164,11 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
     }
 
     // A ready route also refreshes a stationary player's map and journey estimate.
-    internal void RefreshRoute(string sourceResource)
+    internal void RefreshRoute(string sourceResource,long planVersion)
     {
         lock(gate)
         {
-            if(stop.IsCancellationRequested||resourceId!=sourceResource||lastScan is not {} request)return;
+            if(stop.IsCancellationRequested||resourceId!=sourceResource||routePlanVersion!=planVersion||lastScan is not {} request)return;
             pending=(request,generation,true);
             state=state with{IsScanning=true};
             wake.Writer.TryWrite(true);
@@ -308,7 +329,7 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
         private readonly NearbyCameraScanner scanner;
         private readonly NavigationRouteCache? routes;
         internal LoadedNavigationRoute? LoadedRoute {get;private set;}
-        public OfficialBackend(MapScanRequest request,CancellationToken token,Action refresh)
+        public OfficialBackend(MapScanRequest request,CancellationToken token,Action<long> refresh)
         {
             data=request.UseNavigationIndex
                 ?GameDataManager.OpenNavigationOnly(request.GamePath,request.LogLines,token)
@@ -328,7 +349,7 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
             => scanner.ReadNearby(position, 1100, cancellationToken);
         public NearbyMapSnapshot Read(MapScanRequest request, CancellationToken cancellationToken)
         {
-            LoadedRoute=routes?.Resolve(request.Route);
+            LoadedRoute=routes?.Resolve(request.Route,request.RoutePlanVersion);
             var coverage=routes is null
                 ?MapScanCoverage.CreateFromData(request.Position,1100,data.Map,request.Route,request.NavigationRemainingMeters)
                 :MapScanCoverage.Create(request.Position,1100,LoadedRoute?.Map,request.Route,request.NavigationRemainingMeters);

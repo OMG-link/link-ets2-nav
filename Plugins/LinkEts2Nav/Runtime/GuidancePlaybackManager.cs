@@ -16,6 +16,7 @@ public sealed record QueuedGuidanceSpeech(string Source,string EventId,string Tr
     public string? SpeechSequenceId { get; init; }
     public SpeechContent? Content { get; init; }
     internal SpeechUtterance Utterance => new(Text,Content);
+    internal bool IsJourneyReplan { get; init; }
     public bool IsNotification { get; init; }
     public string? Stage {get;init;}
     public string? EventDescription {get;init;}
@@ -29,6 +30,7 @@ public sealed record QueuedGuidanceSpeech(string Source,string EventId,string Tr
 public sealed record GuidancePlaybackReceipt(long Sequence, DateTimeOffset At, string Source, string EventId,
     string TriggerId, string RequestedText, string? SpokenText, SpeechPlaybackOrigin Origin, bool Completed)
 {
+    internal long PlanGeneration { get; init; }
     public required SpeechUtterance Original { get; init; }
     public string? Stage { get; init; }
     public SpeechAudioSource? AudioSource { get; init; }
@@ -56,6 +58,8 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
     private readonly Action<string> log;
     private readonly Task worker;
     private long order,generation;
+    private readonly TimeProvider clock;
+    private long? lastReplanStarted;
     private bool active=true,updateHeld;
     private readonly SpeechUsageCollector? usage;
     public event Action<QueuedGuidanceSpeech>? Played;
@@ -69,9 +73,10 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
     {get{lock(gate)return pending.Values.OrderBy(p=>p.Speech.Priority).ThenBy(p=>p.Order).Select(p=>p.Speech).ToArray();}}
 
     public GuidancePlaybackManager(SpeechAnnouncementQueue? cache,IGuidanceAudioPlayer player,
-        Func<string?> fallback,Action<string>? log=null,CancellationToken cancellationToken=default,SpeechUsageCollector? usage=null)
+        Func<string?> fallback,Action<string>? log=null,CancellationToken cancellationToken=default,SpeechUsageCollector? usage=null, TimeProvider? clock=null)
     {
         this.usage=usage;
+        this.clock=clock??TimeProvider.System;
         this.cache=cache;this.player=player;this.fallback=fallback;this.log=log??(_=>{});
         stop=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         if(cache is not null)cache.CacheChanged+=Wake;
@@ -118,7 +123,7 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(notification.Text);
         string id="notification:"+notification.Id;
         lock(gate)EnqueueLocked(new(source,id,id,0,notification.Priority,notification.Text)
-            {IsNotification=true,Stage="Notification",Content=notification.Content});
+            {IsNotification=true,IsJourneyReplan=notification.IsJourneyReplan,Stage="Notification",Content=notification.Content});
         PreparePending();Wake();
     }
     private void EnqueueLocked(QueuedGuidanceSpeech speech)
@@ -184,11 +189,34 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
         latest.Remove(key);
     }
 
-    public void Reset()
+    public void Reset() => ResetPlan(replanning: false);
+
+    internal bool ResetPlan(bool replanning)
     {
-        lock(gate){foreach(var item in pending.Values)usage?.Withdrawn(item.Speech.Text);pending.Clear();latest.Clear();coverage.Reset();recentPlayback.Clear();generation++;updateHeld=false;}
-        PreparePending();Wake();
+        bool recentlyStarted;
+        lock(gate)
+        {
+            recentlyStarted = replanning && lastReplanStarted is { } started
+                && clock.GetElapsedTime(started)<TimeSpan.FromSeconds(5);
+            if(!replanning)lastReplanStarted=null;
+            foreach(var item in pending.Values)usage?.Withdrawn(item.Speech.Text);
+            pending.Clear();
+            latest.Clear();
+            coverage.Reset();
+            recentPlayback.Clear();
+            generation++;
+            if(!replanning)updateHeld=false;
+        }
+        PreparePending();
+        Wake();
+        return recentlyStarted;
     }
+
+    internal bool IsCurrent(GuidancePlaybackReceipt receipt)
+    {
+        lock(gate)return receipt.PlanGeneration==generation;
+    }
+
     private void PreparePending(IReadOnlyList<SpeechPreparationRequest>? planned=null)
     {
         if(cache is null)return;
@@ -227,6 +255,7 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
             double waited=Stopwatch.GetElapsedTime(item.EnqueuedAt).TotalMilliseconds;
             var playing=cache is null?Start():cache.StartPlayback(result,Start);
             if(playing is null){Wake();return null;}
+            if(speech.IsJourneyReplan)lastReplanStarted=clock.GetTimestamp();
             pending.Remove((speech.Source,speech.SequenceId));
             usage?.Waited(audio?.SpokenText??speech.Text,waited);
             return new(speech,generation,result,origin,playing);
@@ -239,7 +268,7 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
         if (recentPlayback.Count == 16) recentPlayback.Dequeue();
         var receipt = new GuidancePlaybackReceipt(++playbackSequence, DateTimeOffset.UtcNow, job.Speech.Source, job.Speech.EventId,
             job.Speech.TriggerId, job.Speech.Text, completed ? job.Result.Audio?.SpokenText : null, job.Origin, completed)
-            {Original=job.Speech.Utterance,Stage=job.Speech.Stage,AudioSource=job.Result.Audio?.Source,UnavailableReason=job.Result.Unavailable};
+            {PlanGeneration=job.Generation,Original=job.Speech.Utterance,Stage=job.Speech.Stage,AudioSource=job.Result.Audio?.Source,UnavailableReason=job.Result.Unavailable};
         recentPlayback.Enqueue(receipt);
         return receipt;
     }
@@ -267,16 +296,21 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
                         // completion callback. A missing callback times out in
                         // Ets2LaGuidanceAudioPlayer; device recovery can retry it.
                         usage?.PlaybackFailed(job.Speech.Text);
-                        log("Speech playback timed out; keeping the pending cue: "+ex.Message);
+                        bool current;
                         lock(gate)
                         {
-                            if (job.Generation == generation) RecordPlayback(job, completed: false);
+                            current = job.Generation==generation;
+                            if(current)RecordPlayback(job, completed: false);
                             var key=(job.Speech.Source,job.Speech.SequenceId);
                             if(job.Generation==generation&&!pending.ContainsKey(key)&&latest.TryGetValue(key,out var newest)&&newest.TriggerId==job.Speech.TriggerId)
                                 pending[key]=(newest,++order,Stopwatch.GetTimestamp());
                         }
                         PreparePending();
-                        await Task.Delay(500,stop.Token).ConfigureAwait(false);
+                        if(current)
+                        {
+                            log("Speech playback timed out: "+ex.Message);
+                            await Task.Delay(500,stop.Token).ConfigureAwait(false);
+                        }
                         continue;
                     }
                     usage?.Played(job.Result.Audio?.SpokenText??job.Speech.Text,job.Origin,job.Result.Audio?.Source,

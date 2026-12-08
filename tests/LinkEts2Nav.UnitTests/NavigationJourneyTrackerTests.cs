@@ -26,7 +26,7 @@ public sealed class NavigationJourneyTrackerTests
         var tracker=new NavigationJourneyTracker();tracker.Update(Data(0,1000),Now);
         var result=tracker.Update(Data(1,950,goalChanged?[1,2,3,4]:[1,9,3]),Now.AddSeconds(1));
         Assert.Equal(NavigationJourneyNoticeKind.Replanned,result.Notice!.Kind);
-        Assert.Null(tracker.Update(Data(2,940,[1,8,5]),Now.AddSeconds(2)).Notice);
+        Assert.Equal(NavigationJourneyNoticeKind.Replanned,tracker.Update(Data(2,940,[1,8,5]),Now.AddSeconds(2)).Notice!.Kind);
         Assert.Equal(NavigationJourneyNoticeKind.Replanned,tracker.Update(Data(7,900,[1,7,5]),Now.AddSeconds(7)).Notice!.Kind);
     }
     [Theory]

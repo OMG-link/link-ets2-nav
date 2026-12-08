@@ -226,8 +226,11 @@ public sealed class UnifiedRoutePlanningTests
         Assert.Same(reference, target.Passage);
     }
 
-    [Fact]
-    public void RerouteRetainsTheSharedCameraPassageAndWithdrawsTheAbandonedBranch()
+    [Theory]
+    [InlineData("ahead")]
+    [InlineData("passed")]
+    [InlineData("unlocated")]
+    public void RerouteRebuildsTheSharedCameraPassageAndWithdrawsTheAbandonedBranch(string position)
     {
         var map = new TruckLib.ScsMap.Map();
         var common = Road.Add(map, P(0), P(300), default);
@@ -244,18 +247,42 @@ public sealed class UnifiedRoutePlanningTests
         guidance.Queued += cue => { if (cue.Source == "landmarks") queued.Add(cue.TriggerId); };
         string first = Assert.Single(Tick(old).Cameras, camera => camera.Id == retained.Id).VisitId!;
         Assert.Single(queued, id => id.Contains("common", StringComparison.Ordinal));
-        var rerouted = Tick(alternative);
-        Assert.Equal(first, Assert.Single(rerouted.Cameras, camera => camera.Id == retained.Id).VisitId);
+        var rerouted = Tick(alternative,position);
+        if(position!="ahead")
+        {
+            Assert.Single(queued,id=>id.Contains("common",StringComparison.Ordinal));
+            if(position=="passed")return;
+            rerouted=Tick(alternative);
+        }
+        Assert.NotEqual(first, Assert.Single(rerouted.Cameras, camera => camera.Id == retained.Id).VisitId);
+        Assert.Equal(85,Assert.Single(rerouted.Cameras,camera=>camera.Id==retained.Id).RoadDistanceMeters!.Value,3);
         Assert.DoesNotContain(rerouted.Cameras, camera => camera.Id == removed.Id && camera.VisitId is not null);
-        Assert.Single(queued, id => id.Contains("common", StringComparison.Ordinal));
+        Assert.Equal(2,queued.Count(id=>id.Contains("common",StringComparison.Ordinal)));
         var plan = Assert.Single(guidance.Timeline.Sources, source => source.Source == "landmarks");
         Assert.DoesNotContain(plan.Events, landmark => landmark.Id.Contains(removed.Id, StringComparison.Ordinal));
 
-        NavDiagnosticSnapshot Tick(Road exit)
+        var fresh = new GuidanceCoordinator();
+        using var freshRuntime = new NavigationRuntime(guidance:fresh);
+        var newFrame = Frame(alternative,"ahead");
+        fresh.Observe(newFrame,Now,processJourney:false);
+        var freshResult = freshRuntime.ProcessFrame(newFrame,nearby,Now);
+        fresh.Tick(newFrame,Now);
+        Assert.Equal(freshRuntime.ReferenceProjection!.Along,runtime.ReferenceProjection!.Along,6);
+        Assert.Equal(freshResult.Navigation!.Upcoming,rerouted.Navigation!.Upcoming);
+        Assert.Equal(fresh.Diagnostic.SequenceEnds.Select(end=>end.RemainingMeters),
+            guidance.Diagnostic.SequenceEnds.Select(end=>end.RemainingMeters));
+
+        GameDataSnapshot Frame(Road exit,string placement)
         {
             var route = RouteSnapshot.Parse([new(common.Node.Uid, 700, 70), new(common.ForwardNode.Uid, 400, 40),
                 new(exit.ForwardNode.Uid, 0, 0)], Now);
-            var snapshot = Pose(route, 70, Now);
+            var frame = Pose(route, placement=="passed"?200:70, Now);
+            return placement=="unlocated"?frame with {Vehicle=frame.Vehicle! with {X=2500}}:frame;
+        }
+
+        NavDiagnosticSnapshot Tick(Road exit,string placement="ahead")
+        {
+            var snapshot = Frame(exit,placement);
             guidance.Observe(snapshot, Now, processJourney: false);
             var result = runtime.ProcessFrame(snapshot, nearby, Now);
             guidance.Tick(snapshot, Now);

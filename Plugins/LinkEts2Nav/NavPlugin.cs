@@ -131,7 +131,7 @@ public sealed class NavPlugin : Plugin
         using var source = new Ets2LaGameDataSource(Events.Current);
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
         bool navigationOnly = standalone || (AppContext.TryGetSwitch("LinkEts2Nav.NavigationOnly", out bool enabled) && enabled);
-        (string Resource,string? Session,DateTimeOffset ReceivedAt)? lastScanSample=null;
+        (string Resource,string? Session,DateTimeOffset ReceivedAt,long PlanVersion)? lastScanSample=null;
         var logOutput = new NavigationLogReporter();
         await using var speechUsage=new SpeechUsageStore(Path.Combine(AppContext.BaseDirectory,"Cache","LinkEts2Nav","SpeechUsage"),
             message=>logOutput.Event(message,DateTimeOffset.UtcNow),
@@ -281,7 +281,6 @@ public sealed class NavPlugin : Plugin
                     }
                     if (sessionChanged)
                         logOutput.ResetTargets(sessionChangeNotice, now);
-                    mapScanner.ObserveRoute(data.NavigationRoute.GeometryGeneration);
                     var preparation = mapScanner.AdoptReady();
                     if (preparation.IsPrepared)
                     {
@@ -315,7 +314,7 @@ public sealed class NavPlugin : Plugin
                         ? "Map scan coverage: 1100 m nearby and "+(MapScanCoverage.LookaheadMeters/1000).ToString(System.Globalization.CultureInfo.InvariantCulture)+" km ahead on the game route; nearby map preparation has priority."
                         : "Map scan coverage: 1100 m nearby; no valid route.", now);
                     var position = new Vector3((float)vehicle.X, (float)vehicle.Y, (float)vehicle.Z);
-                    var scanSample=(resourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),data.SessionId,vehicle.ReceivedAt);
+                    var scanSample=(resourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),data.SessionId,vehicle.ReceivedAt,guidance.RoutePlanVersion);
                     if(lastScanSample!=scanSample)
                     {
                     lastScanSample=scanSample;
@@ -323,8 +322,8 @@ public sealed class NavPlugin : Plugin
                         data.SessionId, currentInstallation.Path, gameLog, position) {
                         HostMap = installationMap,
                         UseNavigationIndex = standalone,
-                        Route = data.RouteAvailability == RouteAvailability.Available ? data.Route : null,
-                        RouteGeneration=data.NavigationRoute.GeometryGeneration,
+                        Route = guidance.CurrentRoute.Availability == RouteAvailability.Available ? guidance.CurrentRoute.CurrentSnapshot : null,
+                        RouteGeneration=guidance.CurrentRoute.GeometryGeneration,
                         NavigationRemainingMeters = vehicle.NavigationDistanceRemainingMeters }, now))
                         logOutput.ScanStarted(position, now);
                     }
@@ -364,7 +363,6 @@ public sealed class NavPlugin : Plugin
                         continue;
                     }
                     token.ThrowIfCancellationRequested();
-                    mapScanner.ObserveRoute(latest.NavigationRoute.GeometryGeneration);
                     var frameTime = DateTimeOffset.UtcNow;
                     if (GuidanceCoordinator.IsPositionUsable(latest,frameTime)) guidance.BeginFrame();
                     hostSession.Observe(latest, frameTime, mapScanner);

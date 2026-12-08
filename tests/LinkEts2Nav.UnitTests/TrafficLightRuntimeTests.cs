@@ -45,6 +45,43 @@ public sealed class TrafficLightRuntimeTests
         }
         finally{File.Delete(clip);}
     }
+    [Fact]
+    public async Task SameGoalReplanReevaluatesTheSameLightFromFreshObservations()
+    {
+        await using var playback=new GuidancePlaybackManager(null,new RecordingPlayer(),()=>null);
+        var guidance=new GuidanceCoordinator(playback:playback);
+        using var navigationRuntime=new NavigationRuntime(guidance:guidance);
+        var lights=new TrafficLightReminderRuntime(guidance,new());
+        var host=new NavigationHostSession(guidance,navigationRuntime,lights,new GameSnapshotStore());
+        var control=new TrafficSignalControl(7,0,0,new(100,0,0),Vector3.UnitX,
+            [new(new(100,0,4),Quaternion.Identity)]);
+        var map=new NearbyMapSnapshot(new(),[],[],[]){TrafficSignals=new([control])};
+        var path=new PrefabLanePath(7,1,2,0,0,0,0,1,1,[0],[new(100,0,0),new(130,0,0)],30);
+        var navigation=new NavigationDiagnostic("test"){LaneRoute=new([new("prefab:7:0",path,0)],[],true,null)};
+        var begin=DateTimeOffset.UnixEpoch;
+        bool Step(double seconds,ulong middle)
+        {
+            var now=begin.AddSeconds(seconds);
+            var route=RouteSnapshot.Parse([new(1,300,30),new(middle,150,15),new(9,0,0)],now);
+            var frame=new GameDataSnapshot(new(90,0,0,.75,0,250,true,false,1,now),route,route.Availability,"s",true)
+            {TrafficSignals=new(now,[new(1,new(100,0,4),Quaternion.Identity,SignalPhase.Green,10-(float)seconds)])};
+            host.Observe(frame,now,null,processJourney:false);
+            var queued=lights.Process(frame,map,navigation,now).Queued;
+            guidance.Tick(frame,now);
+            return queued;
+        }
+
+        Assert.False(Step(0,2));
+        Assert.True(Step(.4,2));
+        var old=Assert.Single(playback.Pending);
+        Assert.False(Step(.5,3));
+        Assert.Empty(playback.Pending);
+        Assert.True(Step(.9,3));
+        Assert.Equal(old.EventId,Assert.Single(playback.Pending).EventId);
+        Assert.False(Step(1,3));
+        Assert.Single(playback.Pending);
+    }
+
     private sealed class ControlledSpeech : ISpeechSynthesizer
     {
         internal readonly TaskCompletionSource<string> Ready=new(TaskCreationOptions.RunContinuationsAsynchronously);

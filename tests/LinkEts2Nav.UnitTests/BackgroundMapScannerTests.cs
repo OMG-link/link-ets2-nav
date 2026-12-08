@@ -59,6 +59,55 @@ public sealed class BackgroundMapScannerTests
     }
 
     [Fact]
+    public async Task ReplanKeepsThePublishedMapAndRejectsOldWaitsAndScanResults()
+    {
+        using var release=new ManualResetEventSlim();
+        var oldScan=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var published=Map("published");
+        var stale=Map("stale");
+        var fresh=Map("new");
+        var needed=new MapObjectKey(MapObjectKind.Item,99);
+        stale.Map.MapItems.Add(needed.Uid,new TruckLib.ScsMap.Road{Uid=needed.Uid});
+        fresh.Map.MapItems.Add(needed.Uid,new TruckLib.ScsMap.Road{Uid=needed.Uid});
+        var token=TestContext.Current.CancellationToken;
+        await using var scanner=new BackgroundMapScanner(_=>new Backend((position,cancellation)=>
+        {
+            if(position.X==0)return published;
+            if(position.X==50)
+            {
+                oldScan.TrySetResult();
+                release.Wait(cancellation);
+                return stale;
+            }
+            return fresh;
+        }),token);
+        var now=DateTimeOffset.UtcNow;
+        Assert.True(scanner.Request(Request(),now));
+        await WaitFor(()=>scanner.AdoptReady().Map is not null);
+        int oldCalls=0;
+        MapQueryResult<int> Query(MapRetryContext context) => context.Contains(needed)
+            ? MapQueryResult<int>.Ready(1) : MapQueryResult<int>.Unavailable(new MissingMapObjects([needed],"missing item"));
+        using var prior=scanner.Retries.Query("old",context=>{oldCalls++;return Query(context);}).Retry!;
+        Assert.True(scanner.Request(Request(x:50),now));
+        await oldScan.Task.WaitAsync(TimeSpan.FromSeconds(4),token);
+        try
+        {
+            scanner.Replan(1);
+            Assert.False(prior.Capture().Active);
+            Assert.Same(published.Map,scanner.Capture().Map?.Map);
+            scanner.RefreshRoute(Request().ResourceId,planVersion:0);
+            using var current=scanner.Retries.Query("new",Query).Retry!;
+            Assert.True(scanner.Request(Request(x:100) with {RouteGeneration=1},now));
+            release.Set();
+            await WaitFor(()=>ReferenceEquals(fresh.Map,scanner.AdoptReady().Map?.Map));
+            Assert.Equal(1,oldCalls);
+            Assert.True(current.Capture().Result.IsSuccess);
+            Assert.Equal(2,scanner.Capture().Revision);
+        }
+        finally {release.Set();}
+    }
+
+    [Fact]
     public async Task SectorParseFailureFaultsTheWorkerInsteadOfBecomingARetryableIoError()
     {
         var failure = new MapSectorReadException(new Dictionary<TruckLib.ScsMap.SectorCoordinate, string>
@@ -287,7 +336,7 @@ public sealed class BackgroundMapScannerTests
         try
         {
             if(movementQueued)Assert.True(scanner.Request(Request(x:30),now));
-            scanner.RefreshRoute(request.ResourceId);
+            scanner.RefreshRoute(request.ResourceId,planVersion:0);
             Assert.False(scanner.Request(request,now));
         }
         finally { release.Set(); }

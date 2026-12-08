@@ -137,6 +137,11 @@ public static class ComponentContinuity
                 path.EntryLaneCount,path.ExitLaneCount,legalExitCount,issue is null?owner?.Turn:null,lanes,issue)
                 {StructuralConstraintId=constraints.Length==0?null:string.Join('|',constraints)};
         }
+        var missing=lanes.Select(l=>l.Issue).OfType<MissingMapObjects>().ToArray();
+        if(missing.Length>0)
+            return Result(ComponentContinuityKind.NeedsMapObjects,[],null,issue:new MissingMapObjects(
+                missing.SelectMany(issue=>issue.Keys),"The outlet needs native lane origin evidence.")
+                {QueryAnchor=missing[0].QueryAnchor??edge.Points[0]});
         if(inherited.Length>0)
         {
             var first=inherited.MinBy(l=>l.InitialMidpoint.OffsetMeters)!;

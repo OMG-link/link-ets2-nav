@@ -308,7 +308,7 @@ public sealed class TollApproachTests
         var dependency = new MissingMapObjects([new(MapObjectKind.Item,missing)],"missing semaphore removal polygon");
         var incomplete = new TollGateMap([(46,new(0,0,P(500),TollBarrierKind.Manual))],
             new Dictionary<ulong,MissingMapObjects>{{45,dependency}});
-        var retries = new ObservedRetries();
+        var retries = new ObservedMapRetries();
         var waiting = new NearbyMapSnapshot(map,[],[],[]) {PrefabPaths=[edge],TollGates=incomplete,Retries=retries};
         var sdk = RouteSnapshot.Parse([new(1,100,10),new(2,0,0)],Now);
         var guidance = new GuidanceCoordinator();
@@ -354,27 +354,6 @@ public sealed class TollApproachTests
         var edge = new RouteEdge("prefab:000000000000002D:0:1", 1, 2, lane.Points) { LanePaths = [lane] };
         var gates = new TollGateMap([(45, new(0, 0, P(48), TollBarrierKind.Manual))]);
         return (edge,gates);
-    }
-
-    private sealed class ObservedRetries : IMapRetryScheduler
-    {
-        public MapRetryCoordinator Owner { get; } = new();
-        public long ScopeVersion => Owner.ScopeVersion;
-        public int Waits { get; private set; }
-        public int CompletedReads { get; private set; }
-        public MapQueryOperation<T> Query<T>(string key,Func<MapRetryContext,MapQueryResult<T>> query,
-            CancellationToken cancellationToken=default) => Owner.Query(key,query,cancellationToken);
-        public MapRetryHandle<T> WaitFor<T>(string key,MissingMapObjects missing,T localValue,
-            Func<MapRetryContext,MapQueryResult<T>> query)
-        {
-            Waits++;
-            return Owner.WaitFor(key,missing,localValue,context=>
-            {
-                var result = query(context);
-                if (result.IsSuccess) CompletedReads++;
-                return result;
-            });
-        }
     }
 
     private sealed class NeverPlay : IGuidanceAudioPlayer

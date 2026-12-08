@@ -1,5 +1,6 @@
 using LinkEts2Nav.Core;
 using LinkEts2Nav.Core.Guidance;
+using LinkEts2Nav.Runtime;
 namespace LinkEts2Nav.UnitTests;
 
 public sealed class StructuralStraightGuidanceTests
@@ -141,11 +142,12 @@ public sealed class StructuralStraightGuidanceTests
         Assert.Empty(Assist(Plan(S("a",300),S("b",500),S("c",600))));
     }
     [Fact]
-    public void CountedStraightsDoNotAlsoFormADenseChain()
+    public void TheSameThreeJunctionsCountForTheTurnAndForDenseStraightGuidance()
     {
-        var plan=Plan(S("a",320),S("b",380),S("c",440),A("ramp",500,NavigationJunctionKind.Ramp));
-        Assert.Equal(3,Assist(plan).Length);
-        Assert.DoesNotContain(plan.Sequences,s=>s.Id.StartsWith("straight-chain:"));
+        var plan=Plan(S("a",320),S("b",380),S("c",440),A("turn",500));
+        Assert.Equal(4,Assist(plan).Length);
+        Assert.Contains(plan.Triggers,t=>t.Id.EndsWith(":200")&&t.Text=="两百米后，在第四个路口左转。");
+        Assert.Single(plan.Sequences,s=>s.Id.StartsWith("straight-chain:"));
     }
     [Fact]
     public void DenseSummaryIsNotCaughtUpIfTheThirdJunctionIsDiscoveredAfterItsPoint()
@@ -174,15 +176,64 @@ public sealed class StructuralStraightGuidanceTests
         Assert.Empty(Assist(plan));
     }
     [Fact]
-    public void LaterCountingCancelsTheOldDenseSummaryRatherThanRetainingItInTheTimeline()
+    public void ARealTurnBreaksTheDenseChainBetweenStraightPassages()
     {
-        var p=new NavigationEventPlanner();var scheduler=new SpeechTriggerScheduler();var timeline=new GuidanceTimeline();
-        timeline.Publish(p.Build("s","r",Now,0,[S("a",300),S("b",400),S("c",500),A("far",1500)],true,false,false,scheduler,coordinateFrame:"f"));
-        Assert.Contains(scheduler.Prepare(timeline,Now),s=>s.StartsWith("注意在前方多个"));
-        timeline.Publish(p.Build("s","r",Now,10,[S("a",290),S("b",390),S("c",490),A("near",640),A("far",1490)],true,false,false,scheduler,coordinateFrame:"f"));
-        Assert.Contains(scheduler.Update(timeline,Now,0),r=>r.Disposition==TriggerDisposition.Ended&&r.Event.Id.StartsWith("straight-chain:"));
-        Assert.DoesNotContain(scheduler.Prepare(timeline,Now),s=>s.StartsWith("注意在前方多个"));
+        var plan=Plan(S("a",320),A("turn",350),S("b",380),S("c",440));
+        Assert.DoesNotContain(plan.Sequences,series=>series.Id.StartsWith("straight-chain:"));
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DenseStraightAndNumberedTurnWaitTogetherAndDenseSpeechEndsAtItsOwnBoundary(bool publishTurnLater)
+    {
+        var device=new BusyPlayer();
+        await using var playback=new GuidancePlaybackManager(null,device,()=>"test.wav");
+        var guidance=new GuidanceCoordinator(playback:playback);
+        guidance.Notify("test","s",new("hold","holding playback"));
+        await device.Started.Task.WaitAsync(TimeSpan.FromSeconds(4),TestContext.Current.CancellationToken);
+        var planner=new NavigationEventPlanner();
+        NavigationManeuver[] sites=[S("a",320),S("b",380),S("c",440)];
+        var turn=A("turn",500);
+        Tick(0,publishTurnLater?sites:[..sites,turn]);
+        guidance.UpdateProgress("navigation","s",120,Now,true);
+        guidance.Tick(Frame(),Now);
+        var dense=Assert.Single(playback.Pending,item=>item.EventId.StartsWith("straight-chain:"));
+
+        if(publishTurnLater)Tick(150,[..sites,turn]);
+        guidance.UpdateProgress("navigation","s",300,Now,true);
+        guidance.Tick(Frame(),Now);
+        Assert.Contains(dense,playback.Pending);
+        var left=Assert.Single(playback.Pending,item=>item.TriggerId.StartsWith("turn@")&&item.TriggerId.EndsWith(":200"));
+        Assert.Equal("两百米后，在第四个路口左转。",left.Text);
+
+        guidance.UpdateProgress("navigation","s",471,Now,true);
+        guidance.Tick(Frame(),Now);
+        Assert.DoesNotContain(dense,playback.Pending);
+        Assert.Contains(playback.Pending,item=>item.SequenceId==left.SequenceId);
+
+        void Tick(double along,NavigationManeuver[] known)
+        {
+            var relative=known.Select(m=>m with
+                {DistanceMeters=m.DistanceMeters-along,EndDistanceMeters=m.EndDistanceMeters-along}).ToArray();
+            guidance.Publish(planner.Build("s","r",Now,along,relative,true,false,false,guidance.Scheduler,"f"));
+            guidance.Tick(Frame(),Now);
+        }
+    }
+
+    private static GameDataSnapshot Frame() => new(new(0,0,0,0,0,100,true,false,1,Now),
+        RouteSnapshot.Parse([],Now),RouteAvailability.None,"s",true);
+
+    private sealed class BusyPlayer : IGuidanceAudioPlayer
+    {
+        internal readonly TaskCompletionSource Started=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task PlayAsync(string file,CancellationToken token)
+        {
+            Started.SetResult();
+            return Task.Delay(Timeout.InfiniteTimeSpan,token);
+        }
+    }
+
     [Fact]
     public void LearningTheDenseSeriesEndAfterItsPointDoesNotCatchUpOrResurrectSpeech()
     {
@@ -269,12 +320,12 @@ public sealed class StructuralStraightGuidanceTests
     }
 
     [Fact]
-    public void EarlyPassagesAreNotNumberedAndDoNotAlsoCreateADenseSummary()
+    public void EarlyPassagesStayUnnumberedAndCanAlsoFormADenseSummary()
     {
         var plan=Plan(S("a",510),S("b",600),S("c",700),S("d",850),A("target",1000));
         Assert.Equal("两百米后，在第二个路口左转。",Assert.Single(plan.Triggers,t=>t.Id.EndsWith(":200")).Text);
-        Assert.Equal(new[]{"直行通过当前路口。","直行通过当前路口。","直行通过当前路口。","直行通过第一个路口。"},Assist(plan).Select(t=>t.Text));
-        Assert.DoesNotContain(plan.Sequences,s=>s.Id.StartsWith("straight-chain:"));
+        Assert.Equal(new[]{"直行通过当前路口。","直行通过当前路口。","直行通过当前路口。","直行通过第一个路口。"},Assist(plan).Where(t=>!t.Id.StartsWith("straight-chain:")).Select(t=>t.Text));
+        Assert.Single(plan.Sequences,s=>s.Id.StartsWith("straight-chain:"));
     }
 
     [Fact]

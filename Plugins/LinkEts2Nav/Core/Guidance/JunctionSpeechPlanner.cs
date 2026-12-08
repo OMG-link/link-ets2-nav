@@ -47,16 +47,21 @@ internal static class JunctionSpeechPlanner
     }
 
     public static IEnumerable<SpeechSequence> Dense(IReadOnlyList<JunctionSpeechSite> route,
-        IReadOnlySet<string> counted,bool enabled,double? initialBoundary)
+        bool enabled,double? initialBoundary)
     {
         var chain=new List<JunctionSpeechSite>();
+        var actions=route.Where(site=>site.BreaksStraightChain).ToLookup(site=>site.PhysicalId);
         bool previousAction=initialBoundary is not null;double? previousEnd=initialBoundary;
         foreach(var site in route)
         {
-            if(site.BreaksStraightChain||site.Straight&&counted.Contains(site.Id))
+            if(site.BreaksStraightChain)
             {if(Summary(chain,enabled,previousAction,previousEnd) is {} closed)yield return closed;chain.Clear();}
             if(site.BreaksStraightChain){previousAction=true;previousEnd=site.EndAlong;}
-            if(!site.Straight||site.Minor||counted.Contains(site.Id))continue;
+            if(!site.Straight||site.Minor)continue;
+            // A straight port on the same physical visit does not count as a passage
+            // if the route takes a non-straight action through that junction.
+            if(actions[site.PhysicalId].Any(action=>action.Along<=(site.EndAlong??site.Along)
+                && site.Along<=(action.EndAlong??action.Along)))continue;
             if(chain.Count>0&&chain[^1].PhysicalId==site.PhysicalId)continue;
             if(chain.Count>0&&site.Along-chain[^1].Along>=200)
             {if(Summary(chain,enabled,previousAction,previousEnd) is {} closed)yield return closed;chain.Clear();}

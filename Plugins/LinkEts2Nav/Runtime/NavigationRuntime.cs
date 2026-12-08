@@ -273,7 +273,8 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             Coordinator.Publish(eventPlanner.Build(data.SessionId,routeRevision,vehicle.ReceivedAt,
                 playerAlong,progressFrame.PlannedActions,true,false,tail,Coordinator.Scheduler,progressFrame.CoordinateFrame,initialEnd,
                 false,routeOrigin+progressFrame.ContinuationEnd,stable.ContinuityGeneration,
-                passageConstraints: tolls));
+                passageConstraints: tolls,unresolvedSpans:structure.UnresolvedSpans
+                    .Select(span=>new NavigationUnresolvedSpan(routeOrigin+span.StartMeters,routeOrigin+span.EndMeters)).ToArray()));
             publishedTollExits = tollExits;
             EventPlanBuildCount++;
         }

@@ -260,9 +260,13 @@ public sealed class ComponentContinuityIndex
             if(!continuity.TryGetValue(path.PrefabUid,out var facts))
                 return lane with{Fate=ComponentLaneFate.Unresolved,Issue=new MapQueryFailure(MapQueryFailureKind.DefinitionUnavailable,
                     "Native outlet lane geometry is unavailable."){QueryAnchor=entry.Position}};
+            if(facts.MapIssue is MissingMapObjects missing)
+                return lane with{Fate=ComponentLaneFate.Unresolved,Issue=missing};
             ValidateLaneAnalysis(edge,path,facts.MapIssue);
             if(split is {} change)
             {
+                if((change.Branch.MapIssue??change.Point.MapIssue) is MissingMapObjects dependency)
+                    return lane with{Fate=ComponentLaneFate.Unresolved,Issue=dependency};
                 ValidateLaneAnalysis(edge,path,change.Point.MapIssue,change.Branch.CurveIndex,
                     change.Branch.Role==LaneContinuityRole.Newborn);
                 int index=change.Index;

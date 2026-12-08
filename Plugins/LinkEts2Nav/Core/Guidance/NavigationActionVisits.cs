@@ -113,6 +113,21 @@ internal sealed class NavigationActionVisits
                     member.EndAlong=playerAlong+end;
             }
         }
+        var confirmedThrough=inputs.Where(input=>input.Maneuver.IsMainRoadContinuation)
+            .Select(input=>actions[input.Key]).ToLookup(visit=>visit.Maneuver.EntryId);
+        foreach(var prior in actions.Values.Where(visit=>visit.Maneuver.Kind==ManeuverKind.ChooseLanes))
+        {
+            var old=prior.Maneuver;
+            if(confirmedThrough[old.EntryId].Any(through=>through.Maneuver.ExitId==old.ExitId
+                && through.Maneuver.JunctionId==old.JunctionId && through.EntryAlong is {} entry
+                && prior.EntryAlong is {} oldEntry && through.EndAlong is {} end && prior.EndAlong is {} oldEnd
+                && oldEntry<end && entry<oldEnd))
+            {
+                // Refined geometry can identify through travel under a different action ID.
+                // Keep the old series' exit for any audio that already entered playback.
+                prior.Maneuver=old with{IsMainRoadContinuation=true,AnnouncementMode=NavigationAnnouncementMode.Silent};
+            }
+        }
         return actions.Values.OrderBy(p=>p.Along).ThenBy(p=>p.Maneuver.SpeechSequenceOrder).ToArray();
     }
 

@@ -132,6 +132,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             if (data.RouteAvailability == RouteAvailability.None)
             {
                 sdkPassages.Reset();
+                tollApproach.Withdraw(Coordinator);
                 LocateUnavoidable(nearby, data, position, vehicle.ForwardDirection);
             }
             return Suspend(data.RouteAvailability == RouteAvailability.None
@@ -212,10 +213,8 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         }
         if (along is null)
         {
-            var localTolls = tollApproach.Update(Coordinator, data, stable, nearby.TollGates, components,
-                route, null, position, vehicle.ForwardDirection);
-            var diagnostic = SuspendNavigation(new("当前位置未唯一匹配连续导航道路，暂不提示转向。", "Current position does not match a unique continuous route; turn prompts suspended."), now);
-            return diagnostic with { Next = localTolls.FirstOrDefault(), Upcoming = localTolls };
+            return Suspend("当前位置未唯一匹配连续导航道路，暂不提示转向。", now,
+                "Current position does not match a unique continuous route; turn prompts suspended.");
         }
         var structure=StructureFor(route);
         if(!ReferenceEquals(publishedStructure,structure))
@@ -236,8 +235,11 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         var componentEnd = progressFrame.CurrentPassageEnd;
         var merges=structure.Merges.Select(m=>m with{DistanceMeters=m.DistanceMeters-along.Value,
             EndDistanceMeters=m.EndDistanceMeters-along.Value}).Where(m=>m.DistanceMeters>=0).ToArray();
-        var tolls = tollApproach.Update(Coordinator, data, stable, nearby.TollGates, components,
-            route, along, position, vehicle.ForwardDirection, upcoming, componentEnd - along);
+        IReadOnlyList<NavigationManeuver> tolls = [];
+        if (projection is { } tollPlayer)
+            tolls = tollApproach.Update(Coordinator, data, stable, nearby.TollGates,
+                tollPlayer, vehicle.ForwardDirection, upcoming, componentEnd - along);
+        else Coordinator.Timeline.Suspend(TollApproachGuidance.Source);
         var tollExits = tolls.Select(toll => (toll.Id, End: playerAlong + toll.DistanceMeters)).ToArray();
         bool tollConstraintsChanged = publishedTollExits.Length != tollExits.Length
             || publishedTollExits.Zip(tollExits).Any(pair => pair.First.Id != pair.Second.Id
@@ -380,7 +382,6 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
 
     internal NavigationDiagnostic Suspend(string state, DateTimeOffset now, string diagnostic)
     {
-        tollApproach.Withdraw(Coordinator);
         return SuspendNavigation(new(state, diagnostic), now);
     }
 
@@ -394,6 +395,8 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
 
     private void SuspendSources()
     {
+        // Freeze unconsumed toll triggers while leaving already queued speech with the player.
+        Coordinator.Timeline.Suspend(TollApproachGuidance.Source);
         Coordinator.Suspend("navigation");
         Coordinator.Suspend(CityEntryEventBuilder.Kind);
         Coordinator.Suspend(NarrowRoadEventBuilder.Kind);

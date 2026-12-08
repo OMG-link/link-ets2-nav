@@ -11,19 +11,17 @@ internal sealed class TollRoutePassage
     private const float BarrierSideToleranceMeters = 6;
     private static readonly DirectedPathMatcher matcher = new(horizontalToleranceMeters: LaneToleranceMeters);
     private readonly IReadOnlyList<Curve> curves;
-    private readonly IReadOnlySet<int> live;
     private readonly IReadOnlyDictionary<int, double> mandatoryDistances;
     private readonly IReadOnlyDictionary<int, double> referenceStations;
     public ulong PrefabUid { get; }
     public double? FromEntryMeters { get; }
 
-    private TollRoutePassage(ulong prefabUid, IReadOnlyList<Curve> curves, IReadOnlySet<int> live,
+    private TollRoutePassage(ulong prefabUid, IReadOnlyList<Curve> curves,
         IReadOnlyDictionary<int, double> mandatoryDistances, IReadOnlyDictionary<int, double> referenceStations,
         double? fromEntryMeters)
     {
         PrefabUid = prefabUid;
         this.curves = curves;
-        this.live = live;
         this.mandatoryDistances = mandatoryDistances;
         this.referenceStations = referenceStations;
         FromEntryMeters = fromEntryMeters;
@@ -52,7 +50,7 @@ internal sealed class TollRoutePassage
         var live = Reach(liveEntries, index => Next(index).Where(toExit.Contains));
         if (!exits.Overlaps(live) || live.Any(index => curves[index].MapIssue is not null)) return null;
 
-        var lines = curves.Values.Select(curve =>
+        var lines = live.Select(index => curves[index]).Select(curve =>
         {
             var count = Math.Clamp((int)Math.Ceiling(Math.Max(Vector3.Distance(curve.Start, curve.End),
                 Math.Max(curve.StartTangent.Length(), curve.EndTangent.Length())) / 2), 4, 128);
@@ -104,7 +102,7 @@ internal sealed class TollRoutePassage
             }
         }
         foreach (int index in bypass) distances.Remove(index);
-        return new(geometry.PrefabUid, lines.Values.ToArray(), live, distances, stationsOnReference,
+        return new(geometry.PrefabUid, lines.Values.ToArray(), distances, stationsOnReference,
             liveEntries.All(distances.ContainsKey) ? referenceGate : null);
 
         double? ReferenceStation(int index, Vector3 position)
@@ -118,19 +116,15 @@ internal sealed class TollRoutePassage
         }
     }
 
-    public double? FromPosition(Vector3 position, Vector3 heading)
-        => MatchGatesAhead(position, heading, confirmedVisit: false)?.Distance;
-
     // Live lane evidence is only needed where there is a bypass to the same outlet.
     public double? RemainingOnReference(double station, Vector3 position, Vector3 heading)
-        => (FromEntryMeters ?? MatchGatesAhead(position, heading, confirmedVisit: true)?.Station) - station;
+        => (FromEntryMeters ?? FindRequiredGateStation(position, heading)) - station;
 
-    private (double Distance, double Station)? MatchGatesAhead(Vector3 position, Vector3 heading, bool confirmedVisit)
+    private double? FindRequiredGateStation(Vector3 position, Vector3 heading)
     {
         var fits = new List<(int Index, double Error, double Along)>();
         foreach (var curve in curves)
         {
-            if (confirmedVisit && !live.Contains(curve.Index)) continue;
             if (position.X < curve.Minimum.X - LaneToleranceMeters || position.X > curve.Maximum.X + LaneToleranceMeters
                 || position.Z < curve.Minimum.Z - LaneToleranceMeters || position.Z > curve.Maximum.Z + LaneToleranceMeters)
                 continue;
@@ -139,16 +133,14 @@ internal sealed class TollRoutePassage
         }
         if (fits.Count == 0) return null;
         double nearest = fits.Min(fit => fit.Error);
-        double distance = double.PositiveInfinity;
         double station = double.PositiveInfinity;
         foreach (var fit in fits.Where(fit => fit.Error <= nearest + PrefabLanePositionIndex.LaneSeparation))
         {
             if (!mandatoryDistances.TryGetValue(fit.Index, out double start) || start <= fit.Along)
                 return null;
-            distance = Math.Min(distance, start - fit.Along);
             station = Math.Min(station, referenceStations[fit.Index]);
         }
-        return (distance, station);
+        return station;
     }
 
     private static HashSet<int> Reach(IEnumerable<int> starts, Func<int, IEnumerable<int>> next)

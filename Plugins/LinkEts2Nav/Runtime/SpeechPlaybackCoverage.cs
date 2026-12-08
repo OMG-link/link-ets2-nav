@@ -8,13 +8,6 @@ internal sealed class SpeechPlaybackCoverage
     public bool IsSpoken(string source,string trigger)=>spoken.Contains((source,trigger));
     public bool IsFinished(QueuedGuidanceSpeech speech)=>ended.Contains((speech.Source,speech.SequenceId));
     public void End(string source,string sequence)=>ended.Add((source,sequence));
-    public bool Confirm(QueuedGuidanceSpeech speech,string spokenText)
-    {
-        spoken.Add((speech.Source,speech.TriggerId));
-        if(speech.FollowOn is not { Clause.Length: > 0 } follow
-            ||!spokenText.EndsWith(follow.Clause,StringComparison.Ordinal))return false;
-        spoken.Add((speech.Source,follow.TriggerId));
-        return true;
-    }
+    public void Confirm(QueuedGuidanceSpeech speech)=>spoken.Add((speech.Source,speech.TriggerId));
     public void Reset(){spoken.Clear();ended.Clear();}
 }

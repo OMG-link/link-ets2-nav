@@ -7,13 +7,15 @@ public sealed class NavigationEventPlanner(string source = "navigation")
     private readonly EnvironmentPreviewPlanner environment=new();
     private string? session, frame;
     private double? origin;
+    internal void ResumeAfterFerry(string nextSession) => session = nextSession;
     public void Reset(){visits.Reset(null);environment.Reset();session=frame=null;origin=null;}
 
     public GuidanceSourcePlan Build(string sessionId,string routeRevision,DateTimeOffset observedAt,
         double playerAlong,IReadOnlyList<NavigationManeuver> maneuvers,bool active,bool deferred,
         bool confirmedContinuation,SpeechTriggerScheduler scheduler,string? coordinateFrame=null,
         double? initialBoundaryAlong=null,bool replaceRoute=false,double? confirmedContinuationEndAlong=null,long? sdkRouteGeneration=null,
-        IReadOnlyList<NavigationManeuver>? passageConstraints=null)
+        IReadOnlyList<NavigationManeuver>? passageConstraints=null,
+        IReadOnlyList<NavigationUnresolvedSpan>? unresolvedSpans=null)
     {
         if(session!=sessionId||frame!=coordinateFrame){Reset();session=sessionId;frame=coordinateFrame;visits.Reset(frame);}
         origin ??= playerAlong;
@@ -22,17 +24,10 @@ public sealed class NavigationEventPlanner(string source = "navigation")
         var sites=ordered.Select(p=>new JunctionSpeechSite(p.Id,p.Maneuver.JunctionId??p.Id,p.Along,p.EndAlong,p.DiscoveredAlong,
             p.Maneuver.Kind==ManeuverKind.Straight,p.Maneuver.IsMinorStraight&&p.Maneuver.JunctionKind==NavigationJunctionKind.Ordinary,
             IsNavigationAction(p.Maneuver)&&!p.Maneuver.ExecutionOnly,p.Maneuver.StraightExitSides)).ToArray();
-        var counted=new HashSet<string>(StringComparer.Ordinal);
-        // Retained action plans also retain the meaning of their earlier fixed
-        // count point after its series ends. No extra "already counted" cache.
-        foreach(var p in ordered.Where(p=>!p.BoundaryOnly&&UsesPassageHelpers(p.Maneuver)&&p.BriefingAlong is not null))
-            foreach(var site in JunctionSpeechPlanner.CountedStraights(sites,
-                Math.Max(p.BriefingAlong!.Value,p.Along-500),
-                p.Along,p.Maneuver.JunctionId??p.Id))counted.Add(site.Id);
         var auxiliaries=new List<SpeechSequence>();
         var events=new List<GuidanceEvent>();var triggers=new List<SpeechTrigger>();
         var environmentEvents=new List<EnvironmentPreviewEvent>();
-        var sequences=new Dictionary<string,(double? End,bool Ended)>(StringComparer.Ordinal);
+        var sequences=new Dictionary<string,double?>(StringComparer.Ordinal);
         for(int i=0;i<ordered.Length;i++)
         {
             var state=ordered[i];var m=state.Maneuver;
@@ -49,17 +44,12 @@ public sealed class NavigationEventPlanner(string source = "navigation")
                 continue;
             }
             events.Add(new(state.Id,state.Along,m.Instruction??NavigationPrompts.Action(m.Kind)){SpeechSequenceId=sequence});
-            if(m.IsMainRoadContinuation&&m.ForkInstruction?.Silent==true)
-            {
-                // Later map facts can prove a previously generic fork to be a
-                // deceleration-lane split. Close its series, including queued audio.
-                sequences[sequence]=(state.EndAlong,true);
-                continue;
-            }
-            if(!sequences.TryGetValue(sequence,out var previousSequence)||previousSequence.End is null)
-                sequences[sequence]=(state.EndAlong,false);
+            if(!sequences.TryGetValue(sequence,out var previousEnd)||previousEnd is null)
+                sequences[sequence]=state.EndAlong;
             bool silent=m.AnnouncementMode==NavigationAnnouncementMode.Silent;
             if(m.Kind==ManeuverKind.Straight||m.IsMainRoadContinuation)continue;
+            if(m.Kind==ManeuverKind.ChooseLanes && unresolvedSpans?.Any(span=>
+                state.EntryAlong>=span.StartMeters && state.EntryAlong<span.EndMeters)==true)continue;
             // Execution-only points belong to a component's ongoing series, not
             // a fresh action after its end. Only independent component actions
             // become predecessors; a child does not wait for its own parent to end.
@@ -78,12 +68,10 @@ public sealed class NavigationEventPlanner(string source = "navigation")
             double? countAlong=state.BriefingAlong is {} first?firstStage==countStage?first:Math.Max(first,state.Along-countStage):null;
             var countedSites=hasCountStage&&countAlong is {} countPoint
                 ?JunctionSpeechPlanner.CountedStraights(sites,countPoint,state.Along,m.JunctionId??state.Id):[];
-            foreach(var site in countedSites)counted.Add(site.Id);
             double? earlyAlong=state.BriefingAlong is {} discovered?firstStage==500?discovered:Math.Max(discovered,state.Along-500):null;
             var earlySites=UsesPassageHelpers(m)&&earlyAlong is {} earlyPoint
                 ?JunctionSpeechPlanner.CountedStraights(sites,earlyPoint,
                     hasCountStage?countAlong!.Value:state.Along,m.JunctionId??state.Id):[];
-            foreach(var site in earlySites)counted.Add(site.Id);
             var targetSide=NavigationManeuverDirections.Side(m);
             if(state.BriefingAlong is {} earliest)auxiliaries.AddRange(JunctionSpeechPlanner.Current(state.Id,earliest,earlySites,targetSide,active,
                 state.BriefingStrict));
@@ -102,38 +90,43 @@ public sealed class NavigationEventPlanner(string source = "navigation")
             double? anchor=previous?.EndAlong??(previous is null?initialBoundaryAlong??origin:null);
             if(anchor is {} start&&confirmedContinuationEndAlong is {} finish&&finish>start)
             {
-                sequences[id]=(finish,false);
+                sequences[id]=finish;
                 events.Add(new(id,start,"Continue on the current road"));
                 triggers.Add(new(id+":overview",id,SpeechTriggerKind.Overview,start,NavigationPrompts.Continue()){Content=SpeechTemplates.ContinueUntilPrompt.Instance.Create().Content,Enabled=active});
             }
         }
-        var dense=JunctionSpeechPlanner.Dense(sites,counted,active,initialBoundaryAlong).ToArray();
+        var dense=JunctionSpeechPlanner.Dense(sites,active,initialBoundaryAlong).ToArray();
         foreach(var state in ordered)
         {
             string id="straight-chain:"+state.Id;
             int index=Array.FindIndex(dense,s=>s.Id==id);
-            if(index>=0)
+            bool queued=scheduler.Disposition(source,id+":overview")==TriggerDisposition.Queued;
+            if(queued && state.DenseSummary is {} published)
+            {
+                // Once queued, a dense summary keeps the end of the chain it announced.
+                if(index>=0)dense[index]=published;
+                else auxiliaries.Add(new(id,published.End,published.Events,[]));
+            }
+            else if(index>=0)
             {
                 var summary=dense[index];
-                // A missing end may make an otherwise known chain publishable
-                // only after its fixed point. Consume that missed point silently
-                // in the existing ledger, rather than catching up its speech.
+                // Discovery after the fixed point never catches up the summary.
                 if(state.DenseSummary?.Triggers.Any(t=>!t.Silent)!=true&&summary.Triggers.Any(t=>t.AlongMeters<playerAlong))
                     dense[index]=summary.MapTriggers(t=>t with{Silent=true});
                 state.DenseSummary=dense[index];
             }
-            else if(state.DenseSummary is {} oldSummary)
+            else if(state.DenseSummary is not null)
             {
-                auxiliaries.Add(new(id,oldSummary.End,[new(id,state.Along,"Dense straight guidance was superseded by a junction count")],[],ended:true));
+                if(!scheduler.IsConsumed(source,SpeechSequence.EndTriggerId(id)))replacedSequences.Add(id);
                 state.DenseSummary=null;
             }
         }
         auxiliaries.AddRange(dense);
         if(replaceRoute)environment.Reconcile(environmentEvents.Select(e=>e.Id).ToHashSet(StringComparer.Ordinal),playerAlong,scheduler,source);
         var environmental=environment.Build(source,playerAlong,environmentEvents,scheduler,active);
-        var complete=events.GroupBy(e=>e.SequenceId).Where(g=>sequences.TryGetValue(g.Key,out var end)&&end.End is not null)
-            .Select(g=>new SpeechSequence(g.Key,new RouteSpeechEnd(sequences[g.Key].End!.Value),g.ToArray(),
-                triggers.Where(t=>g.Any(e=>e.Id==t.EventId)).ToArray(),sequences[g.Key].Ended)).ToArray();
+        var complete=events.GroupBy(e=>e.SequenceId).Where(g=>sequences.TryGetValue(g.Key,out var end)&&end is not null)
+            .Select(g=>new SpeechSequence(g.Key,new RouteSpeechEnd(sequences[g.Key]!.Value),g.ToArray(),
+                triggers.Where(t=>g.Any(e=>e.Id==t.EventId)).ToArray())).ToArray();
         // The adjoining wording depends on the actual first briefing chosen for both actions.
         complete = NavigationSpeechTransitions.Apply(ordered, complete, auxiliaries, playerAlong);
         return new(source,sessionId,routeRevision,playerAlong,active,observedAt,[..complete,..auxiliaries,..environmental.Sequences])

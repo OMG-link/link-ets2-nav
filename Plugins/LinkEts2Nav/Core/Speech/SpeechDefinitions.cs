@@ -757,6 +757,12 @@ internal static class SpeechTemplates
             [true, false, false, false, false]) { }
     }
 
+    internal sealed class NavigationEnded : SpeechTemplate
+    {
+        internal static NavigationEnded Instance { get; } = new();
+        private NavigationEnded() : base([Spoken.NavigationComplete.Instance], [false]) { }
+    }
+
     internal sealed class DestinationNearby : SpeechTemplate
     {
         internal static DestinationNearby Instance { get; } = new();

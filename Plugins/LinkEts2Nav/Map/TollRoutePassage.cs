@@ -27,7 +27,7 @@ internal sealed class TollRoutePassage
         FromEntryMeters = fromEntryMeters;
     }
 
-    public static TollRoutePassage? Build(RouteEdge edge, TollGateMap gates)
+    public static TollRoutePassage? Build(RouteEdge edge, TollGateMap gates,Action<MapQueryIssue>? reportMapIssue = null)
     {
         var geometry = edge.LanePaths.FirstOrDefault()?.NativeGeometry;
         if (geometry is null) return null;
@@ -48,7 +48,10 @@ internal sealed class TollRoutePassage
         var toExit = Reach(exits, index => previous[index]);
         var liveEntries = entries.Where(toExit.Contains).ToArray();
         var live = Reach(liveEntries, index => Next(index).Where(toExit.Contains));
-        if (!exits.Overlaps(live) || live.Any(index => curves[index].MapIssue is not null)) return null;
+        if (!exits.Overlaps(live)) return null;
+        var incomplete = live.Select(index => curves[index].MapIssue).OfType<MapQueryIssue>().Distinct().ToArray();
+        foreach (var issue in incomplete) reportMapIssue?.Invoke(issue);
+        if (incomplete.Length > 0) return null;
 
         var lines = live.Select(index => curves[index]).Select(curve =>
         {

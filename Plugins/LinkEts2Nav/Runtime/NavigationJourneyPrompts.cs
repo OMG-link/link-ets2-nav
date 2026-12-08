@@ -4,11 +4,14 @@ namespace LinkEts2Nav.Runtime;
 
 public static class NavigationJourneyPrompts
 {
+    internal static SpeechUtterance Ended => SpeechTemplates.NavigationEnded.Instance.Create();
+
     public static string Format(NavigationJourneyNoticeKind kind,double worldMeters,double realSeconds)
         => Utterance(kind,worldMeters,realSeconds).Text;
 
     internal static SpeechUtterance Utterance(NavigationJourneyNoticeKind kind,double worldMeters,double realSeconds)
     {
+        if(kind==NavigationJourneyNoticeKind.End)return Ended;
         if(!double.IsFinite(worldMeters)||worldMeters<0||!double.IsFinite(realSeconds)||realSeconds<0)
             throw new ArgumentOutOfRangeException(nameof(worldMeters));
         string distance;

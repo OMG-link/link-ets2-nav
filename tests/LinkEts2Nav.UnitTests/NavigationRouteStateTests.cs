@@ -271,10 +271,13 @@ public sealed class NavigationRouteStateTests
         store.UpdateRoute(returnsToOriginal ? Route(1, 2, 3) : Route(9, 3));
         var later = store.Capture(Now);
         guidance.Observe(later, Now);
-        Assert.True(guidance.WillReplaceSource("navigation", later.Route.Revision));
+        Assert.Equal(1,guidance.RoutePlanVersion);
+        Assert.Empty(guidance.Timeline.Sources);
         Assert.Equal(NavigationJourneyNoticeKind.Replanned, journey.Update(later, Now).Notice!.Kind);
         guidance.Publish(new("navigation", later.SessionId, later.Route.Revision, 0, true, Now, []));
-        Assert.False(guidance.WillReplaceSource("navigation", later.Route.Revision));
+        guidance.Observe(later,Now);
+        Assert.Equal(1,guidance.RoutePlanVersion);
+        Assert.Single(guidance.Timeline.Sources);
         Assert.Null(journey.Update(later, Now).Notice);
     }
 

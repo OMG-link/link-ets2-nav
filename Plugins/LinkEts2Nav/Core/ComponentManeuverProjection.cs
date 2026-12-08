@@ -17,8 +17,12 @@ public static class ComponentManeuverProjection
         var offsets=new double[route.Count+1];for(int i=0;i<route.Count;i++)offsets[i+1]=offsets[i]+RouteGeometry.Length(route[i]);
         var edge=route[visit];
         bool Selected(ComponentPassageContinuity fact)=>fact.EdgeId==edge.Id&&fact.EntryNodeUid==edge.StartNodeUid&&fact.ExitNodeUid==edge.EndNodeUid;
-        var pending=entryFacts.Concat(exitFacts).Where(Selected)
-            .Where(fact=>fact.Kind==ComponentContinuityKind.NeedsMapObjects).ToArray();
+        var selectedOutlet=exitFacts.FirstOrDefault(Selected);
+        // A natural fork choice depends on how the other outlets inherit the approach lanes.
+        var forkAlternatives=selectedOutlet?.Kind is ComponentContinuityKind.Main or ComponentContinuityKind.Natural
+            ?exitFacts.Where(fact=>fact.PrefabUid==selectedOutlet.PrefabUid&&fact.EntryNodeUid==edge.StartNodeUid) : [];
+        var pending=entryFacts.Concat(exitFacts).Where(Selected).Concat(forkAlternatives).Distinct()
+            .Where(fact=>fact.Issue is MissingMapObjects || fact.Kind==ComponentContinuityKind.NeedsMapObjects).ToArray();
         if(pending.Length>0)
         {
 #if DEBUG
@@ -30,7 +34,6 @@ public static class ComponentManeuverProjection
                 "Component visit needs native lookup keys."){QueryAnchor=missing[0].QueryAnchor};
             return new([], [dependency], [new(offsets[visit],offsets[visit+1])]);
         }
-        var selectedOutlet=exitFacts.FirstOrDefault(Selected);
         foreach(var fact in entryFacts.Where(Selected))Add(fact,false);
         foreach(var fact in exitFacts.Where(Selected))Add(fact,true);
         var projected=actions.GroupBy(a=>(Series:a.SpeechSequenceId??a.Id,Start:a.SpeechSequenceStartDistanceMeters))
@@ -161,7 +164,7 @@ public static class ComponentManeuverProjection
             if(sideQuery.Issues.Count>0)unresolved.Add(new(offsets[visit],offsets[visit+1]));
             actions.Add(new($"component:{fact.EdgeId}:through",ManeuverKind.Straight,offsets[visit],edge.Id,edge.Id)
             {JunctionId=$"prefab:{fact.PrefabUid:X16}",JunctionKind=NavigationJunctionKind.Ramp,
-                EndDistanceMeters=end,IsMainRoadContinuation=true,
+                EntryDistanceMeters=offsets[visit],EndDistanceMeters=end,IsMainRoadContinuation=true,
                 // fact may describe the entrance. The reference lane orders must
                 // instead belong to this route visit's selected outlet.
                 StraightExitSides=sideQuery.Sides});

@@ -36,14 +36,12 @@ public sealed record SpeechTriggerWindow
 }
 
 /// <summary>A separate cue included in a longer sentence; covered only after that sentence actually plays.</summary>
-public sealed record SpeechFollowOn(string SequenceId,string TriggerId,string Clause);
 
 /// <summary>A concrete location before an event, independently of its cached audio.</summary>
 public sealed record SpeechTrigger(string Id,string EventId,SpeechTriggerKind Kind,
     double AlongMeters,string Text)
 {
     public SpeechTriggerWindow? Window { get; init; }
-    public SpeechFollowOn? FollowOn {get;init;}
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SpeechContent? Content {get;init;}
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

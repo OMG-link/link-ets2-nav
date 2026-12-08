@@ -139,12 +139,11 @@ public sealed class SpeechSeriesContractTests
         c.Publish(valid);c.Tick(data,Now);Assert.Single(manager.Pending);
         c.Publish(valid);
         ready=true;
-        // A lower-priority notification can play during the hold. Once it finishes,
-        // the worker has already considered the route cue, which would otherwise play first.
         manager.Notify("test",new("probe","worker probe",int.MaxValue));
-        await notificationPlayed.Task.WaitAsync(TimeSpan.FromSeconds(3),TestContext.Current.CancellationToken);
-        Assert.Equal("turn",Assert.Single(manager.Pending).Text);
+        Assert.Equal(2,manager.Pending.Count);
+        Assert.False(routePlayed.Task.IsCompleted);
         c.Tick(data,Now);
+        await notificationPlayed.Task.WaitAsync(TimeSpan.FromSeconds(3),TestContext.Current.CancellationToken);
         await routePlayed.Task.WaitAsync(TimeSpan.FromSeconds(3),TestContext.Current.CancellationToken);
     }
     private sealed class ReadyPlayer:IGuidanceAudioPlayer

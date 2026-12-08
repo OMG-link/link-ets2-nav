@@ -67,7 +67,7 @@ public sealed class GuidanceCoordinatorTests
     }
 
     [Fact]
-    public async Task EndingNavigationClearsSpatialSpeechWithoutAnArrivalAnnouncement()
+    public async Task EndingNavigationClearsEverySourceThenEnqueuesExactlyOneNotice()
     {
         await using var manager=new GuidancePlaybackManager(null,new NoPlayer(),()=>null);
         var c=new GuidanceCoordinator(playback:manager);
@@ -80,9 +80,28 @@ public sealed class GuidanceCoordinatorTests
         c.Publish(new("navigation","s",start.Route.Revision,0,true,Now,[GuidanceTestSeries.Route("turn",100,
             [new("turn",50,"left")],[new("left","turn",SpeechTriggerKind.Execution,0,"left")])]));
         c.Tick(start,Now);Assert.Single(manager.Pending);
+        c.Notify("traffic-light","s",new("light","???"));
+        c.Notify("position-signal","s",new("weak",PositionSignalTracker.Text));
+        Assert.Equal(3,manager.Pending.Count);
         foreach(double seconds in new[]{1d,1.5,2})c.Observe(Step(seconds,0,RouteAvailability.None),Now.AddSeconds(seconds));
-        Assert.DoesNotContain(c.Timeline.Sources,p=>p.Source=="navigation");
-        Assert.Empty(manager.Pending);
+        Assert.Empty(c.Timeline.Sources);
+        var end=Assert.Single(manager.Pending);
+        Assert.Equal(NavigationJourneyTracker.Source,end.Source);
+        Assert.Equal(NavigationJourneyPrompts.Ended.Text,end.Text);
+    }
+
+    [Fact]
+    public async Task PositionRecoveryEndsOnlyTheCurrentWeakSignalNotice()
+    {
+        await using var playback = new GuidancePlaybackManager(null,new NoPlayer(),()=>null);
+        var guidance = new GuidanceCoordinator(playback:playback);
+        var frame = Data();
+        guidance.Observe(frame,Now,processJourney:false);
+        guidance.Notify("traffic-light",frame.SessionId,new("green",TrafficLightReminderRuntime.Text));
+        guidance.Observe(frame with {IsVehicleUsable=false,PositionSignal=new(true,1)},Now,processJourney:false);
+        Assert.Equal(2,playback.Pending.Count);
+        guidance.Observe(frame,Now,processJourney:false);
+        Assert.Equal("traffic-light",Assert.Single(playback.Pending).Source);
     }
 
     [Fact]
@@ -164,8 +183,93 @@ public sealed class GuidanceCoordinatorTests
         Assert.Equal("一百米处，有测速照相。",Assert.Single(queued).Text);
         Assert.Single(c.Timeline.Sources[0].Triggers);
     }
+    [Theory]
+    [InlineData(false,false)]
+    [InlineData(true,false)]
+    [InlineData(true,true)]
+    public async Task ReplanUsesLatestEstimateAndCooldownStartsAtPlayback(bool startFirst,bool timeout)
+    {
+        var clock=new PlaybackClock();
+        var player=new ReplanPlayer();
+        bool ready=false;
+        await using var playback=new GuidancePlaybackManager(null,player,()=>ready?"cue.wav":null,clock:clock);
+        var guidance=new GuidanceCoordinator(playback:playback)
+        {
+            JourneyEstimateProvider=frame=>new(frame.Route.Nodes[^1].Uid*1000,60,null)
+        };
+        GameDataSnapshot Frame(int seconds,ulong goal)
+        {
+            var at=Now.AddSeconds(seconds);
+            return Data() with {Vehicle=Data().Vehicle! with {ReceivedAt=at},
+                Route=RouteSnapshot.Parse([new(1,500,50),new(goal,0,0)],at),RouteAvailability=RouteAvailability.Available};
+        }
+        void Step(int seconds,ulong goal)
+        {
+            var frame=Frame(seconds,goal);
+            guidance.BeginFrame();
+            guidance.Observe(frame,frame.Vehicle!.ReceivedAt);
+            guidance.Tick(frame,frame.Vehicle.ReceivedAt);
+        }
+
+        Step(0,2);
+        Step(1,3);
+        Assert.Equal(NavigationJourneyPrompts.Format(NavigationJourneyNoticeKind.Replanned,3000,60),
+            Assert.Single(playback.Pending).Text);
+
+        if(startFirst)
+        {
+            ready=true;
+            playback.SetActive(true);
+            await player.Started.Task.WaitAsync(TimeSpan.FromSeconds(4),TestContext.Current.CancellationToken);
+        }
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Step(2,4);
+        Assert.Equal(2,guidance.RoutePlanVersion);
+        if(!startFirst)
+        {
+            Assert.Equal(NavigationJourneyPrompts.Format(NavigationJourneyNoticeKind.Replanned,4000,60),
+                Assert.Single(playback.Pending).Text);
+            return;
+        }
+        Assert.Empty(playback.Pending);
+
+        playback.SetActive(false);
+        if(timeout)player.Completion.SetException(new TimeoutException("old cue"));
+        else player.Completion.SetResult();
+        clock.Advance(TimeSpan.FromSeconds(4));
+        Step(6,5);
+        Assert.Equal(3,guidance.RoutePlanVersion);
+        await player.NextStarted.Task.WaitAsync(TimeSpan.FromSeconds(4),TestContext.Current.CancellationToken);
+        Assert.DoesNotContain(playback.RecentPlayback,r=>r.RequestedText==NavigationJourneyPrompts.Format(
+            NavigationJourneyNoticeKind.Replanned,3000,60));
+        Assert.Equal(NavigationJourneyPrompts.Format(NavigationJourneyNoticeKind.Replanned,5000,60),
+            guidance.LastQueued(NavigationJourneyTracker.Source));
+    }
+
+    private sealed class PlaybackClock : TimeProvider
+    {
+        private long timestamp;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Interlocked.Read(ref timestamp);
+        public void Advance(TimeSpan time) => Interlocked.Add(ref timestamp,time.Ticks);
+    }
+
+    private sealed class ReplanPlayer : IGuidanceAudioPlayer
+    {
+        internal readonly TaskCompletionSource Started=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource NextStarted=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Completion=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task PlayAsync(string file,CancellationToken token)
+        {
+            if(Started.TrySetResult())return Completion.Task.WaitAsync(token);
+            NextStarted.TrySetResult();
+            return Task.CompletedTask;
+        }
+    }
+
     [Fact]
-    public async Task ForwardRouteTrimmingKeepsPendingSpeechWhileReroutingWithdrawsOnlyRemovedFutureEvents()
+    public async Task ForwardRouteTrimmingKeepsPendingSpeechAndReroutingClearsAllSources()
     {
         await using var manager=new GuidancePlaybackManager(null,new NoPlayer(),()=>null,cancellationToken:TestContext.Current.CancellationToken);
         var c=new GuidanceCoordinator(playback:manager);
@@ -184,8 +288,9 @@ public sealed class GuidanceCoordinatorTests
         }
         Publish(Route(1,2,3),"a","b");Assert.Equal(2,manager.Pending.Count(p=>!p.IsNotification));
         Publish(Route(2,3),"b");Assert.Equal(2,manager.Pending.Count(p=>!p.IsNotification));
-        Publish(Route(2,9));Assert.Equal("a",Assert.Single(manager.Pending,p=>!p.IsNotification).EventId);
-        Publish(Route(2,3),"b");Assert.Equal(2,manager.Pending.Count(p=>!p.IsNotification));
+        c.Notify("traffic-light","s",new("light","???"));
+        Publish(Route(2,9),"new");
+        Assert.Equal("new",Assert.Single(manager.Pending).EventId);
     }
 
     [Fact]

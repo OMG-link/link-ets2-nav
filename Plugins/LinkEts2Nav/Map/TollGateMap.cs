@@ -10,21 +10,29 @@ internal enum TollBarrierKind { Manual, Automatic }
 internal sealed record TollGate(int CurveIndex, int SemaphoreId, Vector3 Position, TollBarrierKind Kind);
 
 /// <summary>Physical barriers bound to the directed native curve that operates them.</summary>
-internal sealed class TollGateMap(IEnumerable<(ulong Prefab, TollGate Gate)> gates)
+internal sealed class TollGateMap(IEnumerable<(ulong Prefab, TollGate Gate)> gates,
+    IReadOnlyDictionary<ulong, MissingMapObjects>? dependencies = null)
 {
     private readonly ILookup<ulong, TollGate> byPrefab = gates.ToLookup(pair => pair.Prefab, pair => pair.Gate);
     public static TollGateMap Empty { get; } = new([]);
     public IEnumerable<TollGate> ForPrefab(ulong prefab) => byPrefab[prefab];
     public bool HasGates => byPrefab.Count != 0;
+    internal bool HasDependencies => dependencies is { Count: > 0 };
+    internal MissingMapObjects? Dependency(ulong prefab) => dependencies?.GetValueOrDefault(prefab);
+
+    internal static bool IsFacility(string resource)
+    {
+        var asset = Path.GetFileNameWithoutExtension(resource);
+        return resource.Split('/').Any(part => part is "tollgate" or "peage")
+            || asset.StartsWith("toll_", StringComparison.Ordinal)
+            || asset.StartsWith("tollgate_", StringComparison.Ordinal)
+            || asset.StartsWith("peage_", StringComparison.Ordinal);
+    }
 
     internal static IReadOnlyList<TollGate> Build(Prefab prefab, string resource, PrefabPlayerProjection projection,
         IReadOnlyDictionary<string, IReadOnlyList<string?>> profiles, Func<Vector3, bool>? isRemoved = null)
     {
-        var asset = Path.GetFileNameWithoutExtension(resource);
-        if (!resource.Split('/').Any(part => part is "tollgate" or "peage")
-            && !asset.StartsWith("toll_", StringComparison.Ordinal)
-            && !asset.StartsWith("tollgate_", StringComparison.Ordinal)
-            && !asset.StartsWith("peage_", StringComparison.Ordinal)) return [];
+        if (!IsFacility(resource)) return [];
         var descriptor = projection.Descriptor;
         if (!PrefabPlacement.TryCreate(prefab, descriptor, out var placement)) return [];
 

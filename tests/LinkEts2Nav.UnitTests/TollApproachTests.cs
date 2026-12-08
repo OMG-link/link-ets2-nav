@@ -1,5 +1,6 @@
 using System.Numerics;
 using LinkEts2Nav.Core;
+using LinkEts2Nav.Core.Guidance;
 using LinkEts2Nav.Map;
 using LinkEts2Nav.Runtime;
 using TruckLib.Models.Ppd;
@@ -162,7 +163,7 @@ public sealed class TollApproachTests
         var approach = new RouteEdge("approach", 9, 1, [P(-1400), P(0)]);
         RouteSnapshot Route(ulong end, int length, DateTimeOffset time)
             => RouteSnapshot.Parse([new(9, length + 100, 50), new(1, 100, 10), new(end, 0, 0)], time);
-        var sdk = Route(2, 1400, Now);
+        var sdk = Route(2, 1400, Now) with { MayBeTruncated = true };
         var component = new RouteComponent([approach, toll], [(0, 1), (1, 2)], 3);
         var bypass = new RouteComponent([approach, toll with { EndNodeUid = 3 }], [(0, 1), (1, 2)], 3);
         await using var playback = new GuidancePlaybackManager(null, new NeverPlay(), () => null,
@@ -189,6 +190,13 @@ public sealed class TollApproachTests
         var farther = RouteSnapshot.Parse([new(9, 1600, 60), new(1, 200, 20), new(2, 100, 10), new(4, 0, 0)], Now.AddSeconds(3));
         Frame(3, farther, refreshed, Plaza(true, true).Map, -451);
         Assert.Equal(3, spoken.Count);
+        var pending = Assert.Single(playback.Pending);
+        var unrelatedGates = new TollGateMap([(46,new(0,0,P(500),TollBarrierKind.Manual))]);
+        Frame(3, farther, refreshed, TollGateMap.Empty, -451);
+        Assert.Equal(pending,Assert.Single(playback.Pending));
+        Frame(3, farther, refreshed, unrelatedGates, -451);
+        Assert.Equal(pending,Assert.Single(playback.Pending));
+        Assert.Equal(3,spoken.Count);
         Frame(4, farther, refreshed, map, -151);
         Frame(5, farther, refreshed, map, -51);
         Frame(6, farther, refreshed, map, 39, 8);
@@ -202,7 +210,8 @@ public sealed class TollApproachTests
             NavigationPrompts.TollApproachText
         }, spoken);
         Assert.Single(playback.Pending);
-        Frame(7, farther, refreshed, map, 55);
+        Frame(7, farther, refreshed, unrelatedGates, 55);
+        Assert.Contains(coordinator.LatestTriggers,t=>t.Source==TollApproachGuidance.Source && t.Disposition==TriggerDisposition.Ended);
         Assert.Empty(playback.Pending);
 
         Frame(8, Route(3, 1400, Now.AddSeconds(8)), bypass, map, -400);
@@ -249,14 +258,7 @@ public sealed class TollApproachTests
     [Fact]
     public async Task UnconfirmedRoutePassageAndPauseLeaveQueuedTollSpeechAlone()
     {
-        var geometry = new NativeLaneGeometry(45, [new(0, P(0), P(100), P(100), P(100), [], [])])
-        {
-            InputCurveIndices = [0], OutputCurveIndices = [0], Inputs = [new(1, 0, 0, 0)], Outputs = [new(2, 0, 0, 0)]
-        };
-        var lane = new PrefabLanePath(45, 1, 2, 0, 0, 0, 0, 1, 1, [0], [P(0), P(100)], 100)
-            { NativeGeometry = geometry, CurveStartPointIndices = [0] };
-        var toll = new RouteEdge("prefab:000000000000002D:0:1", 1, 2, lane.Points) { LanePaths = [lane] };
-        var gates = new TollGateMap([(45, new(0, 0, P(48), TollBarrierKind.Manual))]);
+        var (toll,gates)=SingleLanePlaza();
         var other = new RouteEdge("prefab:000000000000002E:0:1", 6, 7, [P(30), P(60)]);
         var nearby = new NearbyMapSnapshot(new TruckLib.ScsMap.Map(), [], [], [])
             { PrefabPaths = [toll, other], TollGates = gates };
@@ -295,6 +297,63 @@ public sealed class TollApproachTests
             runtime.ProcessFrame(data, nearby, Now);
             coordinator.Tick(data, Now);
         }
+    }
+
+    [Fact]
+    public void TollDependencyRetriesWhenPublishedAndWaitsForAValidProjection()
+    {
+        var (edge,gates) = SingleLanePlaza();
+        var map = new TruckLib.ScsMap.Map();
+        const ulong missing = 22;
+        var dependency = new MissingMapObjects([new(MapObjectKind.Item,missing)],"missing semaphore removal polygon");
+        var incomplete = new TollGateMap([(46,new(0,0,P(500),TollBarrierKind.Manual))],
+            new Dictionary<ulong,MissingMapObjects>{{45,dependency}});
+        var retries = new ObservedMapRetries();
+        var waiting = new NearbyMapSnapshot(map,[],[],[]) {PrefabPaths=[edge],TollGates=incomplete,Retries=retries};
+        var sdk = RouteSnapshot.Parse([new(1,100,10),new(2,0,0)],Now);
+        var guidance = new GuidanceCoordinator();
+        using var runtime = new NavigationRuntime(guidance:guidance);
+        var queued = new List<QueuedGuidanceSpeech>();
+        guidance.Queued += item => {if(item.Source==TollApproachGuidance.Source)queued.Add(item);};
+
+        retries.Owner.Adopt(waiting,1);
+        Frame(waiting,true);
+        Assert.Empty(queued);
+        Assert.Equal(1,retries.Waits);
+        Assert.Equal(0,retries.CompletedReads);
+
+        var readyMap = new TruckLib.ScsMap.Map();
+        readyMap.MapItems.Add(missing,new TruckLib.ScsMap.Road{Uid=missing});
+        var ready = waiting with {Map=readyMap,TollGates=gates};
+        retries.Owner.Adopt(ready,2);
+        Assert.Equal(1,retries.CompletedReads);
+        Frame(ready,false);
+        Assert.Empty(queued);
+        Frame(ready,true);
+        Frame(ready,true);
+        Assert.Single(queued);
+
+        void Frame(NearbyMapSnapshot window,bool located)
+        {
+            var pose = new VehicleSnapshot(29,0,0,-.25,10,100,true,false,1,Now);
+            var data = new GameDataSnapshot(pose,sdk,sdk.Availability,"test",located);
+            guidance.Observe(data,Now,processJourney:false);
+            runtime.ProcessFrame(data,window,Now);
+            guidance.Tick(data,Now);
+        }
+    }
+
+    private static (RouteEdge Edge,TollGateMap Gates) SingleLanePlaza()
+    {
+        var geometry = new NativeLaneGeometry(45, [new(0, P(0), P(100), P(100), P(100), [], [])])
+        {
+            InputCurveIndices = [0], OutputCurveIndices = [0], Inputs = [new(1, 0, 0, 0)], Outputs = [new(2, 0, 0, 0)]
+        };
+        var lane = new PrefabLanePath(45, 1, 2, 0, 0, 0, 0, 1, 1, [0], [P(0), P(100)], 100)
+            { NativeGeometry = geometry, CurveStartPointIndices = [0] };
+        var edge = new RouteEdge("prefab:000000000000002D:0:1", 1, 2, lane.Points) { LanePaths = [lane] };
+        var gates = new TollGateMap([(45, new(0, 0, P(48), TollBarrierKind.Manual))]);
+        return (edge,gates);
     }
 
     private sealed class NeverPlay : IGuidanceAudioPlayer

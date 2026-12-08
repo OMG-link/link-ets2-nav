@@ -30,22 +30,19 @@ public sealed class SpeechFollowOnTests
         var plan=new NavigationEventPlanner().Build("s","r",now,0,actions,true,false,false,scheduler);
         var first=Assert.Single(plan.Triggers,t=>t.EventId.StartsWith("first@")&&t.Kind==SpeechTriggerKind.Execution);
         Assert.Equal("向右前方行驶，然后八十米直行通过当前路口。",first.Text);
-        var follow=Assert.IsType<SpeechFollowOn>(first.FollowOn);
-        Assert.Equal("，然后八十米直行通过当前路口。",follow.Clause);
-        var passage=Assert.Single(plan.Sequences,s=>s.Id==follow.SequenceId);
+        var passage=Assert.Single(plan.Sequences,s=>s.Triggers.Any(t=>t.Kind==SpeechTriggerKind.ActionAssist));
         Assert.Equal(232.665,passage.EndAlongMeters);
         Assert.Equal(143.925,Assert.Single(plan.Sequences,s=>s.Events.Any(e=>e.Id==first.EventId)).EndAlongMeters);
-        Assert.Equal(follow.TriggerId,Assert.Single(passage.Triggers).Id);
-        Assert.False(scheduler.IsConsumed("navigation",follow.TriggerId));
+        Assert.False(scheduler.IsConsumed("navigation",Assert.Single(passage.Triggers).Id));
         var timeline=new GuidanceTimeline();timeline.Publish(plan);
         Assert.Contains(first.Text,scheduler.Prepare(timeline,now));
         Assert.Equal(scheduler.PreparationPoints(timeline,now).Select(point=>point.Trigger.Text).Distinct(),
             scheduler.Prepare(timeline,now));
     }
 
-    private static SpeechSequence Sequence(string id,string text,double at,double end,SpeechFollowOn? follow=null)
+    private static SpeechSequence Sequence(string id,string text,double at,double end)
         =>new(id,new RouteSpeechEnd(end),[new(id,at,text)],
-            [new(id+":execute",id,SpeechTriggerKind.Execution,at,text){Priority=id=="first"?0:10,FollowOn=follow}]);
+            [new(id+":execute",id,SpeechTriggerKind.Execution,at,text){Priority=id=="first"?0:10}]);
     private static IReadOnlyList<GuidanceTriggerResult> Due(params SpeechSequence[] sequences)
     {
         var now=DateTimeOffset.UtcNow;var timeline=new GuidanceTimeline();
@@ -54,23 +51,24 @@ public sealed class SpeechFollowOnTests
     }
     private static IReadOnlyList<GuidanceTriggerResult> End(string id)
         =>Due(new SpeechSequence(id,new RouteSpeechEnd(-1),[new(id,-1,"")],[],ended:true));
-    private static readonly SpeechFollowOn Follow=new("helper","helper:execute"," then straight");
-    private static SpeechSequence First()=>Sequence("first","turn then straight",0,100,Follow);
+    private static SpeechSequence First()=>Sequence("first","turn then straight",0,100);
     private static SpeechSequence Helper()=>Sequence("helper","straight",0,200);
 
     [Fact]
-    public async Task SuccessfulBodyAtomicallyRemovesTheAlreadyQueuedHelperAndRejectsLaterDuplicates()
+    public async Task CompletedCompoundAfterItsEndLeavesTheQueuedHelperUntilItsOwnEnd()
     {
         await using var harness=new Harness();harness.Manager.ApplyBatch(Due(First()),true);
         var first=await harness.Next();Assert.Equal("turn then straight",first.Text);
         harness.Manager.ApplyBatch(Due(Helper()),true);
+        harness.Manager.ApplyBatch(End("first"),false);
         first.Done.SetResult();await harness.Played("turn then straight");
         var receipt=Assert.Single(harness.Manager.RecentPlayback);
         Assert.True(receipt.Completed);
         Assert.Equal("turn then straight",receipt.SpokenText);
         Assert.Equal("first:execute",receipt.TriggerId);
+        Assert.Equal("straight",Assert.Single(harness.Manager.Pending).Text);
+        harness.Manager.ApplyBatch(End("helper"),true);
         Assert.Empty(harness.Manager.Pending);
-        harness.Manager.ApplyBatch(Due(Helper()),true);Assert.Empty(harness.Manager.Pending);
         Assert.False(harness.Player.Started.Reader.TryRead(out _));
     }
 
@@ -146,18 +144,6 @@ public sealed class SpeechFollowOnTests
         await using var harness=new Harness();harness.Manager.ApplyBatch(Due(First()),false);
         harness.Manager.Withdraw("route",["helper"]);harness.Manager.SetActive(true);
         var first=await harness.Next();Assert.Equal("turn then straight",first.Text);first.Done.SetResult();
-    }
-
-    [Theory]
-    [InlineData("generic action", false)]
-    [InlineData("generic action then straight", true)]
-    public void CoverageChecksTheClauseInActualAudioWording(string spokenText,bool coversHelper)
-    {
-        var coverage=new SpeechPlaybackCoverage();
-        var speech=QueuedGuidanceSpeech.From(Assert.Single(Due(First())));
-        Assert.Equal(coversHelper,coverage.Confirm(speech,spokenText));
-        Assert.True(coverage.IsSpoken("route",speech.TriggerId));
-        Assert.Equal(coversHelper,coverage.IsSpoken("route",Follow.TriggerId));
     }
 
     private sealed class Player:IGuidanceAudioPlayer

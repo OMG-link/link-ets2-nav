@@ -45,6 +45,67 @@ public sealed class SharedSpeechPreparationTests : IDisposable
     private void Complete(Pending request,string file,string? spoken=null,SpeechAudioSource source=SpeechAudioSource.LocalSynthesis)
         =>request.Completion.SetResult(new(Clip(file),spoken??request.Utterance.Text,source,false));
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueuedAudioCanStartAfterAnUnlocatedOrPausedFrame(bool paused)
+    {
+        var worker = new Worker();
+        var player = new Player();
+        await using var queue = new SpeechAnnouncementQueue(worker,_=>{});
+        await using var playback = new GuidancePlaybackManager(queue,player,()=>null);
+        var guidance = new GuidanceCoordinator(queue,playback);
+        var trigger = TurnTrigger(false);
+        guidance.Publish(TurnPlan(trigger,10));
+        guidance.Tick(Frame,SampleTime);
+        var request = await worker.Next();
+
+        var bad = paused ? Frame with {Vehicle=Frame.Vehicle! with {Paused=true}} : Frame;
+        if(!paused) guidance.Suspend("navigation");
+        guidance.Tick(bad,SampleTime);
+        Assert.Equal(trigger.Id,Assert.Single(playback.Pending).TriggerId);
+        Assert.Empty(guidance.LatestTriggers);
+        Complete(request,"ready-during-gap");
+        Assert.Equal("ready-during-gap",await player.Next());
+
+        guidance.Publish(TurnPlan(trigger,31));
+        guidance.Tick(Frame,SampleTime);
+        Assert.Contains(guidance.LatestTriggers,r=>r.Disposition==TriggerDisposition.Ended);
+        Assert.Empty(playback.Pending);
+    }
+
+    [Fact]
+    public async Task LateAudioFromBeforeTheReplanCannotSatisfyTheReusedTriggerId()
+    {
+        var worker=new Worker();
+        var player=new Player();
+        await using var queue=new SpeechAnnouncementQueue(worker,_=>{});
+        await using var playback=new GuidancePlaybackManager(queue,player,()=>null);
+        var guidance=new GuidanceCoordinator(queue,playback);
+        var point=TurnTrigger(false);
+        void Publish(ulong goal,SpeechTrigger trigger)
+        {
+            var frame=Frame with {Route=RouteSnapshot.Parse([new(1,1000,50),new(goal,0,0)],SampleTime),
+                RouteAvailability=RouteAvailability.Available};
+            guidance.BeginFrame();
+            guidance.Observe(frame,SampleTime,processJourney:false);
+            guidance.Publish(TurnPlan(trigger,10) with {RouteRevision=frame.Route.Revision});
+            guidance.Tick(frame,SampleTime);
+        }
+
+        Publish(2,point);
+        var old=await worker.Next();
+        var newPoint=point with {Text="new route turn",Content=null};
+        Publish(3,newPoint);
+        Assert.Equal(newPoint.Text,Assert.Single(playback.Pending).Text);
+        Complete(old,"old");
+        var current=await worker.Next();
+        Assert.Equal(newPoint.Text,current.Utterance.Text);
+        Assert.False(player.Heard.Reader.TryRead(out _));
+        Complete(current,"new");
+        Assert.Equal("new",await player.Next());
+    }
+
     [Fact]
     public async Task WaitingExecutionWinsOverWaitingPreviewAndSharedAudioIsPreparedOnce()
     {

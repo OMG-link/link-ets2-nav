@@ -122,16 +122,21 @@ public sealed class NearbyCameraScanner
             var nativeGeometries = new List<NativeLaneGeometry>();
             var signalPrefabs = new List<(PrefabSignalResolution Signals, PrefabPlayerProjection Access)>();
             var gates = new List<(ulong Prefab, TollGate Gate)>();
+            var tollDependencies = new Dictionary<ulong, MissingMapObjects>();
             var semaphoreMasks = nextMap.MapItems.Values.OfType<TrafficArea>().Where(area => area.RemoveSemaphores).ToArray();
             var knownMasks = TrafficSignalMap.RemovalRegions(semaphoreMasks);
             bool masksReady = knownMasks.Length == semaphoreMasks.Length;
             bool IsRemoved(Vector3 position) => !masksReady || knownMasks.Any(area => area.Contains(position));
+            var maskDependencies = new HashSet<MapObjectKey>();
             foreach (var area in semaphoreMasks)
             {
                 var missing = area.Nodes.Where(node => node is not Node).Select(node => new MapObjectKey(MapObjectKind.Node, node.Uid)).ToArray();
                 if (missing.Length > 0)
+                {
+                    maskDependencies.UnionWith(missing);
                     typedIssues.Add(new MissingMapObjects(missing, $"Semaphore removal area {area.Uid:X16} needs its native polygon.")
                         { QueryAnchor = area.Nodes.OfType<Node>().FirstOrDefault()?.Position });
+                }
             }
             var areas = new List<FreeNavigationArea>();
             var issues = new List<string>();
@@ -162,8 +167,16 @@ public sealed class NearbyCameraScanner
                 var access=AccessFor(prefab.Uid);
                 if (masksReady || !prefab.CustomSemaphores)
                     signalPrefabs.Add((data.ResolvePrefabSignals(prefab, resource, speedReader.CountryNames, knownMasks), access));
-                gates.AddRange(TollGateMap.Build(prefab, resource, access, data.World.SemaphoreProfiles, IsRemoved)
-                    .Select(gate => (prefab.Uid, gate)));
+                if (!masksReady && prefab.CustomSemaphores && TollGateMap.IsFacility(resource))
+                {
+                    if (maskDependencies.Count > 0)
+                        tollDependencies.Add(prefab.Uid,new(maskDependencies,
+                            $"Toll prefab {prefab.Uid:X16} needs its semaphore removal polygons.")
+                            {QueryAnchor=prefab.Nodes.OfType<Node>().FirstOrDefault()?.Position});
+                }
+                else
+                    gates.AddRange(TollGateMap.Build(prefab, resource, access, data.World.SemaphoreProfiles, IsRemoved)
+                        .Select(gate => (prefab.Uid, gate)));
                 roundaboutIndex.AddPrefab(prefab,access,resource);
                 var geometry = data.GetPrefabNavigation(prefab, resource, source.Descriptor, access.Descriptor, access.CacheKey);
                 nextGeometry.Add(prefab.Uid, geometry);
@@ -249,7 +262,7 @@ public sealed class NearbyCameraScanner
             var builtLimits = signWindow.Build(junctions,regionData,cancellationToken);
             var builtCameras = CameraProjectionIndex.Build(data, nextMap, objects, junctions, signWindow.CameraGeometryPending, cancellationToken);
             var builtSignals = TrafficSignalMap.ForPlayer(signalPrefabs);
-            tollGates = new(gates);
+            tollGates = new(gates,tollDependencies);
             // One annotated geometry graph per map version, shared with navigation consumers.
             var navigation=new RoadPathSource(nextMap,junctions,playerAccess:speedReader.RoadPlayerAccess,roadHalfWidth:data.RoadReferenceHalfWidth,missingConnection:need,reportMapIssue:typedIssues.Add)
                 { RoadNavigation = data.RoadNavigationForWindow };

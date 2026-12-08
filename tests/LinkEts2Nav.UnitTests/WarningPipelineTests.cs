@@ -183,14 +183,15 @@ public sealed class WarningPipelineTests
         var firstMap = new GameMap();
         var firstRoad = AddRoad(firstMap, Point(0), Point(500));
         var secondMap = new GameMap();
-        var secondRoad = AddRoad(secondMap, Point(0), Point(800));
+        foreach(var node in firstMap.Nodes)secondMap.Nodes.Add(node.Key,node.Value);
+        foreach(var item in firstMap.MapItems)secondMap.MapItems.Add(item.Key,item.Value);
         var announcer = new RecordedWarningPipeline();
         var pipeline = announcer;
         pipeline.Process(Data(Route(firstRoad)), Nearby(firstMap, Camera()), Now);
-        var cameras=Nearby(secondMap,Camera(),Camera(id:"new-camera",position:Point(700)));
-        pipeline.Process(Data(Route(secondRoad)), cameras, Now);
+        var cameras=Nearby(secondMap,Camera(),Camera(id:"new-camera",position:Point(475)));
+        pipeline.Process(Data(Route(firstRoad)), cameras, Now);
         Assert.Single(announcer.Queued); // The later same-kind preview waits for the first camera's end.
-        pipeline.Process(Data(Route(secondRoad),Vehicle(350)),cameras,Now);
+        pipeline.Process(Data(Route(firstRoad),Vehicle(350)),cameras,Now);
         Assert.Equal(["camera", "new-camera"], announcer.Queued.Select(warning => warning.EventId.Split(':')[1]));
     }
 

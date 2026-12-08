@@ -51,6 +51,29 @@ public sealed class ContinuationReplacementTests
     }
 
     [Fact]
+    public async Task ConfirmedSuccessorWithdrawsQueuedContinuationBeforeItsOwnTrigger()
+    {
+        await using var playback=new GuidancePlaybackManager(null,new ImmediatePlayer(),()=>null);
+        var guidance=new GuidanceCoordinator(playback:playback);
+        var planner=new NavigationEventPlanner();
+        guidance.Publish(planner.Build("s","r",Now,0,[],true,false,true,guidance.Scheduler,"f",
+            confirmedContinuationEndAlong:1000));
+        guidance.Tick(Data(),Now);
+        Assert.Equal(NavigationPrompts.Continue(),Assert.Single(playback.Pending).Text);
+
+        guidance.Publish(planner.Build("s","r",Now,0,[Turn(500)],true,false,false,guidance.Scheduler,"f",
+            initialBoundaryAlong:100));
+        guidance.Tick(Data(),Now);
+        Assert.Empty(playback.Pending);
+        guidance.UpdateProgress("navigation","s",100,Now,true);
+        guidance.Tick(Data(),Now);
+        Assert.Empty(playback.Pending);
+        guidance.UpdateProgress("navigation","s",101,Now,true);
+        guidance.Tick(Data(),Now);
+        Assert.StartsWith("next@",Assert.Single(playback.Pending).EventId);
+    }
+
+    [Fact]
     public async Task AnAlreadyPlayedUnknownPreviewAllowsOneDistanceSupplementWithoutLosingNearStages()
     {
         var played=Channel.CreateUnbounded<QueuedGuidanceSpeech>();

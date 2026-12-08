@@ -14,13 +14,13 @@ internal static class NavigationSpeechTransitions
         return JoinPassages(ordered, spoken, auxiliaries);
     }
 
-    // Keep physical series independent until playback confirms the appended clause.
+    // Compose the wording while leaving the auxiliary series independent.
     private static SpeechSequence[] JoinPassages(IReadOnlyList<NavigationActionVisit> ordered,
         IReadOnlyList<SpeechSequence> sequences,IReadOnlyList<SpeechSequence> auxiliaries)
     {
         var passages=auxiliaries.Where(s=>!s.Ended).SelectMany(s=>s.Triggers
             .Where(t=>t.Kind==SpeechTriggerKind.ActionAssist&&t.Window is not null&&!t.Silent)
-            .Select(t=>(Sequence:s,Trigger:t,Event:s.Events.First(e=>e.Id==t.EventId))))
+            .Select(t=>(Trigger:t,Event:s.Events.First(e=>e.Id==t.EventId))))
             .OrderBy(p=>p.Event.AlongMeters).ToArray();
         return sequences.Select(s=>s.MapTriggers(t=>
         {
@@ -37,8 +37,7 @@ internal static class NavigationSpeechTransitions
             string alone = NavigationPrompts.Execute(state.Maneuver.Kind, instruction);
             string text=NavigationPrompts.Then(alone,ManeuverKind.Straight,
                 following.Event.AlongMeters-state.Along,following.Trigger.Text.TrimEnd('\u3002'));
-            return t with{Text=text,Content=NavigationAudioWording.Bind(text, NavigationSpeechStages.Content(state.Maneuver, text), instruction, following.Trigger.Text).Content,
-                FollowOn=new(following.Sequence.Id,following.Trigger.Id,text[alone.TrimEnd('。').Length..])};
+            return t with{Text=text,Content=NavigationAudioWording.Bind(text, NavigationSpeechStages.Content(state.Maneuver, text), instruction, following.Trigger.Text).Content};
         })).ToArray();
     }
 

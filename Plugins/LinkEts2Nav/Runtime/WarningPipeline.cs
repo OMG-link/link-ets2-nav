@@ -51,7 +51,7 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
         RoadPathSource? source, RouteReferenceProjection? player, double origin, string? frame, NavigationRouteState route, bool legacyEntry)
     {
         CurrentQuery = null;
-        if (!data.IsVehicleUsable || data.Vehicle is not { } vehicle)
+        if (!GuidanceCoordinator.IsPositionUsable(data,now) || data.Vehicle is not { } vehicle)
         {
             planner?.ClearPlan();guidance?.Suspend("landmarks");
             return new(now, "等待有效的车辆数据；暂停或连接中断期间不预警。", data.RouteAvailability.ToString(), nearby.Cameras.Count, [], lastWarning, LatestFine: data.LatestFine, LatestCameraFine: data.LatestCameraFine,
@@ -88,9 +88,9 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
         double? fixedAlong = player is null ? null : origin + player.Along;
         string? fixedFrame = frame;
         string scope = hasRoute ? "route" : "unavoidable";
-        if (nativeCameras && usableRoute && (routeScope != scope || !hasRoute && frame is not null && cameraFrame != frame))
+        if (query is not null && (routeScope != scope || !hasRoute && frame is not null && cameraFrame != frame))
         {
-            if (routeScope is not null) guidance?.ClearLandmarks();
+            if (routeScope is not null) guidance?.Suspend("landmarks");
             activeVisits.Clear();
             routeScope = scope;
         }
@@ -106,12 +106,10 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
                     activeVisits.Remove(id);
                 routeGeneration = route.ContinuityGeneration;
             }
-            var excluded = nearby.Cameras.Where(camera => camera.NonEnforcing).Select(camera => camera.Id).ToHashSet(StringComparer.Ordinal);
             var visible = new HashSet<string>(StringComparer.Ordinal);
             foreach (var target in query.Events)
             {
                 var camera = target.Camera;
-                if (excluded.Contains(camera.Id)) continue;
                 double along = origin + target.Along;
                 long visitOrdinal = VisitOrdinal(shared.Structure, target.Visit, route.FirstNodeOrdinal);
                 long passageId = shared.PassageIds[target.Visit];
@@ -131,7 +129,6 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
             }
             foreach (var (id, tracked) in activeVisits.ToArray())
             {
-                if (excluded.Contains(tracked.Camera.Id)) { activeVisits.Remove(id); continue; }
                 if (tracked.Along >= fixedAlong!.Value || !visible.Contains(id) && tracked.Visit >= currentVisit) continue;
                 if (!visible.Contains(id))
                     candidates.Add(new(id, CameraApproach.Behind, 0, tracked.Along - fixedAlong.Value) { ReferenceVisit = true });
@@ -141,14 +138,6 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
         foreach (var camera in nearby.Cameras)
         {
             double directDistance = Vector3.Distance(position, camera.MonitoredPosition);
-            if (camera.NonEnforcing)
-            {
-                diagnostics.Add(new(camera.Id, camera.Hookup, directDistance, false,
-                    "Warning suppressed by the matching non-enforcing profile: " + camera.NonEnforcingEvidence,
-                    SourceDescriptor: camera.SourceDescriptor, Variant: camera.ModelVariant,
-                    MetadataFingerprint: camera.MetadataFingerprint, SpeedLimitReason: "Configured as non-enforcing"));
-                continue;
-            }
             if (nativeCameras)
             {
                 if (!diagnostics.Any(result => result.Id == camera.Id))
@@ -204,15 +193,20 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
             diagnostics.Add(new(camera.Id, camera.Hookup, directDistance, camera.DirectionVerified, decision,
                 candidate.RoadDistanceMeters, camera.SourceDescriptor, camera.ModelVariant, camera.MetadataFingerprint, candidate.RouteDistanceLowerBoundMeters, limit.Kph, limit.Reason));
         }
+        bool canRefresh = legacyEntry || player is not null;
         // Raw pose age, not processing time, controls whether alerts may fire.
         var warningSnapshot = new WarningSnapshot(data.SessionId, data.Route.Revision, hasRoute,
             usableRoute && vehicle.SpeedMetersPerSecond >= 0, vehicle.ReceivedAt, candidates);
         var proximitySnapshot = new WarningSnapshot(data.SessionId, data.Route.Revision, false,
             vehicle.SpeedMetersPerSecond >= 0, vehicle.ReceivedAt, unknownCameras);
         // Proximity notices do not assert route membership or a measured traffic direction.
-        var plans = engine.GetPlans(warningSnapshot, now)
-            .Concat(uncalibrated.GetPlans(proximitySnapshot, now)).ToArray();
-        if(guidance is not null)
+        var plans = canRefresh ? engine.GetPlans(warningSnapshot, now)
+            .Concat(uncalibrated.GetPlans(proximitySnapshot, now)).ToArray() : [];
+        if(!canRefresh || nativeCameras && query is null)
+        {
+            guidance?.Suspend("landmarks");
+        }
+        else if(guidance is not null)
         {
             double? playerAlong = fixedAlong;
             string? playbackFrame = fixedFrame;
@@ -238,8 +232,6 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
         PlayerStatus state = nativeCameras
             ? query is null ? new("等待连续路线与测速探头投影。", "Waiting for a continuous route and camera projections.")
                 : new("测速预警按已确认路线运行。", "Camera warnings use the confirmed route.")
-            : nearby.Cameras.Count > 0 && nearby.Cameras.All(c => c.NonEnforcing)
-            ? new("附近探头识别运行中；当前目标均按配置暂记不测速，不播报预警。", "Nearby camera detection active; all targets are configured as non-enforcing.")
             : nearby.Cameras.Any(c => c.DirectionVerified)
             ? new("预警运行中；已校准目标按路线预警，未校准目标仅作500米接近提醒。", "Warnings active; calibrated cameras use route matching, uncalibrated cameras use 500 m approach alerts.")
             : new("附近探头识别运行中；未校准目标仅作500米接近提醒。", "Nearby camera detection active; uncalibrated cameras use 500 m approach alerts.");

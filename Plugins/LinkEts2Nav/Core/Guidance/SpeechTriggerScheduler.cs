@@ -16,6 +16,7 @@ public sealed class SpeechTriggerScheduler
         foreach(var key in consumed.Where(p=>p.Key.Source==source&&ids.Contains(p.Value.EventId)).Select(p=>p.Key).ToArray())
             consumed.Remove(key);
     }
+    internal void ResumeAfterFerry(string nextSession) => session = nextSession;
     public void Reset(){consumed.Clear();session=null;}
 
     /// <summary>Only pending, active plans are prepared. Trigger-time speed never removes audio preparation.</summary>

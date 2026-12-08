@@ -220,7 +220,7 @@ internal static class ReplayCommand
                     archives = plan?.ArchivePaths.Select(Path.GetFileName), mods = plan?.ModPaths.Select(Path.GetFileName),
                     sectors = resource.SelectMany(frame => frame.Row.Sectors ?? []).Distinct().OrderBy(sector => sector.X).ThenBy(sector => sector.Z),
                     cameras = resource.SelectMany(frame => frame.Row.Cameras ?? []).GroupBy(camera => camera.Id)
-                        .Select(group => new { id = group.Key, calibrated = group.Any(camera => camera.DirectionVerified && !camera.NonEnforcing) })
+                        .Select(group => new { id = group.Key, calibrated = group.Any(camera => camera.DirectionVerified) })
                         .OrderBy(camera => camera.id, StringComparer.Ordinal)
                 };
             })

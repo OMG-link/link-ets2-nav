@@ -131,7 +131,7 @@ public sealed class NavPlugin : Plugin
         using var source = new Ets2LaGameDataSource(Events.Current);
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
         bool navigationOnly = standalone || (AppContext.TryGetSwitch("LinkEts2Nav.NavigationOnly", out bool enabled) && enabled);
-        (string Resource,string? Session,DateTimeOffset ReceivedAt)? lastScanSample=null;
+        (string Resource,string? Session,DateTimeOffset ReceivedAt,long PlanVersion)? lastScanSample=null;
         var logOutput = new NavigationLogReporter();
         await using var speechUsage=new SpeechUsageStore(Path.Combine(AppContext.BaseDirectory,"Cache","LinkEts2Nav","SpeechUsage"),
             message=>logOutput.Event(message,DateTimeOffset.UtcNow),
@@ -166,14 +166,12 @@ public sealed class NavPlugin : Plugin
         void PublishStatus(DateTimeOffset now, PlayerStatus status, GameDataSnapshot data, bool isWarning = false)
             => Publish(new(now, status.Text, data.RouteAvailability.ToString(), 0, []) { DiagnosticState = status.Diagnostic }, isWarning);
 
-        var calibrations = CameraCalibrationSet.Empty;
-        var calibrationPath = Path.Combine(AppContext.BaseDirectory, "Settings", "LinkEts2Nav.CameraCalibrations.json");
-        var calibrationCheck = DateTimeOffset.MinValue;
         BackgroundMapScanner? mapScanner = null;
         guidance.JourneyEstimateProvider=data=>mapScanner?.Capture().Estimate(data.Route);
         string[] gameLog = [];
         long resourceVersion = 0;
         long observedScanRevision = 0;
+        bool mapWasLoaded = false;
         Installation? installation = null;
         Installation? checkedInstallation = null;
         TruckLib.ScsMap.Map? installationMap = null;
@@ -187,7 +185,9 @@ public sealed class NavPlugin : Plugin
         {
             if (mapScanner is not { } previousScanner) return false;
 
-            hostSession.UnloadMap(previousScanner);
+            if (mapWasLoaded) hostSession.UnloadMap(previousScanner);
+            else source.Store.ResetMapState();
+            mapWasLoaded = false;
             SpeechRouteSimulation.Current = null;
             mapScanner = null;
             installation = null;
@@ -221,14 +221,6 @@ public sealed class NavPlugin : Plugin
                 if (!data.IsVehicleUsable) speech?.ClearPlan();
                 logOutput.ReportFines(source.Store.DrainFines(), data.DroppedFineCount, now);
                 logOutput.ReportCurrentLimit(data, now);
-                if (now >= calibrationCheck)
-                {
-                    calibrationCheck = now.AddSeconds(5);
-                    calibrations = CameraCalibrationSet.Load(calibrationPath);
-                    logOutput.Change("calibration", calibrations.Count == 0
-                        ? "No configured non-enforcing camera exceptions. Configuration: " + calibrationPath
-                        : $"Loaded {calibrations.Count} camera resource records for exception matching.", now);
-                }
                 var currentInstallation = currentGame();
                 if (currentInstallation is null || currentInstallation.Type != GameType.EuroTruckSimulator2 || (!standalone && !currentInstallation.IsParsed))
                 {
@@ -264,15 +256,14 @@ public sealed class NavPlugin : Plugin
                         else
                         {
                             string nextSignature = mount.Signature;
-                            mapScanner ??= new BackgroundMapScanner(cancellationToken: token);
                             if (!ReferenceEquals(installation, currentInstallation) || nextSignature != signature || !ReferenceEquals(installationMap, hostMap))
                             {
-                                hostSession.ChangeMapSource(mapScanner);
-                                data = source.Capture();
-                                now = DateTimeOffset.UtcNow;
-                                lastScanSample = null;
-                                observedScanRevision = 0;
-                                scanBusySince = DateTimeOffset.MinValue;
+                                if (await ReleaseMapAsync(now))
+                                {
+                                    data = source.Capture();
+                                    now = DateTimeOffset.UtcNow;
+                                }
+                                mapScanner = new BackgroundMapScanner(cancellationToken: token);
                                 logOutput.ResetTargets((standalone ? "Preparing navigation map: " : "Preparing to reuse the host map and load missing nearby objects: ") + currentInstallation.Path, now);
                                 gameLog = log;
                                 resourceVersion++;
@@ -290,10 +281,12 @@ public sealed class NavPlugin : Plugin
                     }
                     if (sessionChanged)
                         logOutput.ResetTargets(sessionChangeNotice, now);
-                    mapScanner.ObserveRoute(data.NavigationRoute.GeometryGeneration);
                     var preparation = mapScanner.AdoptReady();
                     if (preparation.IsPrepared)
+                    {
+                        mapWasLoaded = true;
                         logOutput.Change("map-preparation", standalone?"Nearby navigation data is ready.":"Global map preparation completed.", now);
+                    }
                     else if (preparation.Error is not null)
                         logOutput.Change("map-preparation", "Global map preparation failed; will retry: " + preparation.Error, now, isWarning: true);
                     if (mapScanner.Prepare(new(resourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -321,7 +314,7 @@ public sealed class NavPlugin : Plugin
                         ? "Map scan coverage: 1100 m nearby and "+(MapScanCoverage.LookaheadMeters/1000).ToString(System.Globalization.CultureInfo.InvariantCulture)+" km ahead on the game route; nearby map preparation has priority."
                         : "Map scan coverage: 1100 m nearby; no valid route.", now);
                     var position = new Vector3((float)vehicle.X, (float)vehicle.Y, (float)vehicle.Z);
-                    var scanSample=(resourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),data.SessionId,vehicle.ReceivedAt);
+                    var scanSample=(resourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),data.SessionId,vehicle.ReceivedAt,guidance.RoutePlanVersion);
                     if(lastScanSample!=scanSample)
                     {
                     lastScanSample=scanSample;
@@ -329,8 +322,8 @@ public sealed class NavPlugin : Plugin
                         data.SessionId, currentInstallation.Path, gameLog, position) {
                         HostMap = installationMap,
                         UseNavigationIndex = standalone,
-                        Route = data.RouteAvailability == RouteAvailability.Available ? data.Route : null,
-                        RouteGeneration=data.NavigationRoute.GeometryGeneration,
+                        Route = guidance.CurrentRoute.Availability == RouteAvailability.Available ? guidance.CurrentRoute.CurrentSnapshot : null,
+                        RouteGeneration=guidance.CurrentRoute.GeometryGeneration,
                         NavigationRemainingMeters = vehicle.NavigationDistanceRemainingMeters }, now))
                         logOutput.ScanStarted(position, now);
                     }
@@ -370,16 +363,15 @@ public sealed class NavPlugin : Plugin
                         continue;
                     }
                     token.ThrowIfCancellationRequested();
-                    mapScanner.ObserveRoute(latest.NavigationRoute.GeometryGeneration);
                     var frameTime = DateTimeOffset.UtcNow;
+                    if (GuidanceCoordinator.IsPositionUsable(latest,frameTime)) guidance.BeginFrame();
                     hostSession.Observe(latest, frameTime, mapScanner);
-                    var calibrated = nearby with { Cameras = nearby.Cameras.Select(calibrations.ApplyNative).ToArray() };
-                    var diagnostic=navigation.ProcessFrame(latest,calibrated,frameTime);
+                    var diagnostic=navigation.ProcessFrame(latest,nearby,frameTime);
                     source.Store.ExpectFerry(navigation.ExpectedFerry);
-                    diagnostic=diagnostic with{TrafficLight=trafficLightReminder.Process(latest,calibrated,diagnostic.Navigation!,frameTime)};
+                    diagnostic=diagnostic with{TrafficLight=trafficLightReminder.Process(latest,nearby,diagnostic.Navigation!,frameTime)};
                     guidance.Tick(latest,frameTime);
                     diagnostic=diagnostic with{Guidance=guidance.Diagnostic};
-                    motionTrace?.Record(latest, calibrated, diagnostic, signature, currentInstallation.Path);
+                    motionTrace?.Record(latest, nearby, diagnostic, signature, currentInstallation.Path);
                     if (latest.Vehicle is { Paused: true })
                         diagnostic = diagnostic with { State = "附近地图已准备；游戏已暂停，预警暂挂。", DiagnosticState = "Nearby map ready; game paused, warnings suspended." };
                     if (scan.IsScanning && now - scanBusySince >= TimeSpan.FromSeconds(1)

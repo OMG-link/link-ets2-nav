@@ -11,62 +11,78 @@ internal sealed class TollApproachGuidance
 {
     internal const string Source = "toll-approach";
     private sealed record Passage(int Visit, double Entry, double Exit, TollRoutePassage Graph);
-    private sealed record Notice(string VisitKey, (ulong Prefab, ulong Entry) Entrance, NavigationManeuver Action);
+    private sealed record Notice(long Ordinal, RouteEdge Reference, double GateStation, NavigationManeuver Action);
+    private sealed record TrackedNotice(Notice Notice, IReadOnlyList<SpeechSequence> Sequences);
     private readonly Dictionary<string, NavigationEventPlanner> speech = new(StringComparer.Ordinal);
     private readonly ConditionalWeakTable<RouteComponent, Passage[]> plans = new();
-    private IReadOnlyList<Notice> previousNotices = [];
+    private readonly Dictionary<string, TrackedNotice> tracked = new(StringComparer.Ordinal);
     private TollGateMap? gates;
-    private GuidanceSourcePlan? previous;
+    private long? continuity;
 
     public IReadOnlyList<NavigationManeuver> Update(GuidanceCoordinator guidance, GameDataSnapshot data,
         NavigationRouteState route, TollGateMap map, RouteReferenceProjection player, Vector3 heading,
-        IReadOnlyList<NavigationManeuver>? precedingActions = null, double? initialBoundary = null)
+        IReadOnlyList<NavigationManeuver>? precedingActions = null, double? initialBoundary = null,
+        Action<MapQueryIssue>? reportMapIssue = null)
     {
+        if (continuity != route.ContinuityGeneration)
+        {
+            Reset();
+            continuity = route.ContinuityGeneration;
+        }
         if (!ReferenceEquals(gates, map))
         {
             gates = map;
             plans.Clear();
         }
-        if (!map.HasGates)
-        {
-            guidance.Suspend(Source);
-            return [];
-        }
         var component = player.Structure.Route as RouteComponent
             ?? throw new NavigationContractException("Toll guidance requires a confirmed SDK route passage.");
-        var candidates = Find().ToArray();
-        var notices = candidates.Select(candidate =>
-        {
-            var known = previousNotices.FirstOrDefault(prior => prior.VisitKey == candidate.VisitKey);
-            // A reroute can renumber SDK visits while leaving the same approaching gate in place.
-            if (known is null && candidates.Count(other => other.Entrance == candidate.Entrance) == 1)
-            {
-                var matches = previousNotices.Where(prior => prior.Entrance == candidate.Entrance
-                    && Math.Abs(prior.Action.DistanceMeters - candidate.Action.DistanceMeters) <= NavigationPrompts.MaximumPreviewDistanceMeters).Take(2).ToArray();
-                if (matches.Length == 1) known = matches[0];
-            }
-            return known is null ? candidate : candidate with { Action = candidate.Action with { Id = known.Action.Id } };
-        }).ToArray();
+        long playerOrdinal = VisitOrdinal(player.Visit);
+        var notices = Find().ToArray();
         var confirmed = notices.Select(notice => notice.Action).ToArray();
-        if (confirmed.Length == 0)
-        {
-            Withdraw(guidance);
-            return confirmed;
-        }
         var actions = (precedingActions ?? []).Concat(confirmed).OrderBy(action => action.DistanceMeters).ToArray();
         var planning = new List<NavigationActionPlanning>();
-        var sequences = confirmed.SelectMany(PlanSpeech).ToArray();
-        var active = sequences.Select(sequence => sequence.Id).ToHashSet(StringComparer.Ordinal);
-        var plan = new GuidanceSourcePlan(Source, data.SessionId, data.Route.Revision, 0, true,
-            data.Vehicle!.ReceivedAt, sequences)
+        var sequences = new List<SpeechSequence>();
+        var current = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var notice in notices)
         {
-            ActionPlanning = planning,
-            ReplacedSequenceIds = previous?.Sequences.Select(sequence => sequence.Id).Where(id => !active.Contains(id)).ToArray() ?? []
-        };
-        guidance.Publish(plan);
-        previous = plan;
-        previousNotices = notices;
+            var active = PlanSpeech(notice.Action).ToArray();
+            if (active.Length > 0)
+            {
+                tracked[notice.Action.Id] = new(notice,active);
+                sequences.AddRange(active);
+            }
+            else if (tracked.TryGetValue(notice.Action.Id,out var prior))
+                tracked[notice.Action.Id] = prior with {Notice=notice};
+            current.Add(notice.Action.Id);
+        }
+        foreach (var (id, prior) in tracked.ToArray())
+        {
+            if (current.Contains(id) || !Passed(prior.Notice)) continue;
+            foreach (var series in prior.Sequences)
+                sequences.Add(new(series.Id,series.End,series.Events,[],ended:true));
+            tracked.Remove(id);
+            speech.Remove(id);
+        }
+        if (confirmed.Length == 0 && sequences.Count == 0)
+            guidance.Suspend(Source);
+        else
+            guidance.Publish(new(Source,data.SessionId,data.Route.Revision,0,true,data.Vehicle!.ReceivedAt,sequences)
+                {ActionPlanning=planning});
         return confirmed;
+
+        long VisitOrdinal(int visit) => route.FirstNodeOrdinal + component.SourceNodeIndices[visit];
+
+        bool Passed(Notice notice)
+        {
+            if (playerOrdinal != notice.Ordinal) return playerOrdinal > notice.Ordinal;
+            var reference = component[player.Visit];
+            // A station can only be compared to progress on the same directed reference.
+            return NativeRoadKey.Of(reference) == NativeRoadKey.Of(notice.Reference)
+                && (ReferenceEquals(reference.Points,notice.Reference.Points)
+                    || reference.Points.SequenceEqual(notice.Reference.Points))
+                && reference.SegmentStarts.SequenceEqual(notice.Reference.SegmentStarts)
+                && player.SegmentAlong > notice.GateStation + .0001;
+        }
 
         IEnumerable<SpeechSequence> PlanSpeech(NavigationManeuver maneuver)
         {
@@ -106,7 +122,8 @@ internal sealed class TollApproachGuidance
 
         IEnumerable<Notice> Find()
         {
-            foreach (var passage in plans.GetValue(component, candidate => Build(candidate, map)))
+            if (!map.HasGates && !map.HasDependencies) yield break;
+            foreach (var passage in plans.GetValue(component, candidate => Build(candidate,map,reportMapIssue)))
             {
                 if (passage.Visit < player.Visit || player.Along > passage.Exit) continue;
                 double? remaining = passage.Visit > player.Visit
@@ -114,36 +131,26 @@ internal sealed class TollApproachGuidance
                     : passage.Graph.RemainingOnReference(player.SegmentAlong, player.VehiclePosition, heading);
                 if (remaining is not > 0) continue;
                 var edge = component[passage.Visit];
-                long visit = route.FirstNodeOrdinal + component.SourceNodeIndices[passage.Visit];
+                long visit = VisitOrdinal(passage.Visit);
                 string id = FormattableString.Invariant($"toll:{passage.Graph.PrefabUid:X16}:{edge.StartNodeUid:X16}:{visit}:{route.ContinuityGeneration}");
-                yield return new(id, (passage.Graph.PrefabUid, edge.StartNodeUid),
+                double station = remaining.Value + player.Along - passage.Entry;
+                yield return new(visit,edge,station,
                     new(id, ManeuverKind.ApproachTollGate, remaining.Value, edge.Id, edge.Id)
                     { EntryDistanceMeters = passage.Entry - player.Along, EndDistanceMeters = remaining });
             }
         }
     }
 
-    public void Withdraw(GuidanceCoordinator guidance)
-    {
-        if (previous is not { } plan) return;
-        guidance.Publish(plan with
-        {
-            Active = false, Sequences = [], ActionPlanning = [], ReplacedSequenceIds = plan.Sequences.Select(sequence => sequence.Id).ToArray()
-        });
-        previous = null;
-        previousNotices = [];
-    }
-
     public void Reset()
     {
-        previous = null;
-        previousNotices = [];
+        tracked.Clear();
         speech.Clear();
         gates = null;
+        continuity = null;
         plans.Clear();
     }
 
-    private static Passage[] Build(RouteComponent component, TollGateMap map)
+    private static Passage[] Build(RouteComponent component, TollGateMap map,Action<MapQueryIssue>? reportMapIssue)
     {
         var result = new List<Passage>();
         double offset = 0;
@@ -151,8 +158,12 @@ internal sealed class TollApproachGuidance
         {
             var edge = component[visit];
             double end = offset + RouteGeometry.Length(edge);
-            if (TollRoutePassage.Build(edge, map) is {} passage)
-                result.Add(new(visit, offset, end, passage));
+            if (edge.LanePaths.FirstOrDefault()?.NativeGeometry is { } geometry)
+            {
+                if (map.Dependency(geometry.PrefabUid) is { } missing) reportMapIssue?.Invoke(missing);
+                else if (map.HasGates && TollRoutePassage.Build(edge,map,reportMapIssue) is {} passage)
+                    result.Add(new(visit, offset, end, passage));
+            }
             offset = end;
         }
         return result.ToArray();

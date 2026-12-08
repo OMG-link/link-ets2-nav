@@ -251,7 +251,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         IReadOnlyList<NavigationManeuver> tolls = [];
         if (projection is { } tollPlayer)
             tolls = tollApproach.Update(Coordinator, data, stable, nearby.TollGates,
-                tollPlayer, vehicle.ForwardDirection, upcoming, componentEnd - along);
+                tollPlayer, vehicle.ForwardDirection, upcoming, componentEnd - along, paths.ReportMapIssue);
         else Coordinator.Timeline.Suspend(TollApproachGuidance.Source);
         var tollExits = tolls.Select(toll => (toll.Id, End: playerAlong + toll.DistanceMeters)).ToArray();
         bool tollConstraintsChanged = publishedTollExits.Length != tollExits.Length

@@ -50,14 +50,14 @@ public sealed class TrafficSignalBinder
         bool routed=game.RouteAvailability==RouteAvailability.Available;
         if(!routed&&game.RouteAvailability!=RouteAvailability.None){reason="Route state is ambiguous";return null;}
         if(!routed)PrepareUnroutedApproach(nearby);
-        var selected=routed?navigation.LaneRoute?.Sections.Select(s=>s.Path).ToArray()??[]:
+        var selected=routed?navigation.ReferenceLanes?.Select(s=>s.Path).ToArray()??[]:
             throughTraffic!.Edges.SelectMany(p=>p.LanePaths).ToArray();
         (PrefabLanePath Path,TrafficSignalControl Control,double? Distance)[] Waiting(IEnumerable<PrefabLanePath> lanes)
             =>lanes.Select(path=>(Path:path,Control:First(path,nearby.TrafficSignals)))
             .Where(p=>p.Control is not null).Select(p=>(p.Path,Control:p.Control!,Distance:WaitingDistance(p.Control!,position,vehicle.ForwardDirection)))
             .Where(p=>p.Distance is not null).OrderBy(p=>p.Distance).ToArray();
         var candidates=Waiting(selected);
-        if(candidates.Length==0&&routed&&navigation.LaneRoute is {} route)
+        if(candidates.Length==0&&routed&&navigation.ReferenceLanes is {} route)
             candidates=Waiting(ParallelApproaches(route,nearby));
         if(candidates.Length==0)return null;
         var closest=candidates[0];
@@ -81,9 +81,9 @@ public sealed class TrafficSignalBinder
         reason="Bound the unavoidable signal group";
         return new(closest.Control,matches.MaxBy(s=>s.PhaseRemaining)!,game.TrafficSignals.ReceivedAt,closest.Distance!.Value);
     }
-    private static IEnumerable<PrefabLanePath> ParallelApproaches(LaneNavigationPlan route,NearbyMapSnapshot nearby)
+    private static IEnumerable<PrefabLanePath> ParallelApproaches(IReadOnlyList<LaneRouteSection> route,NearbyMapSnapshot nearby)
     {
-        foreach(var section in route.Sections)
+        foreach(var section in route)
         {
             var planned=section.Path;
             if(First(planned,nearby.TrafficSignals) is not {} control)continue;
@@ -209,7 +209,7 @@ public sealed class TrafficLightReminderRuntime
         if(guidance.IsJourneyEndFrame(data))return new("The journey ended in this sample");
         string reason="Waiting for vehicle and signal group data";
         var selected=GuidanceCoordinator.IsPositionUsable(data,now)
-            &&(data.RouteAvailability!=RouteAvailability.Available||navigation.LaneRoute is not null)
+            &&(data.RouteAvailability!=RouteAvailability.Available||navigation.ReferenceLanes is not null)
             ?binder.Match(data,map,navigation,out reason):null;
         var decision=policy.Update(data,selected,now,reason);
         if(decision.NoticeId is {} id)guidance.Notify(Source, data.SessionId, new(id, Cue.Text) { Content = Cue.Content });

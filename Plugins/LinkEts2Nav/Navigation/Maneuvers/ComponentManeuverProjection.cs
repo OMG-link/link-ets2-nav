@@ -4,7 +4,12 @@ using LinkEts2Nav.Map;
 namespace LinkEts2Nav.Core;
 
 public sealed record ComponentManeuverProjectionResult(IReadOnlyList<NavigationManeuver> Actions,
-    IReadOnlyList<MapQueryIssue> Issues,IReadOnlyList<NavigationUnresolvedSpan> Unresolved);
+    IReadOnlyList<MapQueryIssue> Issues,IReadOnlyList<NavigationUnresolvedSpan> Unresolved)
+{
+    internal ConfirmedSilentMerge? SilentMerge { get; init; }
+}
+
+internal sealed record ConfirmedSilentMerge(ComponentBoundary Boundary,NavigationManeuver Action);
 
 /// <summary>Maps static component facts onto one concrete route visit. It never reclassifies priority or lane survival.</summary>
 public static class ComponentManeuverProjection
@@ -12,7 +17,13 @@ public static class ComponentManeuverProjection
     /// <summary>Direction-bearing actions require the actual selected lane outcome. Main and Natural actions do not consume a turn.</summary>
     public static ComponentManeuverProjectionResult Build(IReadOnlyList<RouteEdge> route,int visit,
         IReadOnlyList<ComponentPassageContinuity> entryFacts,IReadOnlyList<ComponentPassageContinuity> exitFacts,PrefabLanePath? selectedPath=null)
+        =>Build(route,visit,entryFacts,exitFacts,selectedPath,null);
+
+    internal static ComponentManeuverProjectionResult Build(IReadOnlyList<RouteEdge> route,int visit,
+        IReadOnlyList<ComponentPassageContinuity> entryFacts,IReadOnlyList<ComponentPassageContinuity> exitFacts,
+        PrefabLanePath? selectedPath,ConfirmedSilentMerge? previousMerge)
     {
+        ConfirmedSilentMerge? silentMerge=null;
         var actions=new List<NavigationManeuver>();var issues=new List<MapQueryIssue>();var unresolved=new List<NavigationUnresolvedSpan>();
         var offsets=new double[route.Count+1];for(int i=0;i<route.Count;i++)offsets[i+1]=offsets[i]+RouteGeometry.Length(route[i]);
         var edge=route[visit];
@@ -31,10 +42,10 @@ public static class ComponentManeuverProjection
         if(!WaitFor(departures.Concat(forkAlternatives).Distinct(),Math.Max(exitAction,confirmedMergeEnd??exitAction)))
             foreach(var fact in departures)Add(fact,true);
         var projected=actions.GroupBy(a=>(Series:a.SpeechSequenceId??a.Id,Start:a.SpeechSequenceStartDistanceMeters))
-            .Select(group=>group.OrderBy(a=>a.DistanceMeters).First() with
+            .Select(group=>group.Count()==1?group.First():group.OrderBy(a=>a.DistanceMeters).First() with
             {DistanceMeters=group.Min(a=>a.DistanceMeters),EndDistanceMeters=group.Max(a=>a.EndDistanceMeters)})
             .OrderBy(a=>a.DistanceMeters).ToArray();
-        return new(projected,issues,unresolved);
+        return new(projected,issues,unresolved){SilentMerge=silentMerge};
 
         bool WaitFor(IEnumerable<ComponentPassageContinuity> facts,double start)
         {
@@ -66,13 +77,21 @@ public static class ComponentManeuverProjection
                 var selectedEnd=selectedPath is null?fact.LifecycleEnd:fact.Lanes.Single(lane=>
                     lane.EntryOrder==selectedPath.EntryOrder&&lane.ExitOrder==selectedPath.ExitOrder
                     &&lane.CurveIndices.SequenceEqual(selectedPath.CurveIndices)).LifecycleEnd;
-                if(Locate(selectedEnd,false) is not {} passageEnd)
-                    throw new NavigationContractException($"Unprioritized merge {edge.Id} lacks the selected lane's downstream boundary.");
-                actions.Add(new($"merge-without-main:{edge.Id}",ManeuverKind.Merge,offsets[visit],edge.Id,edge.Id)
+                string mergeId=$"merge-without-main:{edge.Id}";
+                if(previousMerge is not null&&previousMerge.Boundary==selectedEnd
+                    &&previousMerge.Action.Id==mergeId&&previousMerge.Action.DistanceMeters==offsets[visit])
+                    silentMerge=previousMerge;
+                else
                 {
-                    JunctionId=$"prefab:{fact.PrefabUid:X16}",JunctionKind=NavigationJunctionKind.Ramp,
-                    EntryDistanceMeters=offsets[visit],EndDistanceMeters=passageEnd,AnnouncementMode=NavigationAnnouncementMode.SilentPassage
-                });
+                    if(selectedEnd is null||Locate(selectedEnd,false) is not {} passageEnd)
+                        throw new NavigationContractException($"Unprioritized merge {edge.Id} lacks the selected lane's downstream boundary.");
+                    silentMerge=new(selectedEnd,new(mergeId,ManeuverKind.Merge,offsets[visit],edge.Id,edge.Id)
+                    {
+                        JunctionId=$"prefab:{fact.PrefabUid:X16}",JunctionKind=NavigationJunctionKind.Ramp,
+                        EntryDistanceMeters=offsets[visit],EndDistanceMeters=passageEnd,AnnouncementMode=NavigationAnnouncementMode.SilentPassage
+                    });
+                }
+                actions.Add(silentMerge.Action);
                 return;
             }
             // Group priority does not overwrite the selected lane's local death.

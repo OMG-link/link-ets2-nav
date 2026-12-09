@@ -91,6 +91,7 @@ public sealed partial class ComponentContinuityTests
         Frame(complete,false);
         Assert.DoesNotContain(queued,q=>q.EventId.StartsWith("component:",StringComparison.Ordinal));
         var resolved=Frame(complete,true);
+        Assert.Equal([0],runtime.RebuiltManeuverVisits);
         Assert.Equal(!decelerationLane,resolved.Upcoming.Any(m=>m.Kind==ManeuverKind.ChooseLanes));
         Assert.Equal(!decelerationLane,queued.Any(q=>q.EventId.StartsWith("component:",StringComparison.Ordinal)));
 

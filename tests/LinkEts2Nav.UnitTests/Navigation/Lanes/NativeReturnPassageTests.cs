@@ -74,7 +74,7 @@ public sealed partial class NativeReturnPassageTests
             var input=new GameDataSnapshot(truck,sdk,availability,session,true){NavigationRoute=navigation};
             return runtime.Process(input,window,now);
         }
-        static int Lane(NavigationDiagnostic result)=>Assert.Single(result.LaneRoute!.Sections).Path.EntryLane;
+        static int Lane(NavigationDiagnostic result)=>Assert.Single(result.ReferenceLanes!).Path.EntryLane;
         Assert.Equal(0,Lane(Drive(new(32,0,-5),"first")));
         Assert.Equal(0,Lane(Drive(new(2,0,-30),"first")));
         Assert.Equal(0,Lane(Drive(new(2,0,-30),"second")));

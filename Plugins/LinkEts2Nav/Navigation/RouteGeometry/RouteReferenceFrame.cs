@@ -12,16 +12,29 @@ internal sealed class RouteReferenceStructure
     private readonly RouteEdge?[] sampled;
     internal IReadOnlyList<RouteEdge> Route { get; }
     internal IReadOnlyList<double> Starts { get; }
+    internal IReadOnlyList<LaneRouteSection> Lanes { get; }
     internal IReadOnlyList<long>? UnavoidableVisits { get; }
 
-    internal RouteReferenceStructure(IReadOnlyList<RouteEdge> route, IReadOnlyList<long>? unavoidableVisits = null)
+    internal RouteReferenceStructure(IReadOnlyList<RouteEdge> route,IReadOnlyList<long>? unavoidableVisits=null,RouteReferenceStructure? previous=null)
     {
         Route = route;
         UnavoidableVisits = unavoidableVisits;
         sampled = new RouteEdge[route.Count];
         var starts = new double[route.Count + 1];
-        for (int i = 0; i < route.Count; i++) starts[i + 1] = starts[i] + RouteGeometry.Length(route[i]);
+        int prefix=0;
+        if(previous is not null)
+            while(prefix<route.Count&&prefix<previous.Route.Count&&(ReferenceEquals(route[prefix],previous.Route[prefix])
+                ||ReferenceEquals(route[prefix].Points,previous.Route[prefix].Points)
+                    &&route[prefix].SegmentStarts.SequenceEqual(previous.Route[prefix].SegmentStarts)))
+            {
+                starts[prefix+1]=previous.Starts[prefix+1];
+                sampled[prefix]=previous.sampled[prefix];
+                prefix++;
+            }
+        for(int i=prefix;i<route.Count;i++)starts[i+1]=starts[i]+RouteGeometry.Length(route[i]);
         Starts = starts;
+        Lanes = Array.AsReadOnly(route.Select((edge,visit)=>(edge,visit)).Where(item=>item.edge.ReferenceLane is not null)
+            .Select(item=>new LaneRouteSection(item.edge.Id,item.edge.ReferenceLane!,item.visit)).ToArray());
     }
 
     internal RouteReferenceProjection? Project(int? visit, Vector3 position)
@@ -38,9 +51,10 @@ internal sealed class RouteReferenceStructure
         if (edge.LanePaths.Count != 0)
         {
             var lane = edge.LanePaths.MinBy(lane => lane.LengthMeters)!;
-            if (ReferenceEquals(edge.Points, lane.Points) && edge.SegmentStarts.SequenceEqual(lane.SegmentStarts)) return edge;
-            return lane.NativeGeometry is not null ? PrefabPathGeometry.WithReferenceLane(edge, lane)
-                : edge with { Points = lane.Points, SegmentStarts = lane.SegmentStarts };
+            var reference = ReferenceEquals(edge.Points,lane.Points)&&edge.SegmentStarts.SequenceEqual(lane.SegmentStarts)
+                ?edge:lane.NativeGeometry is not null?PrefabPathGeometry.WithReferenceLane(edge,lane)
+                :edge with{Points=lane.Points,SegmentStarts=lane.SegmentStarts};
+            return reference with{ReferenceLane=lane};
         }
         if (nearby.Data is { } data && ulong.TryParse(edge.Id, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ulong uid)
             && nearby.Map.MapItems.GetValueOrDefault(uid) is Road road)

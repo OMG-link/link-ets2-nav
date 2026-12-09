@@ -16,14 +16,22 @@ public static class RoundaboutRouteAdapter
 
     internal static IReadOnlyList<RoundaboutRouteRange> Build(IReadOnlyList<RouteEdge> route,
         IReadOnlyDictionary<ulong,RoundaboutStructure> annotations,IReadOnlyList<int> sourceNodeIndices,
-        long firstNodeOrdinal,Func<ulong,Vector3?>? mapNodePosition)
+        long firstNodeOrdinal,Func<ulong,Vector3?>? mapNodePosition,
+        int startVisit=0,IReadOnlyList<RoundaboutRouteRange>? previous=null,IReadOnlyList<double>? referenceStarts=null,IReadOnlySet<int>? recheckVisits=null)
     {
         ValidateSourceNodes(route,sourceNodeIndices);
-        var result = new List<RoundaboutRouteRange>();
-        var offsets=new double[route.Count+1];
-        for(int i=0;i<route.Count;i++)offsets[i+1]=offsets[i]+RouteGeometry.Length(route[i]);
-        for (int i = 0; i < route.Count; i++)
+        var result = previous?.Where(range=>range.EndVisitIndexExclusive<=startVisit).ToList()??[];
+        var offsets=referenceStarts??Offsets(route);
+        var retained=recheckVisits is null?null:previous?.Where(range=>
+            !recheckVisits.Any(range.ContainsVisit)).ToDictionary(range=>range.StartVisitIndex);
+        for (int i = startVisit; i < route.Count; i++)
         {
+            if(retained?.GetValueOrDefault(i) is {} existing)
+            {
+                result.Add(existing);
+                i=existing.EndVisitIndexExclusive-1;
+                continue;
+            }
             if (!TryOwner(route[i], out ulong uid) || !annotations.TryGetValue(uid, out var ring))
                 continue;
             int last = i;
@@ -34,6 +42,13 @@ public static class RoundaboutRouteAdapter
             i = last;
         }
         return result;
+    }
+
+    private static double[] Offsets(IReadOnlyList<RouteEdge> route)
+    {
+        var offsets=new double[route.Count+1];
+        for(int i=0;i<route.Count;i++)offsets[i+1]=offsets[i]+RouteGeometry.Length(route[i]);
+        return offsets;
     }
 
     private static RoundaboutRouteRange BuildRange(IReadOnlyList<RouteEdge> route, RoundaboutStructure ring,

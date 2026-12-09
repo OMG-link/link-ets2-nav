@@ -32,12 +32,19 @@ public sealed partial class WrapperRoundaboutProgressTests
         var first=runtime.Process(Data(90),nearby,now);int structures=runtime.StructureBuildCount,plans=runtime.EventPlanBuildCount;
         stable=stable.Accept(RouteSnapshot.Parse(host.Skip(hostCut),now));
         // At the shared endpoint both the trimmed approach and the ring lane fit the vehicle.
-        var same=runtime.Process(Data(appendTail ? 110 : 90),nearby,now);
+        var publishedMap=new TruckLib.ScsMap.Map();
+        foreach(var node in map.Nodes)publishedMap.Nodes.Add(node.Key,node.Value);
+        foreach(var item in map.MapItems)publishedMap.MapItems.Add(item.Key,item.Value);
+        Road.Add(publishedMap,new(1000,0,1000),new(1100,0,1000),default);
+        var published=nearby with{Map=publishedMap,PrefabPaths=[passage with{Points=passage.Points.ToArray()}]};
+        var same=runtime.Process(Data(appendTail ? 110 : 90),published,now);
+        if(!appendTail)Assert.Empty(runtime.CheckedSdkPassages);
         Assert.Equal(1,stable.FirstNodeOrdinal + stable.CurrentNodeIndex);
         if (appendTail)
         {
             Assert.True(runtime.StructureBuildCount > structures);
-            Assert.NotNull(same.LaneRoute);
+            Assert.Equal([1],runtime.CheckedSdkPassages);
+            Assert.NotNull(same.ReferenceLanes);
             var originalExit = Assert.Single(first.Upcoming, a => a.Kind == ManeuverKind.ExitRoundabout);
             Assert.Equal(originalExit.Id, Assert.Single(same.Upcoming, a => a.HasSdkVisitIdentity).Id);
         }
@@ -102,11 +109,20 @@ public sealed partial class WrapperRoundaboutProgressTests
         var stable=NavigationRouteState.Empty.Accept(full);var runtime=new NavigationRuntime(log:logs.Add);
         GameDataSnapshot Data(double x)=>new(new(x,0,0,.75,10,300,true,false,1,now),stable.CurrentSnapshot,
             RouteAvailability.Available,"same-session",true){NavigationRoute=stable};
-        Assert.NotNull(runtime.Process(Data(0),nearby,now).LaneRoute);
+        Assert.NotNull(runtime.Process(Data(0),nearby,now).ReferenceLanes);
         runtime.Process(Data(60),nearby,now);
+        var ids=runtime.ReferenceProjection!.PassageIds.ToArray();
+        double along=runtime.ReferenceProjection.Along;
+        var publishedMap=new TruckLib.ScsMap.Map();
+        Road.Add(publishedMap,new(1000,0,1000),new(1100,0,1000),default);
+        nearby=nearby with{Map=publishedMap,PrefabPaths=[pass with{Points=pass.Points.ToArray()},back]};
+        runtime.Process(Data(60),nearby,now);
+        Assert.Equal(ids,runtime.ReferenceProjection!.PassageIds);
+        Assert.Equal(along,runtime.ReferenceProjection.Along);
+        Assert.Empty(runtime.CheckedSdkPassages);
         stable=stable.Accept(RouteSnapshot.Parse(full.Nodes.Skip(2).ToArray(),now));
         Assert.Equal(2,stable.CurrentNodeIndex);
-        Assert.NotNull(runtime.Process(Data(0),nearby,now).LaneRoute);
+        Assert.NotNull(runtime.Process(Data(0),nearby,now).ReferenceLanes);
         runtime.Process(Data(60),nearby,now);
         Assert.Equal(2,logs.Count(l=>l.StartsWith("Navigation instruction")&&l.Contains("\u8fdb\u5165\u73af\u5c9b")));
         Assert.Equal(2,logs.Count(l=>l.StartsWith("Navigation instruction")&&l.Contains("\u9a76\u51fa\u73af\u5c9b")));

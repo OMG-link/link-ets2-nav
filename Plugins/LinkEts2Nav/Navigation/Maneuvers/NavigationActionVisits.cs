@@ -23,6 +23,8 @@ internal sealed class NavigationActionVisit(NavigationManeuver maneuver, string 
     public int? JunctionOrdinal;
     public int Generation;
     public bool BoundaryOnly;
+    internal NavigationManeuver Wording => Maneuver with{DistanceMeters=0,EndDistanceMeters=null,EntryDistanceMeters=null,
+        EntryId="",ExitId="",ApproachInterval=null,SpeechSequenceStartDistanceMeters=null};
 }
 
 /// <summary>Reconciles structural observations with previously identified route visits.</summary>
@@ -39,7 +41,8 @@ internal sealed class NavigationActionVisits
 
     public NavigationActionVisit[] Align(double playerAlong, IReadOnlyList<NavigationManeuver> maneuvers,
         bool replaceRoute, long? sdkRouteGeneration, string source, SpeechTriggerScheduler scheduler,
-        HashSet<string> replacedSequences, IReadOnlyList<NavigationManeuver> passageConstraints)
+        HashSet<string> replacedSequences, IReadOnlyList<NavigationManeuver> passageConstraints,
+        double? reconcileFrom=null,double? reconcileThrough=null)
     {
         // The retained physical entrance anchors one visit even after the SDK
         // truncates its route prefix or selects a different exit. Distinct later
@@ -86,6 +89,14 @@ internal sealed class NavigationActionVisits
         if(replaceRoute)
             foreach(var key in actions.Where(p=>p.Value.Along>playerAlong&&!incoming.Contains(p.Key)).Select(p=>p.Key).ToArray())
                 actions.Remove(key);
+        var withdrawn=new HashSet<string>(StringComparer.Ordinal);
+        if(reconcileFrom is {} from&&reconcileThrough is {} through)
+            foreach(var (key,previous) in actions.Where(pair=>pair.Value.Along>=Math.Max(playerAlong,from)-.0001
+                &&pair.Value.Along<through&&!incoming.Contains(pair.Key)).ToArray())
+            {
+                withdrawn.Add(SequenceId(previous));
+                actions.Remove(key);
+            }
         foreach(var (m,key,start,sdkVisit) in inputs)
         {
             if(!actions.TryGetValue(key,out var state))
@@ -113,6 +124,8 @@ internal sealed class NavigationActionVisits
                     member.EndAlong=playerAlong+end;
             }
         }
+        foreach(string id in withdrawn)
+            if(!actions.Values.Any(visit=>SequenceId(visit)==id))replacedSequences.Add(id);
         var confirmedThrough=inputs.Where(input=>input.Maneuver.IsMainRoadContinuation)
             .Select(input=>actions[input.Key]).ToLookup(visit=>visit.Maneuver.EntryId);
         foreach(var prior in actions.Values.Where(visit=>visit.Maneuver.Kind==ManeuverKind.ChooseLanes))

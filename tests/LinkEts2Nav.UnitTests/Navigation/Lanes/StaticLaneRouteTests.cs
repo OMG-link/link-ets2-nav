@@ -79,8 +79,8 @@ public sealed class StaticLaneRouteTests
         var runtime=new NavigationRuntime();
         var first=runtime.Process(Data(0,100),nearby,now);int builds=runtime.StructureBuildCount;
         var second=runtime.Process(Data(-3.5,300),nearby,now);
-        Assert.NotNull(first.LaneRoute);Assert.Same(first.LaneRoute,second.LaneRoute);
-        Assert.Equal(0,Assert.Single(first.LaneRoute.Sections).Path.EntryOrder);
+        Assert.NotNull(first.ReferenceLanes);Assert.Same(first.ReferenceLanes,second.ReferenceLanes);
+        Assert.Equal(0,Assert.Single(first.ReferenceLanes).Path.EntryOrder);
         Assert.Equal(builds,runtime.StructureBuildCount);
         Assert.Equal(first.Next!.Id,second.Next!.Id);
         Assert.Equal(first.Next.Kind,second.Next.Kind);
@@ -102,7 +102,7 @@ public sealed class StaticLaneRouteTests
         var runtime=new NavigationRuntime();
         runtime.Process(Data(0),nearby,now);
         Assert.Equal(1,runtime.StructureBuildCount);
-        Assert.Null(runtime.Process(Data(1000),nearby,now).LaneRoute);
+        Assert.Null(runtime.Process(Data(1000),nearby,now).ReferenceLanes);
         Assert.Equal(1,runtime.StructureBuildCount);
     }
 }

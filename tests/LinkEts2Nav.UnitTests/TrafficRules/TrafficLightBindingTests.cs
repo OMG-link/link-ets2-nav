@@ -43,7 +43,7 @@ public sealed class TrafficLightBindingTests
         var controls=new List<TrafficSignalControl>{Control(1,z:3.5f)};
         if(actualSignal is {} signal)controls.Add(Control(0,signal));
         var map=Nearby(controls,paths:roads) with{NativeGraph=new(roads)};
-        var navigation=new NavigationDiagnostic("routed"){LaneRoute=new([new(edge.Id,planned,0)],[],true,null)};
+        var navigation=new NavigationDiagnostic("routed"){ReferenceLanes=[new(edge.Id,planned,0)]};
         var selection=new TrafficSignalBinder().Match(Data(),map,navigation,out _);
         Assert.Equal(expected,selection!=null);
         if(expected)Assert.Equal(0,selection!.Control.CurveIndex);
@@ -57,7 +57,7 @@ public sealed class TrafficLightBindingTests
     private static NearbyMapSnapshot Nearby(IEnumerable<TrafficSignalControl> controls,ScsMap? map=null,IReadOnlyList<RouteEdge>? paths=null)
         =>new(map??new(),[],[],[]){TrafficSignals=new(controls),PrefabPaths=paths??[]};
     private static NavigationDiagnostic Navigation(params PrefabLanePath[] paths)=>new("test")
-        {LaneRoute=new(paths.Select((p,i)=>new LaneRouteSection(i.ToString(),p,i)).ToArray(),[],true,null)};
+        {ReferenceLanes=paths.Select((p,i)=>new LaneRouteSection(i.ToString(),p,i)).ToArray()};
 
     [Fact]
     public void NavigationBindsOnlyItsChosenCurveGroupInsteadOfTheNearestLamp()

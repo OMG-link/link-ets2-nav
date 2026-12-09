@@ -96,10 +96,8 @@ try {
             'Unit+Integration' { Join-Path $projectRoot 'tests/Tests.slnx' }
         }
         $timer = [Diagnostics.Stopwatch]::StartNew()
-        if (-not $NoRestore -and -not $NoBuild) {
-            Invoke-Checked dotnet @('restore', $testTarget)
-        }
-        $testArguments = @('test', $testTarget, '-c', $Configuration, '--no-restore', '-p:NavTestBuild=true')
+        $testArguments = @('test', $testTarget, '-c', $Configuration, '-p:NavTestBuild=true')
+        if ($NoRestore) { $testArguments += '--no-restore' }
         if ($NoBuild) { $testArguments += '--no-build' }
         if ($selection.Filter) { $testArguments += @('--filter', $selection.Filter) }
         $total = Invoke-NavTestRun $testArguments

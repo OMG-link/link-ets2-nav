@@ -32,44 +32,70 @@
     <!-- Microsoft.Build.Tasks.Git 10.0.300, via TruckLib SourceLink. -->
     <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-23fw-v26w-5fgq" />
   </ItemGroup>
+  <Target Name="FindMissingNavOverrides" Condition="'@(_NavOverrideOutput)' != ''">
+    <ItemGroup>
+      <_NavMissingOverride Include="@(_NavOverrideOutput)" />
+      <_NavMissingOverride Remove="@(_NavOverrideOutput->Exists())" />
+    </ItemGroup>
+  </Target>
   <Target Name="PrepareNavLocalHost" BeforeTargets="PrepareForBuild"
-          Condition="'$(MSBuildProjectName)' == 'ETS2LA' Or '$(MSBuildProjectName)' == 'ETS2LA.UI' Or '$(MSBuildProjectName)' == 'ETS2LA.Game' Or '$(MSBuildProjectName)' == 'ETS2LA.Networking' Or '$(MSBuildProjectName)' == 'ETS2LA.Backend' Or '$(MSBuildProjectName)' == 'ETS2LA.State' Or '$(MSBuildProjectName)' == 'ETS2LA.Controls' Or '$(MSBuildProjectName)' == 'TruckLib' Or '$(MSBuildProjectName)' == 'TruckLib.HashFs'">
+          Condition="'@(_NavOverrideOutput)' != ''"
+          DependsOnTargets="FindMissingNavOverrides"
+          Inputs="$(MSBuildThisFileFullPath);$(MSBuildThisFileDirectory)dev-host/prepare-local-host.ps1;@(_NavOverrideSource)"
+          Outputs="$(NavOverrides)$(MSBuildProjectName).stamp;@(_NavMissingOverride)">
+    <!-- Invalidate the stamp before generation so a failed run is always retried. -->
+    <Delete Files="$(NavOverrides)$(MSBuildProjectName).stamp" />
     <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)dev-host/prepare-local-host.ps1&quot; -ProjectName &quot;$(MSBuildProjectName)&quot;" />
+    <Error Condition="!Exists('%(_NavOverrideOutput.Identity)')" Text="The host override generator did not produce %(_NavOverrideOutput.Identity)." />
+    <!-- Unchanged overrides keep their timestamps to avoid recompiling the project. -->
+    <Touch Files="$(NavOverrides)$(MSBuildProjectName).stamp" AlwaysCreate="true" />
   </Target>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'ETS2LA'">
+    <_NavOverrideSource Include="$(MSBuildProjectDirectory)/Program.cs" />
+    <_NavOverrideOutput Include="$(NavOverrides)HostProgram.cs" />
     <Compile Remove="Program.cs" />
-    <Compile Include="$(NavOverrides)HostProgram.cs" />
+    <Compile Include="@(_NavOverrideOutput)" />
     <Compile Include="$(MSBuildThisFileDirectory)dev-host/LocalHost.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'ETS2LA.Networking'">
+    <_NavOverrideSource Include="$(MSBuildProjectDirectory)/Networking.cs;$(MSBuildProjectDirectory)/Plugins/client.cs" />
+    <_NavOverrideOutput Include="$(NavOverrides)Networking.cs;$(NavOverrides)PluginClient.cs" />
     <Compile Remove="Networking.cs;Plugins/client.cs" />
-    <Compile Include="$(NavOverrides)Networking.cs" />
-    <Compile Include="$(NavOverrides)PluginClient.cs" />
+    <Compile Include="@(_NavOverrideOutput)" />
   </ItemGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'ETS2LA.Backend'">
+    <_NavOverrideSource Include="$(MSBuildProjectDirectory)/PluginHandler/Handler.cs" />
+    <_NavOverrideOutput Include="$(NavOverrides)PluginHandler.cs" />
     <Compile Remove="PluginHandler/Handler.cs" />
-    <Compile Include="$(NavOverrides)PluginHandler.cs" />
+    <Compile Include="@(_NavOverrideOutput)" />
   </ItemGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'ETS2LA.State'">
+    <_NavOverrideSource Include="$(MSBuildProjectDirectory)/Program.cs" />
+    <_NavOverrideOutput Include="$(NavOverrides)ApplicationState.cs" />
     <Compile Remove="Program.cs" />
-    <Compile Include="$(NavOverrides)ApplicationState.cs" />
+    <Compile Include="@(_NavOverrideOutput)" />
   </ItemGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'ETS2LA.Controls'">
+    <_NavOverrideSource Include="$(MSBuildProjectDirectory)/Windows/SharpDXControlsBackend.cs;$(MSBuildProjectDirectory)/Linux/SDL3ControlsBackend.cs" />
+    <_NavOverrideOutput Include="$(NavOverrides)SharpDXControlsBackend.cs;$(NavOverrides)SDL3ControlsBackend.cs" />
     <Compile Remove="Windows/SharpDXControlsBackend.cs;Linux/SDL3ControlsBackend.cs" />
     <Compile Include="$(NavOverrides)SharpDXControlsBackend.cs" Condition="'$(OS)' == 'Windows_NT'" />
     <Compile Include="$(NavOverrides)SDL3ControlsBackend.cs" Condition="'$(OS)' == 'Unix'" />
   </ItemGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'ETS2LA.Game'">
+    <_NavOverrideSource Include="$(MSBuildProjectDirectory)/Program.cs" />
+    <_NavOverrideOutput Include="$(NavOverrides)GameHandler.cs" />
     <InternalsVisibleTo Include="LinkEts2Nav.Host" />
     <Compile Remove="Program.cs;Output/Output.cs" />
-    <Compile Include="$(NavOverrides)GameHandler.cs" />
+    <Compile Include="@(_NavOverrideOutput)" />
     <Compile Include="$(MSBuildThisFileDirectory)dev-host/GameOutput.cs" Link="Output/Output.cs" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'ETS2LA.UI'">
+    <_NavOverrideSource Include="$(MSBuildProjectDirectory)/Settings.cs;$(MSBuildProjectDirectory)/Program.cs" />
+    <_NavOverrideOutput Include="$(NavOverrides)HostUserInterface.cs;$(NavOverrides)WindowSettings.cs" />
     <Compile Remove="Settings.cs;Program.cs" />
-    <Compile Include="$(NavOverrides)HostUserInterface.cs" />
-    <Compile Include="$(NavOverrides)WindowSettings.cs" />
+    <Compile Include="@(_NavOverrideOutput)" />
     <Content Remove="Pages/Home.razor;Pages/Start.razor;Pages/Plugins/Catalogue.razor" />
     <Content Include="$(NavUi)Home.razor" Link="Pages/Home.razor" TargetPath="Pages/Home.razor" />
     <Content Include="$(NavUi)Start.razor" Link="Pages/Start.razor" TargetPath="Pages/Start.razor" />
@@ -77,8 +103,10 @@
   </ItemGroup>
   <!-- Build the forked libraries once for all host and plugin consumers. -->
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'TruckLib.HashFs'">
+    <_NavOverrideSource Include="$(MSBuildProjectDirectory)/HashFsV2Reader.cs" />
+    <_NavOverrideOutput Include="$(NavOverrides)HashFsV2Reader.cs" />
     <Compile Remove="HashFsV2Reader.cs" />
-    <Compile Include="$(NavOverrides)HashFsV2Reader.cs" />
+    <Compile Include="@(_NavOverrideOutput)" />
     <Compile Include="$(MSBuildThisFileDirectory)dev-host/NavigationArchiveEntry.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'TruckLib' Or '$(MSBuildProjectName)' == 'TruckLib.HashFs' Or '$(MSBuildProjectName)' == 'TruckLib.HashFs.Benchmarks'">
@@ -86,11 +114,10 @@
     <ProjectReference Include="$(MSBuildThisFileDirectory)dev-host/TruckLib.Sii/TruckLib.Sii/TruckLib.Sii.csproj" />
   </ItemGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'TruckLib'">
+    <_NavOverrideSource Include="$(MSBuildProjectDirectory)/ScsMap/Map.cs;$(MSBuildProjectDirectory)/ScsMap/MapItem.cs;$(MSBuildProjectDirectory)/ScsMap/Node.cs;$(MSBuildProjectDirectory)/ScsMap/Serialization/MapItemSerializerFactory.cs" />
+    <_NavOverrideOutput Include="$(NavOverrides)TruckLibMap.cs;$(NavOverrides)TruckLibMapItem.cs;$(NavOverrides)TruckLibNode.cs;$(NavOverrides)TruckLibSerializerFactory.cs" />
     <Compile Remove="ScsMap/Map.cs;ScsMap/MapItem.cs;ScsMap/Node.cs;ScsMap/Collections/NodeDictionary.cs;ScsMap/Serialization/MapItemSerializerFactory.cs" />
-    <Compile Include="$(NavOverrides)TruckLibMap.cs" />
-    <Compile Include="$(NavOverrides)TruckLibMapItem.cs" />
-    <Compile Include="$(NavOverrides)TruckLibNode.cs" />
-    <Compile Include="$(NavOverrides)TruckLibSerializerFactory.cs" />
+    <Compile Include="@(_NavOverrideOutput)" />
     <Compile Include="$(MSBuildThisFileDirectory)dev-host/TruckLibNodeDictionary.cs" Link="ScsMap/Collections/NodeDictionary.cs" />
     <PackageReference Remove="TruckLib.HashFs" />
     <PackageReference Update="Microsoft.SourceLink.GitHub" Version="10.0.402" />

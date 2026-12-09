@@ -140,6 +140,12 @@ internal sealed class NavigationActionVisits
         return actions.Values.OrderBy(p=>p.Along).ThenBy(p=>p.Maneuver.SpeechSequenceOrder).ToArray();
     }
 
+    internal void Discard(IReadOnlySet<string> unconfirmed)
+    {
+        foreach(var key in actions.Where(pair=>unconfirmed.Contains(pair.Value.Id)&&!pair.Value.Finalized)
+            .Select(pair=>pair.Key).ToArray())actions.Remove(key);
+    }
+
     private static string VisitSuffix(double? start,long? sdkGeneration)=>sdkGeneration is {} generation
         ?":route:"+generation.ToString(CultureInfo.InvariantCulture):start is {} value?":visit:"+value.ToString("R",CultureInfo.InvariantCulture):"";
     internal string FrameSuffix()=>frame is null?"":"#"+frame;

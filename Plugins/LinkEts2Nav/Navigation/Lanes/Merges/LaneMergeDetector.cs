@@ -1,4 +1,5 @@
 using System.Numerics;
+using LinkEts2Nav.Map;
 namespace LinkEts2Nav.Core;
 
 public enum LaneMergeKind { Ramp, LaneReduction, Uncertain }
@@ -28,18 +29,19 @@ public sealed class LaneMergeDetector
         double? Parallel,LaneMergeKind Kind,string Reason,LaneMergeOriginDecision Origin,
         IReadOnlyList<int> SurvivingOrders,bool AllIncomingDie);
     public IReadOnlyList<LaneMergeObservation> Find(IReadOnlyList<RouteEdge> route,IReadOnlyList<RouteEdge> graph,
-        LaneNavigationPlan? plan,Func<ulong,LinkEts2Nav.Map.MapQueryIssue>? missingConnection=null,int startVisit=0,double startAlong=0,IReadOnlySet<int>? recheckVisits=null)
+        LaneNavigationPlan? plan,Func<ulong,LinkEts2Nav.Map.MapQueryIssue>? missingConnection=null,int startVisit=0,double startAlong=0,IReadOnlySet<int>? recheckVisits=null,int? endVisitExclusive=null,bool stopAtMissing=false,Func<int,bool>? excludeVisit=null)
     {
         if(!ReferenceEquals(indexed,graph)){indexed=graph;models.Clear();}
         var result=new List<LaneMergeObservation>();double offset=startAlong;
-        for(int visit=startVisit;visit<route.Count;visit++)
+        for(int visit=startVisit;visit<(endVisitExclusive??route.Count);visit++)
         {
             var edge=route[visit];
-            if(recheckVisits is not null&&!recheckVisits.Contains(visit))
+            if(excludeVisit?.Invoke(visit)==true||recheckVisits is not null&&!recheckVisits.Contains(visit))
             {
                 offset+=RouteGeometry.Length(edge);
                 continue;
             }
+            int firstObservation=result.Count;
             var selected=edge.ReferenceLane??plan?.Sections.SingleOrDefault(s=>s.SourceVisitIndex==visit)?.Path;
             if(edge.LanePaths.FirstOrDefault() is {} local&&!models.ContainsKey(local.PrefabUid))
                 models.Add(local.PrefabUid,Build(graph,local.PrefabUid,missingConnection));
@@ -63,6 +65,7 @@ public sealed class LaneMergeDetector
                     {SourceVisitIndex=visit,EndDistanceMeters=distance,ApproachLaneCount=ApproachCount(m),Origin=m.Origin,JunctionId="prefab:"+NativeLaneGraph.Prefab(edge),
                         SurvivingEntryOrders=m.SurvivingOrders,AllIncomingLanesDie=m.AllIncomingDie});
             }
+            if(stopAtMissing&&result.Skip(firstObservation).Any(merge=>merge.Origin?.MapIssue is MissingMapObjects))break;
             offset+=new LanePolyline(edge.Points, edge.SegmentStarts).Length;
         }
         return result.DistinctBy(m=>m.Id).OrderBy(m=>m.DistanceMeters).ToArray();

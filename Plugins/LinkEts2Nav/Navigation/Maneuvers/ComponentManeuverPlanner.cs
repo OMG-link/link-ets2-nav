@@ -19,7 +19,7 @@ public sealed class ComponentManeuverPlanner
 
     internal IReadOnlyDictionary<int,IReadOnlyList<NavigationManeuver>> Build(IReadOnlyList<RouteEdge> route,
         IReadOnlyList<RouteEdge> source,LaneNavigationPlan? selected,Func<ulong,MapQueryIssue>? missing,
-        Func<int,bool>? excludeVisit,int startVisit,IReadOnlyDictionary<int,ConfirmedSilentMerge>? previousMerges,IReadOnlyList<double> referenceStarts)
+        Func<int,bool>? excludeVisit,int startVisit,IReadOnlyDictionary<int,ConfirmedSilentMerge>? previousMerges,IReadOnlyList<double> referenceStarts,bool stopAtMissing=false)
     {
         var result=new Dictionary<int,IReadOnlyList<NavigationManeuver>>();var issues=new List<MapQueryIssue>();var unresolved=new List<NavigationUnresolvedSpan>();
         var visitIssues=new List<(int,MapQueryIssue)>();
@@ -55,11 +55,12 @@ public sealed class ComponentManeuverPlanner
             var exits=index.Exits.Where(p=>p.PrefabUid==(entry??exit)!.PrefabUid&&p.EntryNodeUid==edge.StartNodeUid).ToArray();
             var projected=ComponentManeuverProjection.Build(route,i,entry is null?[]:[entry],exits,
                 edge.ReferenceLane??selections.GetValueOrDefault(i)??edge.LanePaths.OrderBy(p=>p.EntryOrder).FirstOrDefault(),
-                previousMerges?.GetValueOrDefault(i),referenceStarts);
+                previousMerges?.GetValueOrDefault(i),referenceStarts,stopAtMissing);
             if(projected.SilentMerge is {} silentMerge)silentMerges.Add(i,silentMerge);
             result[i]=projected.Actions;issues.AddRange(projected.Issues);unresolved.AddRange(projected.Unresolved);
             visitIssues.AddRange(projected.Issues.Select(issue=>(i,issue)));
             visitUnresolved.AddRange(projected.Unresolved.Select(span=>(i,span)));
+            if(stopAtMissing&&projected.Unresolved.Any(span=>span.NeedsMapObjects))break;
         }
         // Only visited component issues become guidance barriers; distant graph
         // defects remain in the index instead of blocking unrelated navigation.

@@ -13,8 +13,10 @@ public sealed partial class NavigationStructurePlanTests
     [Trait("Interface", "MapPublicationRouteQuery")]
     [Trait("Interface", "RouteManeuverPlanning")]
     [Trait("Interface", "ManeuverPlayback")]
-    [Fact]
-    public void PublishedTailWaitsForTheExactMissingBridgeBeforePlanningMoreActions()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PublishedTailWaitsForTheExactMissingBridgeBeforePlanningMoreActions(bool publishFollowingAction)
     {
         var native=new TruckLib.ScsMap.Map();
         var upstream=Road.Add(native,new(0,0,-500),Vector3.Zero,default);
@@ -75,8 +77,9 @@ public sealed partial class NavigationStructurePlanTests
         int planBuilds=runtime.EventPlanBuildCount;
         Assert.Equal([new MapObjectKey(MapObjectKind.Item,bridge.Uid)],Assert.Single(retries.RouteReads).Missing);
         var spoken=Assert.Single(queued,item=>item.EventId.StartsWith("prefab:A0:",StringComparison.Ordinal));
-        var pendingAction=Assert.Single(Plan().ActionPlanning,action=>action.EventId.StartsWith("prefab:A1:",StringComparison.Ordinal));
-        Assert.Equal(NavigationBriefingReason.WaitingForCombination,pendingAction.Reason);
+        Assert.DoesNotContain(Plan().ActionPlanning,action=>action.EventId.StartsWith("prefab:A1:",StringComparison.Ordinal));
+        Assert.NotNull(Plan().NavigationResumeAlong);
+        Assert.DoesNotContain(runtime.HandedOffSpeechActionIds,id=>id.StartsWith("prefab:A1:",StringComparison.Ordinal));
         foreach(var window in new[]{(Number:2,Tail:false,Unrelated:false),(Number:3,Tail:false,Unrelated:true),(Number:4,Tail:true,Unrelated:true)})
         {
             Tick(Publish(window.Number,window.Tail,false,window.Unrelated),-550,-60,.75);
@@ -93,6 +96,20 @@ public sealed partial class NavigationStructurePlanTests
             Assert.False(entry.Id.StartsWith("prefab:A2:",StringComparison.Ordinal)||entry.Id.StartsWith("destination:")));
         Assert.DoesNotContain(guidance.Timeline.Sources.SelectMany(s=>s.Triggers),trigger=>trigger.Text.Contains(NavigationPrompts.Action(ManeuverKind.Destination)));
         Assert.DoesNotContain(retries.RouteReads,read=>read.Revision==2&&read.Missing.Count==0);
+        if(!publishFollowingAction)
+        {
+            var boundaryOnly=Publish(5,false,true);
+            Tick(boundaryOnly,-550,-60,.75);
+            Assert.Contains(2,runtime.RebuiltManeuverVisits);
+            Assert.DoesNotContain(0,runtime.RebuiltManeuverVisits);
+            Assert.Same(finalized,Assert.Single(Plan().Sequences,sequence=>sequence.Id==finalized.Id));
+            Assert.Equal(TriggerDisposition.Queued,guidance.Scheduler.Disposition("navigation",spoken.TriggerId));
+            var retry=Assert.Single(Plan().Triggers,trigger=>trigger.EventId.StartsWith("prefab:A1:",StringComparison.Ordinal)
+                &&trigger.Kind==SpeechTriggerKind.Execution);
+            Assert.DoesNotContain("\u7136\u540e",retry.Text);
+            Assert.DoesNotContain(Plan().ActionPlanning,action=>action.EventId.StartsWith("prefab:A2:",StringComparison.Ordinal));
+            return;
+        }
         int before=retries.RouteReads.Count;
         var joined=Publish(5,true,true);
         Assert.Contains(retries.RouteReads.Skip(before),read=>read.Revision==5&&read.Missing.Count==0);

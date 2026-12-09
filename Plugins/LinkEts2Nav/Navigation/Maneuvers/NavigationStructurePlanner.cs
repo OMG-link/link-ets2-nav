@@ -11,6 +11,7 @@ internal sealed record NavigationStructurePlan(IReadOnlyList<RouteEdge> Route,
 {
     internal IReadOnlyList<(int Visit,NavigationManeuver Action)> NativeActions { get; init; }=[];
     internal IReadOnlyList<(int Visit,MissingMapObjects Issue)> Dependencies { get; init; }=[];
+    internal int? FirstPendingVisit { get; init; }
     internal IReadOnlyList<int> RebuiltVisits { get; init; }=[];
     internal IReadOnlyDictionary<int,ConfirmedSilentMerge> SilentMerges { get; init; }=new Dictionary<int,ConfirmedSilentMerge>();
     internal IReadOnlyList<(int Visit,NavigationUnresolvedSpan Span,bool Ordinary)> VisitUnresolved { get; init; }=[];
@@ -36,6 +37,11 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
         var starts=referenceStarts??RouteGeometry.Stations(route);
         if(previous is not null)
         {
+            if(previous.FirstPendingVisit is {} pending&&pending<route.Count)
+            {
+                firstChangedVisit=Math.Min(firstChangedVisit,pending);
+                recheckVisits?.UnionWith(Enumerable.Range(pending,route.Count-pending));
+            }
             foreach(var range in previous.RoundaboutRanges)
             {
                 if(recheckVisits is not null&&recheckVisits.Any(range.ContainsVisit))
@@ -61,19 +67,36 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
                     if(Station(visit+1)>earliest){firstChangedVisit=visit;break;}
             }
         }
+        var destination=route is RouteComponent confirmed?NavigationDestination.Find(sdkRoute,confirmed,starts[^1],0):null;
         var ranges=RoundaboutRouteAdapter.Build(route,nearby.RoadStructures,sourceNodeIndices,firstNodeOrdinal,
             uid=>nearby.Map.Nodes.TryGetValue(uid,out var node)&&node is TruckLib.ScsMap.Node?node.Position:null,
-            firstChangedVisit,previous?.RoundaboutRanges,starts,recheckVisits);
+            firstChangedVisit,previous?.RoundaboutRanges,starts,recheckVisits,confirmedInternalGoal:destination is not null);
         double startAlong=Station(firstChangedVisit);
         bool Rebuilt(int visit)=>visit>=firstChangedVisit&&(recheckVisits is null||recheckVisits.Contains(visit));
         var earlier=previous?.NativeActions.Where(item=>!Rebuilt(item.Visit)&&item.Visit<route.Count).ToArray()??[];
         detector.MissingConnection=paths.DescribeMissingConnection;
         if(nearby.Components is {} components)detector.Components.UseIndex(paths.GetNavigationGraph(),components);
         detector.FindSequence(route,0,paths.GetNavigationGraph(),out double confirmedUntil,out bool unresolvedJoin,
-            out double firstUnresolvedJoinAlong,lanes,ranges,firstChangedVisit,recheckVisits,previous?.SilentMerges,starts);
-        var nativeActions=earlier.Concat(detector.VisitActions).ToArray();
+            out double firstUnresolvedJoinAlong,lanes,ranges,firstChangedVisit,recheckVisits,previous?.SilentMerges,starts,stopAtMissing:true);
+        var visitUnresolved=(previous?.VisitUnresolved.Where(item=>item.Visit<route.Count&&!Rebuilt(item.Visit))??[])
+            .Concat(detector.VisitUnresolved).ToList();
+        (int Visit,NavigationUnresolvedSpan Span,bool Ordinary) FirstMissing()
+            =>visitUnresolved.Where(item=>item.Span.NeedsMapObjects).OrderBy(item=>item.Span.StartMeters).FirstOrDefault();
+        var pendingAction=FirstMissing();
+        var merges=(previous?.Merges.Where(merge=>merge.SourceVisitIndex<route.Count&&!Rebuilt(merge.SourceVisitIndex))??[])
+            .Concat(mergeDetector.Find(route,paths.GetNavigationGraph(),lanes,paths.DescribeMissingConnection,firstChangedVisit,startAlong,
+                recheckVisits,pendingAction.Span is null?route.Count:pendingAction.Visit+1,stopAtMissing:true,
+                excludeVisit:visit=>ranges.Any(range=>range.ContainsVisit(visit)))).ToArray();
+        foreach(var merge in merges.Where(merge=>merge.Origin?.MapIssue is MissingMapObjects))
+            visitUnresolved.Add((merge.SourceVisitIndex,new(Station(merge.SourceVisitIndex),Station(merge.SourceVisitIndex+1))
+                {NeedsMapObjects=true},false));
+        pendingAction=FirstMissing();
+        double limit=pendingAction.Span?.StartMeters??double.PositiveInfinity;
+        bool BeforeWait(NavigationManeuver action)=>action.DistanceMeters<limit
+            ||action.AnnouncementMode==NavigationAnnouncementMode.SilentPassage&&action.EndDistanceMeters<=limit;
+        var nativeActions=earlier.Concat(detector.VisitActions).Where(item=>BeforeWait(item.Action)).ToArray();
         IReadOnlyList<NavigationManeuver> upcoming=nativeActions.Select(item=>item.Action).OrderBy(action=>action.DistanceMeters).ToArray();
-        if(route is RouteComponent confirmed && NavigationDestination.Find(sdkRoute,confirmed,0) is {} destination)
+        if(destination is not null&&BeforeWait(destination))
         {
             if(nearby.Companies.AtTerminal(route[^1].EndNodeUid) is {DisplayName:{} name})
             {
@@ -90,7 +113,7 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
                 if(route[visit].StartNodeUid==leg.EntranceUid){entry=Station(visit);break;}
                 if(route[visit].EndNodeUid==leg.EntranceUid){entry=Station(visit+1);break;}
             }
-            if(entry is not {} at)continue;
+            if(entry is not {} at||at>=limit)continue;
             var names=FerryNavigationPrompts.Passage(leg.Source.Name,leg.Target.Name);
             upcoming=upcoming.Append(new NavigationManeuver(leg.Id,ManeuverKind.BoardFerry,at,route[^1].Id,route[^1].Id)
             {
@@ -98,35 +121,37 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
                 Instruction="进入码头",NearInstruction=string.Concat(names.Parts().Select(part=>part.Text)),PlaceSpeech=names
             }).OrderBy(m=>m.DistanceMeters).ToArray();
         }
-        var merges=(previous?.Merges.Where(merge=>merge.SourceVisitIndex<route.Count&&!Rebuilt(merge.SourceVisitIndex))??[])
-            .Concat(mergeDetector.Find(route,paths.GetNavigationGraph(),lanes,paths.DescribeMissingConnection,firstChangedVisit,startAlong,recheckVisits)
-                .Where(merge=>!ranges.Any(range=>range.ContainsVisit(merge.SourceVisitIndex)))).ToArray();
-        var observedIssues=route.SelectMany((edge,visit)=>new[]{edge.JunctionLaneDependency,edge.JoinPriorityDependency}
+        var observedIssues=route.Take(pendingAction.Span is null?route.Count:pendingAction.Visit+1).SelectMany((edge,visit)=>new[]{edge.JunctionLaneDependency,edge.JoinPriorityDependency}
                 .OfType<MapQueryIssue>().Select(issue=>(Visit:visit,Issue:issue)))
             .Concat(detector.Components.VisitIssues)
             .Concat(merges.Where(merge=>merge.Origin?.MapIssue is not null).Select(merge=>(Visit:merge.SourceVisitIndex,Issue:merge.Origin!.MapIssue!))).ToArray();
         var dependencies=(previous?.Dependencies.Where(item=>item.Visit<route.Count&&!Rebuilt(item.Visit))??[])
             .Concat(observedIssues.Where(item=>item.Issue is MissingMapObjects)
                 .Select(item=>(item.Visit,(MissingMapObjects)item.Issue))).Distinct().ToArray();
+        if(pendingAction.Span is not null)dependencies=dependencies.Where(item=>item.Visit<=pendingAction.Visit).ToArray();
         foreach(var (_,issue) in dependencies)paths.ReportMapIssue(issue);
         foreach(var issue in detector.Components.Issues.Where(issue=>issue is not MissingMapObjects))paths.ReportMapIssue(issue);
         foreach(var (_,issue) in observedIssues.Where(item=>item.Issue is not MissingMapObjects))paths.ReportMapIssue(issue);
-        upcoming=ActionPointConstraints.Apply(LaneContractionGuidance.Apply(upcoming,merges));
+        upcoming=ActionPointConstraints.Apply(LaneContractionGuidance.Apply(upcoming,merges)).Where(BeforeWait).ToArray();
         var issues=detector.ForkDiagnostics.Concat(merges.Where(m=>m.Kind==LaneMergeKind.Uncertain)
             .Select(m=>new RoadForkDiagnostic($"prefab:{m.PrefabUid:X16}",m.EndingEntryNode??0,0,m.Reason))).Distinct().ToArray();
-        var visitUnresolved=(previous?.VisitUnresolved.Where(item=>item.Visit<route.Count&&!Rebuilt(item.Visit))??[])
-            .Concat(detector.VisitUnresolved).ToArray();
+        if(pendingAction.Span is not null)
+            visitUnresolved.RemoveAll(item=>item.Visit>pendingAction.Visit);
         var unresolved=visitUnresolved.Select(item=>item.Span).Distinct().OrderBy(span=>span.StartMeters).ToArray();
         var ordinary=visitUnresolved.Where(item=>item.Ordinary).Select(item=>item.Span).Distinct().ToArray();
         var retainedForks=previous?.Forks.Where(fork=>route.Select((edge,visit)=>(edge,visit)).Any(item=>!Rebuilt(item.visit)
             &&item.edge.StartNodeUid==fork.EntryNode&&item.edge.EndNodeUid==fork.ExitNode))??[];
-        return new NavigationStructurePlan(route,upcoming,merges,retainedForks.Concat(issues).Distinct().ToArray(),confirmedUntil,
+        return new NavigationStructurePlan(route,upcoming,merges.Where(merge=>merge.DistanceMeters<limit).ToArray(),retainedForks.Concat(issues).Distinct().ToArray(),confirmedUntil,
             unresolvedJoin||unresolved.Length>0,Math.Min(firstUnresolvedJoinAlong,unresolved.FirstOrDefault()?.StartMeters??double.PositiveInfinity))
         {
-            NativeActions=nativeActions,Dependencies=dependencies,RoundaboutRanges=ranges,Auxiliaries=auxiliaries,
-            RebuiltVisits=Enumerable.Range(0,route.Count).Where(Rebuilt).ToArray(),VisitUnresolved=visitUnresolved,
+            NativeActions=nativeActions,Dependencies=dependencies,
+            RoundaboutRanges=ranges.Where(range=>range.StartMeters<limit||range.AwaitingExit&&range.StartMeters==limit).ToArray(),
+            Auxiliaries=auxiliaries,
+            RebuiltVisits=Enumerable.Range(0,pendingAction.Span is null?route.Count:pendingAction.Visit+1).Where(Rebuilt).ToArray(),
+            FirstPendingVisit=pendingAction.Span is null?null:pendingAction.Visit,VisitUnresolved=visitUnresolved,
             SilentMerges=(previous?.SilentMerges.Where(item=>item.Key<route.Count&&!Rebuilt(item.Key))??[])
-                .Concat(detector.Components.SilentMerges).ToDictionary(),
+                .Concat(detector.Components.SilentMerges)
+                .Where(item=>item.Value.Action.EndDistanceMeters<=limit).ToDictionary(),
             UnresolvedSpans=unresolved,OrdinaryUnresolvedSpans=ordinary
         };
 

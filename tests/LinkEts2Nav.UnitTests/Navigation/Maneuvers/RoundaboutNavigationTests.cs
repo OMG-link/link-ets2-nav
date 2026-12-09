@@ -169,10 +169,15 @@ public sealed class RoundaboutNavigationTests
         var ring=Ring() with{InternalNodes=new HashSet<ulong>{50,51}};
         ulong from=startsInside?51ul:10ul;
         var edge=new RouteEdge("prefab:1:0:1",from,50,[Polar(0),Polar(.5)]);
-        var ranges=Build([edge],new Dictionary<ulong,RoundaboutStructure>{{1,ring}});
-        var range=Assert.Single(ranges);
+        var sdk=RouteSnapshot.Parse([new(from,50,5),new(50,0,0)],DateTimeOffset.UnixEpoch);
+        var path=new RouteComponent([edge],[(0,1)],2);
+        var annotations=new Dictionary<ulong,RoundaboutStructure>{{1,ring}};
+        var window=new NearbyMapSnapshot(new(),[],[],[]){RoadStructures=annotations,PrefabPaths=[edge]};
+        using var source=new RoadPathSource(window);
+        var structure=new NavigationStructurePlanner().Build(path,sdk,window,source,null,path.SourceNodeIndices);
+        var range=Assert.Single(structure.RoundaboutRanges);
         Assert.True(range.EndsInside);
-        var actions=new NavigationManeuverDetector().FindSequence([edge],0,[],out double confirmed,out bool unresolved,out _,roundaboutRanges:ranges);
+        var actions=structure.Actions.Where(action=>action.Kind!=ManeuverKind.Destination).ToArray();
         if(startsInside)Assert.Empty(actions);
         else
         {
@@ -180,9 +185,9 @@ public sealed class RoundaboutNavigationTests
             Assert.Equal(ManeuverKind.EnterRoundabout,enter.Kind);
             Assert.Equal("进入环岛",enter.NearInstruction);
         }
-        var sdk=RouteSnapshot.Parse([new(from,50,5),new(50,0,0)],DateTimeOffset.UnixEpoch);
-        Assert.Equal(ManeuverKind.Destination,NavigationDestination.Find(sdk,new RouteComponent([edge],[(0,1)],2),0)?.Kind);
-        Assert.Null(NavigationDestination.Find(sdk with{MayBeTruncated=true},new RouteComponent([edge],[(0,1)],2),0));
+        Assert.Single(structure.Actions,action=>action.Kind==ManeuverKind.Destination);
+        Assert.Equal(ManeuverKind.Destination,NavigationDestination.Find(sdk,new RouteComponent([edge],[(0,1)],2),RouteGeometry.Length(edge),0)?.Kind);
+        Assert.Null(NavigationDestination.Find(sdk with{MayBeTruncated=true},new RouteComponent([edge],[(0,1)],2),RouteGeometry.Length(edge),0));
     }
 
     [Fact]

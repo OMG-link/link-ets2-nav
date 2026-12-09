@@ -19,11 +19,18 @@ public sealed class NavigationDestinationTests
     [Fact]
     public void DestinationUsesWorldArcLengthAndStableTerminalIdentityInsteadOfScaledSdkRemaining()
     {
-        var cue=NavigationDestination.Find(Route(),Path(),50)!;
+        var cue=NavigationDestination.Find(Route(),Path(),200,50)!;
         Assert.Equal(ManeuverKind.Destination,cue.Kind);
         Assert.Equal(150,cue.DistanceMeters);Assert.Equal(150,cue.EndDistanceMeters);
-        Assert.Equal(cue.Id,NavigationDestination.Find(Route() with{Revision="recalculated"},Path(),75)!.Id);
+        Assert.Equal(cue.Id,NavigationDestination.Find(Route() with{Revision="recalculated"},Path(),200,75)!.Id);
         Assert.Null(cue.JunctionId);
+    }
+
+    [Fact]
+    public void DestinationUsesTheSuppliedTerminalStation()
+    {
+        var cue=NavigationDestination.Find(Route(),Path(),240,50);
+        Assert.Equal(190,cue!.DistanceMeters);
     }
 
     [Theory]
@@ -34,19 +41,19 @@ public sealed class NavigationDestinationTests
         bool truncated,float remaining,ulong terminal)
     {
         var route=RouteSnapshot.Parse([new(10,3800,60),new(terminal,remaining,0)],Now) with{MayBeTruncated=truncated};
-        Assert.Null(NavigationDestination.Find(route,Path(),50));
+        Assert.Null(NavigationDestination.Find(route,Path(),200,50));
     }
 
     [Fact]
     public void EarlierVisitToTheTerminalUidCannotCreateAnArrival()
     {
         var sdk=RouteSnapshot.Parse([new(10,400,20),new(20,300,15),new(30,200,10),new(20,0,0)],Now);
-        Assert.Null(NavigationDestination.Find(sdk,Path(end:1,count:4),0));
+        Assert.Null(NavigationDestination.Find(sdk,Path(end:1,count:4),200,0));
         var incomplete=RouteSnapshot.Parse([new(10,200,10),new(20,100,5),new(30,0,0)],Now);
-        Assert.Null(NavigationDestination.Find(incomplete,Path(end:1,count:3),0));
+        Assert.Null(NavigationDestination.Find(incomplete,Path(end:1,count:3),200,0));
         var loop=new RouteComponent([Road,new("out",20,30,[new(100,0,100),new(150,0,100)]),
             new("back",30,20,[new(150,0,100),new(100,0,100)])],[(0,1),(1,2),(2,3)],4);
-        Assert.Equal(300,NavigationDestination.Find(sdk,loop,0)!.DistanceMeters);
+        Assert.Equal(300,NavigationDestination.Find(sdk,loop,300,0)!.DistanceMeters);
     }
 
     [Fact]

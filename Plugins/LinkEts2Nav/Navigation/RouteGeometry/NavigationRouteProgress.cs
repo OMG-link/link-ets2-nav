@@ -82,7 +82,7 @@ internal sealed class NavigationRouteProgress
         routeOrigin = 0;
     }
 
-    private static NavigationManeuver Relative(NavigationManeuver m,double along)=>m with
+    internal static NavigationManeuver Relative(NavigationManeuver m,double along)=>m with
     {
         EntryDistanceMeters=m.EntryDistanceMeters-along,DistanceMeters=m.DistanceMeters-along,EndDistanceMeters=m.EndDistanceMeters-along,
         SpeechSequenceStartDistanceMeters=m.SpeechSequenceStartDistanceMeters-along,

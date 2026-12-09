@@ -39,8 +39,8 @@ public sealed partial class SpeechSequenceLifecycleTests
         var straightSeries=Assert.Single(Plan().Sequences,sequence=>sequence.Id.Contains(":through:"));
 
         void Update(NavigationManeuver[] delta,double end)
-            =>guidance.Publish(planner.Continue("s","r",Now,112,delta,true,false,guidance.Scheduler,
-                "frame",null,null,1,[],[],end,false));
+            =>guidance.Publish(planner.Continue(planner.ConfirmIncrement("s",112,delta,guidance.Scheduler,"frame",null,1,[],[],end,false),
+                "s","r",Now,112,true,false,guidance.Scheduler,"frame",null,null,[],end));
         Update([],115);
         var newStraight=straight with{Id="other",JunctionId="other",DistanceMeters=180,EndDistanceMeters=200};
         Update([newStraight],340);

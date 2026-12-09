@@ -10,7 +10,7 @@ public sealed class NavigationEventPlanner(string source = "navigation")
     private readonly Dictionary<string,PreparedAction> preparedActions=new(StringComparer.Ordinal);
     private Dictionary<string,SpeechSequence> publishedSequences=new(StringComparer.Ordinal);
     internal IReadOnlyList<string> RebuiltSpeechActionIds { get; private set; }=[];
-    private sealed record StageInput(NavigationManeuver Wording,double Along,double? End,double? Briefing,bool Strict,bool Active,bool Finalized);
+    private sealed record StageInput(NavigationManeuver Wording,double Along,double? End,double? Briefing,bool Strict,bool Active);
     private sealed record PreparedAction(StageInput Input,JunctionSpeechSite[] Counted,JunctionSpeechSite[] Early,
         SpeechTrigger[] Triggers,SpeechSequence[] Assists);
     private string? session, frame;
@@ -29,27 +29,38 @@ public sealed class NavigationEventPlanner(string source = "navigation")
         double? initialBoundaryAlong=null,bool replaceRoute=false,double? confirmedContinuationEndAlong=null,long? sdkRouteGeneration=null,
         IReadOnlyList<NavigationManeuver>? passageConstraints=null,
         IReadOnlyList<NavigationUnresolvedSpan>? unresolvedSpans=null,double? confirmedRouteEndAlong=null,bool routeEndKnown=false)
-        =>Plan(sessionId,routeRevision,observedAt,playerAlong,maneuvers,active,confirmedContinuation,scheduler,coordinateFrame,
-            initialBoundaryAlong,replaceRoute,confirmedContinuationEndAlong,sdkRouteGeneration,passageConstraints,unresolvedSpans,
-            confirmedRouteEndAlong,routeEndKnown,false);
+    {
+        var actions=ConfirmActions(sessionId,playerAlong,maneuvers,scheduler,coordinateFrame,initialBoundaryAlong,replaceRoute,
+            sdkRouteGeneration,passageConstraints,unresolvedSpans,confirmedRouteEndAlong,routeEndKnown,false);
+        return Publish(actions,sessionId,routeRevision,observedAt,playerAlong,active,confirmedContinuation,scheduler,
+            coordinateFrame,initialBoundaryAlong,replaceRoute,confirmedContinuationEndAlong,unresolvedSpans,confirmedRouteEndAlong,false);
+    }
 
-    internal GuidanceSourcePlan Continue(string sessionId,string routeRevision,DateTimeOffset observedAt,double playerAlong,
-        IReadOnlyList<NavigationManeuver> changes,bool active,bool confirmedContinuation,SpeechTriggerScheduler scheduler,
-        string coordinateFrame,double? initialBoundaryAlong,double? confirmedContinuationEndAlong,long generation,
+    internal sealed record ConfirmedIncrement(NavigationActionVisit[] Actions,NavigationActionVisit? FollowingWording,
+        NavigationActionVisit[] RetainedActions,IReadOnlyDictionary<string,NavigationActionVisit?> Predecessors,
+        HashSet<string> ReplacedSequences,double? ResumeAlong);
+
+    internal ConfirmedIncrement ConfirmIncrement(string sessionId,double playerAlong,IReadOnlyList<NavigationManeuver> evidence,
+        SpeechTriggerScheduler scheduler,string coordinateFrame,double? initialBoundaryAlong,long generation,
         IReadOnlyList<NavigationManeuver> passageConstraints,IReadOnlyList<NavigationUnresolvedSpan> unresolvedSpans,
         double confirmedRouteEndAlong,bool routeEndKnown)
     {
         if(!CanContinue(sessionId,coordinateFrame,generation))
             throw new NavigationContractException("A speech plan increment requires the same navigation route and progress frame.");
-        return Plan(sessionId,routeRevision,observedAt,playerAlong,changes,active,confirmedContinuation,scheduler,coordinateFrame,
-            initialBoundaryAlong,false,confirmedContinuationEndAlong,generation,passageConstraints,unresolvedSpans,
-            confirmedRouteEndAlong,routeEndKnown,true);
+        return ConfirmActions(sessionId,playerAlong,evidence,scheduler,coordinateFrame,initialBoundaryAlong,false,generation,
+            passageConstraints,unresolvedSpans,confirmedRouteEndAlong,routeEndKnown,true);
     }
 
-    private GuidanceSourcePlan Plan(string sessionId,string routeRevision,DateTimeOffset observedAt,
-        double playerAlong,IReadOnlyList<NavigationManeuver> maneuvers,bool active,bool confirmedContinuation,
+    internal GuidanceSourcePlan Continue(ConfirmedIncrement increment,string sessionId,string routeRevision,DateTimeOffset observedAt,
+        double playerAlong,bool active,bool confirmedContinuation,SpeechTriggerScheduler scheduler,string coordinateFrame,
+        double? initialBoundaryAlong,double? confirmedContinuationEndAlong,IReadOnlyList<NavigationUnresolvedSpan> unresolvedSpans,
+        double confirmedRouteEndAlong)
+        =>Publish(increment,sessionId,routeRevision,observedAt,playerAlong,active,confirmedContinuation,scheduler,coordinateFrame,
+            initialBoundaryAlong,false,confirmedContinuationEndAlong,unresolvedSpans,confirmedRouteEndAlong,true);
+
+    private ConfirmedIncrement ConfirmActions(string sessionId,double playerAlong,IReadOnlyList<NavigationManeuver> maneuvers,
         SpeechTriggerScheduler scheduler,string? coordinateFrame,double? initialBoundaryAlong,bool replaceRoute,
-        double? confirmedContinuationEndAlong,long? sdkRouteGeneration,IReadOnlyList<NavigationManeuver>? passageConstraints,
+        long? sdkRouteGeneration,IReadOnlyList<NavigationManeuver>? passageConstraints,
         IReadOnlyList<NavigationUnresolvedSpan>? unresolvedSpans,double? confirmedRouteEndAlong,bool routeEndKnown,bool continuing)
     {
         if(session!=sessionId||frame!=coordinateFrame){Reset();session=sessionId;frame=coordinateFrame;visits.Reset(frame);}
@@ -59,11 +70,6 @@ public sealed class NavigationEventPlanner(string source = "navigation")
         var visitsOnRoute=visits.Align(playerAlong,maneuvers,replaceRoute,sdkRouteGeneration,source,scheduler,
             replacedSequences,passageConstraints??[],continuing);
         bool Locked(NavigationActionVisit visit)=>continuing&&visit.Finalized;
-        var provisional=visitsOnRoute.Where(visit=>visit.Maneuver.ProvisionalPassage)
-            .Select(visits.SequenceId).ToHashSet(StringComparer.Ordinal);
-        var retained=continuing?publishedSequences.Values.Where(sequence=>!sequence.Id.StartsWith("continuation:",StringComparison.Ordinal)
-            &&!provisional.Contains(sequence.Id)&&!scheduler.IsConsumed(source,SpeechSequence.EndTriggerId(sequence.Id)))
-            .ToDictionary(sequence=>sequence.Id,StringComparer.Ordinal):new Dictionary<string,SpeechSequence>(StringComparer.Ordinal);
         var ordered=confirmedRouteEndAlong is {} routeEnd
             ?visitsOnRoute.Where(visit=>visit.Along<=routeEnd+.0001&&(visit.EndAlong??visit.Along)<=routeEnd+.0001).ToArray()
             :visitsOnRoute;
@@ -73,8 +79,8 @@ public sealed class NavigationEventPlanner(string source = "navigation")
         bool HasEvidence(NavigationActionVisit visit)=>pending is null||visit.Along<pending.StartMeters
             || visit.Maneuver.AnnouncementMode==NavigationAnnouncementMode.SilentPassage&&visit.EndAlong<=pending.StartMeters;
         var known=ordered.TakeWhile(HasEvidence).ToArray();
-        var waiting=new Dictionary<string,NavigationBriefingReason>(StringComparer.Ordinal);
-        foreach(var state in ordered.Skip(known.Length).Where(state=>!Locked(state)))waiting[state.Id]=NavigationBriefingReason.WaitingForActionEvidence;
+        double? resumeAlong=pending?.StartMeters;
+        int confirmedCount=known.Length;
         // Establish the next action's briefing from its geometry and predecessor.
         // Finalizing the next action's own series is a separate step.
         var previousByAction=new Dictionary<string,NavigationActionVisit?>(StringComparer.Ordinal);
@@ -93,28 +99,47 @@ public sealed class NavigationEventPlanner(string source = "navigation")
         if(orderedPlanning)
         {
             double knownThrough=Math.Min(pending?.StartMeters??double.PositiveInfinity,confirmedRouteEndAlong??double.PositiveInfinity);
-            bool previousWaiting=false;
             for(int i=0;i<known.Length;i++)
             {
                 var state=known[i];
                 var action=state.Maneuver;
                 if(Locked(state)||state.EndAlong<playerAlong)continue;
-                if(previousWaiting)
-                {
-                    waiting[state.Id]=NavigationBriefingReason.WaitingForPreviousPlan;
-                    continue;
-                }
                 if(!IsNavigationAction(action)||state.BoundaryOnly||action.ExecutionOnly
                     ||action.AnnouncementMode==NavigationAnnouncementMode.SilentPassage)continue;
                 var next=known.Skip(i+1).FirstOrDefault(visit=>IsNavigationAction(visit.Maneuver));
                 if(state.EndAlong is null || !NavigationSpeechTransitions.KnowsFollowingWording(state,next,knownThrough,routeEndKnown&&pending is null))
                 {
-                    waiting[state.Id]=NavigationBriefingReason.WaitingForCombination;
-                    previousWaiting=true;
+                    resumeAlong=state.EntryAlong??state.Along;
+                    confirmedCount=i;
+                    break;
                 }
             }
         }
-        var sites=known.Select(p=>new JunctionSpeechSite(p.Id,p.Maneuver.JunctionId??p.Id,p.Along,p.EndAlong,p.DiscoveredAlong,
+        var confirmed=known.Take(confirmedCount).ToArray();
+        var confirmedIds=confirmed.Select(visit=>visit.Id).ToHashSet(StringComparer.Ordinal);
+        if(orderedPlanning)
+        {
+            var unconfirmed=visitsOnRoute.Where(visit=>!visit.Finalized&&!confirmedIds.Contains(visit.Id))
+                .Select(visit=>visit.Id).ToHashSet(StringComparer.Ordinal);
+            visits.Discard(unconfirmed);
+        }
+        var followingWording=known.Skip(confirmedCount).FirstOrDefault(visit=>IsNavigationAction(visit.Maneuver));
+        var predecessors=previousByAction.Where(item=>confirmedIds.Contains(item.Key)).ToDictionary();
+        return new(confirmed,followingWording,visitsOnRoute.Where(Locked).ToArray(),predecessors,replacedSequences,resumeAlong);
+    }
+
+    private GuidanceSourcePlan Publish(ConfirmedIncrement increment,string sessionId,string routeRevision,DateTimeOffset observedAt,
+        double playerAlong,bool active,bool confirmedContinuation,SpeechTriggerScheduler scheduler,string? coordinateFrame,
+        double? initialBoundaryAlong,bool replaceRoute,double? confirmedContinuationEndAlong,
+        IReadOnlyList<NavigationUnresolvedSpan>? unresolvedSpans,double? confirmedRouteEndAlong,bool continuing)
+    {
+        var confirmed=increment.Actions;
+        var replacedSequences=increment.ReplacedSequences;
+        bool Locked(NavigationActionVisit visit)=>continuing&&visit.Finalized;
+        var retained=continuing?publishedSequences.Values.Where(sequence=>!sequence.Id.StartsWith("continuation:",StringComparison.Ordinal)
+            &&!scheduler.IsConsumed(source,SpeechSequence.EndTriggerId(sequence.Id)))
+            .ToDictionary(sequence=>sequence.Id,StringComparer.Ordinal):new Dictionary<string,SpeechSequence>(StringComparer.Ordinal);
+        var sites=confirmed.Select(p=>new JunctionSpeechSite(p.Id,p.Maneuver.JunctionId??p.Id,p.Along,p.EndAlong,p.DiscoveredAlong,
             p.Maneuver.Kind==ManeuverKind.Straight,p.Maneuver.IsMinorStraight&&p.Maneuver.JunctionKind==NavigationJunctionKind.Ordinary,
             IsNavigationAction(p.Maneuver)&&!p.Maneuver.ExecutionOnly,p.Maneuver.StraightExitSides)).ToArray();
         var auxiliaries=new List<SpeechSequence>();
@@ -123,16 +148,14 @@ public sealed class NavigationEventPlanner(string source = "navigation")
         var events=new List<GuidanceEvent>();var triggers=new List<SpeechTrigger>();
         var environmentEvents=new List<EnvironmentPreviewEvent>();
         var sequences=new Dictionary<string,double?>(StringComparer.Ordinal);
-        foreach(var state in known)
+        foreach(var state in confirmed)
         {
             var m=state.Maneuver;
-            bool finalized=!waiting.ContainsKey(state.Id);
             if (Locked(state)||state.BoundaryOnly) continue;
             string sequence=visits.SequenceId(state);
             if(scheduler.IsConsumed(source,SpeechSequence.EndTriggerId(sequence)))continue;
             if(m.AnnouncementMode==NavigationAnnouncementMode.DistancePreview)
             {
-                if(!finalized)continue;
                 SpeechUtterance Wording(int meters) => NavigationAudioWording.Bind(meters > 0
                     ? NavigationPrompts.AtDistance(m.Kind, meters, 0, m.Instruction)
                     : NavigationPrompts.Execute(m.Kind, m.Instruction), null, m.Instruction);
@@ -140,21 +163,18 @@ public sealed class NavigationEventPlanner(string source = "navigation")
                     { Speech = meters => Wording(meters).Content });
                 continue;
             }
-            if(finalized)
-            {
-                events.Add(new(state.Id,state.Along,m.Instruction??NavigationPrompts.Action(m.Kind)){SpeechSequenceId=sequence});
-                if(!sequences.TryGetValue(sequence,out var previousEnd)||previousEnd is null)
-                    sequences[sequence]=state.EndAlong;
-            }
+            events.Add(new(state.Id,state.Along,m.Instruction??NavigationPrompts.Action(m.Kind)){SpeechSequenceId=sequence});
+            if(!sequences.TryGetValue(sequence,out var previousEnd)||previousEnd is null)
+                sequences[sequence]=state.EndAlong;
             bool silent=m.AnnouncementMode==NavigationAnnouncementMode.Silent;
             if(m.Kind==ManeuverKind.Straight||m.IsMainRoadContinuation||m.AnnouncementMode==NavigationAnnouncementMode.SilentPassage)continue;
             if(m.Kind==ManeuverKind.ChooseLanes && unresolvedSpans?.Any(span=>
                 state.EntryAlong>=span.StartMeters && state.EntryAlong<span.EndMeters)==true)continue;
-            var predecessor=previousByAction.GetValueOrDefault(state.Id);
+            var predecessor=increment.Predecessors.GetValueOrDefault(state.Id);
             // A newly known decision takes ownership of the same physical stretch.
             // Keep its normal distance/execution series; withdraw the old unknown
             // wording rather than letting map-window retention resurrect it.
-            if(finalized&&!m.ExecutionOnly&&IsNavigationAction(m)&&state.EndAlong is not null)
+            if(!m.ExecutionOnly&&IsNavigationAction(m)&&state.EndAlong is not null)
                 replacedSequences.Add(ContinuationId(predecessor));
             var preview = NavigationSpeechStages.Preview(state);
             int? firstStage = preview.FirstStage;
@@ -167,7 +187,7 @@ public sealed class NavigationEventPlanner(string source = "navigation")
             var earlySites=UsesPassageHelpers(m)&&earlyAlong is {} earlyPoint
                 ?JunctionSpeechPlanner.CountedStraights(sites,earlyPoint,
                     hasCountStage?countAlong!.Value:state.Along,m.JunctionId??state.Id):[];
-            var input=new StageInput(state.Wording,state.Along,state.EndAlong,state.BriefingAlong,state.BriefingStrict,active,finalized);
+            var input=new StageInput(state.Wording,state.Along,state.EndAlong,state.BriefingAlong,state.BriefingStrict,active);
             int ordinal=countedSites.Length==0?0:countedSites.Length+1;
             state.OrdinalCountAlong=hasCountStage?countAlong:null;
             state.JunctionOrdinal=ordinal>1?ordinal:null;
@@ -181,21 +201,18 @@ public sealed class NavigationEventPlanner(string source = "navigation")
                 if(countAlong is {} at)
                     assists.AddRange(JunctionSpeechPlanner.Numbered(state.Id,at,countedSites,targetSide,active,state.BriefingStrict&&at==state.BriefingAlong));
                 var actionTriggers=new List<SpeechTrigger>();
-                if(finalized)
-                {
-                    NavigationSpeechStages.Add(state,preview,ordinal,countStage,active,silent,actionTriggers);
-                    rebuiltActions.Add(state.Id);
-                }
+                NavigationSpeechStages.Add(state,preview,ordinal,countStage,active,silent,actionTriggers);
+                rebuiltActions.Add(state.Id);
                 preparedActions[state.Id]=prepared=new(input,countedSites,earlySites,actionTriggers.ToArray(),assists.ToArray());
             }
             triggers.AddRange(prepared.Triggers);
             candidateAssists.AddRange(prepared.Assists.Select(assist=>(state.Id,assist)));
         }
-        auxiliaries.AddRange(candidateAssists.Where(assist=>!waiting.ContainsKey(assist.Owner)).Select(assist=>assist.Sequence));
-        if(confirmedContinuation&&waiting.Count==0&&pending is null)
+        auxiliaries.AddRange(candidateAssists.Select(assist=>assist.Sequence));
+        if(confirmedContinuation&&increment.ResumeAlong is null)
         {
             // Plan the final visible straight stretch now, including its future predecessor end.
-            var previous=ordered.LastOrDefault(p=>IsNavigationAction(p.Maneuver)&&!p.Maneuver.ExecutionOnly);
+            var previous=confirmed.LastOrDefault(p=>IsNavigationAction(p.Maneuver)&&!p.Maneuver.ExecutionOnly);
             string id=ContinuationId(previous);
             double? anchor=previous?.EndAlong??(previous is null?initialBoundaryAlong??origin:null);
             if(anchor is {} start&&confirmedContinuationEndAlong is {} finish&&finish>start)
@@ -205,8 +222,8 @@ public sealed class NavigationEventPlanner(string source = "navigation")
                 triggers.Add(new(id+":overview",id,SpeechTriggerKind.Overview,start,NavigationPrompts.Continue()){Content=SpeechTemplates.ContinueUntilPrompt.Instance.Create().Content,Enabled=active});
             }
         }
-        var dense=JunctionSpeechPlanner.Dense(sites.TakeWhile(site=>!waiting.ContainsKey(site.Id)).ToArray(),active,initialBoundaryAlong).ToArray();
-        foreach(var state in ordered)
+        var dense=JunctionSpeechPlanner.Dense(sites,active,initialBoundaryAlong).ToArray();
+        foreach(var state in confirmed)
         {
             string id="straight-chain:"+state.Id;
             int index=Array.FindIndex(dense,s=>s.Id==id);
@@ -239,7 +256,8 @@ public sealed class NavigationEventPlanner(string source = "navigation")
             .Select(g=>new SpeechSequence(g.Key,new RouteSpeechEnd(sequences[g.Key]!.Value),g.ToArray(),
                 triggers.Where(t=>g.Any(e=>e.Id==t.EventId)).ToArray())).ToArray();
         // The adjoining wording depends on the actual first briefing chosen for both actions.
-        complete = transitions.Apply(known,complete,candidateAssists.Select(assist=>assist.Sequence).ToArray(),rebuiltActions);
+        NavigationActionVisit[] wording=increment.FollowingWording is {} following?[..confirmed,following]:confirmed;
+        complete=transitions.Apply(wording,complete,candidateAssists.Select(assist=>assist.Sequence).ToArray(),rebuiltActions);
         foreach(var sequence in complete.Concat(auxiliaries).Concat(environmental.Sequences))
         {
             if(retained.TryGetValue(sequence.Id,out var existing))
@@ -254,7 +272,7 @@ public sealed class NavigationEventPlanner(string source = "navigation")
         }
         var nextSequences=retained.Values.ToArray();
         var finalizedEvents=nextSequences.SelectMany(sequence=>sequence.Events).Select(item=>item.Id).ToHashSet(StringComparer.Ordinal);
-        foreach(var visit in known.Where(visit=>!visit.Finalized&&!visit.Maneuver.ProvisionalPassage&&finalizedEvents.Contains(visit.Id)))
+        foreach(var visit in confirmed.Where(visit=>!visit.Finalized&&finalizedEvents.Contains(visit.Id)))
         {
             visit.Finalized=true;
             if(visit.Maneuver.PlanningVisitOrdinal is {} ordinal)finalizedOccurrences.Add((visit.Maneuver.Id,ordinal));
@@ -264,10 +282,11 @@ public sealed class NavigationEventPlanner(string source = "navigation")
         RebuiltSpeechActionIds=rebuiltActions.ToArray();
         return new(source,sessionId,routeRevision,playerAlong,active,observedAt,nextSequences)
             {PrepareWhileInactive=active,CoordinateFrame=coordinateFrame,ReplacedSequenceIds=replacedSequences.ToArray(),
-                ActionPlanning=visitsOnRoute.Where(visit=>Locked(visit)||ordered.Contains(visit)).Select(visit=>DescribePlanning(visit,waiting.TryGetValue(visit.Id,out var reason)?reason:null)).ToArray(),
+                ActionPlanning=increment.RetainedActions.Concat(confirmed).Distinct().OrderBy(visit=>visit.Along)
+                    .ThenBy(visit=>visit.Maneuver.SpeechSequenceOrder).Select(DescribePlanning).ToArray(),
                 ConfirmedRouteEndAlong=confirmedRouteEndAlong,PreservesFinalizedNavigation=continuing,
-                UnplannedActionIds=waiting.Keys.ToArray(),
-                DeferredEventIds=ordered.Where(visit => visit.PredecessorId is not null
+                NavigationResumeAlong=increment.ResumeAlong,
+                DeferredEventIds=confirmed.Where(visit => visit.PredecessorId is not null
                     && (visit.BriefingReason == NavigationBriefingReason.WaitingForPreviousExit
                         || visit.BriefingStrict && visit.BriefingAlong >= playerAlong)).Select(visit => visit.Id).ToArray()};
     }
@@ -278,13 +297,13 @@ public sealed class NavigationEventPlanner(string source = "navigation")
                 &&pair.First.Supersedes.SequenceEqual(pair.Second.Supersedes)
                 &&pair.First.Window==pair.Second.Window);
 
-    private NavigationActionPlanning DescribePlanning(NavigationActionVisit visit,NavigationBriefingReason? waiting)
+    private NavigationActionPlanning DescribePlanning(NavigationActionVisit visit)
     {
         var preview = NavigationSpeechStages.Preview(visit);
-        var reason = waiting ?? (visit.BoundaryOnly || visit.Maneuver.AnnouncementMode==NavigationAnnouncementMode.SilentPassage
+        var reason = visit.BoundaryOnly || visit.Maneuver.AnnouncementMode==NavigationAnnouncementMode.SilentPassage
             || visit.Maneuver.Kind==ManeuverKind.Straight || visit.Maneuver.IsMainRoadContinuation
             ? NavigationBriefingReason.PassageOnly : visit.Maneuver.AnnouncementMode==NavigationAnnouncementMode.DistancePreview
-                ? NavigationBriefingReason.EnvironmentPreview : visit.BriefingReason);
+                ? NavigationBriefingReason.EnvironmentPreview : visit.BriefingReason;
         return new(visit.Id, visits.SequenceId(visit), visit.Maneuver.Kind,
             visit.DiscoveredAlong, visit.EntryAlong, visit.Along, visit.EndAlong, visit.Approach, visit.PredecessorId,
             visit.BriefingAlong, visit.BriefingStrict, reason, preview.FirstStage, preview.SpokenMeters)

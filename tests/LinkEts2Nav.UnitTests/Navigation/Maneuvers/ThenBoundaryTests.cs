@@ -69,8 +69,8 @@ public sealed class ThenBoundaryTests
 
         var pendingC=Build([a,b,d,destination],240);
         Assert.Contains(pendingC.Triggers,trigger=>trigger.EventId.StartsWith("a@"));
-        Assert.Equal(NavigationBriefingReason.WaitingForCombination,
-            Assert.Single(pendingC.ActionPlanning,action=>action.EventId.StartsWith("b@")).Reason);
+        Assert.Equal(160,pendingC.NavigationResumeAlong);
+        Assert.Single(pendingC.ActionPlanning);
         Assert.All(pendingC.Triggers,trigger=>Assert.StartsWith("a@",trigger.EventId));
         Assert.All(scheduler.PreparationPoints(timeline,Now),point=>Assert.StartsWith("a@",point.Trigger.EventId));
         Assert.DoesNotContain(pendingC.Triggers,trigger=>trigger.Text.Contains(NavigationPrompts.Action(d.Kind)));
@@ -78,8 +78,8 @@ public sealed class ThenBoundaryTests
         var pendingD=Build([a,b,c,destination],300);
         var execution=Assert.Single(pendingD.Triggers,trigger=>trigger.EventId.StartsWith("b@")&&trigger.Kind==SpeechTriggerKind.Execution);
         Assert.Equal(NavigationPrompts.Then(NavigationPrompts.Execute(b.Kind),c.Kind,80,null),execution.Text);
-        Assert.Equal(NavigationBriefingReason.WaitingForCombination,
-            Assert.Single(pendingD.ActionPlanning,action=>action.EventId.StartsWith("c@")).Reason);
+        Assert.Equal(240,pendingD.NavigationResumeAlong);
+        Assert.DoesNotContain(pendingD.ActionPlanning,action=>action.EventId.StartsWith("c@"));
         Assert.DoesNotContain(pendingD.Triggers,trigger=>trigger.EventId.StartsWith("c@")||trigger.EventId.StartsWith("goal@"));
         Assert.Contains(scheduler.PreparationPoints(timeline,Now),point=>point.Trigger.Id==execution.Id);
 
@@ -105,19 +105,23 @@ public sealed class ThenBoundaryTests
             sdkRouteGeneration:1,confirmedRouteEndAlong:390);
         var original=Assert.Single(initial.Sequences,sequence=>sequence.Id.StartsWith("a@")&&!sequence.Id.Contains(":through:"));
         var assist=Assert.Single(initial.Sequences,sequence=>sequence.Id.Contains(":through:"));
-        Assert.Equal(NavigationBriefingReason.WaitingForCombination,
-            Assert.Single(initial.ActionPlanning,action=>action.EventId.StartsWith("b@")).Reason);
+        Assert.Equal(340,initial.NavigationResumeAlong);
+        Assert.DoesNotContain(initial.ActionPlanning,action=>action.EventId.StartsWith("b@"));
 
         GuidanceSourcePlan Continue(NavigationManeuver[] delta,double end)
-            =>planner.Continue("session","route",Now,0,delta,true,false,scheduler,"frame",null,null,1,[],[],end,false);
+            =>planner.Continue(planner.ConfirmIncrement("session",0,delta,scheduler,"frame",null,1,[],[],end,false),
+                "session","route",Now,0,true,false,scheduler,"frame",null,null,[],end);
         var shorter=Continue([],115);
         Assert.Empty(planner.RebuiltSpeechActionIds);
         Assert.Same(original,Assert.Single(shorter.Sequences,sequence=>sequence.Id==original.Id));
         Assert.Same(assist,Assert.Single(shorter.Sequences,sequence=>sequence.Id==assist.Id));
-        var stillWaiting=Continue([],450);
+        var stillWaiting=Continue([b],450);
+        Assert.Equal(340,stillWaiting.NavigationResumeAlong);
         Assert.DoesNotContain(stillWaiting.Events,item=>item.Id.StartsWith("b@"));
+        // Advancing the boundary alone cannot resurrect a discarded candidate.
+        Assert.DoesNotContain(Continue([],460).Events,item=>item.Id.StartsWith("b@"));
 
-        var ready=nextActionPublished?Continue([c],425):Continue([],460);
+        var ready=nextActionPublished?Continue([b,c],425):Continue([b],460);
         Assert.Same(original,Assert.Single(ready.Sequences,sequence=>sequence.Id==original.Id));
         Assert.Same(assist,Assert.Single(ready.Sequences,sequence=>sequence.Id==assist.Id));
         var execution=Assert.Single(ready.Triggers,trigger=>trigger.EventId.StartsWith("b@")&&trigger.Kind==SpeechTriggerKind.Execution);
@@ -134,8 +138,8 @@ public sealed class ThenBoundaryTests
         var plan=new NavigationEventPlanner().Build("s","r",Now,0,[a,b],true,false,false,new(),
             unresolvedSpans:[new(145,165){NeedsMapObjects=true}],confirmedRouteEndAlong:600);
         Assert.Empty(plan.Events);Assert.Empty(plan.Triggers);
-        Assert.Equal(NavigationBriefingReason.WaitingForCombination,Assert.Single(plan.ActionPlanning,action=>action.EventId.StartsWith("a@")).Reason);
-        Assert.Equal(NavigationBriefingReason.WaitingForActionEvidence,Assert.Single(plan.ActionPlanning,action=>action.EventId.StartsWith("b@")).Reason);
+        Assert.Equal(80,plan.NavigationResumeAlong);
+        Assert.Empty(plan.ActionPlanning);
     }
 
     [Fact]
@@ -148,8 +152,8 @@ public sealed class ThenBoundaryTests
         var pending=planner.Build("s","r",Now,0,[a,b],true,false,false,scheduler,
             confirmedRouteEndAlong:600);
         Assert.Empty(pending.Triggers);
-        Assert.Equal(NavigationBriefingReason.WaitingForPreviousPlan,
-            Assert.Single(pending.ActionPlanning,action=>action.EventId.StartsWith("b@")).Reason);
+        Assert.Equal(80,pending.NavigationResumeAlong);
+        Assert.Empty(pending.ActionPlanning);
         var ready=planner.Build("s","r",Now,0,[a with{EndDistanceMeters=110},b],true,false,false,scheduler,
             confirmedRouteEndAlong:600);
         Assert.Contains(ready.Triggers,trigger=>trigger.EventId.StartsWith("b@")&&trigger.StrictCrossing&&trigger.AlongMeters==110);

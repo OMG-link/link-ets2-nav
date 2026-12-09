@@ -21,7 +21,7 @@ public static class ComponentManeuverProjection
 
     internal static ComponentManeuverProjectionResult Build(IReadOnlyList<RouteEdge> route,int visit,
         IReadOnlyList<ComponentPassageContinuity> entryFacts,IReadOnlyList<ComponentPassageContinuity> exitFacts,
-        PrefabLanePath? selectedPath,ConfirmedSilentMerge? previousMerge,IReadOnlyList<double> referenceStarts)
+        PrefabLanePath? selectedPath,ConfirmedSilentMerge? previousMerge,IReadOnlyList<double> referenceStarts,bool stopAtMissing=false)
     {
         ConfirmedSilentMerge? silentMerge=null;
         var actions=new List<NavigationManeuver>();var issues=new List<MapQueryIssue>();var unresolved=new List<NavigationUnresolvedSpan>();
@@ -35,6 +35,8 @@ public static class ComponentManeuverProjection
         var departures=exitFacts.Where(Selected).ToArray();
         if(!WaitFor(arrivals,referenceStarts[visit]))
             foreach(var fact in arrivals)Add(fact,false);
+        if(stopAtMissing&&unresolved.Any(span=>span.NeedsMapObjects))
+            return new(actions,issues,unresolved){SilentMerge=silentMerge};
         double? confirmedMergeEnd=actions.Where(action=>action.AnnouncementMode==NavigationAnnouncementMode.SilentPassage)
             .Select(action=>action.EndDistanceMeters).Max();
         double exitAction=departures.Select(fact=>Locate(fact.ActionPoint,true)??referenceStarts[visit]).DefaultIfEmpty(referenceStarts[visit]).Min();

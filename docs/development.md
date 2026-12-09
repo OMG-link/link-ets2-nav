@@ -90,7 +90,7 @@ README 面向玩家，保留功能、安装、使用和限制说明。开发指�
 
 Keep the build when source files change. Use `NoBuild` for matching, current artifacts in the same worktree and configuration. Restore after dependency or SDK changes. The unit test project builds without Bun. The integration test project needs Bun when building the host UI.
 
-Put new tests in the matching module directory and assign one `Group` trait. Put tests that exercise a production handoff in `CrossModule/` and add the applicable `Interface` trait. Add selection rules for the source files that define the handoff.
+Assign each test one `Group` based on the failure it is meant to catch and put it in the matching directory. Treat helpers, fixtures, and incidental calls to other modules as setup. Use `CrossModule/` when the assertions verify a handoff between production modules. Add `Interface` traits for the handoffs the test verifies and select them on changes to the files that define those handoffs.
 
 宿主集成测试禁止并行执行，诱饵文件仅创建于测试输出目录并在结束时清理。插件测试产物由 MSBuild 自动复制，不需要手工指定宿主路径。页面测试使用 Blazor HtmlRenderer。
 

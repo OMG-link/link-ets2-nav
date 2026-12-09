@@ -391,4 +391,11 @@ public sealed partial class LaneMergeDetectorTests
             OutputCurveIndices=paths.Select(p=>p.CurveIndices[^1]).Distinct().ToArray()
         };
     }
+
+    [Trait("Group", "Lanes")]
+    [Fact]
+    public void RebuildingAStaticPlanKeepsTheCompleteMergeEvent()
+    {
+        var scene=Scene();Assert.Single(new LaneMergeDetector().Find([scene.Edge],scene.Graph,scene.Plan));
+    }
 }

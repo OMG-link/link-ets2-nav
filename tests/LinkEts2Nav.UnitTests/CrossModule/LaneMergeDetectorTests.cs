@@ -36,12 +36,4 @@ public sealed partial class LaneMergeDetectorTests
         Assert.NotNull(after.LastSpoken);
     }
 
-    [Trait("Group", "CrossModule")]
-    [Trait("Interface", "LaneManeuverSeam")]
-    [Trait("Interface", "ManeuverPlayback")]
-    [Fact]
-    public void RebuildingAStaticPlanKeepsTheCompleteMergeEvent()
-    {
-        var scene=Scene();Assert.Single(new LaneMergeDetector().Find([scene.Edge],scene.Graph,scene.Plan));
-    }
 }

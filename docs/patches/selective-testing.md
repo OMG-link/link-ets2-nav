@@ -27,7 +27,7 @@
 
 ## 测试分组
 
-模块目录只收在被测路径上运行该模块自身实现的用例。其他模块的结果通过固定数据或测试替身提供。验证两个以上生产模块实际配合的用例集中放入 `CrossModule/`。如果一个测试类混有两种用例，按方法拆到对应目录。模块测试只归其目录对应的组，跨模块测试以 `CrossModule` 为组名，并另记所验证的接口供选测使用。[VSTest 的 xUnit Trait 筛选](https://learn.microsoft.com/en-us/dotnet/core/testing/selective-unit-tests?pivots=xunit#xunit-examples)
+Group each test by the failure it is intended to catch. Fixed inputs, test doubles, and incidental production calls can support a test in its own module group. Put tests whose assertions verify an actual handoff between production modules in `CrossModule/` and tag the verified interfaces. Split mixed classes by method so each test has the group that matches its purpose and directory. [VSTest xUnit trait filters](https://learn.microsoft.com/en-us/dotnet/core/testing/selective-unit-tests?pivots=xunit#xunit-examples)
 
 | 组名 | 覆盖的行为 | 代表测试 |
 | --- | --- | --- |
@@ -72,7 +72,7 @@
 
 - 清点现有两个测试项目的可发现用例。所有用例均有已登记的功能组，所有分组的用例并集与未筛选的发现结果一致。
 - 每批纯目录迁移前后对比可发现测试的全名和数量。确认源码与测试的对应目录指向同一个主要功能组，并验证本批涉及的资源、工具或页面仍通过原入口工作。
-- 单独记录跨模块回归收窄前后保留的故障覆盖。按测试方法检查目录归属，确保模块目录中的用例只运行本模块实现，跨模块用例均在 `CrossModule/`。验证只选模块组时的实际测试清单，以及改动模块间接口时选中的交接用例。
+- Record the failure coverage preserved when narrowing cross-module regressions. Check the directory of each reviewed method against its test objective. Verify the selected cases for a single module group and for a change to a handoff interface.
 - 用本地改动验证自动选择。仅修改车道接续、语音包或宿主加载时，分别选中对应的组。跨模块改动同时选中相关组。纯文档、未知路径、无效组名、重复命中和显式全量各有可验证的结果。
 - 用一项车道改动和一项语音包改动记录选测与全量的执行用例数、构建次数和耗时，在同一配置下比较。选测应运行明显更少的用例，且每个相关项目每次调用最多构建一次。
 

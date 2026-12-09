@@ -3,7 +3,7 @@ using LinkEts2Nav.Runtime;
 
 namespace LinkEts2Nav.UnitTests;
 
-[Trait("Group", "GuidancePlayback")]
+[Trait("Group", "TrafficRules")]
 public sealed class AnnouncementDistanceTests
 {
     private static readonly DateTimeOffset Now = new(2026,11,7,6,0,0,TimeSpan.Zero);

@@ -1,7 +1,7 @@
 using LinkEts2Nav.Core;
 using LinkEts2Nav.Core.Guidance;
 namespace LinkEts2Nav.UnitTests;
-[Trait("Group", "Lanes")]
+[Trait("Group", "Maneuvers")]
 public sealed class LaneEnvironmentPreviewTests
 {
     private static readonly DateTimeOffset Now=DateTimeOffset.Parse("2026-11-12T00:00:00Z");

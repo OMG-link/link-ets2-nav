@@ -11,38 +11,38 @@ Each xUnit case has one registered `Group` matching its source directory and a `
 
 | Group | Unit cases | Integration cases |
 | --- | ---: | ---: |
-| MapData | 134 | 0 |
-| RouteGeometry | 149 | 0 |
-| Lanes | 291 | 0 |
-| Maneuvers | 419 | 0 |
-| TrafficRules | 224 | 0 |
-| GuidancePlayback | 139 | 0 |
-| SpeechAssets | 105 | 0 |
-| Runtime | 77 | 0 |
+| MapData | 132 | 0 |
+| RouteGeometry | 169 | 0 |
+| Lanes | 273 | 0 |
+| Maneuvers | 426 | 0 |
+| TrafficRules | 236 | 0 |
+| GuidancePlayback | 142 | 0 |
+| SpeechAssets | 111 | 0 |
+| Runtime | 82 | 0 |
 | Host | 2 | 11 |
 | Replay | 15 | 0 |
-| CrossModule | 129 | 7 |
+| CrossModule | 96 | 7 |
 
 ## Regression coverage
 
-The priority inspection covered the following unit classes and all 18 integration methods. The table counts methods before theory expansion. Each row retains the original test names.
+The priority inspection covered the following unit classes and all 18 integration methods. The table shows the current method assignments before theory expansion. Each row retains the original test names.
 
 | Unit test class | Module methods | Cross-module methods |
 | --- | ---: | ---: |
-| NavigationRuntimeTests | 2 | 17 |
+| NavigationRuntimeTests | 3 | 16 |
 | NavigationRouteStateTests | 16 | 1 |
 | NavigationPlanningPipelineTests | 1 | 2 |
-| NavigationStructurePlanTests | 4 | 11 |
+| NavigationStructurePlanTests | 7 | 8 |
 | UnifiedRoutePlanningTests | 0 | 9 |
 | WrapperRoundaboutProgressTests | 8 | 3 |
 | MainLoopMapPublicationTests | 5 | 1 |
-| MainLoopMapRetryTests | 5 | 5 |
-| WarningPipelineTests | 2 | 15 |
+| MainLoopMapRetryTests | 7 | 3 |
+| WarningPipelineTests | 8 | 9 |
 | WarningPlanningPipelineTests | 1 | 1 |
 | GuidanceCoordinatorTests | 14 | 2 |
 | SpeechSequenceLifecycleTests | 6 | 3 |
 | RouteAuditPlaybackTests | 0 | 4 |
-| **Total** | **64** | **74** |
+| **Total** | **76** | **62** |
 
 | Failure covered | Evidence after narrowing |
 | --- | --- |
@@ -82,5 +82,18 @@ A reversible edit to `dev-host/LocalHost.cs` selected Host in both projects and 
 
 - The isolated Git fixture exercised staged, unstaged, untracked, renamed, and deleted submodule files. A HashFs source edit selected MapData and `MapArchiveReader`. A nested TruckLib edit required explicit full scope and reported its source path. Generated CSS and Gettext templates alone left the plan empty. Editing the Tailwind input still required full scope. The fixture also checked a changed gitlink and an explicit comparison base.
 - Editing only `LaneMergeDetector.cs` selected Lanes and `LaneManeuverSeam`. Filtering that handoff to `RuntimeSchedulesMergeAndResumesRoadGuidanceAfterPassing` passed both theory rows.
-- The survivor and blinker regressions and the short native merge theory now run in Lanes. The generic reduction guidance case still exercises the handoff in CrossModule. The unfiltered unit discovery names and multiplicity remained unchanged, and the Lanes run passed 399 cases.
+- In the review follow-up, the survivor and blinker regressions and the short native merge theory moved to Lanes. The generic reduction guidance case was grouped under CrossModule at that stage. The unfiltered unit discovery names and multiplicity remained unchanged, and the Lanes run passed 399 cases.
 - The full Debug run passed 2,508 cases and skipped the three cases that require a local Kokoro model.
+
+## Test intent audit
+
+The audit used the assertions to identify the failure each test covers and checked the originating commits for ambiguous cases. It updated 73 group assignments and five handoff tags. Thirty-five methods moved from CrossModule into their owning group. Two native return cases moved into CrossModule because their assertions follow real route or lane results through action planning and speech.
+
+| Coverage reviewed | Basis for the assignment |
+| --- | --- |
+| Generic merge wording and a static plan's merge observation | `baccefa` and `0471fa1` introduced these regressions for physical lane reductions and static lane plans. The supplied navigation action and route scene support assertions on lane behavior. |
+| Distance and wording of camera and lane previews | `c1f4ad1` distinguished normal camera stages from late discovery, which belongs to TrafficRules. `dad0a3e` introduced independent lane preview planning. Those tests start with a fixed lane action and check Maneuvers behavior. |
+| Reuse of cached plans as position or SDK samples change | `6acffab` and `802da30` targeted structure and event plan caching. The tests assert Runtime's build counts and reuse of the existing plan. |
+| Preparation and playback of speech | The controlled worker scenarios from `466ec79` assert queue and playback behavior in GuidancePlayback. The real worker request remains under `SpeechToolProtocol`; the tests for stored packs and recording-cache failures belong to SpeechAssets. |
+
+Debug method signatures and bodies matched before and after the audit, as did all 2,482 VSTest discovery entries. The focused Lanes run passed six cases. The focused CrossModule run passed four cases covering lane guidance, the previous action's end, and the real speech worker. The full run passed 2,508 cases and skipped three optional Kokoro cases.

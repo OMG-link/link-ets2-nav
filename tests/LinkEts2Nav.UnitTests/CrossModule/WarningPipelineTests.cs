@@ -56,65 +56,6 @@ public sealed partial class WarningPipelineTests
     [Trait("Interface", "RouteTrafficRules")]
     [Trait("Interface", "TrafficRulePlayback")]
     [Fact]
-    public void CandidateOutsideThresholdDoesNotWarnUntilEnteringRange()
-    {
-        var map = new GameMap();
-        var road = AddRoad(map, Point(0), Point(800));
-        var announcer = new RecordedWarningPipeline();
-        var pipeline = announcer;
-        var nearby = Nearby(map, Camera(position: Point(549)));
-        var route = Route(road);
-        pipeline.Process(Data(route, Vehicle(x: 40)), nearby, Now);
-        Assert.Empty(announcer.Queued);
-        pipeline.Process(Data(route, Vehicle(x: 50)), nearby, Now);
-        Assert.Single(announcer.Queued);
-    }
-
-    [Trait("Group", "CrossModule")]
-    [Trait("Interface", "RouteTrafficRules")]
-    [Trait("Interface", "TrafficRulePlayback")]
-    [Fact]
-    public void InactiveLocatorNeverProducesAudioEvenWhenItLooksForward()
-    {
-        var map = new GameMap();
-        var road = AddRoad(map, Point(0), Point(500));
-        var announcer = new RecordedWarningPipeline();
-        var diagnostic = announcer.Process(Data(Route(road)),
-            Nearby(map, Camera(verified: false)), Now);
-        Assert.Empty(announcer.Queued);
-        Assert.False(Assert.Single(diagnostic.Cameras).DirectionVerified);
-    }
-
-    [Trait("Group", "CrossModule")]
-    [Trait("Interface", "RouteTrafficRules")]
-    [Trait("Interface", "TrafficRulePlayback")]
-    [Fact]
-    public void VerifiedButUnknownDirectionCannotWarn()
-    {
-        var map = new GameMap();
-        var road = AddRoad(map, Point(0), Point(500));
-        var announcer = new RecordedWarningPipeline();
-        announcer.Process(Data(Route(road)), Nearby(map, Camera(direction: Vector3.Zero)), Now);
-        Assert.Empty(announcer.Queued);
-    }
-
-    [Trait("Group", "CrossModule")]
-    [Trait("Interface", "RouteTrafficRules")]
-    [Trait("Interface", "TrafficRulePlayback")]
-    [Fact]
-    public void OppositeFacingMonitoringDirectionDoesNotWarn()
-    {
-        var map = new GameMap();
-        var road = AddRoad(map, Point(0), Point(500));
-        var announcer = new RecordedWarningPipeline();
-        announcer.Process(Data(Route(road)), Nearby(map, Camera(direction: -Vector3.UnitX)), Now);
-        Assert.Empty(announcer.Queued);
-    }
-
-    [Trait("Group", "CrossModule")]
-    [Trait("Interface", "RouteTrafficRules")]
-    [Trait("Interface", "TrafficRulePlayback")]
-    [Fact]
     public void ExplicitNoRouteAllowsSameRoadUnavoidableCamera()
     {
         var map = new GameMap();
@@ -143,23 +84,6 @@ public sealed partial class WarningPipelineTests
     [Trait("Group", "CrossModule")]
     [Trait("Interface", "RouteTrafficRules")]
     [Trait("Interface", "TrafficRulePlayback")]
-    [Theory]
-    [InlineData(RouteAvailability.Unknown)]
-    [InlineData(RouteAvailability.Invalid)]
-    [InlineData(RouteAvailability.Stale)]
-    public void UnavailableRouteCannotBecomeNoRouteFallback(RouteAvailability availability)
-    {
-        var map = new GameMap();
-        var road = AddRoad(map, Point(0), Point(500));
-        var announcer = new RecordedWarningPipeline();
-        var data = Data(Route(road)) with { RouteAvailability = availability };
-        announcer.Process(data, Nearby(map, Camera()), Now);
-        Assert.Empty(announcer.Queued);
-    }
-
-    [Trait("Group", "CrossModule")]
-    [Trait("Interface", "RouteTrafficRules")]
-    [Trait("Interface", "TrafficRulePlayback")]
     [Fact]
     public void NewSectorMapRebuildsRoadGeometryWithoutRepeatingSameEncounter()
     {
@@ -176,23 +100,6 @@ public sealed partial class WarningPipelineTests
         Assert.Single(announcer.Queued); // The later same-kind preview waits for the first camera's end.
         pipeline.Process(Data(Route(firstRoad),Vehicle(350)),cameras,Now);
         Assert.Equal(["camera", "new-camera"], announcer.Queued.Select(warning => warning.EventId.Split(':')[1]));
-    }
-
-    [Trait("Group", "CrossModule")]
-    [Trait("Interface", "RouteTrafficRules")]
-    [Trait("Interface", "TrafficRulePlayback")]
-    [Fact]
-    public void NewGameSessionRearmsPreviouslyWarnedCamera()
-    {
-        var map = new GameMap();
-        var road = AddRoad(map, Point(0), Point(500));
-        var announcer = new RecordedWarningPipeline();
-        var pipeline = announcer;
-        var route = Route(road);
-        var nearby = Nearby(map, Camera());
-        pipeline.Process(Data(route), nearby, Now);
-        pipeline.Process(Data(route, session: "loaded-session"), nearby, Now);
-        Assert.Equal(2, announcer.Queued.Count);
     }
 
     [Trait("Group", "CrossModule")]

@@ -1,6 +1,7 @@
 using System.Numerics;using LinkEts2Nav.Core;using LinkEts2Nav.Core.Guidance;using LinkEts2Nav.Map;using LinkEts2Nav.Runtime;
 namespace LinkEts2Nav.UnitTests;
 [Trait("Group", "CrossModule")]
+[Trait("Interface", "LaneManeuverSeam")]
 [Trait("Interface", "ManeuverPlayback")]
 public sealed class EntranceActionPointIntegrationTests
 {

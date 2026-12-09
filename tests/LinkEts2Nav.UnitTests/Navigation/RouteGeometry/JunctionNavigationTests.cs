@@ -7,8 +7,7 @@ using TruckLib.ScsMap;
 
 namespace LinkEts2Nav.UnitTests;
 
-[Trait("Group", "Maneuvers")]
-public sealed class JunctionNavigationTests
+public sealed partial class JunctionNavigationTests
 {
     private static readonly DateTimeOffset Now = new(2026, 11, 7, 0, 0, 0, TimeSpan.Zero);
     private static ControlNode Control(Vector3 position, bool input, int curve) => new()
@@ -18,6 +17,7 @@ public sealed class JunctionNavigationTests
         OutputLines = Enumerable.Range(0, 8).Select(i => !input && i == 0 ? curve : -1).ToArray()
     };
 
+    [Trait("Group", "RouteGeometry")]
     [Theory]
     [InlineData(18)]
     [InlineData(20)]
@@ -44,6 +44,7 @@ public sealed class JunctionNavigationTests
             Assert.Equal(CameraApproach.UnavoidableAhead, without.Approach);
         }
     }
+    [Trait("Group", "RouteGeometry")]
     [Fact]
     public void NearbyPrefabCannotBorrowVehicleFromAnActualUnrelatedRoad()
     {
@@ -60,6 +61,7 @@ public sealed class JunctionNavigationTests
             new("camera", new(0, 0, 700), Vector3.UnitZ), route, RouteAvailability.Available);
         Assert.Equal(CameraApproach.Unknown, match.Approach);
     }
+    [Trait("Group", "RouteGeometry")]
     [Fact]
     public void ActualPpdNavigationCurveBridgesRouteAndMeasuresAcrossJunction()
     {
@@ -103,6 +105,7 @@ public sealed class JunctionNavigationTests
         Assert.Null(unconfirmed.RoadDistanceMeters);
     }
 
+    [Trait("Group", "RouteGeometry")]
     [Fact]
     public void NoRouteCannotChooseBetweenTwoLegalJunctionExits()
     {
@@ -119,42 +122,7 @@ public sealed class JunctionNavigationTests
         Assert.Equal(CameraApproach.Unknown, match.Approach);
     }
 
-    [Fact]
-    public void SustainedZeroNavigationDiscardsRepeatedOldRouteButNotMissingOrTornData()
-    {
-        var store = new GameSnapshotStore();
-        var oldRoute = RouteSnapshot.Parse([new(7, 1000, 30)], Now);
-        for (int i=0;i<3;i++)
-        {
-            var time = Now.AddMilliseconds(i*600);
-            store.UpdateVehicle(new(0,0,0,0,10,0,true,false,(ulong)(100+i),time));
-            store.UpdateRoute(oldRoute with { ReceivedAt = time });
-            Assert.Equal(i<2 ? RouteAvailability.Invalid : RouteAvailability.None, store.Capture(time).RouteAvailability);
-        }
-        var last = Now.AddMilliseconds(1200);
-        store.UpdateRoute(RouteSnapshot.Parse([new(7, -1, 30)], last));
-        Assert.Equal(RouteAvailability.Invalid, store.Capture(last).RouteAvailability);
-        Assert.Equal(RouteAvailability.Stale, store.Capture(last.AddSeconds(4)).RouteAvailability);
-    }
-
-    [Fact]
-    public void RearmNeedsNearPassageThenFiftyMetersSeparation()
-    {
-        var engine = new CameraWarningEngine();
-        WarningSnapshot Data(double distance, CameraApproach approach=CameraApproach.RouteAhead) =>
-            new("s","r",true,true,Now,[new("camera",approach,distance)]);
-        Assert.Single(engine.Update(Data(490),Now));
-        Assert.Empty(engine.Update(Data(900),Now));
-        Assert.Empty(engine.Update(Data(490),Now));
-        Assert.Single(engine.Update(Data(199),Now));
-        Assert.Empty(engine.Update(Data(10,CameraApproach.Behind),Now));
-        Assert.Empty(engine.Update(Data(49,CameraApproach.Behind),Now));
-        Assert.Empty(engine.Update(Data(30),Now));
-        Assert.Empty(engine.Update(Data(50,CameraApproach.Behind),Now));
-        Assert.Empty(engine.Update(Data(600,CameraApproach.Behind),Now));
-        Assert.Single(engine.Update(Data(490),Now));
-    }
-
+    [Trait("Group", "RouteGeometry")]
     [Fact]
     public void RotatedPrefabWithChangedOriginKeepsCorrectWorldConnections()
     {
@@ -179,6 +147,7 @@ public sealed class JunctionNavigationTests
         Assert.Equal(50,new DirectedPathMatcher().ProjectDistance(new(10,5,80),Vector3.UnitZ,[link])!.Value,2);
     }
 
+    [Trait("Group", "RouteGeometry")]
     [Theory]
     [InlineData(-2.496f)]
     [InlineData(.519f)]
@@ -202,6 +171,7 @@ public sealed class JunctionNavigationTests
             Vector3.UnitZ, [link])!.Value, 19.9, 20.2);
     }
 
+    [Trait("Group", "RouteGeometry")]
     [Fact]
     public void PlacementRetainsTheNativeCrestAcrossAChainOfCurves()
     {
@@ -224,19 +194,6 @@ public sealed class JunctionNavigationTests
         Assert.Equal(12,crest.Y,3);
         Assert.Equal(10,link.Points[0].Y,3);
         Assert.Equal(10,link.Points[^1].Y,3);
-    }
-
-    [Fact]
-    public void FrozenSimulationCannotConfirmThatNavigationWasCleared()
-    {
-        var store = new GameSnapshotStore();
-        for (int i=0;i<3;i++)
-        {
-            var time = Now.AddMilliseconds(i*600);
-            store.UpdateVehicle(new(0,0,0,0,10,0,true,false,100,time));
-            store.UpdateRoute(RouteSnapshot.Parse([new(7,1000,30)],time));
-        }
-        Assert.Equal(RouteAvailability.Invalid,store.Capture(Now.AddMilliseconds(1200)).RouteAvailability);
     }
 
 }

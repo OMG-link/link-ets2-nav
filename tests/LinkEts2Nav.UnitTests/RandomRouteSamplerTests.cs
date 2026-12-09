@@ -1,4 +1,5 @@
 ﻿using LinkEts2Nav.Map;
+using System.Numerics;
 using TruckLib.ScsMap;
 using NativeMap = TruckLib.ScsMap.Map;
 
@@ -65,7 +66,14 @@ public sealed class RandomRouteSamplerTests
         Candidate(map, 2);
         Candidate(map, 3, yard);
         var edges = new[] {
-            Edge(101, 1, 4, 1, exit: 0), Edge(102, 4, 2, 1, entry: 1),
+            Edge(101, 1, 4, 1, exit: 0) with
+            {
+                Lane = new(101, 1, 4, 0, 0, 0, 0, 2, 2, [0], [new(0, 0, -1), Vector3.Zero], 1)
+            },
+            Edge(102, 4, 2, 1, entry: 1) with
+            {
+                Lane = new(102, 4, 2, 1, 0, 1, 0, 2, 2, [0], [new(4, 0, 0), new(4, 0, 1)], 1)
+            },
             Edge(103, 1, 5, 3), Edge(104, 5, 2, 4),
             Edge(105, 1, 6, 3), Edge(106, 6, 2, 4), Edge(107, 1, 2, 8)
         };
@@ -79,6 +87,33 @@ public sealed class RandomRouteSamplerTests
         Assert.Equal(new ulong[] { 103, 104 }, route.Steps.Select(step => step.Owner));
         Assert.Equal(new RandomRouteDraws(2, 1, 2, 1, 1, 1), sampler.Draws);
         Assert.Null(sampler.Find(2, 1, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void OrdinaryRoadConnectionsIgnoreLaneCountsAndOrdersAtSharedNodes()
+    {
+        var map = new NativeMap();
+        var road = Road.Add(map, Vector3.Zero, new(100, 0, 0), default);
+        var next = road.Append(new(200, 0, 0));
+        var start = road.Node.Uid;
+        var seam = road.ForwardNode.Uid;
+        var goal = next.ForwardNode.Uid;
+        const ulong destination = 3000;
+        var steps = new[]
+        {
+            new RandomRouteStep(road.Uid, start, seam, 2, 2, 3, 3, 100, road, null),
+            new RandomRouteStep(next.Uid, seam, goal, 0, 0, 2, 2, 100, next, null),
+            Edge(3001, goal, destination, entry: 1) with
+            {
+                Inputs = 4,
+                Lane = new(3001, goal, destination, 1, 0, 1, 0, 4, 1, [0], [new(200, 0, 0), new(201, 0, 0)], 1)
+            }
+        };
+        var sampler = new RandomRouteSampler(map, CompanyPlaceIndex.Empty, steps);
+        var token = TestContext.Current.CancellationToken;
+        var route = Assert.IsType<RandomRoute>(sampler.Find(start, destination, token));
+        Assert.Equal(steps, route.Steps);
+        Assert.Null(sampler.Find(goal, start, token));
     }
 
     [Fact]

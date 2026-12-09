@@ -69,7 +69,15 @@ public sealed class RoadNavigationData
     internal RoadSpeedContext SpeedContext { get; }
     internal MapQueryResult<string> QueryCountry() => country.Value;
     internal DirectedRoad Direction(bool forward) => forward ? Forward : Backward;
-    internal int LaneSlotInTravelOrder(int order, int laneCount) => Road.LeftHandTraffic ? laneCount - 1 - order : order;
+    internal int LaneOrderForSlot(int slot, int laneCount) => Road.LeftHandTraffic ? laneCount - 1 - slot : slot;
+    internal int? ReferenceLaneSlot(bool forward)
+    {
+        var direction = Direction(forward);
+        for (int slot = 0; slot < direction.LaneCount; slot++)
+            if (direction.LanePlayerAccess[slot] != false)
+                return slot;
+        return null;
+    }
     internal double? ReferenceHalfWidth => Forward.LaneCount + Backward.LaneCount == 0 ? null : Math.Max(
         Extent(Forward.Range), Extent(Backward.Range));
 

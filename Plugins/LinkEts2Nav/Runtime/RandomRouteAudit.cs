@@ -302,19 +302,10 @@ internal static class RandomRouteAudit
         var road = navigation.Road;
         bool forward = step.From == road.Node.Uid;
         var direction = navigation.Direction(forward);
-        double TravelOffset(int order)
-        {
-            int slot = navigation.LaneSlotInTravelOrder(order, direction.LaneCount);
-            if ((uint)slot >= (uint)direction.LaneCount)
-                throw new NavigationContractException($"Replay road {road.Uid:X16}, from {step.From:X16} to {step.To:X16}: lane order {order} is outside the GDM direction's {direction.LaneCount} lanes.");
-            return direction.LaneCenterOffsets[slot] * (forward ? 1 : -1);
-        }
-        double entry = TravelOffset(step.Entry), exit = TravelOffset(step.Exit);
-        var reference = direction.Geometry.ToArray();
-        if (entry == exit) return new LanePolyline(SignOwnershipGeometry.Offset(reference, entry));
-        var center = new LanePolyline(reference);
-        return new LanePolyline(reference.Select((_, index) => SignOwnershipGeometry.OffsetAt(reference,
-            entry + (exit - entry) * (center.Along[index] / center.Length), index)));
+        int slot = navigation.ReferenceLaneSlot(forward) ??
+            throw new NavigationContractException($"Replay road {road.Uid:X16}, from {step.From:X16} to {step.To:X16} has no player reference lane.");
+        double offset = direction.LaneCenterOffsets[slot] * (forward ? 1 : -1);
+        return new LanePolyline(SignOwnershipGeometry.Offset(direction.Points, offset));
     }
 
     private static VehicleSnapshot Pose(RandomRouteStep step, LanePolyline? roadLane, double fraction, double remaining, DateTimeOffset now)

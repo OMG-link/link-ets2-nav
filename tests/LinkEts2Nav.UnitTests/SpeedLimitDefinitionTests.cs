@@ -239,7 +239,7 @@ public sealed class SpeedLimitDefinitionTests
     }
 
     [Fact]
-    public void RandomRouteCannotCrossAForbiddenLaneOrDriveAgainstAOneWayRoad()
+    public void RandomRouteSelectsTheFirstPermittedReferenceLaneOnAOneWayRoad()
     {
         var fs = new Fs();
         fs.Files["/def/world/traffic_rules.sii"] = """
@@ -260,8 +260,8 @@ public sealed class SpeedLimitDefinitionTests
             """;
         fs.Files["/def/world/road_look.sii"] = """
             SiiNunit { road_look : road.un11 {
-                lanes_right[]: traffic_lane.road.local
                 lanes_right[]: traffic_lane.closed
+                lanes_right[]: traffic_lane.road.local
                 lanes_right[]: traffic_lane.road.local
                 lanes_right[]: traffic_lane.road.local
             } }
@@ -270,20 +270,17 @@ public sealed class SpeedLimitDefinitionTests
         var road = Road.Add(map, new(0, 0, 0), new(100, 0, 0), "un11");
         using var data = new GameDataManager(fs, map: map);
         var navigation = data.GetRoadNavigation(road.Uid)!;
-        Assert.Equal(new bool?[] { null, false, null, null }, navigation.Forward.LanePlayerAccess);
-        var sampled = RandomRouteSampler.RoadTraversals(navigation).ToArray();
-        Assert.All(sampled, step => Assert.Equal(road.Node.Uid, step.From));
-        Assert.Equal(new[] { (0, 0), (2, 2), (2, 3), (3, 2), (3, 3) },
-            sampled.Select(step => (step.Entry, step.Exit)));
+        Assert.Equal(new bool?[] { false, null, null, null }, navigation.Forward.LanePlayerAccess);
+        var sampled = Assert.Single(RandomRouteSampler.RoadTraversals(navigation));
+        Assert.Equal((road.Node.Uid, 1, 1), (sampled.From, sampled.Entry, sampled.Exit));
     }
 
     [Theory]
-    [InlineData(true, false, 0, 0, 2.25, 2.25)]
-    [InlineData(false, false, 0, 0, -2.25, -2.25)]
-    [InlineData(true, false, 0, 1, 2.25, 6.75)]
-    [InlineData(true, true, 0, 1, -6.75, -2.25)]
-    public void RandomRouteRoadReplayFollowsTheSampledLaneOrders(bool forward, bool leftHandTraffic,
-        int entry, int exit, double startZ, double endZ)
+    [InlineData(true, false, 2.25)]
+    [InlineData(false, false, -2.25)]
+    [InlineData(true, true, -2.25)]
+    [InlineData(false, true, 2.25)]
+    public void RandomRouteRoadReplayStaysOnItsReferenceLane(bool forward, bool leftHandTraffic, double z)
     {
         var fs = new Fs();
         fs.Files["/def/world/road_look.sii"] = """
@@ -300,12 +297,12 @@ public sealed class SpeedLimitDefinitionTests
         road.LeftHandTraffic = leftHandTraffic;
         using var data = new GameDataManager(fs, map: map);
         var step = new RandomRouteStep(road.Uid, (forward ? road.Node : road.ForwardNode).Uid,
-            (forward ? road.ForwardNode : road.Node).Uid, entry, exit, 2, 2, road.Length, road, null);
+            (forward ? road.ForwardNode : road.Node).Uid, 0, 1, 2, 2, road.Length, road, null);
         var lane = RandomRouteAudit.RoadReplayLine(step, data.GetRoadNavigation(road.Uid)!);
 
-        Assert.Equal(startZ, lane.At(0).Z, 3);
-        Assert.Equal(endZ, lane.At(lane.Length).Z, 3);
-        Assert.Equal((startZ + endZ) / 2, lane.At(lane.Length / 2).Z, 3);
+        Assert.Equal(z, lane.At(0).Z, 3);
+        Assert.Equal(z, lane.At(lane.Length).Z, 3);
+        Assert.Equal(z, lane.At(lane.Length / 2).Z, 3);
         Assert.Equal(forward ? 1 : -1, Math.Sign(lane.Heading(lane.Length / 2).X));
     }
 

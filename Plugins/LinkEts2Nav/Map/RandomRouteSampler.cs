@@ -178,10 +178,10 @@ internal sealed class RandomRouteSampler
 
     private static bool Connects(RandomRouteStep before, RandomRouteStep after)
     {
-        if (before.Owner == after.Owner) return false;
+        if (before.Owner == after.Owner || before.To != after.From) return false;
         if (before.Lane is {} left && after.Lane is {} right)
             return LaneRouteConnections.Between(left, right, adjacent: true).Same;
-        return before.Outputs == after.Inputs && before.Exit == after.Entry;
+        return true;
     }
 
     private static IEnumerable<RandomRouteStep> Traversals(NearbyMapSnapshot map, GameDataManager data, CancellationToken token)
@@ -218,13 +218,11 @@ internal sealed class RandomRouteSampler
         {
             var direction = navigation.Direction(forward);
             int count = direction.LaneCount;
+            if (navigation.ReferenceLaneSlot(forward) is not { } slot) continue;
+            int order = navigation.LaneOrderForSlot(slot, count);
             var start = forward ? road.Node : road.ForwardNode;
             var end = forward ? road.ForwardNode : road.Node;
-            for (int entry = 0; entry < count; entry++)
-            for (int exit = 0; exit < count; exit++)
-                if (Enumerable.Range(Math.Min(entry, exit), Math.Abs(entry - exit) + 1)
-                    .All(order => direction.LanePlayerAccess[navigation.LaneSlotInTravelOrder(order, count)] != false))
-                    yield return new(road.Uid, start.Uid, end.Uid, entry, exit, count, count, road.Length, road, null);
+            yield return new(road.Uid, start.Uid, end.Uid, order, order, count, count, road.Length, road, null);
         }
     }
 }

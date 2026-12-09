@@ -233,6 +233,12 @@ public sealed class GuidanceCoordinator
     {
         if (arrival.PreviousSessionId != session || !journey.ResumeAfterFerry(arrival.CurrentSessionId))
             return false;
+        if (arrival is { Kind:TransportKind.Ferry, PassagePrefix:{} prefix })
+        {
+            ObservePassage("navigation",prefix,arrival.ObservedAt);
+            foreach(var ended in Scheduler.Update(Timeline,arrival.ObservedAt,0,"navigation",observedEndsOnly:true))
+                playback?.End(ended.Source,ended.Sequence.Id);
+        }
         session = arrival.CurrentSessionId;
         Timeline.ResumeAfterFerry(session);
         Scheduler.ResumeAfterFerry(session);

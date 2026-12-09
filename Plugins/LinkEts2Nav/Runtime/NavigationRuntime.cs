@@ -42,8 +42,6 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
     internal CameraRouteQuery? CameraQuery => cameraWarnings.CurrentQuery;
     internal RouteReferenceProjection? ReferenceProjection => projection;
     private readonly NavigationStructurePlanner structurePlanner = new(log);
-    private readonly FerryNavigationProgress ferryProgress=new();
-    public FerryTravelExpectation? ExpectedFerry=>ferryProgress.Expected;
     private readonly Dictionary<int,(NavigationStructurePlan Plan,NavigationStructureEvidence Evidence)> structures=[];
     internal IReadOnlyList<int> RebuiltManeuverVisits { get; private set; }=[];
     private NavigationStructurePlan? publishedStructure;
@@ -134,9 +132,6 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
     private NavigationDiagnostic Collect(GameDataSnapshot data, NearbyMapSnapshot nearby, DateTimeOffset now, NavigationRouteState stable)
     {
         var vehicle = data.Vehicle!;
-        ferryProgress.Observe(data,nearby,now);
-        if(ferryProgress.TakeEntryPassage() is {} entered)
-            Coordinator.ObservePassage("navigation",entered,now);
         bool mapChanged=mapIdentity is null||!mapIdentity.Matches(nearby);
         RebuiltSpeechActionIds=[];
         HandedOffSpeechActionIds=[];
@@ -565,11 +560,12 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             FormattableString.Invariant($" next={next.Kind}, by road={next.DistanceMeters:F0} m, junction={next.Id}")));
     }
 
-    internal void ResumeAfterFerry(string nextSession)
+    internal void ResumeAfterFerry(VerifiedFerryArrival arrival)
     {
+        string nextSession=arrival.CurrentSessionId;
         cameraSession = nextSession;
         citySession = nextSession;
-        progress.ResumeAfterFerry(nextSession,ferryProgress.EnteredLeg);
+        progress.ResumeAfterFerry(nextSession,arrival.RouteLegs);
         eventPlanner.ResumeAfterFerry(nextSession);
         projection = null;
         cameraCoordinateFrame = null;
@@ -666,7 +662,6 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         cameraWarnings.Reset();
         sdkPassages.Reset();cameraSession=null;
         references.Clear();referenceEdges.Clear();windowEvidence=null;unavoidableProgress.Reset();unavoidableVisits.Clear();unavoidableReference=null;projection=null;
-        ferryProgress.Reset();
         cameraCoordinateFrame=null;cameraOrigin=0;unavoidableOrigin=0;
         citySignData=null;cityRoute=null;cityPlanVisit=-1;cityConfirmedUntilVisit=0;
         planningSession=null;speechResumeAlong=null;handedOffActions.Clear();eventPlanner.Reset();progress.Reset();narrowPlanner.Reset();cityPlanner.Reset();cityEntries.Reset();citySession=null;cityFrame=null;

@@ -32,18 +32,31 @@ public sealed partial class FerryNavigationTests
     [Trait("Group", "CrossModule")]
     [Trait("Interface", "ManeuverPlayback")]
     [Fact]
-    public void EnteringTheKnownFreeAreaEndsTheSeriesWithoutInventingAnInternalRoadDistance()
+    public void ConfirmedArrivalEndsItsBoardingSeriesWithoutRequiringAnEntryPassage()
     {
-        var scene=Scene();var coordinator=new GuidanceCoordinator();var runtime=new NavigationRuntime(guidance:coordinator);
-        var before=Data(scene.Route,1181,Now);runtime.Process(before,scene.Map,Now);coordinator.Tick(before,Now);
+        var scene=Scene();
+        var store=new GameSnapshotStore();
+        store.SetTransportStations(scene.Map.Ferries!);
+        var coordinator=new GuidanceCoordinator();
+        var runtime=new NavigationRuntime(guidance:coordinator);
+        var host=new NavigationHostSession(coordinator,runtime,new(coordinator,new()),store);
+        var before=Data(scene.Route,1181,Now);
+        store.UpdateVehicle(before.Vehicle!);
+        store.UpdateRoute(scene.Route);
+        before=store.Capture(Now);
+        host.Observe(before,Now,null);
+        runtime.Process(before,scene.Map,Now);
+        coordinator.Tick(before,Now);
         var series=Assert.Single(coordinator.Timeline.Sources.Single(p=>p.Source=="navigation").Sequences);
-        var entered=Data(scene.Route,1201,Now.AddSeconds(.2));var result=runtime.Process(entered,scene.Map,Now.AddSeconds(.2));coordinator.Tick(entered,Now.AddSeconds(.2));
-        Assert.Contains("未唯一匹配",result.State);Assert.NotNull(runtime.ExpectedFerry);
+        var atPort=before.Vehicle! with{X=30,Z=1250,ReceivedAt=Now.AddSeconds(.2),SimulationTime=101};
+        store.UpdateVehicle(atPort);
+        Assert.False(coordinator.Scheduler.IsConsumed("navigation",SpeechSequence.EndTriggerId(series.Id)));
+
+        var time=Now.AddSeconds(.4);
+        store.UpdateVehicle(atPort with{X=10000,Z=0,ReceivedAt=time,SimulationTime=102});
+        var arrived=store.Capture(time);
+        Assert.NotNull(arrived.FerryArrival);
+        Assert.True(host.Observe(arrived,time,null));
         Assert.True(coordinator.Scheduler.IsConsumed("navigation",SpeechSequence.EndTriggerId(series.Id)));
-        Assert.Contains(coordinator.Diagnostic.LatestTriggers,r=>r.Disposition==TriggerDisposition.Ended);
-        // Booking can trim away both activation records while placement is still in the departure port.
-        var booked=RouteSnapshot.Parse([new(scene.Exit.Node.Uid,1000,100),new(scene.Exit.ForwardNode.Uid,0,0)],Now);
-        runtime.Process(Data(booked,1250,Now.AddSeconds(.4),paused:true),scene.Map,Now.AddSeconds(.4));
-        Assert.NotNull(runtime.ExpectedFerry);Assert.Equal("b",runtime.ExpectedFerry.Leg.Target.Id);
     }
 }

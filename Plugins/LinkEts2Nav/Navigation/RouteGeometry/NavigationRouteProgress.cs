@@ -83,11 +83,15 @@ internal sealed class NavigationRouteProgress
             confirmedAhead, continuationEnd, componentEnd, currentJunction, lastActionEnd, next);
     }
 
-    internal void ResumeAfterFerry(string nextSession,FerryRouteLeg? leg)
+    internal void ResumeAfterFerry(string nextSession,IReadOnlyList<FerryRouteLeg> routeLegs)
     {
-        if(priorComponent is { } component&&leg is {ExitUid:>0}
-            &&component[^1].EndNodeUid==leg.EntranceUid)
-            transportExit=(leg.ExitUid,routeOrigin+(priorProjection?.Structure.Starts[^1]??RouteGeometry.Stations(component)[^1]));
+        if(priorComponent is { } component)
+        {
+            var exits=routeLegs.Where(leg=>leg.EntranceUid==component[^1].EndNodeUid&&leg.ExitUid!=0)
+                .Select(leg=>leg.ExitUid).Distinct().Take(2).ToArray();
+            if(exits.Length==1)
+                transportExit=(exits[0],routeOrigin+(priorProjection?.Structure.Starts[^1]??RouteGeometry.Stations(component)[^1]));
+        }
         session = nextSession;
         tracker.ResumeAfterFerry(nextSession);
     }

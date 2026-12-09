@@ -339,10 +339,16 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
             {
                 scanner=new NearbyCameraScanner(data);
                 scanner.Prepare(token);
-                if(data.NavigationIndexFile is {} indexFile)routes=new(data,indexFile,refresh);
+                if(data.NavigationIndexFile is {} indexFile)
+                {
+                    routes=new(data,indexFile,refresh);
+                    routes.PrepareTransport(token);
+                }
+                else if(data.Ferries is null)
+                    data.PublishFerries(data.ReadTransportStations(token));
                 prepared=true;
             }
-            finally { if(!prepared)data.Dispose(); }
+            finally { if(!prepared){routes?.Dispose();data.Dispose();} }
         }
         public RouteJourneyEstimator? JourneyEstimator=>scanner.JourneyEstimator;
         public NearbyMapSnapshot Read(Vector3 position, CancellationToken cancellationToken)

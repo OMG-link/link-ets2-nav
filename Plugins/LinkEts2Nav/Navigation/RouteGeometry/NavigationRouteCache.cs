@@ -27,6 +27,15 @@ internal sealed class NavigationRouteCache(GameDataManager data,string indexFile
     private NavigationSectorIndex? index;
     private FerryJourneyIndex? ferries;
 
+    // The station catalogue is available even when the SDK has not published a route.
+    internal void PrepareTransport(CancellationToken token)
+    {
+        var files=data.SequentialMapReads();
+        index??=NavigationSectorIndex.OpenOrBuild(files,data.MapPath,indexFile,token);
+        ferries??=FerryJourneyIndex.Read(data,new GameMapData(NavigationRouteMap.ReadFerries(files,data.MapPath,index,token)),token);
+        data.PublishFerries(ferries);
+    }
+
     // Only the map scanner calls this method and publishes completed results.
     internal LoadedNavigationRoute? Resolve(RouteSnapshot? route,long planVersion)
     {
@@ -51,7 +60,6 @@ internal sealed class NavigationRouteCache(GameDataManager data,string indexFile
                 loadingRoute=null;
                 routeStop?.Dispose();
                 routeStop=null;
-                if(ferries is not null)data.PublishFerries(ferries);
             }
         }
         if(route is not {Availability:RouteAvailability.Available})
@@ -80,13 +88,8 @@ internal sealed class NavigationRouteCache(GameDataManager data,string indexFile
     private LoadedNavigationRoute Read(RouteSnapshot route,CancellationToken token)
     {
         var files=data.SequentialMapReads();
-        // A replan can supersede the route without restarting index construction.
-        index??=NavigationSectorIndex.OpenOrBuild(files,data.MapPath,indexFile,stop.Token);
-        ferries??=FerryJourneyIndex.Read(data,new GameMapData(NavigationRouteMap.ReadFerries(files,data.MapPath,index,stop.Token)),
-            stop.Token,data.RoadReferenceHalfWidth);
-        token.ThrowIfCancellationRequested();
-        var map=NavigationRouteMap.ReadRoute(files,data.MapPath,index,route,token);
-        var estimator=data.CreateRouteEstimator(map,ferries,route,token);
+        var map=NavigationRouteMap.ReadRoute(files,data.MapPath,index!,route,token);
+        var estimator=data.CreateRouteEstimator(map,ferries!,route,token);
         token.ThrowIfCancellationRequested();
         return new(route,map,estimator);
     }

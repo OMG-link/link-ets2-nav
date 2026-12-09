@@ -20,6 +20,8 @@ if (args.FirstOrDefault() == "audit-local-merge-paths")
     return LocalMergePathAudit.Run(args[1..]);
 if (args.FirstOrDefault() == "audit-prefab-lane-seams")
     return PrefabLaneSeamAudit.Run(args[1..]);
+if (args.FirstOrDefault() == "audit-transport-stations")
+    return TransportStationAudit.Run(args[1..]);
 
 if (args.FirstOrDefault() == "audit-junction-lanes")
     return JunctionV3Audit.Run(args.Skip(1).ToArray(), Console.Out, Console.Error);
@@ -38,6 +40,7 @@ if (args.Length == 0 || args.Contains("--help"))
     Console.WriteLine("路线检查：--game-path <目录> --check-routes <条数> --output <报告.json>");
     Console.WriteLine("抽样时指定 --seed <整数>，可用 --write-route-cache <文件> 保存本次回放输入。");
     Console.WriteLine("用 --read-route-cache <文件> 复跑现有输入，省略 --seed。缓存与报告必须使用不同路径。");
+    Console.WriteLine("用 --verify-station-start 对含运输的路线额外从出发站点开始回放，省略 SDK 运输事件。");
     Console.WriteLine("语音预合成 V2：--speech-v2-budget 字或单词数 [--speech-v2-pack DIR|default --speech-v2-host DIR --speech-v2-config FILE --speech-v2-keys FILE --speech-v2-confirm yes --speech-v2-existing reuse|replace --speech-v2-overwrite-unknown yes]。");
     Console.WriteLine("Speech V1: --speech-v1-budget <max characters/words> [--speech-v1-pack DIR|default --speech-v1-host DIR --speech-v1-config FILE --speech-v1-keys FILE --speech-v1-confirm yes --speech-v1-existing reuse|replace --speech-v1-overwrite-unknown yes].");
     Console.WriteLine("Replay regression fixtures: replay --help");
@@ -45,6 +48,7 @@ if (args.Length == 0 || args.Contains("--help"))
     Console.WriteLine("局部合流路径检查：audit-local-merge-paths --help");
     Console.WriteLine("标牌组件关联审计：audit-sign-associations --help");
     Console.WriteLine("道路导航数据审计：audit-road-navigation --help");
+    Console.WriteLine("运输站点审计：audit-transport-stations --help");
     Console.WriteLine("--no-sign-cache 跳过现有标牌关联缓存，强制重建并写入新缓存。");
     Console.WriteLine("Reads local game archives only; does not start ETS2 or ETS2LA. Default mounts installed official archives, not the active profile. Explicit --archive order is highest priority first.");
     return 0;
@@ -56,6 +60,7 @@ try
     var options = new Dictionary<string, string>(StringComparer.Ordinal);
     var archives = new List<string>();
     bool noSignCache = false;
+    bool verifyStationStart = false;
     bool speechV2 = args.Any(arg => arg.StartsWith("--speech-v2-", StringComparison.Ordinal));
     if (speechV2 && args.Any(arg => arg.StartsWith("--speech-v1-", StringComparison.Ordinal)))
         throw new ArgumentException("Use one speech generation version per invocation.");
@@ -68,6 +73,12 @@ try
         {
             if (noSignCache) throw new ArgumentException($"Repeated option {option}");
             noSignCache = true;
+            continue;
+        }
+        if (option == "--verify-station-start")
+        {
+            if (verifyStationStart) throw new ArgumentException($"Repeated option {option}");
+            verifyStationStart = true;
             continue;
         }
         if (i == args.Length) throw new ArgumentException($"Missing value after {option}");
@@ -89,6 +100,7 @@ try
     bool svgMode = options.TryGetValue("--prefab-svg", out string? prefabSvg);
     bool inspectModel = options.TryGetValue("--inspect-model", out string? modelPath);
     bool fixedRouteCount = options.TryGetValue("--check-routes", out var routeCount);
+    if (verifyStationStart && !fixedRouteCount) throw new ArgumentException("--verify-station-start 需要 --check-routes。");
     string? readCache = options.GetValueOrDefault("--read-route-cache");
     string? writeCache = options.GetValueOrDefault("--write-route-cache");
     string? cachePath = readCache ?? writeCache;
@@ -144,7 +156,8 @@ try
         if (count <= 0) throw new ArgumentException("--check-routes must be positive.");
         var cache = cachePath is null ? null : new RouteCacheRequest(cachePath,
             RouteCacheMount.Identify(version, mounted.ArchivePaths, mounted.ActiveModPaths), readCache is not null);
-        return RandomRouteAudit.Run(new NearbyCameraScanner(data), mount, count, seed, Required("--output"), cache: cache);
+        return RandomRouteAudit.Run(new NearbyCameraScanner(data), mount, count, seed, Required("--output"), cache: cache,
+            verifyStationStart: verifyStationStart);
     }
     if(options.TryGetValue("--export-mileage-targets",out var mileageOutput)){MapNameExporter.ExportMileageTargets(fs,mileageOutput);return 0;}
     if(options.TryGetValue("--export-company-names",out var companyOutput)){MapNameExporter.ExportCompanies(fs,companyOutput);return 0;}

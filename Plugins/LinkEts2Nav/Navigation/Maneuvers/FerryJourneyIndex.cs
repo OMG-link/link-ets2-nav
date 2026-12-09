@@ -13,12 +13,17 @@ public sealed class FerryJourneyIndex
     private readonly Dictionary<ulong,Vector3> portPositions=[];
     private readonly HashSet<(string From,string To)> connections=[];
     private readonly Dictionary<ulong,FerryPort> activationPorts=[];
+    private readonly FerryPort[] departureStations;
+    private readonly FerryPort[] arrivalStations;
     public IReadOnlyList<FerryPort> Ports { get; }
     internal IReadOnlyList<(FerryPort Source, FerryPort Target)> DirectedLinks { get; }
     internal IReadOnlyList<string> ConnectionIssues { get; }
-    public FerryJourneyIndex(TruckLib.ScsMap.Map host,IEnumerable<(string From,string To)> links,IReadOnlyDictionary<string,string>? names=null,Func<Road,double?>? roadHalfWidth=null)
-        :this(new GameMapData(host),links,names,roadHalfWidth) { }
-    public FerryJourneyIndex(GameMapData map,IEnumerable<(string From,string To)> links,IReadOnlyDictionary<string,string>? names=null,Func<Road,double?>? roadHalfWidth=null)
+    public FerryJourneyIndex(TruckLib.ScsMap.Map host,IEnumerable<(string From,string To)> links,IReadOnlyDictionary<string,string>? names=null)
+        :this(new GameMapData(host),links,names) { }
+    public FerryJourneyIndex(GameMapData map,IEnumerable<(string From,string To)> links,IReadOnlyDictionary<string,string>? names=null)
+        :this(map,links,names,null) { }
+    internal FerryJourneyIndex(GameMapData map,IEnumerable<(string From,string To)> links,IReadOnlyDictionary<string,string>? names,
+        Func<Prefab,IReadOnlyList<FreeNavigationArea>>? areas)
     {
         var issues = new List<string>();
         foreach (var (from, to) in links)
@@ -27,6 +32,7 @@ public sealed class FerryJourneyIndex
                 issues.Add($"{from} -> {to}: the definition must identify two different stations");
             else connections.Add((from, to));
         }
+        var linkedStations=connections.SelectMany(link=>new[]{link.From,link.To}).ToHashSet(StringComparer.Ordinal);
         var ferries=new Dictionary<ulong,Ferry>();
         var prefabsByFerry=new Dictionary<ulong,List<Prefab>>();
         foreach(var ferry in map.GetItems<Ferry>())ferries.Add(ferry.Uid,ferry);
@@ -47,7 +53,8 @@ public sealed class FerryJourneyIndex
             string id=ferry.Port.ToString();
             records.Add(new(id,names?.GetValueOrDefault(id)??id,ferry.Uid,ferry.Node.Uid,ferry.Node.Position,
                 prefab?.Uid??0,prefab?.Nodes.Select(n=>n.Uid).ToArray()??[],ferry.TrainTransport)
-                {UnloadPosition=ferry.Node.Position+ferry.UnloadOffset, Entrances=BuildEntrances(prefab,ferry,map,roadHalfWidth)});
+                {UnloadPosition=ferry.Node.Position+ferry.UnloadOffset,
+                    Areas=prefab is not null&&linkedStations.Contains(id)?areas?.Invoke(prefab)??[]:[]});
         }
         Ports=records.AsReadOnly();
         var unique = records.GroupBy(port => port.Id, StringComparer.Ordinal)
@@ -73,6 +80,8 @@ public sealed class FerryJourneyIndex
             }
         }
         DirectedLinks = directed;
+        departureStations=directed.Select(link=>link.Item1).Distinct().ToArray();
+        arrivalStations=directed.Select(link=>link.Item2).Distinct().ToArray();
         ConnectionIssues = issues;
         void Add(ulong uid,string port,Vector3? position=null)
         {
@@ -95,35 +104,27 @@ public sealed class FerryJourneyIndex
                 foreach(var prefab in prefabs)
                     foreach(var node in prefab.Nodes)Add(node.Uid,ferry.Port.ToString(),node.Position);
     }
-    private static IReadOnlyDictionary<ulong,FerryEntrance> BuildEntrances(Prefab? prefab,Ferry ferry,GameMapData map,Func<Road,double?>? width)
+    internal (FerryPort Source,FerryPort Target)? MatchTransfer(Vector3 before,Vector3 after)
     {
-        var result=new Dictionary<ulong,FerryEntrance>();
-        foreach(var reference in prefab?.Nodes??[])
-        {
-            var node=(map.Nodes.TryGetValue(reference.Uid,out var resolved)?resolved:reference) as Node;
-            if(node is null)continue;
-            var backward=ConnectedRoad(node.BackwardItem,node.Uid,map);
-            var forwardRoad=ConnectedRoad(node.ForwardItem,node.Uid,map);
-            if(backward is not null&&forwardRoad is not null&&backward.Uid!=forwardRoad.Uid)continue;
-            var road=backward??forwardRoad;
-            if(road is null||width?.Invoke(road) is not >0)continue;
-            bool forward=road.ForwardNode.Uid==node.Uid;
-            var endpoint=road.InterpolateCurve(forward?1:0);
-            var tangent=Vector3.Transform(-Vector3.UnitZ,endpoint.Rotation);if(!forward)tangent=-tangent;
-            if(Vector3.Dot(tangent,ferry.Node.Position-node.Position)<0)tangent=-tangent;
-            int count=Math.Clamp((int)Math.Ceiling(road.Length/8),16,256);
-            var points=Enumerable.Range(0,count+1).Select(i=>road.InterpolateCurve(forward?(float)i/count:1-(float)i/count).Position).ToArray();
-            var approach=new RouteEdge(road.Uid.ToString("X16"),forward?road.Node.Uid:road.ForwardNode.Uid,node.Uid,points);
-            result[node.Uid]=new(node.Position,tangent,width(road)!.Value,approach);
-        }
-        return result;
+        if(before==after)return null;
+        var from=StationAt(before,arriving:false);
+        if(from is null||from.AtDeparture(after)||from.AtArrival(after))return null;
+        var to=StationAt(after,arriving:true);
+        return to is not null&&to!=from&&!to.AtArrival(before)&&!to.AtDeparture(before)&&connections.Contains((from.Id,to.Id))
+            ?(from,to):null;
     }
 
-    private static Road? ConnectedRoad(IMapObject? reference,ulong nodeUid,GameMapData map)
+    internal FerryPort? StationAt(Vector3 position,bool arriving)
     {
-        // Resolve by UID even when the node still holds an unresolved item reference.
-        if(reference is null||map.GetItem<Road>(reference.Uid) is not {} road)return null;
-        return road.Node?.Uid==nodeUid||road.ForwardNode?.Uid==nodeUid?road:null;
+        FerryPort? match=null;
+        foreach(var station in arriving?arrivalStations:departureStations)
+        {
+            if(!(arriving?station.AtArrival(position):station.AtDeparture(position)))continue;
+            if(match is not null)
+                throw new NavigationContractException($"Transport {(arriving?"arrival":"departure")} at {position} matches stations {match.Id} and {station.Id}.");
+            match=station;
+        }
+        return match;
     }
 
     public bool Connects(ulong from,ulong to)
@@ -159,13 +160,13 @@ public sealed class FerryJourneyIndex
     }
 
     public static FerryJourneyIndex Load(TruckLib.ScsMap.Map host,IFileSystem original,
-        IReadOnlyList<string>? mods=null,CancellationToken token=default,Func<Road,double?>? roadHalfWidth=null)
+        IReadOnlyList<string>? mods=null,CancellationToken token=default)
     {
-        return Read(GameDataManager.From(original,mods),new GameMapData(host),token,roadHalfWidth);
+        return Read(GameDataManager.From(original,mods),new GameMapData(host),token);
     }
-    public static FerryJourneyIndex Load(GameDataManager data,CancellationToken token=default,Func<Road,double?>? roadHalfWidth=null)
-        =>Read(data,data.Map,token,roadHalfWidth);
-    internal static FerryJourneyIndex Read(GameDataManager fs,GameMapData map,CancellationToken token,Func<Road,double?>? roadHalfWidth)
+    public static FerryJourneyIndex Load(GameDataManager data,CancellationToken token=default)
+        =>Read(data,data.Map,token);
+    internal static FerryJourneyIndex Read(GameDataManager fs,GameMapData map,CancellationToken token)
     {
         var links=new List<(string,string)>();
         const string directory="/def/ferry/connection/";
@@ -184,6 +185,13 @@ public sealed class FerryJourneyIndex
             &&Path.GetFileName(p).StartsWith("ferry",StringComparison.Ordinal)&&p.EndsWith(".sii",StringComparison.Ordinal)).Order(StringComparer.Ordinal))
             foreach(var unit in fs.GetSii(path).OfClass("ferry_data"))
                 if(unit.Attributes.TryGetValue("ferry_name",out var value))names[unit.Name.Split('.').Last()]=((object)value).ToString()!.Trim('"');
-        return new(map,links,names,roadHalfWidth);
+        IReadOnlyList<FreeNavigationArea> Areas(Prefab prefab)
+        {
+            token.ThrowIfCancellationRequested();
+            var resource=fs.World.Prefabs.GetValueOrDefault(prefab.Model.ToString())?.Descriptor;
+            return fs.GetPrefabNavigationDescription(prefab,resource) is {} descriptor
+                ?FreeNavigationArea.Build(prefab,descriptor):[];
+        }
+        return new(map,links,names,Areas);
     }
 }

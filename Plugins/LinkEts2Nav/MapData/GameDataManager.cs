@@ -327,6 +327,14 @@ public sealed class GameDataManager:IDisposable
             : NavigationDefinitions.RoadCategoryLimit(road, forward);
 
     internal void PublishFerries(FerryJourneyIndex ferryIndex)=>ferries=ferryIndex;
+
+    internal FerryJourneyIndex ReadTransportStations(CancellationToken token)
+    {
+        if(Map.NativeBase is not null||mount is null)return FerryJourneyIndex.Load(this,token);
+        var files=SequentialMapReads();
+        using var index=NavigationSectorIndex.OpenOrBuild(files,mapPath,NavigationIndexFile??NavigationIndexPath(mount.ArchivePaths),token);
+        return FerryJourneyIndex.Read(this,new GameMapData(NavigationRouteMap.ReadFerries(files,mapPath,index,token)),token);
+    }
     public PrefabDescriptor GetPrefabDescription(string path)
     {
         string resource = GameResourceStore.Key(path);
@@ -406,7 +414,7 @@ public sealed class GameDataManager:IDisposable
             if (mount is null) speedLimits.PrepareHost(Map.NativeBase,token);
             if(Map.NativeBase is not null)
             {
-                ferries??=FerryJourneyIndex.Load(this,token:token,roadHalfWidth:RoadReferenceHalfWidth);
+                ferries??=FerryJourneyIndex.Load(this,token);
                 estimator??=new(Map,RoadCategoryLimit,JourneyEstimationCalibration.PrefabDistanceFactor,ferries,(p,a,b)=>GetPrefabPassageLengths(p.Uid,a,b));
             }
             token.ThrowIfCancellationRequested();

@@ -112,29 +112,16 @@ public sealed class FerryJourneyTests
     }
 
     [Fact]
-    public void EntranceUsesTheHostNodeAndResolvesItsRoadReferenceByUid()
-    {
-        var s=Scene();var node=s.Before.ForwardNode;
-        ((Prefab)s.A.Prefab).Nodes=[new Node{Uid=node.Uid,Position=new(-5000,0,0)}];
-        node.BackwardItem=new Road{Uid=s.Before.Uid};
-        var index=new FerryJourneyIndex(s.Map,[],roadHalfWidth:_=>4.5);
-        var entrance=Assert.Single(index.Ports.Single(p=>p.ItemUid==s.A.Uid).Entrances).Value;
-        Assert.Equal(node.Position,entrance.Position);
-        Assert.Equal(s.Before.Uid.ToString("X16"),entrance.Approach.Id);
-        Assert.Equal(4.5,entrance.HalfWidth);
-    }
-
-    [Fact]
     public void PortInterfaceClaimedByTwoRoadsIsRejectedWhenTheMapIsRead()
     {
-        var s = Scene();
-        var entrance = s.Before.ForwardNode;
-        entrance.ForwardItem = null!;
-        s.Before.Append(new(100, 0, 100));
+        var s=Scene();
+        var entrance=s.Before.ForwardNode;
+        entrance.ForwardItem=null!;
+        s.Before.Append(new(100,0,100));
 
-        var error = Assert.Throws<InvalidDataException>(() => new FerryJourneyIndex(s.Map, [], roadHalfWidth: _ => 4.5));
-        Assert.Contains(entrance.Uid.ToString("X16"), error.Message);
-        Assert.Contains(s.A.Prefab.Uid.ToString("X16"), error.Message);
+        var error=Assert.Throws<InvalidDataException>(()=>new FerryJourneyIndex(s.Map,[]));
+        Assert.Contains(entrance.Uid.ToString("X16"),error.Message);
+        Assert.Contains(s.A.Prefab.Uid.ToString("X16"),error.Message);
     }
 
     [Fact]

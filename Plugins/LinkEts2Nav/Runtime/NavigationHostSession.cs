@@ -27,7 +27,6 @@ internal sealed class NavigationHostSession(
         {
             scanner?.Replan(route.GeometryGeneration);
             trafficLights.Reset();
-            snapshots.ExpectFerry(null);
         }
         else scanner?.ObserveRoute(route.GeometryGeneration);
         if (processJourney) guidance.UpdateJourney(data, now, route);
@@ -38,7 +37,7 @@ internal sealed class NavigationHostSession(
 
     private void Apply(Transition transition, BackgroundMapScanner? scanner, string? nextSessionId, VerifiedFerryArrival? arrival = null)
     {
-        // On map changes, discard ingress samples before they can seed a new route or ferry expectation.
+        // On map changes, discard ingress samples before they can seed a new route or transfer.
         if (transition == Transition.MapUnload)
             snapshots.ResetMapState();
 
@@ -46,7 +45,7 @@ internal sealed class NavigationHostSession(
         scanner?.Invalidate();
         bool continued = transition == Transition.FerryArrival && arrival is not null && guidance.TryResumeAfterFerry(arrival);
         if (!continued) guidance.ResetForSession(nextSessionId);
-        if (continued) navigation.ResumeAfterFerry(arrival!.CurrentSessionId);
+        if (continued) navigation.ResumeAfterFerry(arrival!);
         else navigation.Reset();
         if (!continued) trafficLights.Reset();
     }

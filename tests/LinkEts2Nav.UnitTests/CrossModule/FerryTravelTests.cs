@@ -124,7 +124,7 @@ public sealed partial class FerryTravelTests
         var route = RouteSnapshot.Parse([new(road.Node.Uid, 300, 30), new(road.ForwardNode.Uid, 0, 0)], Now);
         store.UpdateVehicle(Pose(0, 0) with { Z = 20, HeadingTurns = .5 });
         store.UpdateRoute(route);
-        store.ExpectFerry(Expectation());
+        store.SetTransportStations(Stations());
         store.UpdateTrafficSignals(new(Now, [new(1, Vector3.Zero, Quaternion.Identity, SignalPhase.Red, 1)]));
         var guidance = new GuidanceCoordinator(playback: playback) { JourneyEstimateProvider = _ => new(1000, 60, null) };
         var warnings = new WarningPlans();

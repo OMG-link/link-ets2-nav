@@ -147,16 +147,11 @@ public sealed class NavigationRouteMapTests
         var expectedReturn = EstimateReturn(complete);
         Assert.True(expectedReturn.Ready, expectedReturn.Failure);
         Assert.Equal(expectedReturn, EstimateReturn(routed));
-        var expected = Assert.Single(new FerryJourneyIndex(complete, [], roadHalfWidth: _ => 3).Ports);
-        var actual = Assert.Single(new FerryJourneyIndex(ports, [], roadHalfWidth: _ => 3).Ports);
+        var expected = Assert.Single(new FerryJourneyIndex(complete, []).Ports);
+        var actual = Assert.Single(new FerryJourneyIndex(ports, []).Ports);
         Assert.Equal(expected.Interfaces, actual.Interfaces);
-        Assert.Equal(2, actual.Entrances.Count);
-        foreach (var (uid, entry) in actual.Entrances)
-        {
-            Assert.Equal(expected.Entrances[uid].Position, entry.Position);
-            Assert.Equal(expected.Entrances[uid].Inward, entry.Inward);
-            Assert.Equal(expected.Entrances[uid].Approach.Points, entry.Approach.Points);
-        }
+        Assert.Equal(expected.Position, actual.Position);
+        Assert.Equal(expected.UnloadPosition, actual.UnloadPosition);
 
         static void CheckEndpoints(NativeMap map)
         {

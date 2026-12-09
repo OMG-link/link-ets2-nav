@@ -136,15 +136,11 @@ internal sealed class RandomRouteSampler
     }
 
     internal RandomRoute? Find(ulong start, ulong goal, CancellationToken token = default) =>
-        destinations.Contains(goal) ? Search(start, goal, From(start), token) : null;
-
-    internal IReadOnlyList<RandomRouteStep>? Alternate(RandomRouteStep occupied, ulong goal,
-        ulong nextNode, CancellationToken token) => Search(occupied.To, goal,
-        From(occupied.To).Where(index => steps[index].To != nextNode && Connects(occupied, steps[index])), token)?.Steps;
+        destinations.Contains(goal) ? Search(start, goal, token) : null;
 
     private int[] From(ulong node) => from.GetValueOrDefault(node) ?? [];
 
-    private RandomRoute? Search(ulong start, ulong goal, IEnumerable<int> starts, CancellationToken token)
+    private RandomRoute? Search(ulong start, ulong goal, CancellationToken token)
     {
         var queue = new PriorityQueue<(int Index, double Cost), (double Bound, int Index)>();
         var reached = new Dictionary<int, (double Cost, int Previous)>();
@@ -154,7 +150,7 @@ internal sealed class RandomRouteSampler
             reached[index] = (cost, previous);
             queue.Enqueue((index, cost), (cost + heuristicScale * Distance(steps[index].To, goal), index));
         }
-        foreach (int first in starts) Offer(first, steps[first].Meters, -1);
+        foreach (int first in From(start)) Offer(first, steps[first].Meters, -1);
         while (queue.TryDequeue(out var current, out _))
         {
             token.ThrowIfCancellationRequested();

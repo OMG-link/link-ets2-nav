@@ -11,7 +11,7 @@ internal sealed class FerryNavigationProgress
     private ulong? routeGoal;
     private FerryRouteLeg? planned;
     private DateTimeOffset? entered;
-    private long observedCompletion;
+    private string? observedArrivalSession;
     private bool entryReported;
     private VehicleSnapshot? previous;
     public FerryTravelExpectation? Expected {get;private set;}
@@ -26,8 +26,8 @@ internal sealed class FerryNavigationProgress
     public void Observe(GameDataSnapshot data,NearbyMapSnapshot nearby,DateTimeOffset now)
     {
         if(data.IsTransportPending)return;
-        if(data.FerryArrival is {} completed&&completed.CurrentSessionId==data.SessionId&&completed.EventSequence!=observedCompletion)
-        {Reset();observedCompletion=completed.EventSequence;return;}
+        if(data.FerryArrival is {} completed&&completed.CurrentSessionId==data.SessionId&&completed.CurrentSessionId!=observedArrivalSession)
+        {Reset();observedArrivalSession=completed.CurrentSessionId;return;}
         if(data.RouteAvailability==RouteAvailability.None&&data.Vehicle?.NavigationDistanceRemainingMeters==0)
         {Reset();return;}
         if(nearby.Ferries is null||data.Vehicle is not {SdkActive:true,IsFinite:true} vehicle

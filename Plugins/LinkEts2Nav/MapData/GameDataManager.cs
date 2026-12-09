@@ -550,7 +550,7 @@ public sealed class GameDataManager:IDisposable
                     foreach(var node in prefab.PrefabNodes)node.Terrain=null;
                     return true;
                 case TruckLib.ScsMap.Model { ModelHookups: true }:
-                case Sign or Company or CityArea or TrafficArea:
+                case Sign or Company or CityArea or TrafficArea or Ferry:
                     return true;
                 case Compound compound when LoadedMapItems.RetainSupplementSources(compound):
                     return true;

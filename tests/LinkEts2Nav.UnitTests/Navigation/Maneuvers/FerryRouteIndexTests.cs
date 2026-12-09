@@ -25,7 +25,7 @@ public sealed class FerryRouteIndexTests
     {
         var s=Scene();var ids=new[]{s.Before.Node.Uid,s.Before.ForwardNode.Uid,s.A.Node.Uid,s.B.Node.Uid,s.After.Node.Uid,s.After.ForwardNode.Uid};
         if(reverse)Array.Reverse(ids);
-        var index=new FerryJourneyIndex(s.Map,[("a","b")],new Dictionary<string,string>{{"a","Port A"},{"b","Port B"}});
+        var index=new FerryJourneyIndex(s.Map,[("a","b"),("b","a")],new Dictionary<string,string>{{"a","Port A"},{"b","Port B"}});
         var leg=Assert.Single(index.OnRoute(Route(ids)));
         Assert.Equal(reverse?"b":"a",leg.Source.Id);Assert.Equal(reverse?"a":"b",leg.Target.Id);
         Assert.Equal(reverse?s.After.Node.Uid:s.Before.ForwardNode.Uid,leg.EntranceUid);
@@ -35,11 +35,17 @@ public sealed class FerryRouteIndexTests
     }
 
     [Fact]
-    public void RailConnectionsRemainValidForJourneyCostButNeverBecomeFerryGuidance()
+    public void RailConnectionsRetainTheirTypeAndMixedStationTypesAreRejected()
     {
         var s=Scene();s.A.TrainTransport=true;
         var index=new FerryJourneyIndex(s.Map,[("a","b")]);
-        Assert.True(index.Connects(s.A.Node.Uid,s.B.Node.Uid));
-        Assert.Empty(index.OnRoute(Route(s.Before.ForwardNode.Uid,s.A.Node.Uid,s.B.Node.Uid,s.After.Node.Uid)));
+        Assert.False(index.Connects(s.A.Node.Uid,s.B.Node.Uid));
+        Assert.Single(index.ConnectionIssues);
+        var route = Route(s.Before.ForwardNode.Uid,s.A.Node.Uid,s.B.Node.Uid,s.After.Node.Uid);
+        Assert.Empty(index.OnRoute(route));
+        s.B.TrainTransport = true;
+        index = new(s.Map, [("a", "b")]);
+        Assert.True(Assert.Single(index.OnRoute(route)).Source.Train);
+        Assert.False(index.Connects(s.B.Node.Uid, s.A.Node.Uid));
     }
 }

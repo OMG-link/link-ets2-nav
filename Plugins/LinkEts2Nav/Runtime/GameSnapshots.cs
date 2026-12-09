@@ -121,11 +121,12 @@ public sealed class GameSnapshotStore
     private readonly string instanceId = Guid.NewGuid().ToString("N");
 
     private readonly FerryObservationTracker ferryEvents=new();
+    private readonly FerryObservationTracker trainEvents=new(TransportKind.Train);
     private LinkEts2Nav.Map.FerryTravelExpectation? ferryExpectation;
     private sealed record PendingFerryMove(VehicleSnapshot Departure,DateTimeOffset Started,LinkEts2Nav.Map.FerryTravelExpectation Expected);
     private PendingFerryMove? pendingFerry;
     private VerifiedFerryArrival? ferryArrival;
-    private long handledFerryEvent;
+    private readonly Dictionary<TransportKind, long> handledTransportEvents = [];
     public static readonly TimeSpan FerryEvidenceWait=TimeSpan.FromSeconds(1);
     public void ExpectFerry(LinkEts2Nav.Map.FerryTravelExpectation? expectation)
     {lock(gate)if(pendingFerry is null)ferryExpectation=expectation;}
@@ -142,15 +143,16 @@ public sealed class GameSnapshotStore
             pendingFerry = null;
             ferryExpectation = null;
             ferryArrival = null;
-            ferryEvents.Reset();
+            ferryEvents.Reset();trainEvents.Reset();
         }
     }
 
-    public void UpdateVehicle(VehicleSnapshot next,FerryTelemetrySample? ferry=null)
+    public void UpdateVehicle(VehicleSnapshot next,FerryTelemetrySample? ferry=null,FerryTelemetrySample? train=null)
     {
         lock (gate)
         {
             if(ferry is not null)ferryEvents.Observe(ferry,next.ReceivedAt);
+            if(train is not null)trainEvents.Observe(train,next.ReceivedAt);
             if (vehicle is null || next.SimulationTime != vehicle.SimulationTime
                 || next.SdkActive != vehicle.SdkActive || next.Paused != vehicle.Paused)
                 lastVehicleProgress = next.ReceivedAt;
@@ -161,18 +163,18 @@ public sealed class GameSnapshotStore
                     + Math.Pow(next.Z - previous.Z, 2));
                 bool identityChanged=next.SdkActive!=previous.SdkActive||next.SimulationTime<previous.SimulationTime;
                 bool jumped=distance>Math.Max(200,Math.Abs(previous.SpeedMetersPerSecond)*seconds+100);
-                bool verified=false;
+                FerryUseObservation? verified=null;
                 var expected=pendingFerry?.Expected??ferryExpectation;
                 bool plannedLanding=!identityChanged&&next.SdkActive&&jumped&&expected is not null
                     &&expected.AtDeparture(previous)&&expected.AtArrival(next);
                 if(plannedLanding)
                 {
-                    var evidence=ferryEvents.Latest;
-                    verified=evidence is not null&&evidence.Sequence>handledFerryEvent
+                    var evidence=expected!.Leg.Source.Train?trainEvents.Latest:ferryEvents.Latest;
+                    if(evidence is not null&&evidence.Sequence>handledTransportEvents.GetValueOrDefault(evidence.Kind)
                         &&expected!.Leg.Matches(evidence.SourceId,evidence.TargetId)
                         &&evidence.ObservedAt>=expected.EnteredAt&&next.ReceivedAt>=evidence.ObservedAt
-                        &&next.ReceivedAt-evidence.ObservedAt<=TimeSpan.FromMinutes(2);
-                    if(!verified)
+                        &&next.ReceivedAt-evidence.ObservedAt<=TimeSpan.FromMinutes(2))verified=evidence;
+                    if(verified is null)
                     {
                         pendingFerry??=new(previous,next.ReceivedAt,expected!);
                         if(next.ReceivedAt-pendingFerry.Started<FerryEvidenceWait)
@@ -185,14 +187,14 @@ public sealed class GameSnapshotStore
                 if(identityChanged||jumped)
                 {
                     string oldSession=$"{instanceId}:{session}";session++;
-                    ferryArrival=verified?new(ferryEvents.Latest!.SourceId,ferryEvents.Latest.TargetId,
-                        ferryEvents.Latest.Sequence,oldSession,$"{instanceId}:{session}",next.ReceivedAt):null;
-                    if(verified)handledFerryEvent=ferryEvents.Latest!.Sequence;
+                    ferryArrival=verified is not null?new(verified.SourceId,verified.TargetId,
+                        verified.Sequence,oldSession,$"{instanceId}:{session}",next.ReceivedAt) { Kind = verified.Kind } : null;
+                    if(verified is not null)handledTransportEvents[verified.Kind]=verified.Sequence;
                     else route=new(Array.Empty<RouteNode>(),string.Empty,RouteAvailability.Unknown,default);
                     pendingFerry=null;ferryExpectation=null;
                     trafficSignals=TrafficSignalSnapshot.Empty;
                     zeroNavigationSince=null;zeroNavigationSamples=0;routeClearedByTelemetry=false;fines.ResetSession();positionSignal.Reset();
-                    if(identityChanged)ferryEvents.Reset();
+                    if(identityChanged){ferryEvents.Reset();trainEvents.Reset();}
                 }
                 else if(pendingFerry is not null)
                 {

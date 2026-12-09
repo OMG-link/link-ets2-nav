@@ -23,7 +23,8 @@ public sealed record FerryRouteLeg(FerryPort Source,FerryPort Target,ulong Entra
 public sealed record FerryTravelExpectation(FerryRouteLeg Leg,DateTimeOffset EnteredAt,
     IReadOnlyList<FreeNavigationArea> DepartureAreas,IReadOnlyList<FreeNavigationArea> ArrivalAreas)
 {
-    public bool AtDeparture(VehicleSnapshot pose)=>InArea(DepartureAreas,pose)||
+    // A registered entry can lead down to the native activation point on another level.
+    public bool AtDeparture(VehicleSnapshot pose)=>InArea(DepartureAreas,pose)||Near(Leg.Source.Position,pose,20)||
         Leg.Source.Entrances.TryGetValue(Leg.EntranceUid,out var entrance)&&entrance.IsInside(pose);
     public bool AtArrival(VehicleSnapshot pose)=>InArea(ArrivalAreas,pose)||Near(Leg.Target.UnloadPosition,pose,20);
     private static bool InArea(IReadOnlyList<FreeNavigationArea> areas,VehicleSnapshot pose)

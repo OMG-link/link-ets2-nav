@@ -35,7 +35,9 @@ if (args.Length == 0 || args.Contains("--help"))
     Console.WriteLine("Company definitions only: --game-path <directory> --export-company-names <output directory> [--game-log <game.log.txt>].");
     Console.WriteLine("Mileage target definitions only: --game-path <directory> --export-mileage-targets <output directory> [--game-log <game.log.txt>].");
     Console.WriteLine("SVG: --game-path <ETS2 directory> --prefab-svg <virtual .ppd path> --output <file.svg> [--game-log <game.log.txt>]");
-    Console.WriteLine("Navigation: --game-path <directory> --check-routes <count> --seed <integer> --output <report.json>");
+    Console.WriteLine("路线检查：--game-path <目录> --check-routes <条数> --output <报告.json>");
+    Console.WriteLine("抽样时指定 --seed <整数>，可用 --write-route-cache <文件> 保存本次回放输入。");
+    Console.WriteLine("用 --read-route-cache <文件> 复跑现有输入，省略 --seed。缓存与报告必须使用不同路径。");
     Console.WriteLine("语音预合成 V2：--speech-v2-budget 字或单词数 [--speech-v2-pack DIR|default --speech-v2-host DIR --speech-v2-config FILE --speech-v2-keys FILE --speech-v2-confirm yes --speech-v2-existing reuse|replace --speech-v2-overwrite-unknown yes]。");
     Console.WriteLine("Speech V1: --speech-v1-budget <max characters/words> [--speech-v1-pack DIR|default --speech-v1-host DIR --speech-v1-config FILE --speech-v1-keys FILE --speech-v1-confirm yes --speech-v1-existing reuse|replace --speech-v1-overwrite-unknown yes].");
     Console.WriteLine("Replay regression fixtures: replay --help");
@@ -72,7 +74,7 @@ try
         string value = args[i++];
         if (option == "--archive") archives.Add(value);
         else if (option is "--game-path" or "--x" or "--z" or "--radius" or "--game-log" or "--inspect-model" or "--prefab-svg" or "--output" or "--export-city-names" or "--country" or "--export-map-names" or "--export-company-names" or "--export-mileage-targets" or "--check-routes" or "--seed"
-            or "--speech-v1-budget" or "--speech-v1-pack" or "--speech-v1-keys" or "--speech-v1-host" or "--speech-v1-config" or "--speech-v1-confirm" or "--speech-v1-existing" or "--speech-v1-overwrite-unknown")
+            or "--write-route-cache" or "--read-route-cache" or "--speech-v1-budget" or "--speech-v1-pack" or "--speech-v1-keys" or "--speech-v1-host" or "--speech-v1-config" or "--speech-v1-confirm" or "--speech-v1-existing" or "--speech-v1-overwrite-unknown")
         {
             if (!options.TryAdd(option, value)) throw new ArgumentException($"Repeated option {option}");
         }
@@ -87,6 +89,15 @@ try
     bool svgMode = options.TryGetValue("--prefab-svg", out string? prefabSvg);
     bool inspectModel = options.TryGetValue("--inspect-model", out string? modelPath);
     bool fixedRouteCount = options.TryGetValue("--check-routes", out var routeCount);
+    string? readCache = options.GetValueOrDefault("--read-route-cache");
+    string? writeCache = options.GetValueOrDefault("--write-route-cache");
+    string? cachePath = readCache ?? writeCache;
+    if (cachePath is not null && !fixedRouteCount) throw new ArgumentException("路线缓存选项仅用于 --check-routes。");
+    if (readCache is not null && writeCache is not null) throw new ArgumentException("请选择读取路线缓存或写入路线缓存。");
+    if (readCache is not null && options.ContainsKey("--seed")) throw new ArgumentException("读取路线缓存时使用缓存中的种子，请省略 --seed。");
+    if (cachePath is not null && string.Equals(Path.GetFullPath(cachePath), Path.GetFullPath(Required("--output")),
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        throw new ArgumentException("路线缓存和检查报告必须使用不同路径。");
     bool speechV1 = options.ContainsKey("--speech-v1-budget");
     bool routeMode = fixedRouteCount || speechV1;
     if (fixedRouteCount && speechV1) throw new ArgumentException("Choose either --check-routes or --speech-v1-budget.");
@@ -123,7 +134,7 @@ try
     GameDataManager CreateScanData() => GameDataManager.FromMountedArchives(mounted, forceSignCacheRebuild: noSignCache);
     if (routeMode)
     {
-        int seed = int.Parse(Required("--seed"), CultureInfo.InvariantCulture);
+        int seed = readCache is null ? int.Parse(Required("--seed"), CultureInfo.InvariantCulture) : 0;
         string version = GameDataManager.ReadGameVersion(root) ?? "unversioned dataset";
         using var data = CreateScanData();
         var mount = new RandomRouteAudit.Mount(version, mounted.ArchivePaths.Select(Path.GetFileName).ToArray()!,
@@ -131,7 +142,9 @@ try
         if (speechV1) return SpeechV1Audit.Run(new NearbyCameraScanner(data), mount, seed, Required("--output"), options, speechV2);
         int count = int.Parse(routeCount!, CultureInfo.InvariantCulture);
         if (count <= 0) throw new ArgumentException("--check-routes must be positive.");
-        return RandomRouteAudit.Run(new NearbyCameraScanner(data), mount, count, seed, Required("--output"));
+        var cache = cachePath is null ? null : new RouteCacheRequest(cachePath,
+            RouteCacheMount.Identify(version, mounted.ArchivePaths, mounted.ActiveModPaths), readCache is not null);
+        return RandomRouteAudit.Run(new NearbyCameraScanner(data), mount, count, seed, Required("--output"), cache: cache);
     }
     if(options.TryGetValue("--export-mileage-targets",out var mileageOutput)){MapNameExporter.ExportMileageTargets(fs,mileageOutput);return 0;}
     if(options.TryGetValue("--export-company-names",out var companyOutput)){MapNameExporter.ExportCompanies(fs,companyOutput);return 0;}

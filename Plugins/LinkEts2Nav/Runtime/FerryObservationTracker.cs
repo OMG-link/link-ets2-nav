@@ -1,12 +1,20 @@
 namespace LinkEts2Nav.Runtime;
 
-public sealed record FerryTelemetrySample(bool EventFlag,string SourceId,string TargetId,ulong PaidAmount);
-public sealed record FerryUseObservation(long Sequence,string SourceId,string TargetId,DateTimeOffset ObservedAt);
-public sealed record VerifiedFerryArrival(string SourceId,string TargetId,long EventSequence,
-    string PreviousSessionId,string CurrentSessionId,DateTimeOffset ObservedAt);
+public enum TransportKind { Ferry, Train }
 
-/// <summary>The native player.use.ferry handler toggles before writing its payload; confirm two equal reads.</summary>
-internal sealed class FerryObservationTracker
+public sealed record FerryTelemetrySample(bool EventFlag,string SourceId,string TargetId,ulong PaidAmount);
+public sealed record FerryUseObservation(long Sequence,string SourceId,string TargetId,DateTimeOffset ObservedAt)
+{
+    public TransportKind Kind { get; init; }
+}
+public sealed record VerifiedFerryArrival(string SourceId,string TargetId,long EventSequence,
+    string PreviousSessionId,string CurrentSessionId,DateTimeOffset ObservedAt)
+{
+    public TransportKind Kind { get; init; }
+}
+
+/// <summary>The native transport handlers toggle before writing their payload; confirm two equal reads.</summary>
+internal sealed class FerryObservationTracker(TransportKind kind = TransportKind.Ferry)
 {
     private FerryTelemetrySample? previous,pending;
     private DateTimeOffset firstEdge;
@@ -22,7 +30,7 @@ internal sealed class FerryObservationTracker
             else if(!string.IsNullOrWhiteSpace(sample.SourceId)&&!string.IsNullOrWhiteSpace(sample.TargetId)
                 &&sample.SourceId!=sample.TargetId)
             {
-                Latest=new(edgeSequence,sample.SourceId,sample.TargetId,firstEdge);
+                Latest=new(edgeSequence,sample.SourceId,sample.TargetId,firstEdge) { Kind = kind };
             }
         }
         else pending=null;

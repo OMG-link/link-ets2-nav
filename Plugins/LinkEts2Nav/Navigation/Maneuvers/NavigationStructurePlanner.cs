@@ -41,7 +41,7 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
             }
             upcoming=upcoming.Append(destination).OrderBy(m=>m.DistanceMeters).ToArray();
         }
-        foreach(var leg in nearby.Ferries?.OnRoute(sdkRoute)??[])
+        foreach(var leg in nearby.Ferries?.OnRoute(sdkRoute).Where(leg => !leg.Source.Train)??[])
         {
             double offset=0;double? entry=null;
             foreach(var edge in route)

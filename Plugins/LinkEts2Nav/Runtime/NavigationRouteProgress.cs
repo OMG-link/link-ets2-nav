@@ -61,7 +61,7 @@ internal sealed class NavigationRouteProgress
         double? lastActionEnd=structure.Actions.LastOrDefault(NavigationEventPlanner.IsNavigationAction)?.EndDistanceMeters;
         double continuationEnd=structure.ConfirmationEndAfter(lastActionEnd??along);
         double? componentEnd=structure.Actions.Where(NavigationEventPlanner.IsNavigationAction)
-            .Where(m=>m.DistanceMeters<along&&m.EndDistanceMeters>along).Select(m=>m.EndDistanceMeters).FirstOrDefault();
+            .Where(m=>m.DistanceMeters<along&&m.EndDistanceMeters>=along).Select(m=>m.EndDistanceMeters).FirstOrDefault();
         if(!yardApproach&&currentRing is {StartsInside:true})componentEnd=currentRing.EndMeters;
         return new(routeOrigin, playerAlong, tracker.Frame, upcoming, plannedActions, confirmedContinuation,
             confirmedAhead, continuationEnd, componentEnd, currentJunction, lastActionEnd, next);

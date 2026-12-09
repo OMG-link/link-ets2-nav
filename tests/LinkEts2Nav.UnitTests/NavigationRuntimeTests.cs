@@ -119,7 +119,7 @@ public sealed class NavigationRuntimeTests
     [InlineData(800, true)]
     [InlineData(799, true)]
     [InlineData(100, true)]
-    public void UnresolvedLoadedJoinLogsItsCauseAndDoesNotRequireEightHundredMetersForContinuation(float distance, bool speaks)
+    public void UnresolvedManeuverLogsItsCauseAndAllowsTheConfirmedDestination(float distance, bool speaks)
     {
         var map = new TruckLib.ScsMap.Map();
         var approach = Road.Add(map, new(0, 0, 0), new(0, 0, distance), default);
@@ -136,7 +136,7 @@ public sealed class NavigationRuntimeTests
             new(entry, 2100, 90), new(exit, 2000, 80), new(after.ForwardNode.Uid, 0, 0)], Now);
         var lines = new List<string>(); var runtime = new NavigationRuntime(log: lines.Add);
         var first = runtime.Process(Data(route, 0), nearby, Now);
-        Assert.Equal(speaks ? NavigationPrompts.Continue() : null, first.LastSpoken);
+        Assert.Equal(speaks ? NavigationPrompts.ContinueUtterance(distance+2100).Text : null, first.LastSpoken);
         Assert.Equal(distance, first.ConfirmedAheadMeters!.Value, 1);
         Assert.Single(lines,l=>l.StartsWith("Route connection resolution failed"));
         runtime.Process(Data(route, 1), nearby, Now);

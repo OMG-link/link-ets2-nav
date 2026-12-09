@@ -26,9 +26,13 @@ public sealed class GuidanceTimeline
         {
             var current=plan.Sequences.Select(s=>s.Id).ToHashSet(StringComparer.Ordinal);
             var deferred=plan.DeferredEventIds.ToHashSet(StringComparer.Ordinal);
+            var unplanned=plan.UnplannedActionIds.ToHashSet(StringComparer.Ordinal);
             var retained=previous.Sequences.Where(s=>!current.Contains(s.Id)&&!replaced.Contains(s.Id)
-                &&!s.Events.Any(e=>deferred.Contains(e.Id))
-                &&(s.EndAlongMeters is null||s.EndAlongMeters>=previous.PlayerAlongMeters));
+                &&!s.Events.Any(e=>deferred.Contains(e.Id)||unplanned.Contains(e.Id))
+                &&!unplanned.Any(id=>s.Id.StartsWith(id+":through:",StringComparison.Ordinal)||s.Id=="straight-chain:"+id)
+                &&(s.EndAlongMeters is null||s.EndAlongMeters>=previous.PlayerAlongMeters)
+                &&(plan.ConfirmedRouteEndAlong is not {} end
+                    || (s.EndAlongMeters??s.Events.Max(e=>e.AlongMeters))<=end+.0001));
             plan=plan with{Sequences=[..plan.Sequences,..retained]};
         }
         sources[plan.Source]=plan;

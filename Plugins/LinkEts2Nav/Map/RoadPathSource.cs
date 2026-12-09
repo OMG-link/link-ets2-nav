@@ -13,14 +13,16 @@ public sealed record RouteComponentEntry(RouteComponent Route,int VisitIndex,dou
 public sealed class RoadPathSource:IDisposable
 {
     private sealed record RouteChunks(GameMap Window,IReadOnlyList<RouteComponent> Chunks,
-        IReadOnlyList<MapQueryIssue> Issues,IReadOnlyList<string> Diagnostics);
-    private RouteChunks CaptureRouteChunks(IReadOnlyList<string> diagnostics)=>new(sourceMap,cachedChunks,mapIssues.ToArray(),diagnostics);
+        IReadOnlyList<MapQueryIssue> Issues,IReadOnlyList<string> Diagnostics,int Start,int BlockedAt);
+    private RouteChunks CaptureRouteChunks(IReadOnlyList<string> diagnostics)=>new(sourceMap,cachedChunks,mapIssues.ToArray(),diagnostics,cachedStart,blockedAt);
     private readonly IMapRetryScheduler? retries;
     private readonly FerryJourneyIndex? ferries;
+    private readonly bool confirmInOrder;
     private MapRetryHandle<RouteChunks>? routeRetry;
-    private HashSet<MapObjectKey>? routeKeys;
-    private Func<MapRetryContext,MapQueryResult<RouteChunks>>? routeQuery;
+    private MapRetryHandle<bool>? actionRetry;
+    private readonly HashSet<MapObjectKey> actionKeys = [];
     private string? routeOperationKey;
+    private int cachedStart, blockedAt=int.MaxValue;
     private long routeWaitScope=-1;
     private readonly Dictionary<(ulong, ulong), Road> links = new();
     private readonly Dictionary<ulong, RouteEdge> samples = new();
@@ -32,7 +34,6 @@ public sealed class RoadPathSource:IDisposable
     internal Func<Road,bool,IReadOnlyList<bool?>?>? RoadLaneAccess { private get; init; }
     private AnchoredRoadLanes? anchoredLanes;
     private readonly Dictionary<(ulong, ulong), RouteEdge> junctionLinks = new();
-    private readonly HashSet<ulong> boundaryNodes = new();
     private readonly DirectedPathMatcher matcher = new();
     private readonly IReadOnlyList<RouteEdge> prefabGeometry;
     private PrefabLanePositionIndex? prefabPositions;
@@ -47,22 +48,31 @@ public sealed class RoadPathSource:IDisposable
         ??GameDataManager.DescribeMissingNativeObjects(sourceMap,node);
     public void ReportMapIssue(MapQueryIssue issue)
     {
+        if(!RecordMapIssue(issue) || issue is not MissingMapObjects missing || retries is null || routeOperationKey is null)
+            return;
+        actionKeys.UnionWith(missing.Keys);
+        var lease=retries.WaitFor(routeOperationKey+":actions",missing,false,context=>
+        {
+            var remaining=actionKeys.Where(key=>!context.Contains(key)).ToArray();
+            return remaining.Length==0 ? MapQueryResult<bool>.Ready(true)
+                : new(false,new MissingMapObjects(remaining,"Navigation actions need native lookup keys."));
+        });
+        actionRetry?.Dispose();
+        actionRetry=lease;
+    }
+
+    private bool RecordMapIssue(MapQueryIssue issue)
+    {
         bool Same(MapQueryIssue existing)=>existing.Reason==issue.Reason&&existing.QueryAnchor==issue.QueryAnchor&&(existing,issue) switch
         {
             (MissingMapObjects a,MissingMapObjects b)=>a.Keys.SequenceEqual(b.Keys),
             (MapQueryFailure a,MapQueryFailure b)=>a.Kind==b.Kind,
             _=>false
         };
-        if(!mapIssues.Any(Same))
-        {
-            mapIssues.Add(issue);reportMapIssue?.Invoke(issue);
-            if(issue is MissingMapObjects missing&&retries is not null&&routeQuery is not null)
-            {
-                routeKeys!.UnionWith(missing.Keys);
-                var lease=retries.WaitFor(routeOperationKey!,missing,CaptureRouteChunks([]),routeQuery);
-                routeRetry?.Dispose();routeRetry=lease;
-            }
-        }
+        if(mapIssues.Any(Same))return false;
+        mapIssues.Add(issue);
+        reportMapIssue?.Invoke(issue);
+        return true;
     }
     private readonly HashSet<(ulong,ulong)> reportedAmbiguities = new();
     private readonly HashSet<(ulong,ulong)> reportedLoadedConnectionFailures = new();
@@ -73,10 +83,10 @@ public sealed class RoadPathSource:IDisposable
     private IReadOnlyList<RouteEdge>? navigationGraph;
     private readonly IReadOnlyDictionary<NativeRoadKey,RouteEdge>? preparedEdges;
 
-    internal RoadPathSource(NearbyMapSnapshot window,Action<string>? log=null,bool retry=true)
+    internal RoadPathSource(NearbyMapSnapshot window,Action<string>? log=null,bool retry=true,bool confirmInOrder=false)
         :this(window.Map,window.PrefabPaths,log,window.NativeGraph,
             playerAccess:window.Data is {} data?data.SpeedLimits.RoadPlayerAccess:null,
-            missingConnection:window.MissingConnection,retries:retry?window.Retries:null,ferries:window.Ferries)
+            missingConnection:window.MissingConnection,retries:retry?window.Retries:null,ferries:window.Ferries,confirmInOrder:confirmInOrder)
     {
         if(window.Data is {} dataset)
         {
@@ -87,9 +97,9 @@ public sealed class RoadPathSource:IDisposable
     }
 
     public RoadPathSource(GameMap map, IReadOnlyList<RouteEdge>? junctions = null,Action<string>? log=null,NativeLaneGraph? native=null,Func<Road,bool,bool?>? playerAccess=null,Func<Road,double?>? roadHalfWidth=null,
-        Func<ulong,MapQueryIssue>? missingConnection=null,Action<MapQueryIssue>? reportMapIssue=null,IMapRetryScheduler? retries=null,FerryJourneyIndex? ferries=null)
+        Func<ulong,MapQueryIssue>? missingConnection=null,Action<MapQueryIssue>? reportMapIssue=null,IMapRetryScheduler? retries=null,FerryJourneyIndex? ferries=null,bool confirmInOrder=false)
     {
-        this.retries=retries;this.ferries=ferries;
+        this.retries=retries;this.ferries=ferries;this.confirmInOrder=confirmInOrder;
         diagnosticLog=log;
         sourceMap=map;
         this.missingConnection=missingConnection;this.reportMapIssue=reportMapIssue;
@@ -104,16 +114,12 @@ public sealed class RoadPathSource:IDisposable
             AddIncidentRoad(road.ForwardNode.Uid, road);
             if(CanUse(road,true))AddLink((road.Node.Uid, road.ForwardNode.Uid), road);
             if(CanUse(road,false))AddLink((road.ForwardNode.Uid, road.Node.Uid), road);
-            boundaryNodes.Add(road.Node.Uid);
-            boundaryNodes.Add(road.ForwardNode.Uid);
         }
         var annotated=native?.Edges.Where(e=>NativeLaneGraph.Prefab(e) is not null).ToArray()
             ??new RoadJoinPriorityBuilder(incidentRoads,log,DescribeMissingConnection).Annotate(junctions??[]);
         prefabGeometry = native?.Edges ?? annotated;
         foreach (var group in annotated.GroupBy(p => (p.StartNodeUid, p.EndNodeUid)))
         {
-            boundaryNodes.Add(group.Key.StartNodeUid);
-            boundaryNodes.Add(group.Key.EndNodeUid);
             if (group.Count() != 1 || links.ContainsKey(group.Key)) ambiguous.Add(group.Key);
             else junctionLinks[group.Key] = group.First();
         }
@@ -165,7 +171,7 @@ public sealed class RoadPathSource:IDisposable
         Vector3 position, Vector3 heading, RouteSnapshot route, int currentNodeIndex, bool requirePhysicalOwnership)
     {
         (RouteComponent Path, int? Visit) result = (RouteComponent.Empty, null);
-        foreach (var chunk in GetRouteComponents(route))
+        foreach (var chunk in GetRouteComponents(route,currentNodeIndex))
         {
             int firstVisit = FirstLiveVisit(chunk, currentNodeIndex);
             if (requirePhysicalOwnership && !IsPositionOnPath(position, chunk, heading, firstVisit) ||
@@ -184,13 +190,13 @@ public sealed class RoadPathSource:IDisposable
     }
 
     /// <summary>Locates a current SDK entry without clipping its full geometry component.</summary>
-    public RouteComponentEntry? GetRouteEntry(RouteSnapshot route,int sourceNodeIndex)
+    public RouteComponentEntry? GetRouteEntry(RouteSnapshot route,int sourceNodeIndex,int currentNodeIndex=0)
     {
 #if DEBUG
         if(sourceNodeIndex<0||sourceNodeIndex>=route.Nodes.Count)
             throw new NavigationContractException("The entry index must belong to the full ingress route.");
 #endif
-        var components=GetRouteComponents(route);
+        var components=GetRouteComponents(route,currentNodeIndex);
         foreach(var component in components)
         {
             double along=0;var visits=component.SourceNodeRanges;
@@ -261,46 +267,60 @@ public sealed class RoadPathSource:IDisposable
     }
 
     /// <summary>Build topology once per directed UID sequence. Position only selects a cached component.</summary>
-    public IReadOnlyList<RouteComponent> GetRouteComponents(RouteSnapshot route)
+    public IReadOnlyList<RouteComponent> GetRouteComponents(RouteSnapshot route) => GetRouteComponents(route,0);
+
+    internal IReadOnlyList<RouteComponent> GetRouteComponents(RouteSnapshot route,int currentNodeIndex)
     {
-        if(retries is null)return BuildRouteComponents(route);
+        if(retries is null)return BuildRouteComponents(route,currentNodeIndex);
         var ids=RouteStructureIdentity.Nodes(route);
         var meaning=(route.MayBeTruncated,route.ConfirmedGoalUid);
-        if(cachedNodes is not null&&cachedNodes.SequenceEqual(ids)&&cachedRouteMeaning==meaning&&routeWaitScope==retries.ScopeVersion)return cachedChunks;
+        if(Cached(ids,meaning,currentNodeIndex)&&routeWaitScope==retries.ScopeVersion)return cachedChunks;
         routeRetry?.Dispose();
-        routeWaitScope=retries.ScopeVersion;mapIssues.Clear();
-        var operationKeys=new HashSet<MapObjectKey>();routeKeys=operationKeys;
-        routeOperationKey="route-components:"+route.Revision+":"+meaning;
-        routeQuery=context=>
+        actionRetry?.Dispose();
+        actionKeys.Clear();
+        routeWaitScope=retries.ScopeVersion;
+        mapIssues.Clear();
+        routeOperationKey="route-components:"+route.Revision+":"+meaning+":"+currentNodeIndex+":"+confirmInOrder;
+        var operation=retries.Query(routeOperationKey,context=>
         {
-            var window=context.Snapshot;
             var diagnostics=new List<string>();
-            using var query=new RoadPathSource(window,diagnostics.Add,retry:false);
-            query.BuildRouteComponents(route);
+            using var query=new RoadPathSource(context.Snapshot,diagnostics.Add,retry:false,confirmInOrder:confirmInOrder);
+            query.BuildRouteComponents(route,currentNodeIndex);
             var value=query.CaptureRouteChunks(diagnostics);
-            var keys=query.MapIssues.OfType<MissingMapObjects>().SelectMany(i=>i.Keys)
-                .Concat(operationKeys.Where(k=>!context.Contains(k))).Distinct().ToArray();
-            return new MapQueryResult<RouteChunks>(value,keys.Length==0?null:new MissingMapObjects(keys,"Route connections need native lookup keys."));
-        };
-        var operation=retries.Query(routeOperationKey,routeQuery);
+            var keys=value.Issues.OfType<MissingMapObjects>().SelectMany(issue=>issue.Keys).ToArray();
+            return new MapQueryResult<RouteChunks>(value,keys.Length==0?null:new MissingMapObjects(keys,"The first unconfirmed route passage needs native lookup keys."));
+        });
         routeRetry=operation.Retry;
         var result=operation.Result.Value!;
 #if DEBUG
         if(!ReferenceEquals(result.Window,sourceMap))throw new NavigationContractException("Route components and the consuming native graph must belong to the same adopted window.");
 #endif
         cachedNodes=ids;
-        cachedRouteMeaning=meaning;RouteStructureBuildCount++;cachedChunks=result.Chunks;
-        foreach(var issue in result.Issues)ReportMapIssue(issue);
+        cachedRouteMeaning=meaning;
+        cachedStart=result.Start;
+        blockedAt=result.BlockedAt;
+        RouteStructureBuildCount++;
+        cachedChunks=result.Chunks;
+        foreach(var issue in result.Issues)RecordMapIssue(issue);
         foreach(var message in result.Diagnostics)diagnosticLog?.Invoke(message);
         return cachedChunks;
     }
-    private IReadOnlyList<RouteComponent> BuildRouteComponents(RouteSnapshot route)
+
+    private bool Cached(ulong[] ids,(bool,ulong?) meaning,int current)
+        => cachedNodes is not null && cachedNodes.SequenceEqual(ids) && cachedRouteMeaning==meaning
+            && cachedStart<=current && current<=blockedAt;
+
+    private IReadOnlyList<RouteComponent> BuildRouteComponents(RouteSnapshot route,int currentNodeIndex)
     {
         var ids=RouteStructureIdentity.Nodes(route);
         var meaning=(route.MayBeTruncated,route.ConfirmedGoalUid);
-        if(cachedNodes is not null&&cachedNodes.SequenceEqual(ids)&&cachedRouteMeaning==meaning)return cachedChunks;
+        if(Cached(ids,meaning,currentNodeIndex))return cachedChunks;
+        mapIssues.Clear();
+        cachedStart=0;
+        blockedAt=int.MaxValue;
         var chunks = new List<(List<RouteEdge> Roads, List<(int Start, int End)> Ranges)>();
         bool startChunk = true;
+        IReadOnlyList<PrefabLanePath> reachableLanes=[];
         for (int i = 1; i < ids.Length; i++)
         {
             int sdkStart=i-1;
@@ -314,57 +334,123 @@ public sealed class RoadPathSource:IDisposable
                 // a player-location search filter, not a limit on known route tails.
                 if (links.TryGetValue(key, out var road)) directed = Orient(road, key.Item1);
                 else if (junctionLinks.TryGetValue(key, out var junction)) directed = junction;
-                else
-                {
-                    // An unmatched physical UID is not a PPD curve index or proof of an internal node.
-                    // Preserve the legacy verified-span fallback, never skipping a known road boundary.
-                    for (int next = i + 1; next < Math.Min(ids.Length, i + 16); next++)
-                    {
-                        if (boundaryNodes.Contains(ids[next - 1])) break;
-                        var span = (ids[i - 1], ids[next]);
-                        if (junctionLinks.TryGetValue(span, out junction) && !ambiguous.Contains(span))
-                        { directed = junction; i = next; break; }
-                    }
-                }
             }
-            if (directed is null)
+            MapQueryIssue? laneIssue=null;
+            bool proved = directed is not null && (!confirmInOrder || ConfirmLanes(directed,out laneIssue));
+            if (!proved)
             {
-                // Verified transport has no ordinary road edge. It remains a
-                // normal boundary between the two drivable route components.
-                if(ferries?.Connects(key.Item1,key.Item2)==true||ferries?.TryPortPassage(key.Item1,key.Item2,out _)==true)
-                {startChunk=true;continue;}
-                if(ambiguous.Contains(key))ReportMapIssue(new MapQueryFailure(MapQueryFailureKind.Ambiguous,
-                    $"Conflicting loaded route connections: {key.Item1:X16}/{key.Item2:X16}"));
-                else
+                // The departure and arrival ports are confirmed route boundaries.
+                if(directed is null&&(ferries?.Connects(key.Item1,key.Item2)==true||ferries?.TryPortPassage(key.Item1,key.Item2,out _)==true))
+                {startChunk=true;reachableLanes=[];continue;}
+                if(confirmInOrder&&sdkStart<currentNodeIndex)
                 {
-                    var firstIssue=DescribeMissingConnection(key.Item1);
-                    var secondIssue=key.Item2==key.Item1?firstIssue:DescribeMissingConnection(key.Item2);
-                    // The unified provider can know a host node outside this
-                    // active geometry window. Preserve its exact start anchor.
-                    Vector3? anchor=sourceMap.Nodes.TryGetValue(key.Item1,out var seed)?seed.Position:firstIssue.QueryAnchor;
-                    ReportMapIssue(firstIssue with{QueryAnchor=anchor});
-                    if(key.Item2!=key.Item1)ReportMapIssue(secondIssue with{QueryAnchor=anchor});
-                    if(firstIssue is not MissingMapObjects&&secondIssue is not MissingMapObjects
-                        &&sourceMap.Nodes.TryGetValue(key.Item1,out var first)&&first is Node entry
-                        &&sourceMap.Nodes.TryGetValue(key.Item2,out var second)&&second is Node exit)
-                    {
-                        validateMissingPrefabPassage?.Invoke(entry,exit);
-                        if(reportedLoadedConnectionFailures.Add(key))
-                            diagnosticLog?.Invoke($"Route connection resolution failed: loaded adjacent SDK nodes {key.Item1:X16} to {key.Item2:X16} have no verifiable driveable connection; start: {firstIssue.Reason}; end: {secondIssue.Reason}");
-                    }
+                    // The live SDK list already dropped this unavailable prefix.
+                    chunks.Clear();startChunk=true;reachableLanes=[];
+                    cachedStart=currentNodeIndex;i=currentNodeIndex;continue;
                 }
-                startChunk = true; continue;
+                if(confirmInOrder)blockedAt=sdkStart;
+                if(laneIssue is not null)RecordMapIssue(laneIssue);
+                else if(ambiguous.Contains(key))RecordMapIssue(new MapQueryFailure(MapQueryFailureKind.Ambiguous,
+                    $"Conflicting loaded route connections: {key.Item1:X16}/{key.Item2:X16}"));
+                else ReportMissingPassage(key);
+                if(confirmInOrder)break;
+                startChunk=true;continue;
             }
-            if (directed.JunctionLaneDependency is { } dependency) ReportMapIssue(dependency);
+            if(!confirmInOrder && directed!.JunctionLaneDependency is {} dependency)RecordMapIssue(dependency);
             if (startChunk) { chunks.Add(([], [])); startChunk = false; }
-            chunks[^1].Roads.Add(directed);
+            chunks[^1].Roads.Add(directed!);
             chunks[^1].Ranges.Add((sdkStart, i));
         }
         cachedChunks = Array.AsReadOnly(chunks.Select(chunk => new RouteComponent(chunk.Roads, chunk.Ranges, route.Nodes.Count)).ToArray());
         cachedNodes=ids;cachedRouteMeaning=meaning;RouteStructureBuildCount++;
         return cachedChunks;
+
+        bool ConfirmLanes(RouteEdge edge,out MapQueryIssue? issue)
+        {
+            issue=null;
+            if(!NavigationManeuverDetector.HasPassageGeometry(edge))
+            {
+                issue=new MapQueryFailure(MapQueryFailureKind.DefinitionUnavailable,
+                    $"SDK passage {edge.StartNodeUid:X16}/{edge.EndNodeUid:X16} has invalid route geometry.")
+                    {QueryAnchor=edge.EntryInterface};
+                return false;
+            }
+            if(startChunk||reachableLanes.Count==0||edge.LanePaths.Count==0||edge.ReturnsToEntry
+                ||reachableLanes[0].EntryNodeUid==reachableLanes[0].ExitNodeUid)
+            {reachableLanes=edge.LanePaths;return true;}
+            var prior=reachableLanes;
+            if(prior[0].PrefabUid!=edge.LanePaths[0].PrefabUid
+                &&(prior[0].LaneSeams??edge.LanePaths[0].LaneSeams) is {} seams
+                &&seams.Get(edge.StartNodeUid).Issue is {} seamIssue)
+            {issue=seamIssue;return false;}
+            reachableLanes=edge.LanePaths.Where(to=>prior.Any(from=>LaneRouteConnections.Between(from,to,adjacent:true).Possible)).ToArray();
+            if(reachableLanes.Count>0)return true;
+            issue=new MapQueryFailure(MapQueryFailureKind.UnresolvedReference,
+                $"No continuous native lane reaches SDK passage {edge.StartNodeUid:X16}/{edge.EndNodeUid:X16}.")
+                {QueryAnchor=edge.EntryInterface};
+            return false;
+        }
     }
-    public void Dispose()=>routeRetry?.Dispose();
+
+    private void ReportMissingPassage((ulong From,ulong To) key)
+    {
+        var firstIssue=DescribeMissingConnection(key.From);
+        var secondIssue=key.To==key.From?firstIssue:DescribeMissingConnection(key.To);
+        var from=sourceMap.Nodes.TryGetValue(key.From,out var rawFrom)?rawFrom as Node:null;
+        var to=sourceMap.Nodes.TryGetValue(key.To,out var rawTo)?rawTo as Node:null;
+        var anchor=from?.Position??firstIssue.QueryAnchor;
+        if(confirmInOrder && (from is null || to is null))
+        {
+            if(from is null)RecordMapIssue(firstIssue with {QueryAnchor=anchor});
+            if(to is null&&key.To!=key.From)RecordMapIssue(secondIssue with {QueryAnchor=anchor});
+            return;
+        }
+        if(from is not null&&to is not null)
+        {
+            var owners=new[]{from.BackwardItem?.Uid,from.ForwardItem?.Uid}
+                .Intersect(new[]{to.BackwardItem?.Uid,to.ForwardItem?.Uid}).OfType<ulong>().ToArray();
+            if(owners.Length>0)
+            {
+                var keys=new HashSet<MapObjectKey>();
+                foreach(var owner in owners)
+                {
+                    if(!sourceMap.MapItems.TryGetValue(owner,out var item))keys.Add(new(MapObjectKind.Item,owner));
+                    else foreach(var endpoint in HostMapView.NodesOf(item))
+                        if(!sourceMap.Nodes.TryGetValue(endpoint.Uid,out var node)||node is not Node)keys.Add(new(MapObjectKind.Node,endpoint.Uid));
+                }
+                if(keys.Count>0)
+                {
+                    RecordMapIssue(new MissingMapObjects(keys,$"SDK passage {key.From:X16}/{key.To:X16} needs its native map objects.")
+                        {QueryAnchor=anchor});
+                    return;
+                }
+                // Missing objects on unrelated adjacent branches cannot resolve this loaded passage.
+                ReportLoadedFailure(from,to,firstIssue,secondIssue);
+                return;
+            }
+        }
+        if(firstIssue is MissingMapObjects||secondIssue is MissingMapObjects)
+        {
+            if(firstIssue is MissingMapObjects)RecordMapIssue(firstIssue with {QueryAnchor=anchor});
+            if(secondIssue is MissingMapObjects&&key.To!=key.From)RecordMapIssue(secondIssue with {QueryAnchor=anchor});
+        }
+        else if(from is not null&&to is not null)ReportLoadedFailure(from,to,firstIssue,secondIssue);
+        else RecordMapIssue(firstIssue with {QueryAnchor=anchor});
+    }
+
+    private void ReportLoadedFailure(Node from,Node to,MapQueryIssue first,MapQueryIssue second)
+    {
+        validateMissingPrefabPassage?.Invoke(from,to);
+        string message=$"Route connection resolution failed: loaded adjacent SDK nodes {from.Uid:X16} to {to.Uid:X16} have no verifiable driveable connection; start: {first.Reason}; end: {second.Reason}";
+        RecordMapIssue(new MapQueryFailure(MapQueryFailureKind.DefinitionUnavailable,message){QueryAnchor=from.Position});
+        if(reportedLoadedConnectionFailures.Add((from.Uid,to.Uid)))diagnosticLog?.Invoke(message);
+    }
+
+    public void Dispose()
+    {
+        routeRetry?.Dispose();
+        actionRetry?.Dispose();
+    }
 
     internal bool IsSameSdkComponent(RouteComponent first, RouteComponent second)
         => ReferenceEquals(first.SourceNodeRanges, second.SourceNodeRanges);
@@ -477,11 +563,11 @@ public sealed class RoadPathSource:IDisposable
 
     private IReadOnlyList<RouteEdge> CurrentRoad(Vector3 position, Vector3 heading)
     {
-        if(routeQuery is not null)
+        if(routeOperationKey is not null)
         {
             // Switching to no-navigation matching must not attach a new local
             // camera dependency to the previous SDK route operation.
-            routeRetry?.Dispose();routeRetry=null;routeQuery=null;routeKeys=null;routeOperationKey=null;
+            Dispose();routeRetry=null;actionRetry=null;actionKeys.Clear();routeOperationKey=null;
             cachedNodes=null;cachedChunks=[];mapIssues.Clear();
         }
         var candidates = RoadCandidates(position)

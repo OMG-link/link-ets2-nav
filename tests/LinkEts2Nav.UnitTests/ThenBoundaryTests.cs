@@ -44,6 +44,127 @@ public sealed class ThenBoundaryTests
         Assert.Equal(expected, Execution(plan).Text);
     }
 
+    private static NavigationManeuver Turn(string id,ManeuverKind kind,double along,double end)
+        =>new(id,kind,along,id+"-in",id+"-out"){JunctionId=id,EndDistanceMeters=end};
+
+    [Fact]
+    public void FollowingActionEvidenceFinishesTheWholePlanBeforeTheFollowingPlanIsFinished()
+    {
+        var a=Turn("a",ManeuverKind.KeepLeft,40,70);
+        var b=Turn("b",ManeuverKind.TurnLeft,160,190);
+        var c=Turn("c",ManeuverKind.TurnRight,240,265);
+        var d=Turn("d",ManeuverKind.KeepRight,300,325);
+        var destination=Turn("goal",ManeuverKind.Destination,450,450);
+        var planner=new NavigationEventPlanner();
+        var scheduler=new SpeechTriggerScheduler();
+        var timeline=new GuidanceTimeline();
+        GuidanceSourcePlan Build(NavigationManeuver[] actions,double pending)
+        {
+            var plan=planner.Build("s","r",Now,0,actions,true,false,false,scheduler,"road",
+                unresolvedSpans:[new(pending,pending+15){NeedsMapObjects=true}],confirmedRouteEndAlong:450,routeEndKnown:true);
+            timeline.Publish(plan);
+            return plan;
+        }
+
+        var pendingC=Build([a,b,d,destination],240);
+        Assert.Contains(pendingC.Triggers,trigger=>trigger.EventId.StartsWith("a@"));
+        Assert.Equal(NavigationBriefingReason.WaitingForCombination,
+            Assert.Single(pendingC.ActionPlanning,action=>action.EventId.StartsWith("b@")).Reason);
+        Assert.All(pendingC.Triggers,trigger=>Assert.StartsWith("a@",trigger.EventId));
+        Assert.All(scheduler.PreparationPoints(timeline,Now),point=>Assert.StartsWith("a@",point.Trigger.EventId));
+        Assert.DoesNotContain(pendingC.Triggers,trigger=>trigger.Text.Contains(NavigationPrompts.Action(d.Kind)));
+
+        var pendingD=Build([a,b,c,destination],300);
+        var execution=Assert.Single(pendingD.Triggers,trigger=>trigger.EventId.StartsWith("b@")&&trigger.Kind==SpeechTriggerKind.Execution);
+        Assert.Equal(NavigationPrompts.Then(NavigationPrompts.Execute(b.Kind),c.Kind,80,null),execution.Text);
+        Assert.Equal(NavigationBriefingReason.WaitingForCombination,
+            Assert.Single(pendingD.ActionPlanning,action=>action.EventId.StartsWith("c@")).Reason);
+        Assert.DoesNotContain(pendingD.Triggers,trigger=>trigger.EventId.StartsWith("c@")||trigger.EventId.StartsWith("goal@"));
+        Assert.Contains(scheduler.PreparationPoints(timeline,Now),point=>point.Trigger.Id==execution.Id);
+
+        var allReady=planner.Build("s","r",Now,0,[a,b,c,d,destination],true,false,false,scheduler,"road",
+            confirmedRouteEndAlong:450,routeEndKnown:true);
+        Assert.Equal(execution.Text,Assert.Single(allReady.Triggers,trigger=>trigger.Id==execution.Id).Text);
+        Assert.Contains(allReady.Triggers,trigger=>trigger.EventId.StartsWith("c@")&&trigger.Kind==SpeechTriggerKind.Execution);
+        Assert.Contains(allReady.Triggers,trigger=>trigger.EventId.StartsWith("goal@"));
+    }
+
+    [Fact]
+    public void AReadyLaterActionCannotPassAnEarlierIncompletePlan()
+    {
+        var a=Turn("a",ManeuverKind.TurnLeft,80,100);
+        var b=Turn("b",ManeuverKind.TurnRight,200,230);
+        var plan=new NavigationEventPlanner().Build("s","r",Now,0,[a,b],true,false,false,new(),
+            unresolvedSpans:[new(145,165){NeedsMapObjects=true}],confirmedRouteEndAlong:600);
+        Assert.Empty(plan.Events);Assert.Empty(plan.Triggers);
+        Assert.Equal(NavigationBriefingReason.WaitingForCombination,Assert.Single(plan.ActionPlanning,action=>action.EventId.StartsWith("a@")).Reason);
+        Assert.Equal(NavigationBriefingReason.WaitingForActionEvidence,Assert.Single(plan.ActionPlanning,action=>action.EventId.StartsWith("b@")).Reason);
+    }
+
+    [Fact]
+    public void MissingPreviousActionEndHoldsAReadyFollowingPlan()
+    {
+        var a=Turn("a",ManeuverKind.TurnLeft,80,110) with{EndDistanceMeters=null};
+        var b=Turn("b",ManeuverKind.TurnRight,200,230);
+        var planner=new NavigationEventPlanner();
+        var scheduler=new SpeechTriggerScheduler();
+        var pending=planner.Build("s","r",Now,0,[a,b],true,false,false,scheduler,
+            confirmedRouteEndAlong:600);
+        Assert.Empty(pending.Triggers);
+        Assert.Equal(NavigationBriefingReason.WaitingForPreviousPlan,
+            Assert.Single(pending.ActionPlanning,action=>action.EventId.StartsWith("b@")).Reason);
+        var ready=planner.Build("s","r",Now,0,[a with{EndDistanceMeters=110},b],true,false,false,scheduler,
+            confirmedRouteEndAlong:600);
+        Assert.Contains(ready.Triggers,trigger=>trigger.EventId.StartsWith("b@")&&trigger.StrictCrossing&&trigger.AlongMeters==110);
+    }
+
+    [Theory]
+    [InlineData(289.9,false,false)]
+    [InlineData(290,false,true)]
+    [InlineData(191,true,true)]
+    public void RouteEvidenceCanExcludeCombinationAndFinalizeASingleSentence(double through,bool terminal,bool finalized)
+    {
+        var action=Turn("a",ManeuverKind.TurnLeft,160,190);
+        var plan=new NavigationEventPlanner().Build("s","r",Now,0,[action],true,false,false,new(),
+            confirmedRouteEndAlong:through,routeEndKnown:terminal);
+        if(finalized)
+            Assert.Equal(NavigationPrompts.Execute(action.Kind),Assert.Single(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Execution).Text);
+        else
+            Assert.Empty(plan.Triggers);
+    }
+
+    [Fact]
+    public void LaneWordingForACombinationUsesThePlannedExecutionPoint()
+    {
+        var a=Turn("a",ManeuverKind.TurnLeft,500,550);
+        var b=Turn("b",ManeuverKind.TurnRight,620,660) with
+            {JunctionLaneInstruction="右转，请走右侧车道"};
+        var planner=new NavigationEventPlanner();
+        var scheduler=new SpeechTriggerScheduler();
+        string ExecutionAt(double position)
+        {
+            var plan=planner.Build("s","r",Now,position,[Relative(a),Relative(b)],true,false,false,scheduler,
+                confirmedRouteEndAlong:660,routeEndKnown:true);
+            return Assert.Single(plan.Triggers,t=>t.EventId.StartsWith("a@")&&t.Kind==SpeechTriggerKind.Execution).Text;
+            NavigationManeuver Relative(NavigationManeuver action)=>action with
+                {DistanceMeters=action.DistanceMeters-position,EndDistanceMeters=action.EndDistanceMeters-position};
+        }
+
+        string expected=NavigationPrompts.Then(NavigationPrompts.Execute(a.Kind),b.Kind,120,b.JunctionLaneInstruction);
+        Assert.Equal(expected,ExecutionAt(0));
+        Assert.Equal(expected,ExecutionAt(450));
+    }
+
+    [Fact]
+    public void AConfirmedTollBoundaryCanExcludeAnOrdinaryCombination()
+    {
+        var a=Turn("a",ManeuverKind.TurnLeft,80,110);
+        var toll=Turn("toll",ManeuverKind.ApproachTollGate,150,150);
+        var plan=new NavigationEventPlanner().Build("s","r",Now,0,[a],true,false,false,new(),
+            passageConstraints:[toll],confirmedRouteEndAlong:160);
+        Assert.Equal(NavigationPrompts.Execute(a.Kind),Assert.Single(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Execution).Text);
+    }
+
     [Theory]
     [InlineData(10000)]
     [InlineData(10060)]

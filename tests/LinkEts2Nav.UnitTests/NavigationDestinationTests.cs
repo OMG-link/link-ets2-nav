@@ -13,27 +13,64 @@ public sealed class NavigationDestinationTests
     private static readonly RouteEdge Road=new("road",10,20,[Vector3.Zero,new(0,0,100),new(100,0,100)]);
     private static RouteSnapshot Route()=>RouteSnapshot.Parse([new(10,3800,60),new(20,0,0)],Now);
 
+    private static RouteComponent Path(int end=1,int count=2)=>new([Road],[(0,end)],count);
+
     [Fact]
     public void DestinationUsesWorldArcLengthAndStableTerminalIdentityInsteadOfScaledSdkRemaining()
     {
-        var cue=NavigationDestination.Find(Route(),[Road],50,200,false)!;
+        var cue=NavigationDestination.Find(Route(),Path(),50)!;
         Assert.Equal(ManeuverKind.Destination,cue.Kind);
         Assert.Equal(150,cue.DistanceMeters);Assert.Equal(150,cue.EndDistanceMeters);
-        Assert.Equal(cue.Id,NavigationDestination.Find(Route() with{Revision="recalculated"},[Road],75,200,false)!.Id);
+        Assert.Equal(cue.Id,NavigationDestination.Find(Route() with{Revision="recalculated"},Path(),75)!.Id);
         Assert.Null(cue.JunctionId);
     }
 
     [Theory]
-    [InlineData(true,0,20,200,false)]
-    [InlineData(false,100,20,200,false)]
-    [InlineData(false,0,30,200,false)]
-    [InlineData(false,0,20,199,false)]
-    [InlineData(false,0,20,200,true)]
+    [InlineData(true,0,20)]
+    [InlineData(false,100,20)]
+    [InlineData(false,0,30)]
     public void MissingTruncatedOrUnconfirmedTerminalNeverTurnsTheLoadedWindowIntoDestination(
-        bool truncated,float remaining,ulong terminal,double confirmed,bool unresolved)
+        bool truncated,float remaining,ulong terminal)
     {
         var route=RouteSnapshot.Parse([new(10,3800,60),new(terminal,remaining,0)],Now) with{MayBeTruncated=truncated};
-        Assert.Null(NavigationDestination.Find(route,[Road],50,confirmed,unresolved));
+        Assert.Null(NavigationDestination.Find(route,Path(),50));
+    }
+
+    [Fact]
+    public void EarlierVisitToTheTerminalUidCannotCreateAnArrival()
+    {
+        var sdk=RouteSnapshot.Parse([new(10,400,20),new(20,300,15),new(30,200,10),new(20,0,0)],Now);
+        Assert.Null(NavigationDestination.Find(sdk,Path(end:1,count:4),0));
+        var incomplete=RouteSnapshot.Parse([new(10,200,10),new(20,100,5),new(30,0,0)],Now);
+        Assert.Null(NavigationDestination.Find(incomplete,Path(end:1,count:3),0));
+        var loop=new RouteComponent([Road,new("out",20,30,[new(100,0,100),new(150,0,100)]),
+            new("back",30,20,[new(150,0,100),new(100,0,100)])],[(0,1),(1,2),(2,3)],4);
+        Assert.Equal(300,NavigationDestination.Find(sdk,loop,0)!.DistanceMeters);
+    }
+
+    [Fact]
+    public void SilentMergeIsAnIndependentBarrierForFollowingSpeechAndCombinedWording()
+    {
+        var before=new NavigationManeuver("before",ManeuverKind.TurnRight,65,"a","b")
+            {EndDistanceMeters=75,JunctionId="before"};
+        var merge=new NavigationManeuver("merge",ManeuverKind.Merge,80,"b","c")
+            {EndDistanceMeters=100,JunctionId="merge",AnnouncementMode=NavigationAnnouncementMode.SilentPassage};
+        var next=new NavigationManeuver("next",ManeuverKind.TurnLeft,110,"c","d"){EndDistanceMeters=150,JunctionId="next"};
+        var scheduler=new SpeechTriggerScheduler();
+        var timeline=new GuidanceTimeline();
+        var plan=new NavigationEventPlanner().Build("s","r",Now,0,[before,merge,next],true,false,false,scheduler);
+        timeline.Publish(plan);
+        Assert.Empty(Assert.Single(plan.Sequences,sequence=>sequence.Id.StartsWith("merge@")).Triggers);
+        var execution=Assert.Single(plan.Triggers,t=>t.EventId.StartsWith("before@")&&t.Kind==SpeechTriggerKind.Execution);
+        Assert.Equal(NavigationPrompts.Execute(ManeuverKind.TurnRight),execution.Text);
+
+        timeline.UpdateProgress("navigation","s",99,Now,true);
+        Assert.DoesNotContain(scheduler.Update(timeline,Now,35),result=>result.Event.Id.StartsWith("next@")&&result.Disposition==TriggerDisposition.Queued);
+        timeline.UpdateProgress("navigation","s",100,Now,true);
+        Assert.DoesNotContain(scheduler.Update(timeline,Now,35),result=>result.Event.Id.StartsWith("next@")&&result.Disposition==TriggerDisposition.Queued);
+        timeline.UpdateProgress("navigation","s",101,Now,true);
+        Assert.StartsWith("next@",Assert.Single(scheduler.Update(timeline,Now,35),
+            result=>result.Disposition==TriggerDisposition.Queued).Event.Id);
     }
 
     [Fact]

@@ -1,20 +1,19 @@
-using System.Numerics;
 using LinkEts2Nav.Core;
+using LinkEts2Nav.Map;
 
 namespace LinkEts2Nav.Runtime;
 
-/// <summary>Only a complete SDK route whose final node is the verified world's path end can supply a destination cue.</summary>
 public static class NavigationDestination
 {
-    public static NavigationManeuver? Find(RouteSnapshot sdkRoute,IReadOnlyList<RouteEdge> path,
-        double vehicleAlong,double confirmedUntil,bool unresolvedJoin)
+    /// <summary>Only the terminal occurrence of a confirmed SDK goal supplies a destination.</summary>
+    public static NavigationManeuver? Find(RouteSnapshot sdkRoute,RouteComponent path,double vehicleAlong)
     {
         if(sdkRoute.ConfirmedGoalUid is not {} goal || sdkRoute.Nodes.Count<2 || path.Count==0
-            || unresolvedJoin || !double.IsFinite(vehicleAlong) || vehicleAlong<0 || path[^1].EndNodeUid!=goal)
+            || path.SourceNodeRanges[^1].End!=sdkRoute.Nodes.Count-1 || path[^1].EndNodeUid!=goal
+            || !double.IsFinite(vehicleAlong) || vehicleAlong<0)
             return null;
         double length=path.Sum(RouteGeometry.Length);
-        if(!double.IsFinite(length)||length<vehicleAlong||!double.IsFinite(confirmedUntil)||confirmedUntil<length-.01)
-            return null;
+        if(!double.IsFinite(length)||length<vehicleAlong)return null;
         double remaining=length-vehicleAlong;
         return new("destination:"+goal.ToString("X16"),ManeuverKind.Destination,remaining,path[^1].Id,path[^1].Id)
             {EndDistanceMeters=remaining};

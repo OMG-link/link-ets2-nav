@@ -65,15 +65,16 @@ public sealed class WrapperRoundaboutProgressTests
         GameDataSnapshot Data(double x)=>new(new(x,0,0,.75,10,400,true,false,1,now),stable.CurrentSnapshot,RouteAvailability.Available,"same-session",true){NavigationRoute=stable};
         var original=new NearbyMapSnapshot(map,[],[],[]){PrefabPaths=[passage],RoadStructures=annotations};
         runtime.Process(Data(90),original,now);
-        // Same full SDK input, new active geometry window containing only ring and tail.
+        // The SDK dropped its driven prefix and the active window contains only the ring and tail.
         var window=new TruckLib.ScsMap.Map();window.MapItems.Add(after.Uid,after);
         window.Nodes.Add(after.Node.Uid,after.Node);window.Nodes.Add(after.ForwardNode.Uid,after.ForwardNode);
         var smaller=new NearbyMapSnapshot(window,[],[],[]){PrefabPaths=[passage],RoadStructures=annotations,
             MissingConnection=_=>new MissingMapObjects([new(MapObjectKind.Item,999)],"test unloaded old prefix")};
+        stable=stable.Accept(RouteSnapshot.Parse(full.Nodes.Skip(1),now));
         runtime.Process(Data(100),smaller,now);runtime.Process(Data(160),smaller,now);
         Assert.Single(logs,l=>l.StartsWith("Navigation instruction")&&l.Contains("\u8fdb\u5165\u73af\u5c9b"));
         Assert.Single(logs,l=>l.StartsWith("Navigation instruction")&&l.Contains("\u9a76\u51fa\u73af\u5c9b"));
-        Assert.Same(full,stable.FullRoute);Assert.Equal(0,stable.CurrentNodeIndex);
+        Assert.Same(full,stable.FullRoute);Assert.Equal(1,stable.CurrentNodeIndex);
     }
     [Fact]
     public void IngressSdkIndicesDirectlyIdentifyParsedRoadVisits()

@@ -88,7 +88,7 @@ public sealed class StaticLaneRouteTests
     }
 
     [Fact]
-    public void KnownSdkComponentsArePlannedBeforePlayerMatchingAndRetainedAcrossProgress()
+    public void AnUnconfirmedGapBlocksPlanningAndLocationOnTheLaterComponent()
     {
         var now=DateTimeOffset.UtcNow;var map=new TruckLib.ScsMap.Map();
         var first=Road.Add(map,Vector3.Zero,new(0,0,1000),default);
@@ -100,8 +100,8 @@ public sealed class StaticLaneRouteTests
         GameDataSnapshot Data(double x)=>new(new(x,0,100,.5,20,1000,true,false,1,now),sdk,RouteAvailability.Available,"same-session",true){NavigationRoute=NavigationRouteState.Empty.Accept(sdk)};
         var runtime=new NavigationRuntime();
         runtime.Process(Data(0),nearby,now);
-        Assert.Equal(2,runtime.StructureBuildCount);
-        runtime.Process(Data(1000),nearby,now);
-        Assert.Equal(2,runtime.StructureBuildCount);
+        Assert.Equal(1,runtime.StructureBuildCount);
+        Assert.Null(runtime.Process(Data(1000),nearby,now).LaneRoute);
+        Assert.Equal(1,runtime.StructureBuildCount);
     }
 }

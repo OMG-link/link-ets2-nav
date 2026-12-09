@@ -169,6 +169,57 @@ public sealed class ComponentContinuityTests
         Assert.All(ComponentContinuityIndex.Build(new(edges)).Entries,f=>Assert.Equal(ComponentContinuityKind.Unknown,f.Kind));
     }
 
+    [Theory]
+    [InlineData(true,90)]
+    [InlineData(false,100)]
+    public void ScoredMergeWithoutMainRoadUsesTheNativeJoinOrTheCommonExit(bool sharedCurve,double expectedEnd)
+    {
+        var flat=RoadJoinPriorityScorer.Evaluate([new(10,1,0,0,10),new(20,1,0,0,10)]);
+        var graph=Join(sharedCurve).Take(2).Select(edge=>edge with{JoinPriority=flat}).ToArray();
+        var passage=graph[0];
+        var index=ComponentContinuityIndex.Build(new(graph));
+        var merge=Assert.Single(ComponentManeuverProjection.Build([passage],0,[index.ForEntry(passage.Id)!],[],
+            passage.LanePaths[0]).Actions);
+        Assert.Equal(ManeuverKind.Merge,merge.Kind);
+        Assert.Equal(NavigationAnnouncementMode.SilentPassage,merge.AnnouncementMode);
+        Assert.Equal(expectedEnd,merge.EndDistanceMeters!.Value,5);
+        Assert.True(NavigationEventPlanner.IsNavigationAction(merge));
+    }
+
+    [Theory]
+    [InlineData("scored")]
+    [InlineData("unresolved-merge")]
+    [InlineData("unresolved-lanes")]
+    public void DestinationUsesConfirmedGeometryIndependentlyOfIntermediateManeuverEvidence(string middle)
+    {
+        var priority=middle=="scored"
+            ?RoadJoinPriorityScorer.Evaluate([new(10,1,0,0,10),new(20,1,0,0,10)])
+            :new RoadJoinPriority(null,[],[],null,"priority unresolved");
+        var junction=Join(true).Select(e=>e with{JoinPriority=priority}).ToArray();
+        if(middle=="unresolved-lanes")
+            junction[0]=junction[0] with{JunctionLaneDependency=new([new(MapObjectKind.Item,99)],"lane evidence")};
+        var tail=new RouteEdge("tail",30,40,[new(100,0,0),new(200,0,0)]);
+        var path=new RouteComponent([junction[0],tail],[(0,1),(1,2)],3);
+        var native=new NativeLaneGraph([..junction,tail]);
+        var scene=new NearbyMapSnapshot(new(),[],[],[]){NativeGraph=native};
+        using var source=new RoadPathSource(scene);
+        var now=DateTimeOffset.UnixEpoch;
+        var sdk=RouteSnapshot.Parse([new(10,1000,50),new(30,500,25),new(40,0,0)],now);
+        var selected=new LaneRoutePlanner().Build(path);
+        var structure=new NavigationStructurePlanner().Build(path,sdk,scene,source,selected,path.SourceNodeIndices);
+        Assert.Equal(middle=="scored",structure.Actions.Any(m=>m.AnnouncementMode==NavigationAnnouncementMode.SilentPassage));
+        if(middle=="unresolved-lanes")Assert.Contains(source.MapIssues,issue=>issue is MissingMapObjects);
+        var destination=Assert.Single(structure.Actions,m=>m.Kind==ManeuverKind.Destination);
+        Assert.Equal(200,destination.DistanceMeters,5);
+        var scheduler=new SpeechTriggerScheduler();
+        var timeline=new GuidanceTimeline();
+        var plan=new NavigationEventPlanner().Build("s","r",now,0,structure.Actions,true,false,false,scheduler);
+        timeline.Publish(plan);
+        timeline.UpdateProgress("navigation","s",180,now,true);
+        var due=Assert.Single(scheduler.Update(timeline,now,0),r=>r.Disposition==TriggerDisposition.Queued);
+        Assert.StartsWith("destination:",due.Event.Id);
+    }
+
     [Fact]
     public void SeparationEndsAtTheSeparatingPrefabEntranceRatherThanItsExit()
     {
@@ -233,17 +284,18 @@ public sealed class ComponentContinuityTests
         var missing=new MapObjectKey(MapObjectKind.Item,99);
         var dependency=new MissingMapObjects([missing],"The branch origin has not loaded.");
         var retries=new ObservedMapRetries();
+        var onward=new RouteEdge("prefab:0000000000000002:20:21",20,21,[new(100,0,0),new(550,0,0)]);
         NearbyMapSnapshot Snapshot(bool ready)
         {
             var map=new TruckLib.ScsMap.Map();
             if(ready)map.MapItems.Add(missing.Uid,new TruckLib.ScsMap.Road{Uid=missing.Uid});
             var fork=ready?side:side with{SplitPriorityDependency=dependency};
-            var graph=new NativeLaneGraph([approach,main,fork]);
-            return new(map,[],[],[]){NativeGraph=graph,PrefabPaths=[main,fork],Components=ComponentContinuityIndex.Build(graph),Retries=retries};
+            var graph=new NativeLaneGraph([approach,main,fork,onward]);
+            return new(map,[],[],[]){NativeGraph=graph,PrefabPaths=[main,fork,onward],Components=ComponentContinuityIndex.Build(graph),Retries=retries};
         }
 
         var now=DateTimeOffset.UnixEpoch;
-        var route=RouteSnapshot.Parse([new(10,100,10),new(20,0,0)],now) with{MayBeTruncated=true};
+        var route=RouteSnapshot.Parse([new(10,550,55),new(20,450,45),new(21,0,0)],now) with{MayBeTruncated=true};
         var guidance=new GuidanceCoordinator();
         using var runtime=new NavigationRuntime(guidance:guidance);
         var queued=new List<QueuedGuidanceSpeech>();

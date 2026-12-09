@@ -270,14 +270,14 @@ public sealed class TollApproachTests
         var queued = new List<QueuedGuidanceSpeech>();
         coordinator.Queued += queued.Add;
 
-        Frame(35);
+        Frame(130);
         Assert.Null(runtime.ReferenceProjection);
         Assert.DoesNotContain(queued, cue => cue.Source == TollApproachGuidance.Source);
         Frame(29);
         Assert.NotNull(runtime.ReferenceProjection);
         var pending = Assert.Single(playback.Pending, cue => cue.Source == TollApproachGuidance.Source);
         queued.Clear();
-        Frame(35);
+        Frame(130);
         Assert.Null(runtime.ReferenceProjection);
         Assert.DoesNotContain(queued, cue => cue.Source == TollApproachGuidance.Source);
         Assert.Same(pending, Assert.Single(playback.Pending, cue => cue.Source == TollApproachGuidance.Source));

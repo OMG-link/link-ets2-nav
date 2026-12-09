@@ -124,7 +124,9 @@ public sealed record GuidanceSourcePlan(string Source,string SessionId,string Ro
     public string? CoordinateFrame { get; init; }
     public bool PrepareWhileInactive { get; init; }
     public IReadOnlyList<NavigationActionPlanning> ActionPlanning { get; init; } = [];
+    internal double? ConfirmedRouteEndAlong { get; init; }
     internal IReadOnlyList<string> DeferredEventIds { get; init; } = [];
+    internal IReadOnlyList<string> UnplannedActionIds { get; init; } = [];
     /// <summary>Explicit replacements are removed rather than retained through a moving map window.</summary>
     private IReadOnlyList<string> replacedSequenceIds=Array.Empty<string>();
     public IReadOnlyList<string> ReplacedSequenceIds

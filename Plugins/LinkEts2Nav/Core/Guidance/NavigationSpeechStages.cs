@@ -41,7 +41,7 @@ internal static class NavigationSpeechStages
         }
         if(state.BriefingAlong is {} start)
         {
-            double executionAlong=Math.Max(state.Along-20,start);
+            double executionAlong=ExecutionPoint(state);
             bool strict=executionAlong==start&&state.BriefingStrict;
             // A preceding action can leave no part of this action's interval
             // available. Its normal end still closes the series; do not cue it late.
@@ -73,6 +73,9 @@ internal static class NavigationSpeechStages
 
     internal static string? Instruction(NavigationManeuver m,int stage)=>stage<=JunctionLaneDistance&&m.JunctionLaneInstruction is {} lanes
         ?lanes:stage is 0 or 100?m.NearInstruction??m.Instruction:m.Instruction;
+    internal static double ExecutionPoint(NavigationActionVisit state)
+        =>Math.Max(state.Along-20,state.BriefingAlong??state.Along);
+
     private static bool ExecutionDue(SpeechTriggerContext context)
         =>context.DistanceToEventMeters<=Math.Max(0,context.SpeedMetersPerSecond)*2;
 

@@ -20,9 +20,9 @@ public sealed class LoadedConnectionDiagnosticTests
     {
         var s=Roads();var log=new List<string>();
         var source=new RoadPathSource(s.Map,log:log.Add,missingConnection:uid=>
-            new MapQueryFailure(MapQueryFailureKind.DefinitionUnavailable,$"native {uid:X16}: NavCurves=0"));
+            new MapQueryFailure(MapQueryFailureKind.DefinitionUnavailable,$"native {uid:X16}: NavCurves=0"),confirmInOrder:true);
         var ids=new[]{s.First.Node.Uid,s.First.ForwardNode.Uid,s.Second.Node.Uid,s.Second.ForwardNode.Uid};
-        Assert.Equal(2,source.GetRouteComponents(Route(ids)).Count);
+        Assert.Single(source.GetRouteComponents(Route(ids)));
         source.GetRouteComponents(Route(ids.Skip(1).ToArray()));
         var failure=Assert.Single(log.Where(x=>x.Contains("Route connection resolution failed")));
         Assert.Contains($"{ids[1]:X16} to {ids[2]:X16}",failure);
@@ -46,14 +46,15 @@ public sealed class LoadedConnectionDiagnosticTests
         Assert.Empty(log);Assert.Empty(source.MapIssues);
     }
     [Fact]
-    public void VerifiedNativeSpanDoesNotReportTheIntermediateUnmappedSdkNode()
+    public void VerifiedNativeSpanCannotReplaceAnUnmappedSdkNode()
     {
         var map=new TruckLib.ScsMap.Map();var log=new List<string>();
         var a=Road.Add(map,new(-100,0,0),Vector3.Zero,default);
         var b=Road.Add(map,new(100,0,0),new(200,0,0),default);
         var span=new RouteEdge("prefab:42:0:1",a.ForwardNode.Uid,b.Node.Uid,[Vector3.Zero,new(100,0,0)]);
-        var source=new RoadPathSource(map,[span],log:log.Add);
-        Assert.Single(Assert.Single(source.GetRouteComponents(Route(a.ForwardNode.Uid,999,b.Node.Uid))));
-        Assert.Empty(log);Assert.Empty(source.MapIssues);
+        var source=new RoadPathSource(map,[span],log:log.Add,confirmInOrder:true);
+        Assert.Empty(source.GetRouteComponents(Route(a.ForwardNode.Uid,999,b.Node.Uid)));
+        Assert.Empty(log);
+        Assert.Equal([new MapObjectKey(MapObjectKind.Node,999)],Assert.IsType<MissingMapObjects>(Assert.Single(source.MapIssues)).Keys);
     }
 }

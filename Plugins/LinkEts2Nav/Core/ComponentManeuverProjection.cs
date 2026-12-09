@@ -21,35 +21,60 @@ public static class ComponentManeuverProjection
         // A natural fork choice depends on how the other outlets inherit the approach lanes.
         var forkAlternatives=selectedOutlet?.Kind is ComponentContinuityKind.Main or ComponentContinuityKind.Natural
             ?exitFacts.Where(fact=>fact.PrefabUid==selectedOutlet.PrefabUid&&fact.EntryNodeUid==edge.StartNodeUid) : [];
-        var pending=entryFacts.Concat(exitFacts).Where(Selected).Concat(forkAlternatives).Distinct()
-            .Where(fact=>fact.Issue is MissingMapObjects || fact.Kind==ComponentContinuityKind.NeedsMapObjects).ToArray();
-        if(pending.Length>0)
-        {
-#if DEBUG
-            if(pending.Any(fact=>fact.Issue is not MissingMapObjects))
-                throw new NavigationContractException($"Pending component visit {edge.Id} requires the exact missing lookup keys.");
-#endif
-            var missing=pending.Select(fact=>(MissingMapObjects)fact.Issue!).ToArray();
-            var dependency=missing.Length==1?missing[0]:new MissingMapObjects(missing.SelectMany(issue=>issue.Keys),
-                "Component visit needs native lookup keys."){QueryAnchor=missing[0].QueryAnchor};
-            return new([], [dependency], [new(offsets[visit],offsets[visit+1])]);
-        }
-        foreach(var fact in entryFacts.Where(Selected))Add(fact,false);
-        foreach(var fact in exitFacts.Where(Selected))Add(fact,true);
+        var arrivals=entryFacts.Where(Selected).ToArray();
+        var departures=exitFacts.Where(Selected).ToArray();
+        if(!WaitFor(arrivals,offsets[visit]))
+            foreach(var fact in arrivals)Add(fact,false);
+        double? confirmedMergeEnd=actions.Where(action=>action.AnnouncementMode==NavigationAnnouncementMode.SilentPassage)
+            .Select(action=>action.EndDistanceMeters).Max();
+        double exitAction=departures.Select(fact=>Locate(fact.ActionPoint,true)??offsets[visit]).DefaultIfEmpty(offsets[visit]).Min();
+        if(!WaitFor(departures.Concat(forkAlternatives).Distinct(),Math.Max(exitAction,confirmedMergeEnd??exitAction)))
+            foreach(var fact in departures)Add(fact,true);
         var projected=actions.GroupBy(a=>(Series:a.SpeechSequenceId??a.Id,Start:a.SpeechSequenceStartDistanceMeters))
             .Select(group=>group.OrderBy(a=>a.DistanceMeters).First() with
             {DistanceMeters=group.Min(a=>a.DistanceMeters),EndDistanceMeters=group.Max(a=>a.EndDistanceMeters)})
             .OrderBy(a=>a.DistanceMeters).ToArray();
         return new(projected,issues,unresolved);
 
-        void Fail(ComponentPassageContinuity fact,string reason,MapQueryIssue? directionIssue=null)
+        bool WaitFor(IEnumerable<ComponentPassageContinuity> facts,double start)
+        {
+            var pending=facts.Where(fact=>fact.Issue is MissingMapObjects || fact.Kind==ComponentContinuityKind.NeedsMapObjects).ToArray();
+            if(pending.Length==0)return false;
+            var missing=pending.Select(fact=>fact.Issue as MissingMapObjects
+                ??throw new NavigationContractException($"Pending component visit {edge.Id} requires exact missing lookup keys.")).ToArray();
+            issues.Add(missing.Length==1?missing[0]:new MissingMapObjects(missing.SelectMany(issue=>issue.Keys),
+                "Component action needs native lookup keys."){QueryAnchor=missing[0].QueryAnchor});
+            unresolved.Add(new(start,Math.Max(start,offsets[visit+1])){NeedsMapObjects=true});
+            return true;
+        }
+
+        void Fail(ComponentPassageContinuity fact,string reason,MapQueryIssue? directionIssue=null,bool outgoing=false)
         {
             var issue=directionIssue??fact.Issue??new MapQueryFailure(MapQueryFailureKind.UnresolvedReference,reason);
             issues.Add(issue.QueryAnchor is null?issue with{QueryAnchor=edge.Points.FirstOrDefault()}:issue);
-            unresolved.Add(new(offsets[visit],offsets[visit+1]));
+            double start=issue is MissingMapObjects
+                ? Math.Max(Locate(fact.ActionPoint,outgoing)??offsets[visit],
+                    actions.Where(action=>action.AnnouncementMode==NavigationAnnouncementMode.SilentPassage)
+                        .Select(action=>action.EndDistanceMeters).Max()??offsets[visit])
+                : offsets[visit];
+            unresolved.Add(new(start,Math.Max(start,offsets[visit+1])){NeedsMapObjects=issue is MissingMapObjects});
         }
         void Add(ComponentPassageContinuity fact,bool outgoing)
         {
+            if(!outgoing && fact.Kind==ComponentContinuityKind.UnprioritizedMerge)
+            {
+                var selectedEnd=selectedPath is null?fact.LifecycleEnd:fact.Lanes.Single(lane=>
+                    lane.EntryOrder==selectedPath.EntryOrder&&lane.ExitOrder==selectedPath.ExitOrder
+                    &&lane.CurveIndices.SequenceEqual(selectedPath.CurveIndices)).LifecycleEnd;
+                if(Locate(selectedEnd,false) is not {} passageEnd)
+                    throw new NavigationContractException($"Unprioritized merge {edge.Id} lacks the selected lane's downstream boundary.");
+                actions.Add(new($"merge-without-main:{edge.Id}",ManeuverKind.Merge,offsets[visit],edge.Id,edge.Id)
+                {
+                    JunctionId=$"prefab:{fact.PrefabUid:X16}",JunctionKind=NavigationJunctionKind.Ramp,
+                    EntryDistanceMeters=offsets[visit],EndDistanceMeters=passageEnd,AnnouncementMode=NavigationAnnouncementMode.SilentPassage
+                });
+                return;
+            }
             // Group priority does not overwrite the selected lane's local death.
             // This is a projection of primitive facts, not another main-road decision.
             var local=selectedPath is null?null:fact.Lanes.FirstOrDefault(l=>l.EntryOrder==selectedPath.EntryOrder
@@ -114,7 +139,7 @@ public static class ComponentManeuverProjection
                 var selectedTurn=outgoing&&fact.Kind==ComponentContinuityKind.Soft?fact.Turn:SelectedTurn(fact);
                 actualTurn=selectedTurn;
                 if(selectedTurn is not {Side:NavigationSide.Left or NavigationSide.Right} turn||turn.Kind==ComponentTurnKind.Unknown)
-                {Fail(fact,selectedTurn?.Failure??"The component's turn side is unresolved",selectedTurn?.MapIssue);return;}
+                {Fail(fact,selectedTurn?.Failure??"The component's turn side is unresolved",selectedTurn?.MapIssue,outgoing);return;}
                 bool left=turn.Side==NavigationSide.Left;
                 kind=fact.Kind==ComponentContinuityKind.Soft||turn.Kind==ComponentTurnKind.Forward
                     ?left?ManeuverKind.KeepLeft:ManeuverKind.KeepRight:
@@ -161,7 +186,8 @@ public static class ComponentManeuverProjection
             // it does not turn an unfinished side query into unsupported input.
             var sideQuery=JunctionExitSides.OtherSides(exitFacts,fact.PrefabUid,edge.StartNodeUid,edge.EndNodeUid);
             issues.AddRange(sideQuery.Issues);
-            if(sideQuery.Issues.Count>0)unresolved.Add(new(offsets[visit],offsets[visit+1]));
+            if(sideQuery.Issues.Count>0)unresolved.Add(new(offsets[visit],offsets[visit+1])
+                {NeedsMapObjects=sideQuery.Issues.Any(issue=>issue is MissingMapObjects)});
             actions.Add(new($"component:{fact.EdgeId}:through",ManeuverKind.Straight,offsets[visit],edge.Id,edge.Id)
             {JunctionId=$"prefab:{fact.PrefabUid:X16}",JunctionKind=NavigationJunctionKind.Ramp,
                 EntryDistanceMeters=offsets[visit],EndDistanceMeters=end,IsMainRoadContinuation=true,
@@ -192,6 +218,8 @@ public static class ComponentManeuverProjection
             {
                 if(route[i].Id==boundary.EdgeId&&route[i].StartNodeUid==boundary.StartNodeUid&&route[i].EndNodeUid==boundary.EndNodeUid)
                 {
+                    if(boundary.Interface==ComponentBoundaryInterface.Start)return offsets[i];
+                    if(boundary.Interface==ComponentBoundaryInterface.End)return offsets[i+1];
                     double length=RouteGeometry.Length(route[i]);
                     if(boundary.OffsetMeters<-.001||boundary.OffsetMeters>length+.001)return null;
                     return offsets[i]+Math.Clamp(boundary.OffsetMeters,0,length);

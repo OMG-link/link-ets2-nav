@@ -257,6 +257,11 @@ public sealed class GameDataManager:IDisposable
             ? GetPrefabNavigation(prefab, resource!, descriptor, descriptor, "native") : null;
     }
 
+    internal PrefabInterfaceLanes? GetPrefabInterfaceLanes(ulong uid) =>
+        GetPrefab(uid) is { Description: { } descriptor } prefab
+            ? PrefabPathGeometry.ReadInterfaceLanes(prefab.Instance, descriptor)
+            : null;
+
     internal SignOwnershipGeometry BuildSignOwnership(Prefab prefab, PrefabDescriptor descriptor)
         => SignOwnershipGeometry.Prefab(PrefabPathGeometry.BuildSignPaths(prefab, descriptor));
 

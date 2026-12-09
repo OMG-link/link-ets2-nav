@@ -197,15 +197,16 @@ internal sealed class RandomRouteSampler
         foreach (var group in map.PrefabPaths.SelectMany(edge => edge.LanePaths).GroupBy(lane => lane.PrefabUid))
         {
             token.ThrowIfCancellationRequested();
-            var prefab = data.GetPrefab(group.Key)!;
-            var physical = PrefabPathGeometry.Build(prefab.Instance, prefab.Description!).SelectMany(edge => edge.LanePaths)
-                .ToDictionary(lane => (lane.EntryNodeUid, lane.EntryLane, lane.ExitNodeUid, lane.ExitLane));
+            var physical = data.GetPrefabInterfaceLanes(group.Key)
+                ?? throw new NavigationContractException($"Prefab {group.Key:X16} has permitted passages but no native interface lanes.");
             foreach (var lane in group)
             {
                 if (!double.IsFinite(lane.LengthMeters) || lane.LengthMeters <= 0) continue;
-                var port = physical[(lane.EntryNodeUid, lane.EntryLane, lane.ExitNodeUid, lane.ExitLane)];
-                yield return new(group.Key, lane.EntryNodeUid, lane.ExitNodeUid, port.EntryOrder, port.ExitOrder,
-                    port.EntryLaneCount, port.ExitLaneCount, lane.LengthMeters, null, lane);
+                if (!physical.Inputs.TryGetValue((lane.EntryNodeUid, lane.EntryLane), out var entry) ||
+                    !physical.Outputs.TryGetValue((lane.ExitNodeUid, lane.ExitLane), out var exit))
+                    throw new NavigationContractException($"Prefab {group.Key:X16} has a permitted passage with no native slot at {lane.EntryNodeUid:X16}:{lane.EntryLane} -> {lane.ExitNodeUid:X16}:{lane.ExitLane}.");
+                yield return new(group.Key, lane.EntryNodeUid, lane.ExitNodeUid, entry.Order, exit.Order,
+                    entry.Count, exit.Count, lane.LengthMeters, null, lane);
             }
         }
     }

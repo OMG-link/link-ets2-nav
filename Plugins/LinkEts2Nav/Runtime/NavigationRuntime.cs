@@ -135,7 +135,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         {
             mapIdentity=new(nearby);map=nearby.Map;
             paths?.Dispose();
-            paths=new RoadPathSource(nearby,log);
+            paths=new RoadPathSource(nearby,log,confirmInOrder:true);
             structures.Clear();references.Clear();publishedStructure=null;routeBuildGeneration=0;
             unavoidableReference=null;
         }
@@ -173,7 +173,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
 #endif
         int currentNode=stable.CurrentNodeIndex;
         string routeRevision=stable.CurrentSnapshot.Revision;
-        var components=paths!.GetRouteComponents(sdkRoute);
+        var components=paths!.GetRouteComponents(sdkRoute,currentNode);
         if(routeBuildGeneration!=paths.RouteStructureBuildCount)
         {
             structures.Clear();references.Clear();publishedStructure=null;routeBuildGeneration=paths.RouteStructureBuildCount;
@@ -210,7 +210,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             var first=remaining[firstIndex];
             if(areas.Length==1 && areas[0].ExitNodes.Contains(first.Uid))
             {
-                var entry=paths.GetRouteEntry(sdkRoute,stable.CurrentNodeIndex+firstIndex);
+                var entry=paths.GetRouteEntry(sdkRoute,stable.CurrentNodeIndex+firstIndex,currentNode);
                 if(entry is not null && entry.Route[entry.VisitIndex].Id.StartsWith("prefab:",StringComparison.Ordinal))
                 {
                     var exit=entry.Route[entry.VisitIndex].EntryInterface;var delta=exit-position;
@@ -274,7 +274,8 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
                 playerAlong,progressFrame.PlannedActions,true,false,tail,Coordinator.Scheduler,progressFrame.CoordinateFrame,initialEnd,
                 false,routeOrigin+progressFrame.ContinuationEnd,stable.ContinuityGeneration,
                 passageConstraints: tolls,unresolvedSpans:structure.UnresolvedSpans
-                    .Select(span=>new NavigationUnresolvedSpan(routeOrigin+span.StartMeters,routeOrigin+span.EndMeters)).ToArray()));
+                    .Select(span=>new NavigationUnresolvedSpan(routeOrigin+span.StartMeters,routeOrigin+span.EndMeters)).ToArray(),
+                confirmedRouteEndAlong:routeOrigin+route.Sum(RouteGeometry.Length)));
             publishedTollExits = tollExits;
             EventPlanBuildCount++;
         }

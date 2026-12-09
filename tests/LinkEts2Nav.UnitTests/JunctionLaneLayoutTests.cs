@@ -313,7 +313,7 @@ public class JunctionLaneLayoutTests
         var component = Assert.Single(source.GetRouteComponents(route));
         Assert.Equal([key], Assert.IsType<MissingMapObjects>(Assert.Single(issues)).Keys);
         Assert.Empty(new NavigationManeuverDetector().FindSequence(component, 0, source.GetNavigationGraph(), out var confirmed));
-        Assert.Equal(0, confirmed);
+        Assert.Equal(25, confirmed);
     }
 
     private static (Prefab, PrefabDescriptor) Fixture(List<NavCurve> curves, int[] left, int[] right)

@@ -142,6 +142,36 @@ public sealed class ComponentContinuityIndex
                     continue;
                 }
                 var priority=group.Select(e=>e.JoinPriority).OfType<RoadJoinPriority>().FirstOrDefault();
+                if(priority is { MainEntry:null, WinningMargin:>=0 and <RoadJoinPriorityScorer.RequiredMargin }
+                    && priority.Scores.Count==inputs.Length
+                    && priority.Scores.Select(score=>score.Measurement.Entry).ToHashSet().SetEquals(inputs))
+                {
+                    var curvesByEntrance=group.GroupBy(edge=>edge.StartNodeUid).ToDictionary(
+                        arrival=>arrival.Key,arrival=>arrival.SelectMany(edge=>edge.LanePaths)
+                            .SelectMany(lane=>lane.CurveIndices).ToHashSet());
+                    foreach(var edge in group)
+                    {
+                        var others=curvesByEntrance.Where(arrival=>arrival.Key!=edge.StartNodeUid).Select(arrival=>arrival.Value).ToArray();
+                        var lanes=edge.LanePaths.Select(lane=>
+                        {
+                            int shared=Enumerable.Range(0,lane.CurveIndices.Count)
+                                .FirstOrDefault(index=>others.All(curves=>curves.Contains(lane.CurveIndices[index])),-1);
+                            var entry=At(edge,lane,0);
+                            var exit=At(edge,null,RouteGeometry.Length(edge));
+                            var end=shared<0?exit:At(edge,lane,CurveOffset(lane,shared));
+                            return new ComponentLaneOutcome(lane.EntryOrder,lane.ExitOrder,ComponentLaneFate.Continues,
+                                true,0,entry,exit,null,end,null){CurveIndices=lane.CurveIndices};
+                        }).ToArray();
+                        var latest=lanes.MaxBy(lane=>lane.LifecycleEnd!.OffsetMeters)!;
+                        var representative=edge.LanePaths[0];
+                        result[edge.Id]=new(edge.Id,representative.PrefabUid,edge.StartNodeUid,edge.EndNodeUid,false,
+                            ComponentContinuityKind.UnprioritizedMerge,At(edge,null,0),latest.LifecycleEnd,null,null,
+                            lanes.Select(lane=>lane.EntryOrder).Distinct().Order().ToArray(),
+                            lanes.Select(lane=>lane.ExitOrder).Distinct().Order().ToArray(),
+                            representative.EntryLaneCount,representative.ExitLaneCount,1,null,lanes);
+                    }
+                    continue;
+                }
                 if(priority?.MainEntry is not {} main)
                 {
                     var issue=new MapQueryFailure(MapQueryFailureKind.Ambiguous,

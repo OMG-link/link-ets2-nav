@@ -20,9 +20,9 @@ public sealed class LoadedConnectionDiagnosticTests
     {
         var s=Roads();var log=new List<string>();
         var source=new RoadPathSource(s.Map,log:log.Add,missingConnection:uid=>
-            new MapQueryFailure(MapQueryFailureKind.DefinitionUnavailable,$"native {uid:X16}: NavCurves=0"));
+            new MapQueryFailure(MapQueryFailureKind.DefinitionUnavailable,$"native {uid:X16}: NavCurves=0"),confirmInOrder:true);
         var ids=new[]{s.First.Node.Uid,s.First.ForwardNode.Uid,s.Second.Node.Uid,s.Second.ForwardNode.Uid};
-        Assert.Equal(2,source.GetRouteComponents(Route(ids)).Count);
+        Assert.Single(source.GetRouteComponents(Route(ids)));
         source.GetRouteComponents(Route(ids.Skip(1).ToArray()));
         var failure=Assert.Single(log.Where(x=>x.Contains("Route connection resolution failed")));
         Assert.Contains($"{ids[1]:X16} to {ids[2]:X16}",failure);

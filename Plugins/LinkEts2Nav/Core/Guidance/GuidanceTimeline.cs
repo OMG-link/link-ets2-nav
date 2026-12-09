@@ -28,7 +28,9 @@ public sealed class GuidanceTimeline
             var deferred=plan.DeferredEventIds.ToHashSet(StringComparer.Ordinal);
             var retained=previous.Sequences.Where(s=>!current.Contains(s.Id)&&!replaced.Contains(s.Id)
                 &&!s.Events.Any(e=>deferred.Contains(e.Id))
-                &&(s.EndAlongMeters is null||s.EndAlongMeters>=previous.PlayerAlongMeters));
+                &&(s.EndAlongMeters is null||s.EndAlongMeters>=previous.PlayerAlongMeters)
+                &&(plan.ConfirmedRouteEndAlong is not {} end
+                    || (s.EndAlongMeters??s.Events.Max(e=>e.AlongMeters))<=end+.0001));
             plan=plan with{Sequences=[..plan.Sequences,..retained]};
         }
         sources[plan.Source]=plan;

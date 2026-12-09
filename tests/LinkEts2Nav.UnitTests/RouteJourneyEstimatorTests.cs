@@ -134,7 +134,7 @@ public sealed class RouteJourneyEstimatorTests
         var path = new RouteEdge("road", road.Node.Uid, road.ForwardNode.Uid, [Vector3.Zero, new(500, 0, 0)]);
         Assert.Equal(expected ? road.ForwardNode.Uid : (ulong?)null, route.ConfirmedGoalUid);
         Assert.Equal(expected, new RouteJourneyEstimator(map, Eighty).Estimate(route).Ready);
-        Assert.Equal(expected, NavigationDestination.Find(route, [path], 0, 500, false) is not null);
+        Assert.Equal(expected, NavigationDestination.Find(route, new RouteComponent([path],[(0,1)],2), 0) is not null);
         Assert.Null((route with { Availability = RouteAvailability.Invalid }).ConfirmedGoalUid);
     }
 

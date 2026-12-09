@@ -32,7 +32,7 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
         detector.MissingConnection=paths.DescribeMissingConnection;
         if(nearby.Components is {} components)detector.Components.UseIndex(paths.GetNavigationGraph(),components);
         IReadOnlyList<NavigationManeuver> upcoming=detector.FindSequence(route,0,paths.GetNavigationGraph(),out double confirmedUntil,out bool unresolvedJoin,out double firstUnresolvedJoinAlong,lanes,ranges);
-        if(NavigationDestination.Find(sdkRoute,route,0,confirmedUntil,unresolvedJoin) is {} destination)
+        if(route is RouteComponent confirmed && NavigationDestination.Find(sdkRoute,confirmed,0) is {} destination)
         {
             if(nearby.Companies.AtTerminal(route[^1].EndNodeUid) is {DisplayName:{} name})
             {
@@ -58,6 +58,7 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
                 Instruction="进入码头",NearInstruction=string.Concat(names.Parts().Select(part=>part.Text)),PlaceSpeech=names
             }).OrderBy(m=>m.DistanceMeters).ToArray();
         }
+        foreach(var dependency in route.Select(edge=>edge.JunctionLaneDependency).OfType<MissingMapObjects>())paths.ReportMapIssue(dependency);
         foreach(var issue in detector.Components.Issues)paths.ReportMapIssue(issue);
         var merges=mergeDetector.Find(route,paths.GetNavigationGraph(),lanes,paths.DescribeMissingConnection)
             .Where(m=>!ranges.Any(range=>range.ContainsVisit(m.SourceVisitIndex))).ToArray();

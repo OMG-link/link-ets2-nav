@@ -50,7 +50,7 @@ internal static class NavigationSpeechTransitions
         string text = NavigationPrompts.Execute(m.Kind, instruction);
         var main = NavigationAudioWording.Bind(text, NavigationSpeechStages.Content(m, text, allowRecordedFallback: true), instruction);
         if(m.ExecutionOnly||m.Kind is ManeuverKind.EnterRoundabout or ManeuverKind.ApproachTollGate||m.AnnouncementMode!=NavigationAnnouncementMode.Normal)return main;
-        int next=ActionIndex(list,i+1);if(next<0||list[next].Maneuver.ExecutionOnly||list[next].Maneuver.JunctionId==m.JunctionId)return main;
+        int next=ActionIndex(list,i+1);if(next<0||list[next].Maneuver.AnnouncementMode!=NavigationAnnouncementMode.Normal||list[next].Maneuver.ExecutionOnly||list[next].Maneuver.JunctionId==m.JunctionId)return main;
         var current = list[i];
         var following = list[next];
         if (current.EndAlong is not {} end || end < current.Along || following.BriefingAlong is not {} briefing) return main;

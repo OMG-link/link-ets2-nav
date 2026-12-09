@@ -19,7 +19,8 @@ public sealed record RoadJoinPriority(ulong? MainEntry,IReadOnlyList<RoadJoinEnt
 /// <summary>Shared thirty-point priority scorer for component entrance and outlet candidates.</summary>
 public static class RoadJoinPriorityScorer
 {
-    private const double SlopeEpsilonDegrees=.1,DirectionEpsilonDegrees=.5,RequiredMargin=5;
+    private const double SlopeEpsilonDegrees=.1,DirectionEpsilonDegrees=.5;
+    internal const double RequiredMargin=5;
 
     public static RoadJoinPriority Evaluate(IReadOnlyList<RoadJoinEntryMeasurement> entries)
     {

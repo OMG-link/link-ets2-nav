@@ -29,6 +29,71 @@ public sealed class NavigationStructurePlanTests
         =>new(new(0,0,z,.5,15,1000,true,false,100,now),route,RouteAvailability.Available,"session",true){NavigationRoute=NavigationRouteState.Empty.Accept(route)};
 
     [Fact]
+    public void PublishedTailWaitsForTheExactMissingBridgeBeforePlanningMoreActions()
+    {
+        var native=new TruckLib.ScsMap.Map();
+        var a=Road.Add(native,new(0,0,-100),Vector3.Zero,default).ForwardNode;
+        var bridge=Road.Add(native,new(40,0,40),new(160,0,40),default);
+        var d=Road.Add(native,new(200,0,90),new(200,0,180),default).Node;
+        var route=RouteSnapshot.Parse([new(a.Uid,300,30),new(bridge.Node.Uid,240,24),
+            new(bridge.ForwardNode.Uid,100,10),new(d.Uid,0,0)],Now);
+        RouteEdge Fork(string id,ulong entry,ulong exit,Vector3[] points,Vector3 forward,Vector3 turn)
+            =>new(id,entry,exit,points)
+                {Junction=new(2,2,1),NativeEntryTangent=forward,NativeExitTangent=turn};
+        RouteEdge[] first=[
+            Fork("prefab:A1:0:1",a.Uid,bridge.Node.Uid,[Vector3.Zero,new(0,0,25),new(40,0,40)],Vector3.UnitZ,Vector3.UnitX),
+            Fork("prefab:A1:0:2",a.Uid,900,[Vector3.Zero,new(0,0,80)],Vector3.UnitZ,Vector3.UnitZ)];
+        RouteEdge[] later=[
+            Fork("prefab:A2:0:1",bridge.ForwardNode.Uid,d.Uid,[new(160,0,40),new(190,0,40),new(200,0,90)],Vector3.UnitX,Vector3.UnitZ),
+            Fork("prefab:A2:0:2",bridge.ForwardNode.Uid,901,[new(160,0,40),new(240,0,40)],Vector3.UnitX,Vector3.UnitX)];
+        var retries=new ObservedMapRetries();
+        NearbyMapSnapshot Publish(long revision,bool tail,bool joined)
+        {
+            var map=new TruckLib.ScsMap.Map();
+            foreach(var uid in new[]{a.Uid,bridge.Node.Uid,bridge.ForwardNode.Uid,d.Uid})map.Nodes.Add(uid,native.Nodes[uid]);
+            if(joined)map.MapItems.Add(bridge.Uid,bridge);
+            var scene=new NearbyMapSnapshot(map,[],[],[]){PrefabPaths=tail?[..first,..later]:first,Retries=retries};
+            retries.Owner.Adopt(scene,revision);
+            return scene;
+        }
+
+        var guidance=new GuidanceCoordinator();
+        using var runtime=new NavigationRuntime(guidance:guidance);
+        var queued=new List<QueuedGuidanceSpeech>();
+        guidance.Queued+=queued.Add;
+        void Tick(NearbyMapSnapshot scene,float z,float x=0,double heading=.5)
+        {
+            var frame=Data(route,z,Now) with{Vehicle=new(x,0,z,heading,10,300,true,false,1,Now)};
+            guidance.Observe(frame,Now,processJourney:false);
+            runtime.ProcessFrame(frame,scene,Now);
+            guidance.Tick(frame,Now);
+        }
+
+        Tick(Publish(1,false,false),0);
+        Assert.Equal([new MapObjectKey(MapObjectKind.Item,bridge.Uid)],Assert.Single(retries.RouteReads).Missing);
+        Assert.Contains(queued,item=>item.EventId.StartsWith("prefab:A1:",StringComparison.Ordinal));
+        Tick(Publish(2,true,false),7);
+        Assert.All(retries.RouteReads,read=>Assert.Equal([new MapObjectKey(MapObjectKind.Item,bridge.Uid)],read.Missing));
+        Assert.All(guidance.Timeline.Sources.SelectMany(s=>s.Events),entry=>
+            Assert.False(entry.Id.StartsWith("prefab:A2:",StringComparison.Ordinal)||entry.Id.StartsWith("destination:")));
+        Assert.DoesNotContain(guidance.Timeline.Sources.SelectMany(s=>s.Triggers),trigger=>trigger.Text.Contains(NavigationPrompts.Action(ManeuverKind.Destination)));
+        Assert.DoesNotContain(retries.RouteReads,read=>read.Revision==2&&read.Missing.Count==0);
+        int before=retries.RouteReads.Count;
+        var joined=Publish(3,true,true);
+        Assert.Contains(retries.RouteReads.Skip(before),read=>read.Revision==3&&read.Missing.Count==0);
+        Tick(joined,9);
+        var actions=Assert.Single(guidance.Timeline.Sources,s=>s.Source=="navigation").ActionPlanning;
+        Assert.Contains(actions,action=>action.EventId.StartsWith("prefab:A2:",StringComparison.Ordinal));
+        Assert.Contains(actions,action=>action.Kind==ManeuverKind.Destination);
+        Assert.DoesNotContain(queued,item=>item.EventId.StartsWith("destination:"));
+        Tick(joined,40,100,.75);
+        Assert.Contains(queued,item=>item.EventId.StartsWith("prefab:A2:",StringComparison.Ordinal));
+        Tick(joined,77,197);
+        Assert.Contains(queued,item=>item.EventId.StartsWith("prefab:A2:",StringComparison.Ordinal)
+            &&item.Stage==nameof(SpeechTriggerKind.Execution) && item.Text.Contains(NavigationPrompts.Action(ManeuverKind.Destination)));
+    }
+
+    [Fact]
     public void MovementAndSdkObjectRefreshOnlyAdvanceExistingPlans()
     {
         var scene=Scene();var coordinator=new GuidanceCoordinator();var runtime=new NavigationRuntime(guidance:coordinator);
@@ -62,16 +127,13 @@ public sealed class NavigationStructurePlanTests
         var scene=Scene();var coordinator=new GuidanceCoordinator();var runtime=new NavigationRuntime(guidance:coordinator);
         var partial=scene.Scene with{PrefabPaths=[]};
         runtime.Process(Data(scene.Route,10,Now),partial,Now);
-        // Both known components on either side of the gap are planned before position matching.
-        Assert.Equal(2,runtime.StructureBuildCount);
+        Assert.Equal(1,runtime.StructureBuildCount);
         runtime.Process(Data(scene.Route,20,Now),scene.Scene,Now);
-        Assert.Equal(3,runtime.StructureBuildCount);
+        Assert.Equal(2,runtime.StructureBuildCount);
         Assert.NotNull(runtime.Process(Data(scene.Route,30,Now),scene.Scene,Now).Next);
-        Assert.Equal(3,runtime.StructureBuildCount);
+        Assert.Equal(2,runtime.StructureBuildCount);
         runtime.Process(Data(scene.Route with{MayBeTruncated=true},40,Now),scene.Scene,Now);
-        Assert.Equal(4,runtime.StructureBuildCount);
-        runtime.Process(Data(scene.Route with{Nodes=scene.Route.Nodes.Select(n=>n with{DistanceToEndMeters=n.DistanceToEndMeters+100}).ToArray()},50,Now),scene.Scene,Now);
-        Assert.Equal(5,runtime.StructureBuildCount);
+        Assert.Equal(3,runtime.StructureBuildCount);
     }
 
     [Fact]

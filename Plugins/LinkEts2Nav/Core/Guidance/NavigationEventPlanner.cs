@@ -15,12 +15,15 @@ public sealed class NavigationEventPlanner(string source = "navigation")
         bool confirmedContinuation,SpeechTriggerScheduler scheduler,string? coordinateFrame=null,
         double? initialBoundaryAlong=null,bool replaceRoute=false,double? confirmedContinuationEndAlong=null,long? sdkRouteGeneration=null,
         IReadOnlyList<NavigationManeuver>? passageConstraints=null,
-        IReadOnlyList<NavigationUnresolvedSpan>? unresolvedSpans=null)
+        IReadOnlyList<NavigationUnresolvedSpan>? unresolvedSpans=null,double? confirmedRouteEndAlong=null)
     {
         if(session!=sessionId||frame!=coordinateFrame){Reset();session=sessionId;frame=coordinateFrame;visits.Reset(frame);}
         origin ??= playerAlong;
         var replacedSequences = new HashSet<string>(StringComparer.Ordinal);
-        var ordered = visits.Align(playerAlong, maneuvers, replaceRoute, sdkRouteGeneration, source, scheduler, replacedSequences, passageConstraints ?? []);
+        var visitsOnRoute=visits.Align(playerAlong,maneuvers,replaceRoute,sdkRouteGeneration,source,scheduler,replacedSequences,passageConstraints??[]);
+        var ordered=confirmedRouteEndAlong is {} routeEnd
+            ?visitsOnRoute.Where(visit=>visit.Along<=routeEnd+.0001&&(visit.EndAlong??visit.Along)<=routeEnd+.0001).ToArray()
+            :visitsOnRoute;
         var sites=ordered.Select(p=>new JunctionSpeechSite(p.Id,p.Maneuver.JunctionId??p.Id,p.Along,p.EndAlong,p.DiscoveredAlong,
             p.Maneuver.Kind==ManeuverKind.Straight,p.Maneuver.IsMinorStraight&&p.Maneuver.JunctionKind==NavigationJunctionKind.Ordinary,
             IsNavigationAction(p.Maneuver)&&!p.Maneuver.ExecutionOnly,p.Maneuver.StraightExitSides)).ToArray();
@@ -47,7 +50,7 @@ public sealed class NavigationEventPlanner(string source = "navigation")
             if(!sequences.TryGetValue(sequence,out var previousEnd)||previousEnd is null)
                 sequences[sequence]=state.EndAlong;
             bool silent=m.AnnouncementMode==NavigationAnnouncementMode.Silent;
-            if(m.Kind==ManeuverKind.Straight||m.IsMainRoadContinuation)continue;
+            if(m.Kind==ManeuverKind.Straight||m.IsMainRoadContinuation||m.AnnouncementMode==NavigationAnnouncementMode.SilentPassage)continue;
             if(m.Kind==ManeuverKind.ChooseLanes && unresolvedSpans?.Any(span=>
                 state.EntryAlong>=span.StartMeters && state.EntryAlong<span.EndMeters)==true)continue;
             // Execution-only points belong to a component's ongoing series, not
@@ -131,7 +134,7 @@ public sealed class NavigationEventPlanner(string source = "navigation")
         complete = NavigationSpeechTransitions.Apply(ordered, complete, auxiliaries, playerAlong);
         return new(source,sessionId,routeRevision,playerAlong,active,observedAt,[..complete,..auxiliaries,..environmental.Sequences])
             {PrepareWhileInactive=active,CoordinateFrame=coordinateFrame,ReplacedSequenceIds=replacedSequences.ToArray(),
-                ActionPlanning=ordered.Select(DescribePlanning).ToArray(),
+                ActionPlanning=ordered.Select(DescribePlanning).ToArray(),ConfirmedRouteEndAlong=confirmedRouteEndAlong,
                 DeferredEventIds=ordered.Where(visit => visit.PredecessorId is not null
                     && (visit.BriefingReason == NavigationBriefingReason.WaitingForPreviousExit
                         || visit.BriefingStrict && visit.BriefingAlong >= playerAlong)).Select(visit => visit.Id).ToArray()};
@@ -139,7 +142,7 @@ public sealed class NavigationEventPlanner(string source = "navigation")
     private NavigationActionPlanning DescribePlanning(NavigationActionVisit visit)
     {
         var preview = NavigationSpeechStages.Preview(visit);
-        var reason = visit.BoundaryOnly ? NavigationBriefingReason.PassageOnly : visit.Maneuver.AnnouncementMode == NavigationAnnouncementMode.DistancePreview
+        var reason = visit.BoundaryOnly || visit.Maneuver.AnnouncementMode==NavigationAnnouncementMode.SilentPassage ? NavigationBriefingReason.PassageOnly : visit.Maneuver.AnnouncementMode == NavigationAnnouncementMode.DistancePreview
             ? NavigationBriefingReason.EnvironmentPreview
             : visit.Maneuver.Kind == ManeuverKind.Straight || visit.Maneuver.IsMainRoadContinuation
                 ? NavigationBriefingReason.PassageOnly : visit.BriefingReason;
@@ -153,7 +156,7 @@ public sealed class NavigationEventPlanner(string source = "navigation")
     }
 
     /// <summary>Ordinary decisions share one chain; environment and proven main-road continuations do not block it.</summary>
-    public static bool IsNavigationAction(NavigationManeuver m)=>m.Kind!=ManeuverKind.Straight&&m.AnnouncementMode==NavigationAnnouncementMode.Normal&&!m.IsMainRoadContinuation;
+    public static bool IsNavigationAction(NavigationManeuver m)=>m.Kind!=ManeuverKind.Straight&&m.AnnouncementMode is NavigationAnnouncementMode.Normal or NavigationAnnouncementMode.SilentPassage&&!m.IsMainRoadContinuation;
     // Actual junction passages remain useful before non-junction destinations;
     // only a driving decision can itself be numbered as the target junction.
     private static bool UsesPassageHelpers(NavigationManeuver m)=>IsNavigationAction(m)&&!m.ExecutionOnly;

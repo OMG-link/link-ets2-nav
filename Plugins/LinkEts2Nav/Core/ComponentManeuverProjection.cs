@@ -50,6 +50,20 @@ public static class ComponentManeuverProjection
         }
         void Add(ComponentPassageContinuity fact,bool outgoing)
         {
+            if(!outgoing && fact.Kind==ComponentContinuityKind.UnprioritizedMerge)
+            {
+                var selectedEnd=selectedPath is null?fact.LifecycleEnd:fact.Lanes.Single(lane=>
+                    lane.EntryOrder==selectedPath.EntryOrder&&lane.ExitOrder==selectedPath.ExitOrder
+                    &&lane.CurveIndices.SequenceEqual(selectedPath.CurveIndices)).LifecycleEnd;
+                if(Locate(selectedEnd,false) is not {} passageEnd)
+                    throw new NavigationContractException($"Unprioritized merge {edge.Id} lacks the selected lane's downstream boundary.");
+                actions.Add(new($"merge-without-main:{edge.Id}",ManeuverKind.Merge,offsets[visit],edge.Id,edge.Id)
+                {
+                    JunctionId=$"prefab:{fact.PrefabUid:X16}",JunctionKind=NavigationJunctionKind.Ramp,
+                    EntryDistanceMeters=offsets[visit],EndDistanceMeters=passageEnd,AnnouncementMode=NavigationAnnouncementMode.SilentPassage
+                });
+                return;
+            }
             // Group priority does not overwrite the selected lane's local death.
             // This is a projection of primitive facts, not another main-road decision.
             var local=selectedPath is null?null:fact.Lanes.FirstOrDefault(l=>l.EntryOrder==selectedPath.EntryOrder
@@ -192,6 +206,8 @@ public static class ComponentManeuverProjection
             {
                 if(route[i].Id==boundary.EdgeId&&route[i].StartNodeUid==boundary.StartNodeUid&&route[i].EndNodeUid==boundary.EndNodeUid)
                 {
+                    if(boundary.Interface==ComponentBoundaryInterface.Start)return offsets[i];
+                    if(boundary.Interface==ComponentBoundaryInterface.End)return offsets[i+1];
                     double length=RouteGeometry.Length(route[i]);
                     if(boundary.OffsetMeters<-.001||boundary.OffsetMeters>length+.001)return null;
                     return offsets[i]+Math.Clamp(boundary.OffsetMeters,0,length);

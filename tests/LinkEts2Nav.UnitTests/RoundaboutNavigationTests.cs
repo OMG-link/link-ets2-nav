@@ -180,8 +180,8 @@ public sealed class RoundaboutNavigationTests
             Assert.Equal("进入环岛",enter.NearInstruction);
         }
         var sdk=RouteSnapshot.Parse([new(from,50,5),new(50,0,0)],DateTimeOffset.UnixEpoch);
-        Assert.Equal(ManeuverKind.Destination,NavigationDestination.Find(sdk,[edge],0,confirmed,unresolved)?.Kind);
-        Assert.Null(NavigationDestination.Find(sdk with{MayBeTruncated=true},[edge],0,confirmed,unresolved));
+        Assert.Equal(ManeuverKind.Destination,NavigationDestination.Find(sdk,new RouteComponent([edge],[(0,1)],2),0)?.Kind);
+        Assert.Null(NavigationDestination.Find(sdk with{MayBeTruncated=true},new RouteComponent([edge],[(0,1)],2),0));
     }
 
     [Fact]

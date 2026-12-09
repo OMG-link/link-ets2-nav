@@ -22,7 +22,7 @@ public sealed class FerryJourneyTests
     {
         var s=Scene();var ids=new[]{s.Before.Node.Uid,s.Before.ForwardNode.Uid,s.After.Node.Uid,s.After.ForwardNode.Uid};
         if(reverse)Array.Reverse(ids);
-        var index=new FerryJourneyIndex(s.Map,[("a","b")]);
+        var index=new FerryJourneyIndex(s.Map,[("a","b"),("b","a")]);
         var result=new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),1.028,index).Estimate(Route(ids));
         Assert.True(result.Ready,result.Failure);Assert.Equal(300,result.WorldMeters!.Value,2);
         Assert.Equal(300/(80*.8/3.6)+60,result.RealSeconds!.Value,2);
@@ -39,7 +39,7 @@ public sealed class FerryJourneyTests
     public void RepeatedCrossingsAreChargedOncePerOccurrence()
     {
         var s=Scene();var route=Route(s.A.Node.Uid,s.B.Node.Uid,s.A.Node.Uid,s.B.Node.Uid);
-        var result=new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),1,new(s.Map,[("a","b")])).Estimate(route);
+        var result=new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),1,new(s.Map,[("a","b"),("b","a")])).Estimate(route);
         Assert.True(result.Ready,result.Failure);Assert.Equal(0,result.WorldMeters);Assert.Equal(180,result.RealSeconds);
     }
     [Fact]
@@ -72,7 +72,7 @@ public sealed class FerryJourneyTests
         var s=Scene();var ids=new[]{s.Before.Node.Uid,s.Before.ForwardNode.Uid,s.A.Node.Uid,
             s.B.Node.Uid,s.After.Node.Uid,s.After.ForwardNode.Uid};
         if(reverse)Array.Reverse(ids);
-        var result=new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),1.028,new(s.Map,[("a","b")])).Estimate(Route(ids));
+        var result=new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),1.028,new(s.Map,[("a","b"),("b","a")])).Estimate(Route(ids));
         double expected=300+2*1.028;
         Assert.True(result.Ready,result.Failure);Assert.Equal(expected,result.WorldMeters!.Value,4);
         Assert.Equal(expected/(80*.8/3.6)+60,result.RealSeconds!.Value,4);
@@ -102,11 +102,12 @@ public sealed class FerryJourneyTests
     }
 
     [Fact]
-    public void MissingActivationPositionDoesNotRemoveAnExistingCrossPortLink()
+    public void MissingActivationPositionRejectsTheCrossPortLink()
     {
         var s=Scene();s.A.Node=null!;
         var index=new FerryJourneyIndex(s.Map,[("a","b")]);
-        Assert.True(index.Connects(s.A.Uid,s.B.Uid));
+        Assert.False(index.Connects(s.A.Uid,s.B.Uid));
+        Assert.Single(index.ConnectionIssues);
         Assert.False(index.TryPortPassage(s.Before.ForwardNode.Uid,s.A.Uid,out _));
     }
 
@@ -137,14 +138,15 @@ public sealed class FerryJourneyTests
     }
 
     [Fact]
-    public void AllReversePrefabInterfacesRemainAssociatedWithThePort()
+    public void AmbiguousPrefabOwnershipRejectsTheCrossPortLink()
     {
         var s=Scene();var road=Road.Add(s.Map,new(0,0,50),new(100,0,50),default);
         var second=new Prefab{Nodes=[road.ForwardNode],Ferry=s.A};
         road.ForwardNode.ForwardItem = second;
         s.Map.MapItems[second.Uid]=second;s.A.Prefab=null!;
         var index=new FerryJourneyIndex(s.Map,[("a","b")]);
-        Assert.True(index.Connects(road.ForwardNode.Uid,s.B.Node.Uid));
-        Assert.Equal(s.Before.ForwardNode.Uid,Assert.Single(index.Ports.Single(p=>p.ItemUid==s.A.Uid).Interfaces));
+        Assert.False(index.Connects(road.ForwardNode.Uid,s.B.Node.Uid));
+        Assert.Empty(index.Ports.Single(p=>p.ItemUid==s.A.Uid).Interfaces);
+        Assert.Single(index.ConnectionIssues);
     }
 }

@@ -11,12 +11,12 @@ public sealed partial class FerryTravelTests
     private static VehicleSnapshot Pose(double x,double seconds,ulong clock=1,bool sdk=true)
         =>new(x,0,0,0,0,1000,sdk,false,clock,Now.AddSeconds(seconds));
     private static FerryTelemetrySample Raw(bool flag,string from="",string to="")=>new(flag,from,to,100);
-    private static FerryTravelExpectation Expectation()
+    private static FerryTravelExpectation Expectation(float destination = 10000)
     {
         FerryPort Port(string id,ulong node,float x)=>new(id,id,node+100,node,new(x,0,0),node+200,[node+300],false);
-        var from=Port("a",1,0);var to=Port("b",2,10000);
+        var from=Port("a",1,0);var to=Port("b",2,destination);
         FreeNavigationArea Area(string id,float x)=>new(id,[new(x-20,0,-20),new(x+20,0,-20),new(x+20,0,20),new(x-20,0,20)],[]);
-        return new(new(from,to,301,302,999),Now,[Area("from",0)],[Area("to",10000)]);
+        return new(new(from,to,301,302,999),Now,[Area("from",0)],[Area("to",destination)]);
     }
     private static GameSnapshotStore Store(bool initialFlag=false,string initialFrom="",string initialTo="")
     {
@@ -41,6 +41,56 @@ public sealed partial class FerryTravelTests
         Assert.NotEqual(before,arrived.SessionId);Assert.NotNull(arrived.FerryArrival);
         Assert.Equal(before,arrived.FerryArrival.PreviousSessionId);Assert.Equal(arrived.SessionId,arrived.FerryArrival.CurrentSessionId);
         Assert.Equal("a",arrived.FerryUse!.SourceId);Assert.Equal(RouteAvailability.Available,arrived.RouteAvailability);
+    }
+
+    [Trait("Group", "Runtime")]
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AShortCrossingConfirmsEvidenceBeforeOrAfterArrival(bool late)
+    {
+        var store = Store();
+        store.ExpectFerry(Expectation(189));
+        var initial = store.Capture(Now);
+        if (late)
+        {
+            store.UpdateVehicle(Pose(189, .1, 2), Raw(true));
+            Assert.True(store.Capture(Now.AddSeconds(.1)).IsTransportPending);
+        }
+        store.UpdateVehicle(Pose(late ? 189 : 0, .2, 3), Raw(true, "a", "b"));
+        Assert.Null(store.Capture(Now.AddSeconds(.2)).FerryArrival);
+        store.UpdateVehicle(Pose(late ? 189 : 0, .3, 4), Raw(true, "a", "b"));
+        if (!late)
+        {
+            Assert.Null(store.Capture(Now.AddSeconds(.3)).FerryArrival);
+            store.UpdateVehicle(Pose(189, .4, 5), Raw(true, "a", "b"));
+        }
+        var arrival = store.Capture(Now.AddSeconds(.4));
+        Assert.False(arrival.IsTransportPending);
+        Assert.Equal(initial.SessionId, Assert.IsType<VerifiedFerryArrival>(arrival.FerryArrival).PreviousSessionId);
+        Assert.NotEqual(initial.SessionId, arrival.SessionId);
+        Assert.Equal(initial.NavigationRoute.ContinuityGeneration, arrival.NavigationRoute.ContinuityGeneration);
+    }
+
+    [Trait("Group", "Runtime")]
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AShortMoveWithoutMatchingEvidenceExpiresInTheSameDrivingSession(bool updateAtExpiry)
+    {
+        var store = Store();
+        store.ExpectFerry(Expectation(189));
+        var initial = store.Capture(Now);
+        store.UpdateVehicle(Pose(189, .1, 2), Raw(true, "a", "other"));
+        store.UpdateVehicle(Pose(189, .2, 3), Raw(true, "a", "other"));
+        Assert.True(store.Capture(Now.AddSeconds(.2)).IsTransportPending);
+        if (updateAtExpiry)
+            store.UpdateVehicle(Pose(189, 1.2, 4), Raw(true, "a", "other"));
+        var expired = store.Capture(Now.AddSeconds(1.2));
+        Assert.False(expired.IsTransportPending);
+        Assert.Null(expired.FerryArrival);
+        Assert.Equal(initial.SessionId, expired.SessionId);
+        Assert.Equal(initial.NavigationRoute.ContinuityGeneration, expired.NavigationRoute.ContinuityGeneration);
     }
 
     [Trait("Group", "Runtime")]

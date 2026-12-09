@@ -14,14 +14,18 @@ public sealed class FerryJourneyIndex
     private readonly HashSet<(string From,string To)> connections=[];
     private readonly Dictionary<ulong,FerryPort> activationPorts=[];
     public IReadOnlyList<FerryPort> Ports { get; }
+    internal IReadOnlyList<(FerryPort Source, FerryPort Target)> DirectedLinks { get; }
+    internal IReadOnlyList<string> ConnectionIssues { get; }
     public FerryJourneyIndex(TruckLib.ScsMap.Map host,IEnumerable<(string From,string To)> links,IReadOnlyDictionary<string,string>? names=null,Func<Road,double?>? roadHalfWidth=null)
         :this(new GameMapData(host),links,names,roadHalfWidth) { }
     public FerryJourneyIndex(GameMapData map,IEnumerable<(string From,string To)> links,IReadOnlyDictionary<string,string>? names=null,Func<Road,double?>? roadHalfWidth=null)
     {
-        foreach(var (from,to) in links)
+        var issues = new List<string>();
+        foreach (var (from, to) in links)
         {
-            if(string.IsNullOrEmpty(from)||string.IsNullOrEmpty(to)||from==to)continue;
-            connections.Add((from,to));connections.Add((to,from));
+            if (string.IsNullOrEmpty(from) || string.IsNullOrEmpty(to) || from == to)
+                issues.Add($"{from} -> {to}: the definition must identify two different stations");
+            else connections.Add((from, to));
         }
         var ferries=new Dictionary<ulong,Ferry>();
         var prefabsByFerry=new Dictionary<ulong,List<Prefab>>();
@@ -36,16 +40,40 @@ public sealed class FerryJourneyIndex
         foreach(var ferry in ferries.Values)
         {
             if(ferry.Node is null)continue;
-            var prefab=ferry.Prefab is not null?map.GetItem<Prefab>(ferry.Prefab.Uid):null;
-            prefab??=prefabsByFerry.GetValueOrDefault(ferry.Uid)?.FirstOrDefault();
+            var owners = (prefabsByFerry.GetValueOrDefault(ferry.Uid) ?? [])
+                .Append(ferry.Prefab is not null ? map.GetItem<Prefab>(ferry.Prefab.Uid) : null)
+                .OfType<Prefab>().DistinctBy(prefab => prefab.Uid).ToArray();
+            var prefab = owners.Length == 1 ? owners[0] : null;
             string id=ferry.Port.ToString();
             records.Add(new(id,names?.GetValueOrDefault(id)??id,ferry.Uid,ferry.Node.Uid,ferry.Node.Position,
                 prefab?.Uid??0,prefab?.Nodes.Select(n=>n.Uid).ToArray()??[],ferry.TrainTransport)
                 {UnloadPosition=ferry.Node.Position+ferry.UnloadOffset, Entrances=BuildEntrances(prefab,ferry,map,roadHalfWidth)});
         }
         Ports=records.AsReadOnly();
-        foreach(var port in records.GroupBy(p=>p.Id).Where(g=>g.Count()==1).Select(g=>g.Single()))
-        {activationPorts[port.NodeUid]=port;activationPorts[port.ItemUid]=port;}
+        var unique = records.GroupBy(port => port.Id, StringComparer.Ordinal)
+            .Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single(), StringComparer.Ordinal);
+        foreach (var uid in unique.Values.Where(port => port.PrefabUid != 0)
+            .SelectMany(port => new[] { port.NodeUid, port.ItemUid }.Distinct().Select(uid => (Uid: uid, Port: port)))
+            .GroupBy(alias => alias.Uid).Where(group => group.Key != 0 && group.Count() == 1))
+            activationPorts[uid.Key] = uid.Single().Port;
+        var directed = new List<(FerryPort, FerryPort)>();
+        foreach (var (from, to) in connections.OrderBy(link => link.From, StringComparer.Ordinal).ThenBy(link => link.To, StringComparer.Ordinal).ToArray())
+        {
+            string? reason = !unique.TryGetValue(from, out var source) || !unique.TryGetValue(to, out var target)
+                ? "station is missing or its ID is ambiguous"
+                : source.PrefabUid == 0 || target.PrefabUid == 0 ? "station prefab ownership is missing or ambiguous"
+                : activationPorts.GetValueOrDefault(source.NodeUid) != source || activationPorts.GetValueOrDefault(target.NodeUid) != target
+                    ? "activation node ownership is missing or ambiguous"
+                : source.Train != target.Train ? "station types differ" : null;
+            if (reason is null) directed.Add((unique[from], unique[to]));
+            else
+            {
+                connections.Remove((from, to));
+                issues.Add($"{from} -> {to}: {reason}");
+            }
+        }
+        DirectedLinks = directed;
+        ConnectionIssues = issues;
         void Add(ulong uid,string port,Vector3? position=null)
         {
             if(uid==0||string.IsNullOrEmpty(port))return;
@@ -122,7 +150,7 @@ public sealed class FerryJourneyIndex
         for(int i=1;i<nodes.Length;i++)
         {
             if(!activationPorts.TryGetValue(nodes[i-1],out var from)||!activationPorts.TryGetValue(nodes[i],out var to)
-                ||from.Train||to.Train||!connections.Contains((from.Id,to.Id)))continue;
+                ||!connections.Contains((from.Id,to.Id)))continue;
             ulong entry=i>=2&&from.Interfaces.Contains(nodes[i-2])?nodes[i-2]:0;
             ulong exit=i+1<nodes.Length&&to.Interfaces.Contains(nodes[i+1])?nodes[i+1]:0;
             if(entry!=0)legs.Add(new(from,to,entry,exit,goal));

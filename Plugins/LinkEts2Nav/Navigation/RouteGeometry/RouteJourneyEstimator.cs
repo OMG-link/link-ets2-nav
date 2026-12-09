@@ -21,6 +21,8 @@ public sealed class RouteJourneyEstimator(GameMapData map,Func<Road,bool,SpeedLi
     public RouteJourneyEstimator(GameMap host,Func<Road,bool,SpeedLimitResult> categorySpeed,double prefabDistanceFactor=1,FerryJourneyIndex? ferries=null,
         Func<Prefab,ulong,ulong,IReadOnlyList<double>>? prefabLengths=null)
         :this(new GameMapData(host),categorySpeed,prefabDistanceFactor,ferries,prefabLengths) { }
+    internal const double TransportSeconds = 60;
+
     private sealed record Span(MapItem? Item,double Length,bool Forward,bool IsTransfer=false);
     private static RouteJourneyEstimate Missing(string reason)=>new(null,null,reason);
 
@@ -126,7 +128,7 @@ public sealed class RouteJourneyEstimator(GameMapData map,Func<Road,bool,SpeedLi
         double meters=0,seconds=0;
         for(int i=0;i<spans.Count;i++)
         {
-            if(spans[i].IsTransfer){seconds+=60;continue;}
+            if(spans[i].IsTransfer){seconds+=TransportSeconds;continue;}
             double length=spans[i].Length;
             meters+=length;seconds+=length/(speeds[i]!.Value*.8/3.6);
         }

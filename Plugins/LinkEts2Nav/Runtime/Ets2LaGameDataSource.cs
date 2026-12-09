@@ -65,7 +65,8 @@ public sealed class Ets2LaGameDataSource : IDisposable
             {
                 CurrentSpeedLimitKph = float.IsFinite(data.truckFloat.speedLimit) && data.truckFloat.speedLimit > 0
                     ? data.truckFloat.speedLimit * 3.6 : null
-            },new(data.specialBool.ferry,data.gameplayString.ferrySourceId,data.gameplayString.ferryTargetId,data.gameplayLongLong.ferryPayAmount));
+            },new(data.specialBool.ferry,data.gameplayString.ferrySourceId,data.gameplayString.ferryTargetId,data.gameplayLongLong.ferryPayAmount),
+                new(data.specialBool.train,data.gameplayString.trainSourceId,data.gameplayString.trainTargetId,data.gameplayLongLong.trainPayAmount));
             Store.ObserveFine(data.specialBool.fined, data.gameplayString.fineOffence,
                 data.gameplayLongLong.fineAmount, observedAt);
         }

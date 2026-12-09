@@ -150,6 +150,38 @@ public sealed class RandomRouteSamplerTests
         Assert.InRange((double)startCounts[4] / startCounts[5], .8, 1.2);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DirectedTransferKeepsBothStationsAndCompetesWithLegalLandRoutes(bool train)
+    {
+        var map = new NativeMap();
+        var before = Road.Add(map, Vector3.Zero, new(0, 0, 1200), default);
+        var after = Road.Add(map, new(10000, 0, 100), new(10000, 0, 1200), default);
+        var source = FerryMapFixture.AddPort(map, before.ForwardNode, new(0, 0, 1250), "port_a");
+        var target = FerryMapFixture.AddPort(map, after.Node, new(10000, 0, 0), "port_b");
+        source.TrainTransport = target.TrainTransport = train;
+        var index = new FerryJourneyIndex(map, [("port_a", "port_b")]);
+        ulong start = before.Node.Uid, entry = before.ForwardNode.Uid, exit = after.Node.Uid, goal = after.ForwardNode.Uid;
+        RandomRouteStep[] land =
+        [
+            Edge(before.Uid, start, entry, before.Length), Edge(before.Uid, entry, start, before.Length),
+            Edge(after.Uid, exit, goal, after.Length), Edge(after.Uid, goal, exit, after.Length)
+        ];
+        var token = TestContext.Current.CancellationToken;
+        var sampler = new RandomRouteSampler(map, CompanyPlaceIndex.Empty, land, token, index);
+        var route = Assert.IsType<RandomRoute>(sampler.Find(start, goal, token));
+        Assert.Equal(new[] { start, entry, source.Node.Uid, target.Node.Uid, exit, goal },
+            route.Steps.Select(step => step.From).Append(route.Goal));
+        Assert.Equal(train, Assert.Single(route.Steps, step => step.Transport is not null).Transport!.Source.Train);
+        Assert.Null(sampler.Find(goal, start, token));
+        Assert.Null(new RandomRouteSampler(map, CompanyPlaceIndex.Empty, land, token).Find(start, goal, token));
+
+        var shorter = Edge(900, start, goal, route.Meters - 1);
+        sampler = new(map, CompanyPlaceIndex.Empty, land.Append(shorter), token, index);
+        Assert.Same(shorter, Assert.Single(sampler.Find(start, goal, token)!.Steps));
+    }
+
     private sealed class DrawSequence(params int[] choices) : Random
     {
         private int next;

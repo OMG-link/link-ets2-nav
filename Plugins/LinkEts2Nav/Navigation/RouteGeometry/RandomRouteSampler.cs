@@ -5,7 +5,12 @@ using TruckLib.ScsMap;
 namespace LinkEts2Nav.Map;
 
 internal sealed record RandomRouteStep(ulong Owner, ulong From, ulong To, int Entry, int Exit,
-    int Inputs, int Outputs, double Meters, Road? Road, PrefabLanePath? Lane);
+    int Inputs, int Outputs, double Meters, Road? Road, PrefabLanePath? Lane)
+{
+    internal int? RoadSlot { get; init; }
+    internal FerryPort? Station { get; init; }
+    internal FerryRouteLeg? Transport { get; init; }
+}
 
 internal sealed record RandomRoute(ulong Start, ulong Goal, IReadOnlyList<RandomRouteStep> Steps)
 {
@@ -31,16 +36,18 @@ internal sealed class RandomRouteSampler
     private bool? hasRoute;
     private long companyStarts, ordinaryStarts, companyGoals, ordinaryGoals, sameNode, unreachable;
 
+    internal IReadOnlyList<string> TransportIssues { get; }
+
     internal int CompanyNodes => company.Length;
     internal int OrdinaryNodes => ordinary.Length;
     internal bool IsCompany(ulong node) => Array.BinarySearch(company, node) >= 0;
     internal RandomRouteDraws Draws => new(companyStarts, ordinaryStarts, companyGoals, ordinaryGoals, sameNode, unreachable);
 
     internal RandomRouteSampler(NearbyMapSnapshot fullMap, GameDataManager data, CancellationToken token = default)
-        : this(fullMap.Map, fullMap.Companies, Traversals(fullMap, data, token), token) { }
+        : this(fullMap.Map, fullMap.Companies, Traversals(fullMap, data, token), token, fullMap.Ferries) { }
 
     internal RandomRouteSampler(TruckLib.ScsMap.Map map, CompanyPlaceIndex places,
-        IEnumerable<RandomRouteStep> traversals, CancellationToken token = default)
+        IEnumerable<RandomRouteStep> traversals, CancellationToken token = default, FerryJourneyIndex? transport = null)
     {
         var owned = places.Places.Select(place => place.PrefabUid).ToHashSet();
         var candidates = map.Nodes.Values.OfType<Node>().Where(node => Eligible(node, map))
@@ -48,8 +55,11 @@ internal sealed class RandomRouteSampler
         bool Yard(Node node) => owned.Contains(node.BackwardItem!.Uid) || owned.Contains(node.ForwardItem!.Uid);
         company = candidates.Where(Yard).Select(node => node.Uid).ToArray();
         ordinary = candidates.Where(node => !Yard(node)).Select(node => node.Uid).ToArray();
-        steps = traversals.OrderBy(step => step.From).ThenBy(step => step.Owner).ThenBy(step => step.To)
+        var land = traversals.ToArray();
+        var issues = new List<string>(transport?.ConnectionIssues ?? []);
+        steps = land.Concat(TransportTraversals(land, transport, issues, token)).OrderBy(step => step.From).ThenBy(step => step.Owner).ThenBy(step => step.To)
             .ThenBy(step => step.Entry).ThenBy(step => step.Exit).ToArray();
+        TransportIssues = issues;
         from = steps.Select((step, index) => (step, index)).GroupBy(pair => pair.step.From)
             .ToDictionary(group => group.Key, group => group.Select(pair => pair.index).ToArray());
         destinations = steps.Select(step => step.To).ToHashSet();
@@ -178,10 +188,60 @@ internal sealed class RandomRouteSampler
 
     private static bool Connects(RandomRouteStep before, RandomRouteStep after)
     {
-        if (before.Owner == after.Owner || before.To != after.From) return false;
+        if (before.To != after.From) return false;
+        if (before.Transport is {} crossing)
+            return after.Station?.ItemUid == crossing.Target.ItemUid && after.To == crossing.ExitUid;
+        if (after.Transport is {} departure)
+            return before.Station?.ItemUid == departure.Source.ItemUid && before.From == departure.EntranceUid;
+        if (before.Owner == after.Owner) return false;
+        if (before.Station is {} arrivalStation) return before.From == arrivalStation.NodeUid && after.Station is null;
+        if (after.Station is {} departureStation) return after.To == departureStation.NodeUid;
         if (before.Lane is {} left && after.Lane is {} right)
             return LaneRouteConnections.Between(left, right, adjacent: true).Same;
         return true;
+    }
+
+    private static IEnumerable<RandomRouteStep> TransportTraversals(RandomRouteStep[] land, FerryJourneyIndex? index,
+        List<string> issues, CancellationToken token)
+    {
+        if (index is null || index.DirectedLinks.Count == 0) yield break;
+        var interfaces = index.Ports.SelectMany(port => port.Interfaces).ToHashSet();
+        var incoming = land.Where(step => interfaces.Contains(step.To)).ToLookup(step => step.To);
+        var outgoing = land.Where(step => interfaces.Contains(step.From)).ToLookup(step => step.From);
+        var emittedPassages = new HashSet<(ulong Station, ulong From, ulong To)>();
+        foreach (var (source, target) in index.DirectedLinks)
+        {
+            token.ThrowIfCancellationRequested();
+            var entries = source.Interfaces.Where(uid => incoming[uid].Any(step => step.Owner != source.PrefabUid)
+                && index.TryPortPassage(uid, source.NodeUid, out _)).Order().ToArray();
+            var exits = target.Interfaces.Where(uid => outgoing[uid].Any(step => step.Owner != target.PrefabUid)
+                && index.TryPortPassage(target.NodeUid, uid, out _)).Order().ToArray();
+            double x = (double)source.Position.X - target.Position.X, z = (double)source.Position.Z - target.Position.Z;
+            double meters = Math.Sqrt(x * x + z * z);
+            if (entries.Length == 0 || exits.Length == 0 || !double.IsFinite(meters) || meters <= 0)
+            {
+                issues.Add($"{source.Id} -> {target.Id}: legal land entry, exit or positive station separation is missing");
+                continue;
+            }
+            foreach (ulong entry in entries)
+            {
+                if (emittedPassages.Add((source.ItemUid, entry, source.NodeUid)))
+                {
+                    index.TryPortPassage(entry, source.NodeUid, out double length);
+                    yield return new(source.PrefabUid, entry, source.NodeUid, 0, 0, 0, 0, length, null, null) { Station = source };
+                }
+                foreach (ulong exit in exits)
+                {
+                    if (emittedPassages.Add((target.ItemUid, target.NodeUid, exit)))
+                    {
+                        index.TryPortPassage(target.NodeUid, exit, out double length);
+                        yield return new(target.PrefabUid, target.NodeUid, exit, 0, 0, 0, 0, length, null, null) { Station = target };
+                    }
+                    yield return new(source.ItemUid, source.NodeUid, target.NodeUid, 0, 0, 0, 0, meters, null, null)
+                    { Transport = new(source, target, entry, exit, null) };
+                }
+            }
+        }
     }
 
     private static IEnumerable<RandomRouteStep> Traversals(NearbyMapSnapshot map, GameDataManager data, CancellationToken token)
@@ -222,7 +282,7 @@ internal sealed class RandomRouteSampler
             int order = navigation.LaneOrderForSlot(slot, count);
             var start = forward ? road.Node : road.ForwardNode;
             var end = forward ? road.ForwardNode : road.Node;
-            yield return new(road.Uid, start.Uid, end.Uid, order, order, count, count, road.Length, road, null);
+            yield return new(road.Uid, start.Uid, end.Uid, order, order, count, count, road.Length, road, null) { RoadSlot = slot };
         }
     }
 }

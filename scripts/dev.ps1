@@ -4,9 +4,12 @@ param(
     [string]$Action = 'Check',
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Debug',
-    [ValidateSet('All', 'Unit', 'Integration')]
-    [string]$TestScope = 'All',
+    [ValidateSet('Changed', 'All', 'Unit', 'Integration')]
+    [string]$TestScope = 'Changed',
+    [string]$TestBase,
+    [string[]]$TestGroup,
     [string]$TestFilter,
+    [switch]$TestPlan,
     [switch]$NoRestore,
     [switch]$NoBuild,
     [string]$SpeechPackPath,
@@ -15,8 +18,10 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($NavigationOnly -and $Action -ne 'Run') { throw 'NavigationOnly is only available with -Action Run.' }
 if ($NavigationOnly -and -not $PSBoundParameters.ContainsKey('Configuration')) { $Configuration = 'Release' }
-if ($Action -ne 'Test' -and ($PSBoundParameters.ContainsKey('TestScope') -or $TestFilter -or $NoRestore -or $NoBuild)) {
-    throw 'TestScope, TestFilter, NoRestore and NoBuild are only available with -Action Test.'
+if ($Action -ne 'Test') {
+    foreach ($testOption in @('TestScope', 'TestBase', 'TestGroup', 'TestFilter', 'TestPlan', 'NoRestore', 'NoBuild')) {
+        if ($PSBoundParameters.ContainsKey($testOption)) { throw "$testOption is only available with -Action Test." }
+    }
 }
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $frameworkRoot = Join-Path $projectRoot 'ETS2LA'
@@ -49,9 +54,17 @@ function Invoke-Checked {
 
 Push-Location $projectRoot
 try {
+    if ($Action -eq 'Test') {
+        . (Join-Path $PSScriptRoot 'test-selection.ps1')
+        $selection = Get-NavTestPlan -Scope $TestScope -Base $TestBase -Groups $TestGroup -Filter $TestFilter
+        Write-NavTestPlan $selection
+        if ($TestPlan -or $selection.Projects.Count -eq 0) { exit 0 }
+    }
     $missing = @()
     $requiredTools = @('git', 'dotnet')
-    if (-not $NavigationOnly -and ($Action -ne 'Test' -or ($TestScope -ne 'Unit' -and -not $NoBuild))) { $requiredTools += 'bun' }
+    if (-not $NavigationOnly -and ($Action -ne 'Test' -or ('Integration' -in $selection.Projects -and -not $NoBuild))) {
+        $requiredTools += 'bun'
+    }
     foreach ($tool in $requiredTools) {
         if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
             $missing += $tool
@@ -59,7 +72,7 @@ try {
         }
     }
     if (Get-Command git -ErrorAction SilentlyContinue) { Invoke-Checked git @('--version') }
-    if (-not $NavigationOnly -and (Get-Command bun -ErrorAction SilentlyContinue)) { Invoke-Checked bun @('--version') }
+    if ('bun' -in $requiredTools -and (Get-Command bun -ErrorAction SilentlyContinue)) { Invoke-Checked bun @('--version') }
     if (Get-Command dotnet -ErrorAction SilentlyContinue) {
         $sdkList = @(& dotnet --list-sdks)
         if ($LASTEXITCODE -ne 0) { throw 'Cannot list .NET SDKs.' }
@@ -77,10 +90,10 @@ try {
     if ($Action -eq 'Check') { Write-Host 'Development prerequisites found.'; exit 0 }
 
     if ($Action -eq 'Test') {
-        $testTarget = switch ($TestScope) {
+        $testTarget = switch ($selection.Projects -join '+') {
             'Unit' { Join-Path $projectRoot 'tests/LinkEts2Nav.UnitTests/LinkEts2Nav.UnitTests.csproj' }
             'Integration' { Join-Path $projectRoot 'tests/DevHost.IntegrationTests/DevHost.IntegrationTests.csproj' }
-            'All' { Join-Path $projectRoot 'tests/Tests.slnx' }
+            'Unit+Integration' { Join-Path $projectRoot 'tests/Tests.slnx' }
         }
         $timer = [Diagnostics.Stopwatch]::StartNew()
         if (-not $NoRestore -and -not $NoBuild) {
@@ -88,9 +101,9 @@ try {
         }
         $testArguments = @('test', $testTarget, '-c', $Configuration, '--no-restore', '-p:NavTestBuild=true')
         if ($NoBuild) { $testArguments += '--no-build' }
-        if ($TestFilter) { $testArguments += @('--filter', $TestFilter) }
-        Invoke-Checked dotnet $testArguments
-        Write-Host ('Test scope {0} completed in {1:N1}s.' -f $TestScope, $timer.Elapsed.TotalSeconds)
+        if ($selection.Filter) { $testArguments += @('--filter', $selection.Filter) }
+        $total = Invoke-NavTestRun $testArguments
+        Write-Host ('Test run selected {0} cases in {1:N1}s.' -f $total, $timer.Elapsed.TotalSeconds)
         exit 0
     }
 

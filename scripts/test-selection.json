@@ -1,0 +1,196 @@
+{
+  "groups": {
+    "MapData": [
+      "Unit"
+    ],
+    "RouteGeometry": [
+      "Unit"
+    ],
+    "Lanes": [
+      "Unit"
+    ],
+    "Maneuvers": [
+      "Unit"
+    ],
+    "TrafficRules": [
+      "Unit"
+    ],
+    "GuidancePlayback": [
+      "Unit"
+    ],
+    "SpeechAssets": [
+      "Unit"
+    ],
+    "Runtime": [
+      "Unit"
+    ],
+    "Replay": [
+      "Unit"
+    ],
+    "Host": [
+      "Unit",
+      "Integration"
+    ],
+    "CrossModule": [
+      "Unit",
+      "Integration"
+    ]
+  },
+  "interfaces": {
+    "LaneRouteSeam": [
+      "Unit"
+    ],
+    "LaneManeuverSeam": [
+      "Unit"
+    ],
+    "MapPublicationRouteQuery": [
+      "Unit"
+    ],
+    "ManeuverWarningPlayback": [
+      "Unit"
+    ],
+    "ManeuverPlayback": [
+      "Unit"
+    ],
+    "TrafficRulePlayback": [
+      "Unit"
+    ],
+    "TrafficSignalPlayback": [
+      "Unit"
+    ],
+    "HostPluginLoad": [
+      "Integration"
+    ],
+    "MapArchiveReader": [
+      "Integration"
+    ],
+    "MapSpatialIndex": [
+      "Integration"
+    ],
+    "HostReplaySession": [
+      "Integration"
+    ],
+    "RouteManeuverPlanning": [
+      "Unit"
+    ],
+    "RouteTrafficRules": [
+      "Unit"
+    ],
+    "RuntimeSpeechPlayback": [
+      "Unit"
+    ],
+    "SpeechToolProtocol": [
+      "Unit"
+    ],
+    "ReplayNavigation": [
+      "Unit"
+    ]
+  },
+  "paths": [
+    {"path": "Plugins/LinkEts2Nav/MapData/", "groups": ["MapData"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/MapData/", "groups": ["MapData"]},
+    {"path": "Plugins/LinkEts2Nav/Navigation/RouteGeometry/", "groups": ["RouteGeometry"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Navigation/RouteGeometry/", "groups": ["RouteGeometry"]},
+    {"path": "Plugins/LinkEts2Nav/Navigation/Lanes/", "groups": ["Lanes"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Navigation/Lanes/", "groups": ["Lanes"]},
+    {"path": "Plugins/LinkEts2Nav/Navigation/Maneuvers/", "groups": ["Maneuvers"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Navigation/Maneuvers/", "groups": ["Maneuvers"]},
+    {"path": "Plugins/LinkEts2Nav/TrafficRules/", "groups": ["TrafficRules"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/TrafficRules/", "groups": ["TrafficRules"]},
+    {"path": "Plugins/LinkEts2Nav/Speech/Playback/", "groups": ["GuidancePlayback"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Speech/Playback/", "groups": ["GuidancePlayback"]},
+    {"path": "Plugins/LinkEts2Nav/Speech/Assets/", "groups": ["SpeechAssets"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Speech/Assets/", "groups": ["SpeechAssets"]},
+    {"path": "Plugins/LinkEts2Nav/Runtime/", "groups": ["Runtime"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Runtime/", "groups": ["Runtime"]},
+    {"path": "Plugins/LinkEts2Nav/Ui/", "groups": ["Host"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Ui/", "groups": ["Host"]},
+    {"path": "Plugins/LinkEts2Nav/Replay/", "groups": ["Replay"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Replay/", "groups": ["Replay"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/CrossModule/", "groups": ["CrossModule"]},
+    {"path": "tests/DevHost.IntegrationTests/CrossModule/", "groups": ["CrossModule"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Tools/Probe/", "groups": ["Replay"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Tools/Speech/", "groups": ["SpeechAssets"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Fixtures/Replay/duplicate-sdk-node.json", "groups": ["RouteGeometry"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Fixtures/Replay/swedish-camera-speed-limit.json", "groups": ["TrafficRules"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Fixtures/merge-blinker-facts.json", "groups": ["Lanes"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Fixtures/FerryMapFixture.cs", "groups": ["Maneuvers"], "interfaces": ["RouteManeuverPlanning"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Fixtures/GuidanceTestSeries.cs", "groups": ["GuidancePlayback"], "interfaces": ["ManeuverPlayback", "RuntimeSpeechPlayback"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Fixtures/NativeBlinkerFixtures.cs", "groups": ["Lanes"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Fixtures/NativeLaneFixture.cs", "groups": ["Lanes", "Maneuvers"], "interfaces": ["LaneManeuverSeam"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Fixtures/ObservedMapRetries.cs", "groups": ["Maneuvers"], "interfaces": ["MapPublicationRouteQuery"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Fixtures/RecordedWarningPipeline.cs", "groups": ["TrafficRules"], "interfaces": ["TrafficRulePlayback", "RouteTrafficRules"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Fixtures/ReplayFixtureDriver.cs", "groups": ["RouteGeometry", "TrafficRules"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Fixtures/SpeechWorkerFixture.cs", "groups": ["SpeechAssets"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Fixtures/", "requiresAll": true},
+    {"path": "tests/DevHost.IntegrationTests/Host/", "groups": ["Host"]},
+    {"path": "Plugins/LinkEts2Nav/Navigation/Lanes/Interfaces/NativeLaneSeamIndex.cs", "groups": ["Lanes"], "interfaces": ["LaneRouteSeam", "LaneManeuverSeam"]},
+    {"path": "Plugins/LinkEts2Nav/Navigation/Lanes/LaneRouteConnections.cs", "groups": ["Lanes"], "interfaces": ["LaneRouteSeam"]},
+    {"path": "Plugins/LinkEts2Nav/Navigation/RouteGeometry/RoadPathSource.cs", "groups": ["RouteGeometry"], "interfaces": ["LaneRouteSeam", "MapPublicationRouteQuery", "RouteManeuverPlanning", "RouteTrafficRules"]},
+    {"path": "Plugins/LinkEts2Nav/Navigation/RouteGeometry/RoadSlopeWindowSampler.cs", "groups": ["RouteGeometry"], "interfaces": ["LaneRouteSeam"]},
+    {"path": "Plugins/LinkEts2Nav/Navigation/RouteGeometry/NavigationRouteMap.cs", "groups": ["RouteGeometry"], "interfaces": ["MapPublicationRouteQuery", "RouteManeuverPlanning"]},
+    {"path": "Plugins/LinkEts2Nav/Navigation/RouteGeometry/RouteGeometry.cs", "groups": ["RouteGeometry"], "interfaces": ["RouteManeuverPlanning", "RouteTrafficRules"]},
+    {"path": "Plugins/LinkEts2Nav/Navigation/Maneuvers/RoundaboutMapIndex.cs", "groups": ["Maneuvers"], "interfaces": ["LaneManeuverSeam"]},
+    {"path": "Plugins/LinkEts2Nav/Navigation/Maneuvers/NavigationEventPlanner.cs", "groups": ["Maneuvers"], "interfaces": ["RouteManeuverPlanning", "ManeuverPlayback", "ManeuverWarningPlayback"]},
+    {"path": "Plugins/LinkEts2Nav/Navigation/RouteGeometry/NavigationRouteState.cs", "groups": ["RouteGeometry"], "interfaces": ["MapPublicationRouteQuery", "RouteManeuverPlanning"]},
+    {"path": "Plugins/LinkEts2Nav/Navigation/Maneuvers/NavigationStructurePlanner.cs", "groups": ["Maneuvers"], "interfaces": ["RouteManeuverPlanning", "MapPublicationRouteQuery", "LaneManeuverSeam"]},
+    {"path": "Plugins/LinkEts2Nav/Navigation/Maneuvers/EnvironmentPreviewPlanner.cs", "groups": ["Maneuvers"], "interfaces": ["ManeuverPlayback"]},
+    {"path": "Plugins/LinkEts2Nav/TrafficRules/CameraWarningEngine.cs", "groups": ["TrafficRules"], "interfaces": ["TrafficRulePlayback", "ManeuverWarningPlayback"]},
+    {"path": "Plugins/LinkEts2Nav/TrafficRules/TrafficLightReminder.cs", "groups": ["TrafficRules"], "interfaces": ["TrafficSignalPlayback"]},
+    {"path": "Plugins/LinkEts2Nav/MapData/PublishedMapObjects.cs", "groups": ["MapData"], "interfaces": ["MapPublicationRouteQuery"]},
+    {"path": "Plugins/LinkEts2Nav/MapData/GameDataManager.cs", "groups": ["MapData"], "interfaces": ["MapPublicationRouteQuery"]},
+    {"path": "Plugins/LinkEts2Nav/TrafficRules/WarningPipeline.cs", "groups": ["TrafficRules"], "interfaces": ["RouteTrafficRules", "TrafficRulePlayback", "ManeuverWarningPlayback"]},
+    {"path": "Plugins/LinkEts2Nav/Speech/Playback/GuidanceCoordinator.cs", "groups": ["GuidancePlayback"], "interfaces": ["ManeuverWarningPlayback", "ManeuverPlayback", "TrafficRulePlayback", "TrafficSignalPlayback", "RuntimeSpeechPlayback"]},
+    {"path": "Plugins/LinkEts2Nav/Speech/Playback/SpeechAnnouncementQueue.cs", "groups": ["GuidancePlayback"], "interfaces": ["ManeuverWarningPlayback", "ManeuverPlayback", "TrafficRulePlayback", "TrafficSignalPlayback", "RuntimeSpeechPlayback"]},
+    {"path": "Plugins/LinkEts2Nav/Speech/Assets/SpeechGenerationProtocol.cs", "groups": ["SpeechAssets"], "interfaces": ["SpeechToolProtocol"]},
+    {"path": "Plugins/LinkEts2Nav/Runtime/NavigationRuntime.cs", "groups": ["Runtime"], "interfaces": ["ManeuverWarningPlayback", "ManeuverPlayback", "TrafficSignalPlayback", "RuntimeSpeechPlayback", "RouteManeuverPlanning", "HostReplaySession"]},
+    {"path": "Plugins/LinkEts2Nav/Runtime/BackgroundMapScanner.cs", "groups": ["Runtime"], "interfaces": ["MapPublicationRouteQuery", "RuntimeSpeechPlayback"]},
+    {"path": "Plugins/LinkEts2Nav/Runtime/NavigationHostSession.cs", "groups": ["Runtime"], "interfaces": ["RuntimeSpeechPlayback", "HostReplaySession"]},
+    {"path": "Plugins/LinkEts2Nav/Runtime/GameSnapshots.cs", "groups": ["Runtime", "RouteGeometry"], "interfaces": ["RouteManeuverPlanning"]},
+    {"path": "Plugins/LinkEts2Nav/NavigationContractException.cs", "requiresAll": true},
+    {"path": "Plugins/LinkEts2Nav/Runtime/MapRetryCoordinator.cs", "groups": ["Runtime"], "interfaces": ["MapPublicationRouteQuery"]},
+    {"path": "Plugins/LinkEts2Nav/Runtime/MapRetryContracts.cs", "groups": ["Runtime"], "interfaces": ["MapPublicationRouteQuery"]},
+    {"path": "Plugins/LinkEts2Nav/Replay/NavigationTraceRecorder.cs", "groups": ["Replay"], "interfaces": ["HostReplaySession", "ReplayNavigation"]},
+    {"path": "Plugins/LinkEts2Nav/NavPlugin.cs", "groups": ["Runtime", "Host"], "interfaces": ["HostPluginLoad", "HostReplaySession"]},
+    {"path": "Plugins/LinkEts2Nav/_Imports.razor", "groups": ["Host"]},
+    {"path": "Plugins/LinkEts2Nav/LinkEts2Nav.csproj", "requiresAll": true},
+    {"path": "tools/LinkEts2Nav.Probe/", "groups": ["Replay"]},
+    {"path": "tools/LinkEts2Nav.Probe/ReplayCommand.cs", "groups": ["Replay"], "interfaces": ["ReplayNavigation"]},
+    {"path": "tools/LinkEts2Nav.Probe/ProbeCrashHandling.cs", "groups": ["Replay", "SpeechAssets"]},
+    {"path": "tools/LinkEts2Nav.Speech/", "groups": ["SpeechAssets"], "interfaces": ["SpeechToolProtocol"]},
+    {"path": "tools/LinkEts2Nav.SpeechGenerator/", "groups": ["SpeechAssets"]},
+    {"path": "dev-host/", "groups": ["Host"]},
+    {"path": "dev-host/LocalHost.cs", "groups": ["Host"], "interfaces": ["HostPluginLoad"]},
+    {"path": "dev-host/LinkEts2Nav.Host/", "groups": ["Host"], "interfaces": ["HostPluginLoad", "HostReplaySession"]},
+    {"path": "dev-host/NavigationArchiveEntry.cs", "groups": ["MapData"], "interfaces": ["MapArchiveReader"]},
+    {"path": "dev-host/TruckLibNodeDictionary.cs", "groups": ["MapData"], "interfaces": ["MapSpatialIndex"]},
+    {"path": "dev-host/TruckLib.HashFs", "groups": ["MapData"], "interfaces": ["MapArchiveReader"]},
+    {"path": "dev-host/TruckLib.Sii", "groups": ["MapData"], "interfaces": ["MapArchiveReader"]},
+    {"path": "dev-host/prepare-local-host.ps1", "groups": ["Host", "MapData"], "interfaces": ["HostPluginLoad", "MapSpatialIndex", "MapArchiveReader"]},
+    {"path": "docs/calibration-profiles/", "groups": ["TrafficRules"]},
+    {"path": "Directory.Build.targets", "requiresAll": true},
+    {"path": "global.json", "requiresAll": true},
+    {"path": "LinkEts2Nav.slnx", "requiresAll": true},
+    {"path": ".gitmodules", "requiresAll": true},
+    {"path": "ETS2LA", "requiresAll": true},
+    {"path": "tests/Tests.slnx", "requiresAll": true},
+    {"path": "tests/TestTranslations.targets", "requiresAll": true},
+    {"path": "tests/LinkEts2Nav.UnitTests/LinkEts2Nav.UnitTests.csproj", "requiresAll": true},
+    {"path": "tests/DevHost.IntegrationTests/DevHost.IntegrationTests.csproj", "requiresAll": true},
+    {"path": "scripts/dev.ps1", "requiresAll": true},
+    {"path": "scripts/test-selection.ps1", "requiresAll": true},
+    {"path": "scripts/test-selection.json", "requiresAll": true},
+    {"path": "scripts/ProbeRunner/", "requiresAll": true},
+    {"path": "scripts/package.ps1", "requiresAll": true},
+    {"path": ".vscode/tasks.json", "requiresAll": true},
+    {"path": "scripts/speech-model.ps1", "groups": ["SpeechAssets"]},
+    {"path": "scripts/audit-camera-associations.ps1", "groups": ["TrafficRules"]},
+    {"path": "scripts/audit-sign-associations.ps1", "groups": ["TrafficRules"]},
+    {"path": "scripts/audit-traffic-signals.ps1", "groups": ["TrafficRules"]},
+    {"path": "scripts/audit-junction-lanes.ps1", "groups": ["Lanes"]},
+    {"path": "scripts/audit-prefab-lane-seams.ps1", "groups": ["Lanes"]},
+    {"path": "scripts/audit-road-navigation.ps1", "groups": ["RouteGeometry"]},
+    {"path": "scripts/export-prefab-svg.ps1", "groups": ["Lanes"]},
+    {"path": "tests/LinkEts2Nav.UnitTests/Fixtures/Replay/", "groups": ["Replay", "RouteGeometry", "TrafficRules"]}
+  ]
+}

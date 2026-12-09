@@ -53,8 +53,7 @@ git submodule update --init --recursive --depth 1
 覆盖源码生成在忽略提交的 `artifacts/host-overrides/`，不直接修改子模块实现。更新上游后如源码锚点检查失败，应核对接口再适配。只发布插件 DLL 时不携带这些宿主限制。
 
 ```powershell
-dotnet test tests/Tests.slnx
-# 或使用开发脚本与 VS Code 的 Nav: Test 任务
+# The VS Code Nav: Test task runs the same selection.
 .\scripts\dev.ps1 -Action Test
 ```
 

@@ -9,6 +9,8 @@ namespace LinkEts2Nav.UnitTests;
 
 [Trait("Group", "CrossModule")]
 [Trait("Interface", "RouteManeuverPlanning")]
+[Trait("Interface", "ReplayNavigation")]
+[Trait("Interface", "RuntimeSpeechPlayback")]
 public sealed class RandomRouteOfficialTransportTests(ITestOutputHelper output)
 {
     [Fact]

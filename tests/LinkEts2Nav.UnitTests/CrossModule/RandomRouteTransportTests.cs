@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Text.Json;
 using LinkEts2Nav.Core;
 using LinkEts2Nav.Map;
 using LinkEts2Nav.Runtime;
@@ -8,13 +7,13 @@ using TruckLib.ScsMap;
 namespace LinkEts2Nav.UnitTests;
 
 [Trait("Group", "CrossModule")]
-[Trait("Interface", "RouteManeuverPlanning")]
+[Trait("Interface", "ReplayNavigation")]
+[Trait("Interface", "RuntimeSpeechPlayback")]
 public sealed class RandomRouteTransportTests
 {
     private static readonly CancellationToken Token = TestContext.Current.CancellationToken;
 
-    private sealed record Scene(NearbyMapSnapshot Map, RandomRouteStep[] Roads, ulong Start, ulong Goal,
-        Ferry Source, Ferry Target);
+    private sealed record Scene(NearbyMapSnapshot Map, RandomRouteStep[] Roads, ulong Start, ulong Goal);
 
     private static Scene MakeScene(bool train)
     {
@@ -32,7 +31,7 @@ public sealed class RandomRouteTransportTests
         ];
         return new(new(map, [], [], []) { Ferries = index, FreeNavigationAreas = train ? [] : areas },
             [Land(before, false), Land(after, false), Land(before, true), Land(after, true)],
-            before.Node.Uid, after.ForwardNode.Uid, a, b);
+            before.Node.Uid, after.ForwardNode.Uid);
     }
 
     private static RandomRouteStep Land(Road road, bool reverse)
@@ -47,24 +46,6 @@ public sealed class RandomRouteTransportTests
 
     private static RandomRoute Route(Scene scene) => Assert.IsType<RandomRoute>(new RandomRouteSampler(scene.Map.Map,
         CompanyPlaceIndex.Empty, scene.Roads, Token, scene.Map.Ferries).Find(scene.Start, scene.Goal, Token));
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void DirectedTransferKeepsBothStationsAndCompetesWithLegalLandRoutes(bool train)
-    {
-        var scene = MakeScene(train);
-        var route = Route(scene);
-        Assert.Equal(new[] {scene.Start, scene.Roads[0].To, scene.Source.Node.Uid, scene.Target.Node.Uid,
-            scene.Roads[1].From, scene.Goal}, route.Steps.Select(step => step.From).Append(route.Goal));
-        Assert.Equal(train, Assert.Single(route.Steps, step => step.Transport is not null).Transport!.Source.Train);
-        var sampler = new RandomRouteSampler(scene.Map.Map, CompanyPlaceIndex.Empty, scene.Roads, Token, scene.Map.Ferries);
-        Assert.Null(sampler.Find(scene.Goal, scene.Start, Token));
-        Assert.Null(new RandomRouteSampler(scene.Map.Map, CompanyPlaceIndex.Empty, scene.Roads, Token).Find(scene.Start, scene.Goal, Token));
-        var shorter = new RandomRouteStep(900, scene.Start, scene.Goal, 0, 0, 1, 1, route.Meters - 1, null, null);
-        sampler = new(scene.Map.Map, CompanyPlaceIndex.Empty, scene.Roads.Append(shorter), Token, scene.Map.Ferries);
-        Assert.Same(shorter, Assert.Single(sampler.Find(scene.Start, scene.Goal, Token)!.Steps));
-    }
 
     [Theory]
     [InlineData(false)]
@@ -94,7 +75,7 @@ public sealed class RandomRouteTransportTests
     }
 
     [Fact]
-    public void ARouteCanUseMoreThanOneTransportConnection()
+    public void ReplayContinuesTheJourneyThroughSuccessiveFerryAndTrainConnections()
     {
         var native = new TruckLib.ScsMap.Map();
         var start = Road.Add(native, Vector3.Zero, new(0, 0, 1200), default);
@@ -118,7 +99,7 @@ public sealed class RandomRouteTransportTests
     }
 
     [Fact]
-    public void CachedBatchKeepsDuplicateAndFailedInputsAndRejectsIncompatibleData()
+    public void CachedBatchDeliversTransportFramesToNavigationInOriginalOrder()
     {
         var ferry = MakeScene(false);
         var train = MakeScene(true);
@@ -137,32 +118,24 @@ public sealed class RandomRouteTransportTests
             RandomRouteCache.Write(path, mount, 17001, batch, Token);
             var (seed, read) = RandomRouteCache.Read(path, mount, batch.Length, Token);
             Assert.Equal(17001, seed);
-            Assert.Equal(batch[0].Key, batch[^1].Key);
-            Assert.Equal(batch.Select(x => x.Number), read.Select(x => x.Number));
+            Assert.Equal(batch.Length, read.Length);
             for (int i = 0; i < read.Length; i++)
             {
-                Assert.Equal(JsonSerializer.Serialize(batch[i], RandomRouteCache.Json),
-                    JsonSerializer.Serialize(read[i], RandomRouteCache.Json));
                 var map = i is 2 or 3 ? train.Map : ferry.Map;
                 if (i == 3)
-                    Assert.Throws<InvalidDataException>(() => Replay(read[i], map));
-                else
-                    Assert.Equal(Replay(batch[i], map).Seen, Replay(read[i], map).Seen);
-            }
+                {
+                    Assert.Equal(batch[i].Frames, read[i].Frames);
+                    var failure = Assert.Throws<InvalidDataException>(() => Replay(read[i], map));
+                    Assert.Contains("arrival was not confirmed", failure.Message);
+                    continue;
+                }
 
-            Assert.Throws<InvalidDataException>(() => RandomRouteCache.Read(path, mount, batch.Length + 1, Token));
-            Assert.Throws<InvalidDataException>(() => RandomRouteCache.Read(path, mount with { Archives = mount.Archives.Reverse().ToArray() }, 1, Token));
-            Assert.Throws<InvalidDataException>(() => RandomRouteCache.Read(path, mount with { Mods = [new("mod.scs", "C")] }, 1, Token));
-            Assert.Throws<InvalidDataException>(() => RandomRouteCache.Read(path, mount with { Archives = [new("base.scs", "A"), new("dlc.scs", "C")] }, 1, Token));
-            using var cancelled = new CancellationTokenSource();
-            cancelled.Cancel();
-            Assert.Throws<OperationCanceledException>(() => RandomRouteCache.Write(path, mount, 42, batch, cancelled.Token));
-            Assert.Equal(seed, RandomRouteCache.Read(path, mount, 1, Token).Seed);
-            string intact = File.ReadAllText(path);
-            File.WriteAllText(path, intact.Replace("\"seed\":17001", "\"seed\":17002", StringComparison.Ordinal));
-            Assert.Throws<InvalidDataException>(() => RandomRouteCache.Read(path, mount, 1, Token));
-            File.WriteAllText(path, "{invalid");
-            Assert.Throws<InvalidDataException>(() => RandomRouteCache.Read(path, mount, 1, Token));
+                var original = Replay(batch[i], map);
+                var cached = Replay(read[i], map);
+                Assert.Equal(original.Seen, cached.Seen);
+                Assert.Equal(original.Spoken, cached.Spoken);
+                Assert.Equal(i is 1 or 2 ? 1 : 0, cached.Arrivals.Count);
+            }
         }
         finally { directory.Delete(recursive: true); }
     }

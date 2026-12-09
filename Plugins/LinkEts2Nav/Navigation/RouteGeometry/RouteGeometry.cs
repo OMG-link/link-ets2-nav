@@ -5,6 +5,14 @@ namespace LinkEts2Nav.Core;
 /// <summary>Route mileage counts actual edge segments, never artificial links across a shared interface.</summary>
 public static class RouteGeometry
 {
+    internal static double[] Stations(IReadOnlyList<RouteEdge> route)
+    {
+        ArgumentNullException.ThrowIfNull(route);
+        var starts=new double[route.Count+1];
+        for(int visit=0;visit<route.Count;visit++)starts[visit+1]=starts[visit]+Length(route[visit]);
+        return starts;
+    }
+
     public static double Length(RouteEdge edge)
     {
         if (edge.Points is SampledGeometry geometry && edge.SegmentStarts.SequenceEqual(geometry.SegmentStarts))

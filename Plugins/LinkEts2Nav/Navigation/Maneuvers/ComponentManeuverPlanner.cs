@@ -15,11 +15,11 @@ public sealed class ComponentManeuverPlanner
     internal IReadOnlyDictionary<int,ConfirmedSilentMerge> SilentMerges { get; private set; }=new Dictionary<int,ConfirmedSilentMerge>();
     public IReadOnlyDictionary<int,IReadOnlyList<NavigationManeuver>> Build(IReadOnlyList<RouteEdge> route,
         IReadOnlyList<RouteEdge> source,LaneNavigationPlan? selected=null,Func<ulong,MapQueryIssue>? missing=null,Func<int,bool>? excludeVisit=null,int startVisit=0)
-        =>Build(route,source,selected,missing,excludeVisit,startVisit,null);
+        =>Build(route,source,selected,missing,excludeVisit,startVisit,null,RouteGeometry.Stations(route));
 
     internal IReadOnlyDictionary<int,IReadOnlyList<NavigationManeuver>> Build(IReadOnlyList<RouteEdge> route,
         IReadOnlyList<RouteEdge> source,LaneNavigationPlan? selected,Func<ulong,MapQueryIssue>? missing,
-        Func<int,bool>? excludeVisit,int startVisit,IReadOnlyDictionary<int,ConfirmedSilentMerge>? previousMerges)
+        Func<int,bool>? excludeVisit,int startVisit,IReadOnlyDictionary<int,ConfirmedSilentMerge>? previousMerges,IReadOnlyList<double> referenceStarts)
     {
         var result=new Dictionary<int,IReadOnlyList<NavigationManeuver>>();var issues=new List<MapQueryIssue>();var unresolved=new List<NavigationUnresolvedSpan>();
         var visitIssues=new List<(int,MapQueryIssue)>();
@@ -47,8 +47,7 @@ public sealed class ComponentManeuverPlanner
                 {
                     issues.Add(new MapQueryFailure(MapQueryFailureKind.DefinitionUnavailable,"Multi-port component lacks native lane geometry; lane continuity is unavailable.")
                         {QueryAnchor=edge.Points.FirstOrDefault()});
-                    double start=route.Take(i).Sum(RouteGeometry.Length);
-                    var span=new NavigationUnresolvedSpan(start,start+RouteGeometry.Length(edge));
+                    var span=new NavigationUnresolvedSpan(referenceStarts[i],referenceStarts[i+1]);
                     unresolved.Add(span);visitUnresolved.Add((i,span));
                 }
                 continue;
@@ -56,7 +55,7 @@ public sealed class ComponentManeuverPlanner
             var exits=index.Exits.Where(p=>p.PrefabUid==(entry??exit)!.PrefabUid&&p.EntryNodeUid==edge.StartNodeUid).ToArray();
             var projected=ComponentManeuverProjection.Build(route,i,entry is null?[]:[entry],exits,
                 edge.ReferenceLane??selections.GetValueOrDefault(i)??edge.LanePaths.OrderBy(p=>p.EntryOrder).FirstOrDefault(),
-                previousMerges?.GetValueOrDefault(i));
+                previousMerges?.GetValueOrDefault(i),referenceStarts);
             if(projected.SilentMerge is {} silentMerge)silentMerges.Add(i,silentMerge);
             result[i]=projected.Actions;issues.AddRange(projected.Issues);unresolved.AddRange(projected.Unresolved);
             visitIssues.AddRange(projected.Issues.Select(issue=>(i,issue)));

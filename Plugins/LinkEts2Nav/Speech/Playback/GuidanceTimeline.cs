@@ -24,6 +24,12 @@ public sealed class GuidanceTimeline
         if(plan.CoordinateFrame is not null&&sources.TryGetValue(plan.Source,out var previous)
             &&previous.CoordinateFrame==plan.CoordinateFrame&&plan.PlayerAlongMeters>=previous.PlayerAlongMeters)
         {
+            if(plan.PreservesFinalizedNavigation)
+            {
+                var observedEnds=previous.Sequences.Where(sequence=>sequence.Ended).ToDictionary(sequence=>sequence.Id);
+                if(observedEnds.Count>0)
+                    plan=plan with{Sequences=plan.Sequences.Select(sequence=>observedEnds.GetValueOrDefault(sequence.Id)??sequence).ToArray()};
+            }
             var current=plan.Sequences.Select(s=>s.Id).ToHashSet(StringComparer.Ordinal);
             var deferred=plan.DeferredEventIds.ToHashSet(StringComparer.Ordinal);
             var unplanned=plan.UnplannedActionIds.ToHashSet(StringComparer.Ordinal);

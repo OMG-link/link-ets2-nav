@@ -90,6 +90,42 @@ public sealed class ThenBoundaryTests
         Assert.Contains(allReady.Triggers,trigger=>trigger.EventId.StartsWith("goal@"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ContinueFinalizesAWaitingPlanFromOnlyNewEvidence(bool nextActionPublished)
+    {
+        var a=Turn("a",ManeuverKind.TurnRight,200,220) with{UseJunctionOrdinal=true};
+        var straight=Turn("straight",ManeuverKind.Straight,130,140) with{StraightExitSides=NavigationSide.Right};
+        var b=Turn("b",ManeuverKind.TurnLeft,340,360);
+        var c=Turn("c",ManeuverKind.TurnRight,410,425);
+        var planner=new NavigationEventPlanner();
+        var scheduler=new SpeechTriggerScheduler();
+        var initial=planner.Build("session","route",Now,0,[straight,a,b],true,false,false,scheduler,"frame",
+            sdkRouteGeneration:1,confirmedRouteEndAlong:390);
+        var original=Assert.Single(initial.Sequences,sequence=>sequence.Id.StartsWith("a@")&&!sequence.Id.Contains(":through:"));
+        var assist=Assert.Single(initial.Sequences,sequence=>sequence.Id.Contains(":through:"));
+        Assert.Equal(NavigationBriefingReason.WaitingForCombination,
+            Assert.Single(initial.ActionPlanning,action=>action.EventId.StartsWith("b@")).Reason);
+
+        GuidanceSourcePlan Continue(NavigationManeuver[] delta,double end)
+            =>planner.Continue("session","route",Now,0,delta,true,false,scheduler,"frame",null,null,1,[],[],end,false);
+        var shorter=Continue([],115);
+        Assert.Empty(planner.RebuiltSpeechActionIds);
+        Assert.Same(original,Assert.Single(shorter.Sequences,sequence=>sequence.Id==original.Id));
+        Assert.Same(assist,Assert.Single(shorter.Sequences,sequence=>sequence.Id==assist.Id));
+        var stillWaiting=Continue([],450);
+        Assert.DoesNotContain(stillWaiting.Events,item=>item.Id.StartsWith("b@"));
+
+        var ready=nextActionPublished?Continue([c],425):Continue([],460);
+        Assert.Same(original,Assert.Single(ready.Sequences,sequence=>sequence.Id==original.Id));
+        Assert.Same(assist,Assert.Single(ready.Sequences,sequence=>sequence.Id==assist.Id));
+        var execution=Assert.Single(ready.Triggers,trigger=>trigger.EventId.StartsWith("b@")&&trigger.Kind==SpeechTriggerKind.Execution);
+        string single=NavigationPrompts.Execute(b.Kind);
+        Assert.Equal(nextActionPublished?NavigationPrompts.Then(single,c.Kind,70):single,execution.Text);
+        Assert.StartsWith("b@",Assert.Single(planner.RebuiltSpeechActionIds));
+    }
+
     [Fact]
     public void AReadyLaterActionCannotPassAnEarlierIncompletePlan()
     {

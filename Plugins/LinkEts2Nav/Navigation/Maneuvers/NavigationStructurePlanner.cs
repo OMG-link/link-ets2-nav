@@ -33,6 +33,7 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
     public NavigationStructurePlan Build(IReadOnlyList<RouteEdge> route,RouteSnapshot sdkRoute,NearbyMapSnapshot nearby,RoadPathSource paths,LaneNavigationPlan? lanes,IReadOnlyList<int> sourceNodeIndices,AuxiliaryLaneIndex? auxiliaries=null,long firstNodeOrdinal=0,
         NavigationStructurePlan? previous=null,int firstChangedVisit=0,HashSet<int>? recheckVisits=null,IReadOnlyList<double>? referenceStarts=null)
     {
+        var starts=referenceStarts??RouteGeometry.Stations(route);
         if(previous is not null)
         {
             foreach(var range in previous.RoundaboutRanges)
@@ -62,14 +63,14 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
         }
         var ranges=RoundaboutRouteAdapter.Build(route,nearby.RoadStructures,sourceNodeIndices,firstNodeOrdinal,
             uid=>nearby.Map.Nodes.TryGetValue(uid,out var node)&&node is TruckLib.ScsMap.Node?node.Position:null,
-            firstChangedVisit,previous?.RoundaboutRanges,referenceStarts,recheckVisits);
+            firstChangedVisit,previous?.RoundaboutRanges,starts,recheckVisits);
         double startAlong=Station(firstChangedVisit);
         bool Rebuilt(int visit)=>visit>=firstChangedVisit&&(recheckVisits is null||recheckVisits.Contains(visit));
         var earlier=previous?.NativeActions.Where(item=>!Rebuilt(item.Visit)&&item.Visit<route.Count).ToArray()??[];
         detector.MissingConnection=paths.DescribeMissingConnection;
         if(nearby.Components is {} components)detector.Components.UseIndex(paths.GetNavigationGraph(),components);
         detector.FindSequence(route,0,paths.GetNavigationGraph(),out double confirmedUntil,out bool unresolvedJoin,
-            out double firstUnresolvedJoinAlong,lanes,ranges,firstChangedVisit,startAlong,recheckVisits,previous?.SilentMerges);
+            out double firstUnresolvedJoinAlong,lanes,ranges,firstChangedVisit,recheckVisits,previous?.SilentMerges,starts);
         var nativeActions=earlier.Concat(detector.VisitActions).ToArray();
         IReadOnlyList<NavigationManeuver> upcoming=nativeActions.Select(item=>item.Action).OrderBy(action=>action.DistanceMeters).ToArray();
         if(route is RouteComponent confirmed && NavigationDestination.Find(sdkRoute,confirmed,0) is {} destination)
@@ -129,6 +130,6 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
             UnresolvedSpans=unresolved,OrdinaryUnresolvedSpans=ordinary
         };
 
-        double Station(int visit)=>referenceStarts?[visit]??route.Take(visit).Sum(RouteGeometry.Length);
+        double Station(int visit)=>starts[visit];
     }
 }

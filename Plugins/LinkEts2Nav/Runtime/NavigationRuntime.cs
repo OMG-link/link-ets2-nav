@@ -63,6 +63,8 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
     internal GuidanceCoordinator Coordinator { get; } = guidance ?? GuidanceCoordinator.ForAnalysis(speech);
     private string? planningSession;
     private readonly NavigationEventPlanner eventPlanner=new();
+    private readonly Dictionary<(string Id,long Ordinal),NavigationManeuver> handedOffActions=[];
+    internal IReadOnlyList<string> HandedOffSpeechActionIds { get; private set; }=[];
     private readonly NavigationRouteProgress progress=new();
     private readonly EnvironmentPreviewPlanner cityPlanner=new();
     private readonly EnvironmentPreviewPlanner narrowPlanner=new();
@@ -138,6 +140,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             Coordinator.ObservePassage("navigation",entered,now);
         bool mapChanged=mapIdentity is null||!mapIdentity.Matches(nearby);
         RebuiltSpeechActionIds=[];
+        HandedOffSpeechActionIds=[];
         rebuiltReferences.Clear();
         using var oldPaths=mapChanged?paths:null;
         if(mapChanged)
@@ -362,15 +365,22 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             // A newly proven toll crossing constrains the next action just like a junction exit.
             double? initialEnd=componentEnd is {} end?routeOrigin+end:null;
             bool tail=!yardApproach&&(progressFrame.LastActionEnd??0)<progressFrame.ContinuationEnd;
-            Coordinator.Publish(eventPlanner.Build(data.SessionId,routeRevision,vehicle.ReceivedAt,
-                playerAlong,progressFrame.PlannedActions,true,false,tail,Coordinator.Scheduler,progressFrame.CoordinateFrame,initialEnd,
-                false,routeOrigin+progressFrame.ContinuationEnd,stable.ContinuityGeneration,
-                passageConstraints: tolls,unresolvedSpans:structure.UnresolvedSpans
-                    .Select(span=>span with{StartMeters=routeOrigin+span.StartMeters,EndMeters=routeOrigin+span.EndMeters}).ToArray(),
-                confirmedRouteEndAlong:routeOrigin+reference.Starts[^1],
-                routeEndKnown:structure.Actions.Any(action=>action.Kind is ManeuverKind.Destination or ManeuverKind.BoardFerry),
-                reconcileFrom:structuralUpdate && publishedStructure is not null && structure.RebuiltVisits.Count>0
-                    ?routeOrigin+reference.Starts[structure.RebuiltVisits[0]]:null));
+            var coordinates=progressFrame.CoordinateFrame;
+            long generation=stable.ContinuityGeneration;
+            bool continuing=eventPlanner.CanContinue(data.SessionId,coordinates,generation);
+            if(!continuing)handedOffActions.Clear();
+            var changes=SpeechActions(progressFrame.PlannedActions,reference,along.Value,playerAlong,stable.FirstNodeOrdinal,continuing);
+            HandedOffSpeechActionIds=changes.Select(action=>action.Id).ToArray();
+            var spans=structure.UnresolvedSpans.Select(span=>span with
+                {StartMeters=routeOrigin+span.StartMeters,EndMeters=routeOrigin+span.EndMeters}).ToArray();
+            double continuationEnd=routeOrigin+progressFrame.ContinuationEnd, routeEnd=routeOrigin+reference.Starts[^1];
+            bool endKnown=structure.Actions.Any(action=>action.Kind is ManeuverKind.Destination or ManeuverKind.BoardFerry);
+            var plan=continuing
+                ?eventPlanner.Continue(data.SessionId,routeRevision,vehicle.ReceivedAt,playerAlong,changes,true,tail,
+                    Coordinator.Scheduler,coordinates,initialEnd,continuationEnd,generation,tolls,spans,routeEnd,endKnown)
+                :eventPlanner.Build(data.SessionId,routeRevision,vehicle.ReceivedAt,playerAlong,changes,true,false,tail,
+                    Coordinator.Scheduler,coordinates,initialEnd,false,continuationEnd,generation,tolls,spans,routeEnd,endKnown);
+            Coordinator.Publish(plan);
             RebuiltSpeechActionIds=eventPlanner.RebuiltSpeechActionIds;
             publishedTollExits = tollExits;
             EventPlanBuildCount++;
@@ -536,6 +546,42 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         routePlanVersion = Coordinator.RoutePlanVersion;
     }
 
+    private IReadOnlyList<NavigationManeuver> SpeechActions(IReadOnlyList<NavigationManeuver> actions,
+        RouteReferenceStructure reference,double along,double playerAlong,long firstNodeOrdinal,bool continuing)
+    {
+        var route=(RouteComponent)reference.Route;
+        var changes=new List<NavigationManeuver>();
+        foreach(var original in actions)
+        {
+            double entry=along+(original.EntryDistanceMeters??original.DistanceMeters);
+            int low=0,high=route.Count-1;
+            while(low<high)
+            {
+                int middle=(low+high+1)/2;
+                if(reference.Starts[middle]<=entry+.0001)low=middle;
+                else high=middle-1;
+            }
+            long ordinal=firstNodeOrdinal+route.SourceNodeIndices[low];
+            var action=original with{PlanningVisitOrdinal=ordinal};
+            if(continuing&&eventPlanner.IsFinalized(action))continue;
+            double? Station(double? meters)=>meters is {} value?Math.Round(playerAlong+value,6):null;
+            var evidence=action with
+            {
+                DistanceMeters=Station(action.DistanceMeters)!.Value,EntryDistanceMeters=Station(action.EntryDistanceMeters),
+                EndDistanceMeters=Station(action.EndDistanceMeters),SpeechSequenceStartDistanceMeters=Station(action.SpeechSequenceStartDistanceMeters),
+                ApproachInterval=action.ApproachInterval is {} interval
+                    ?new(Station(interval.StartMeters)!.Value,Station(interval.EndMeters)!.Value):null
+            };
+            var key=(action.Id,ordinal);
+            if(!handedOffActions.TryGetValue(key,out var previous)||evidence!=previous)
+            {
+                handedOffActions[key]=evidence;
+                changes.Add(action);
+            }
+        }
+        return changes;
+    }
+
     private void ResetRoutePlanning()
     {
         tollApproach.Reset();
@@ -546,7 +592,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         ferryProgress.Reset();
         cameraCoordinateFrame=null;cameraOrigin=0;unavoidableOrigin=0;
         citySignData=null;cityRoute=null;cityPlanVisit=-1;cityConfirmedUntilVisit=0;
-        planningSession=null;eventPlanner.Reset();progress.Reset();narrowPlanner.Reset();cityPlanner.Reset();cityEntries.Reset();citySession=null;cityFrame=null;
+        planningSession=null;handedOffActions.Clear();eventPlanner.Reset();progress.Reset();narrowPlanner.Reset();cityPlanner.Reset();cityEntries.Reset();citySession=null;cityFrame=null;
         structures.Clear();publishedStructure=null;publishedGeneration=-1;mapIdentity=null;structureFirstNodeOrdinal=0;
         connectionFailureSignature=null;
         map = null;

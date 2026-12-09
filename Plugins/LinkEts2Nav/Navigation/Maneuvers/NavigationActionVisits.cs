@@ -23,6 +23,7 @@ internal sealed class NavigationActionVisit(NavigationManeuver maneuver, string 
     public int? JunctionOrdinal;
     public int Generation;
     public bool BoundaryOnly;
+    internal bool Finalized;
     internal NavigationManeuver Wording => Maneuver with{DistanceMeters=0,EndDistanceMeters=null,EntryDistanceMeters=null,
         EntryId="",ExitId="",ApproachInterval=null,SpeechSequenceStartDistanceMeters=null};
 }
@@ -42,7 +43,7 @@ internal sealed class NavigationActionVisits
     public NavigationActionVisit[] Align(double playerAlong, IReadOnlyList<NavigationManeuver> maneuvers,
         bool replaceRoute, long? sdkRouteGeneration, string source, SpeechTriggerScheduler scheduler,
         HashSet<string> replacedSequences, IReadOnlyList<NavigationManeuver> passageConstraints,
-        double? reconcileFrom=null,double? reconcileThrough=null)
+        bool continuing=false)
     {
         // The retained physical entrance anchors one visit even after the SDK
         // truncates its route prefix or selects a different exit. Distinct later
@@ -78,10 +79,14 @@ internal sealed class NavigationActionVisits
                 // Match existing occurrences by their nearest route position when
                 // a prefix is trimmed; never overwrite another visit in this batch.
                 var used=inputs.Select(p=>p.Key).ToHashSet(StringComparer.Ordinal);
-                var existing=actions.Where(p=>p.Value.Maneuver.Id==m.Id&&!used.Contains(p.Key))
+                var existing=actions.Where(p=>p.Value.Maneuver.Id==m.Id&&!used.Contains(p.Key)
+                    &&(m.PlanningVisitOrdinal is {} ordinal?p.Value.Maneuver.PlanningVisitOrdinal==ordinal
+                        :!continuing||Math.Abs(p.Value.Along-(playerAlong+m.DistanceMeters))<=.001))
                     .OrderBy(p=>Math.Abs(p.Value.Along-(playerAlong+m.DistanceMeters))).FirstOrDefault();
                 if(existing.Value is not null)key=existing.Key;
-                else if(used.Contains(key))key+=":occurrence:"+inputs.Count(p=>p.Maneuver.Id==m.Id);
+                else if(used.Contains(key)||m.PlanningVisitOrdinal.HasValue&&actions.ContainsKey(key))
+                    key+=":occurrence:"+(m.PlanningVisitOrdinal?.ToString(CultureInfo.InvariantCulture)
+                        ??inputs.Count(p=>p.Maneuver.Id==m.Id).ToString(CultureInfo.InvariantCulture));
             }
             inputs.Add((m,key,start,sdkVisit));
         }
@@ -89,14 +94,6 @@ internal sealed class NavigationActionVisits
         if(replaceRoute)
             foreach(var key in actions.Where(p=>p.Value.Along>playerAlong&&!incoming.Contains(p.Key)).Select(p=>p.Key).ToArray())
                 actions.Remove(key);
-        var withdrawn=new HashSet<string>(StringComparer.Ordinal);
-        if(reconcileFrom is {} from&&reconcileThrough is {} through)
-            foreach(var (key,previous) in actions.Where(pair=>pair.Value.Along>=Math.Max(playerAlong,from)-.0001
-                &&pair.Value.Along<through&&!incoming.Contains(pair.Key)).ToArray())
-            {
-                withdrawn.Add(SequenceId(previous));
-                actions.Remove(key);
-            }
         foreach(var (m,key,start,sdkVisit) in inputs)
         {
             if(!actions.TryGetValue(key,out var state))
@@ -107,6 +104,7 @@ internal sealed class NavigationActionVisits
                 int generation=state.Generation+1;
                 actions[key]=state=new(m,key+"@"+generation+FrameSuffix(),playerAlong+m.DistanceMeters,playerAlong){Generation=generation};
             }
+            if(continuing&&state.Finalized)continue;
             state.Maneuver=m;
             state.BoundaryOnly=constraintIds.Contains(m.Id);
             state.SequenceStartAlong=start;
@@ -120,15 +118,13 @@ internal sealed class NavigationActionVisits
             {
                 if(start is null)state.EndAlong = playerAlong+end;
                 else foreach(var member in actions.Values.Where(p=>p.Maneuver.SpeechSequenceId==m.SpeechSequenceId
-                    && (sdkVisit.HasValue?p.SdkRouteGeneration==sdkVisit:p.SequenceStartAlong==start)))
+                    && (sdkVisit.HasValue?p.SdkRouteGeneration==sdkVisit:p.SequenceStartAlong==start)&&(!continuing||!p.Finalized)))
                     member.EndAlong=playerAlong+end;
             }
         }
-        foreach(string id in withdrawn)
-            if(!actions.Values.Any(visit=>SequenceId(visit)==id))replacedSequences.Add(id);
         var confirmedThrough=inputs.Where(input=>input.Maneuver.IsMainRoadContinuation)
             .Select(input=>actions[input.Key]).ToLookup(visit=>visit.Maneuver.EntryId);
-        foreach(var prior in actions.Values.Where(visit=>visit.Maneuver.Kind==ManeuverKind.ChooseLanes))
+        foreach(var prior in actions.Values.Where(visit=>visit.Maneuver.Kind==ManeuverKind.ChooseLanes&&(!continuing||!visit.Finalized)))
         {
             var old=prior.Maneuver;
             if(confirmedThrough[old.EntryId].Any(through=>through.Maneuver.ExitId==old.ExitId

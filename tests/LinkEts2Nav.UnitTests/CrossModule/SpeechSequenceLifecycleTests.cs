@@ -8,6 +8,63 @@ public sealed partial class SpeechSequenceLifecycleTests
     [Trait("Group", "CrossModule")]
     [Trait("Interface", "ManeuverPlayback")]
     [Fact]
+    public async Task EmptyAndPartialMapIncrementsKeepTurnAndStraightAssistQueuedUntilTheirOwnEnds()
+    {
+        await using var playback=new GuidancePlaybackManager(null,new IncrementPlayer(),()=>null,
+            cancellationToken:TestContext.Current.CancellationToken);
+        var guidance=new GuidanceCoordinator(playback:playback);
+        var planner=new NavigationEventPlanner();
+        var turn=new NavigationManeuver("kept-turn",ManeuverKind.TurnRight,200,"a","b")
+            {EndDistanceMeters=220,JunctionId="kept-turn",UseJunctionOrdinal=true};
+        var straight=new NavigationManeuver("kept-straight",ManeuverKind.Straight,130,"b","c")
+            {EndDistanceMeters=140,JunctionId="kept-straight",StraightExitSides=NavigationSide.Right};
+        GuidanceSourcePlan Plan()=>Assert.Single(guidance.Timeline.Sources,source=>source.Source=="navigation");
+        void Tick(double along)
+        {
+            var frame=new GameDataSnapshot(new(0,0,along,.5,10,500,true,false,1,Now),RouteSnapshot.Parse([],Now),
+                RouteAvailability.None,"s",true);
+            guidance.UpdateProgress("navigation","s",along,Now,true);
+            guidance.Tick(frame,Now);
+        }
+        guidance.Publish(planner.Build("s","r",Now,0,[straight,turn],true,false,false,guidance.Scheduler,"frame",
+            sdkRouteGeneration:1,confirmedRouteEndAlong:400));
+        Tick(0);
+        Tick(112);
+        var preserved=playback.Pending.Where(item=>item.EventId.StartsWith("kept-turn@")).ToArray();
+        Assert.Equal(2,preserved.Length);
+        var prepared=guidance.Scheduler.PreparationPoints(guidance.Timeline,Now)
+            .Where(item=>item.Trigger.EventId.StartsWith("kept-turn@")).Select(item=>item.Trigger.Id).ToArray();
+        Assert.NotEmpty(prepared);
+        var turnSeries=Assert.Single(Plan().Sequences,sequence=>sequence.Id.StartsWith("kept-turn@")&&!sequence.Id.Contains(":through:"));
+        var straightSeries=Assert.Single(Plan().Sequences,sequence=>sequence.Id.Contains(":through:"));
+
+        void Update(NavigationManeuver[] delta,double end)
+            =>guidance.Publish(planner.Continue("s","r",Now,112,delta,true,false,guidance.Scheduler,
+                "frame",null,null,1,[],[],end,false));
+        Update([],115);
+        var newStraight=straight with{Id="other",JunctionId="other",DistanceMeters=180,EndDistanceMeters=200};
+        Update([newStraight],340);
+        Assert.Same(turnSeries,Assert.Single(Plan().Sequences,sequence=>sequence.Id==turnSeries.Id));
+        Assert.Same(straightSeries,Assert.Single(Plan().Sequences,sequence=>sequence.Id==straightSeries.Id));
+        Assert.Equal(preserved,playback.Pending.Where(item=>item.EventId.StartsWith("kept-turn@")));
+        Assert.Equal(prepared,guidance.Scheduler.PreparationPoints(guidance.Timeline,Now)
+            .Where(item=>item.Trigger.EventId.StartsWith("kept-turn@")).Select(item=>item.Trigger.Id));
+
+        Tick(141);
+        Assert.DoesNotContain(playback.Pending,item=>item.SequenceId==straightSeries.Id);
+        Assert.Contains(playback.Pending,item=>item.SequenceId==turnSeries.Id);
+        Tick(221);
+        Assert.DoesNotContain(playback.Pending,item=>item.SequenceId==turnSeries.Id);
+    }
+
+    private sealed class IncrementPlayer : IGuidanceAudioPlayer
+    {
+        public Task PlayAsync(string path,CancellationToken token)=>Task.CompletedTask;
+    }
+
+    [Trait("Group", "CrossModule")]
+    [Trait("Interface", "ManeuverPlayback")]
+    [Fact]
     public void UnknownEndRemainsUnpublishedUntilThePhysicalBoundaryIsKnown()
     {
         var t=new GuidanceTimeline();var s=new SpeechTriggerScheduler();var p=new NavigationEventPlanner();

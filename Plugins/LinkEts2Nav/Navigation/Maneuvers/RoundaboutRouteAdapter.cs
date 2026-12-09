@@ -69,6 +69,7 @@ public static class RoundaboutRouteAdapter
         RoundaboutRouteRange Range(int? exitNumber, IReadOnlyList<(int Number,double AlongMeters)> passed, double? departure)
         {
             var actions=BuildActions(ring.Id,sourceNodeIndex,route[first],route[last],startMeters,endMeters,exitNumber,passed,departure,startsInside);
+            if(endsInside)actions=actions.Select(action=>action with{ProvisionalPassage=true}).ToArray();
             return new(ring.Id,first,last+1,startMeters,endMeters,actions){StartsInside=startsInside,EndsInside=endsInside};
         }
         if(endsInside)return Range(null,[],null);

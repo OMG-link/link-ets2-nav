@@ -17,15 +17,14 @@ public static class ComponentManeuverProjection
     /// <summary>Direction-bearing actions require the actual selected lane outcome. Main and Natural actions do not consume a turn.</summary>
     public static ComponentManeuverProjectionResult Build(IReadOnlyList<RouteEdge> route,int visit,
         IReadOnlyList<ComponentPassageContinuity> entryFacts,IReadOnlyList<ComponentPassageContinuity> exitFacts,PrefabLanePath? selectedPath=null)
-        =>Build(route,visit,entryFacts,exitFacts,selectedPath,null);
+        =>Build(route,visit,entryFacts,exitFacts,selectedPath,null,RouteGeometry.Stations(route));
 
     internal static ComponentManeuverProjectionResult Build(IReadOnlyList<RouteEdge> route,int visit,
         IReadOnlyList<ComponentPassageContinuity> entryFacts,IReadOnlyList<ComponentPassageContinuity> exitFacts,
-        PrefabLanePath? selectedPath,ConfirmedSilentMerge? previousMerge)
+        PrefabLanePath? selectedPath,ConfirmedSilentMerge? previousMerge,IReadOnlyList<double> referenceStarts)
     {
         ConfirmedSilentMerge? silentMerge=null;
         var actions=new List<NavigationManeuver>();var issues=new List<MapQueryIssue>();var unresolved=new List<NavigationUnresolvedSpan>();
-        var offsets=new double[route.Count+1];for(int i=0;i<route.Count;i++)offsets[i+1]=offsets[i]+RouteGeometry.Length(route[i]);
         var edge=route[visit];
         bool Selected(ComponentPassageContinuity fact)=>fact.EdgeId==edge.Id&&fact.EntryNodeUid==edge.StartNodeUid&&fact.ExitNodeUid==edge.EndNodeUid;
         var selectedOutlet=exitFacts.FirstOrDefault(Selected);
@@ -34,11 +33,11 @@ public static class ComponentManeuverProjection
             ?exitFacts.Where(fact=>fact.PrefabUid==selectedOutlet.PrefabUid&&fact.EntryNodeUid==edge.StartNodeUid) : [];
         var arrivals=entryFacts.Where(Selected).ToArray();
         var departures=exitFacts.Where(Selected).ToArray();
-        if(!WaitFor(arrivals,offsets[visit]))
+        if(!WaitFor(arrivals,referenceStarts[visit]))
             foreach(var fact in arrivals)Add(fact,false);
         double? confirmedMergeEnd=actions.Where(action=>action.AnnouncementMode==NavigationAnnouncementMode.SilentPassage)
             .Select(action=>action.EndDistanceMeters).Max();
-        double exitAction=departures.Select(fact=>Locate(fact.ActionPoint,true)??offsets[visit]).DefaultIfEmpty(offsets[visit]).Min();
+        double exitAction=departures.Select(fact=>Locate(fact.ActionPoint,true)??referenceStarts[visit]).DefaultIfEmpty(referenceStarts[visit]).Min();
         if(!WaitFor(departures.Concat(forkAlternatives).Distinct(),Math.Max(exitAction,confirmedMergeEnd??exitAction)))
             foreach(var fact in departures)Add(fact,true);
         var projected=actions.GroupBy(a=>(Series:a.SpeechSequenceId??a.Id,Start:a.SpeechSequenceStartDistanceMeters))
@@ -55,7 +54,7 @@ public static class ComponentManeuverProjection
                 ??throw new NavigationContractException($"Pending component visit {edge.Id} requires exact missing lookup keys.")).ToArray();
             issues.Add(missing.Length==1?missing[0]:new MissingMapObjects(missing.SelectMany(issue=>issue.Keys),
                 "Component action needs native lookup keys."){QueryAnchor=missing[0].QueryAnchor});
-            unresolved.Add(new(start,Math.Max(start,offsets[visit+1])){NeedsMapObjects=true});
+            unresolved.Add(new(start,Math.Max(start,referenceStarts[visit+1])){NeedsMapObjects=true});
             return true;
         }
 
@@ -64,11 +63,11 @@ public static class ComponentManeuverProjection
             var issue=directionIssue??fact.Issue??new MapQueryFailure(MapQueryFailureKind.UnresolvedReference,reason);
             issues.Add(issue.QueryAnchor is null?issue with{QueryAnchor=edge.Points.FirstOrDefault()}:issue);
             double start=issue is MissingMapObjects
-                ? Math.Max(Locate(fact.ActionPoint,outgoing)??offsets[visit],
+                ? Math.Max(Locate(fact.ActionPoint,outgoing)??referenceStarts[visit],
                     actions.Where(action=>action.AnnouncementMode==NavigationAnnouncementMode.SilentPassage)
-                        .Select(action=>action.EndDistanceMeters).Max()??offsets[visit])
-                : offsets[visit];
-            unresolved.Add(new(start,Math.Max(start,offsets[visit+1])){NeedsMapObjects=issue is MissingMapObjects});
+                        .Select(action=>action.EndDistanceMeters).Max()??referenceStarts[visit])
+                : referenceStarts[visit];
+            unresolved.Add(new(start,Math.Max(start,referenceStarts[visit+1])){NeedsMapObjects=issue is MissingMapObjects});
         }
         void Add(ComponentPassageContinuity fact,bool outgoing)
         {
@@ -79,16 +78,16 @@ public static class ComponentManeuverProjection
                     &&lane.CurveIndices.SequenceEqual(selectedPath.CurveIndices)).LifecycleEnd;
                 string mergeId=$"merge-without-main:{edge.Id}";
                 if(previousMerge is not null&&previousMerge.Boundary==selectedEnd
-                    &&previousMerge.Action.Id==mergeId&&previousMerge.Action.DistanceMeters==offsets[visit])
+                    &&previousMerge.Action.Id==mergeId&&previousMerge.Action.DistanceMeters==referenceStarts[visit])
                     silentMerge=previousMerge;
                 else
                 {
                     if(selectedEnd is null||Locate(selectedEnd,false) is not {} passageEnd)
                         throw new NavigationContractException($"Unprioritized merge {edge.Id} lacks the selected lane's downstream boundary.");
-                    silentMerge=new(selectedEnd,new(mergeId,ManeuverKind.Merge,offsets[visit],edge.Id,edge.Id)
+                    silentMerge=new(selectedEnd,new(mergeId,ManeuverKind.Merge,referenceStarts[visit],edge.Id,edge.Id)
                     {
                         JunctionId=$"prefab:{fact.PrefabUid:X16}",JunctionKind=NavigationJunctionKind.Ramp,
-                        EntryDistanceMeters=offsets[visit],EndDistanceMeters=passageEnd,AnnouncementMode=NavigationAnnouncementMode.SilentPassage
+                        EntryDistanceMeters=referenceStarts[visit],EndDistanceMeters=passageEnd,AnnouncementMode=NavigationAnnouncementMode.SilentPassage
                     });
                 }
                 actions.Add(silentMerge.Action);
@@ -111,7 +110,7 @@ public static class ComponentManeuverProjection
                 if(outgoing&&entryFacts.Any(f=>Selected(f)&&f.Kind==ComponentContinuityKind.Main))return;
                 if(!outgoing&&selectedOutlet is { } outlet&&(outlet.Kind is ComponentContinuityKind.Natural
                     or ComponentContinuityKind.Hard or ComponentContinuityKind.Soft||outlet.HasNaturalAlternative))return;
-                AddPassage(fact,offsets[visit+1]);
+                AddPassage(fact,referenceStarts[visit+1]);
                 return;
             }
             var position=Locate(fact.ActionPoint,outgoing);var end=Locate(fact.LifecycleEnd,outgoing);
@@ -178,10 +177,10 @@ public static class ComponentManeuverProjection
             string? execution=!outgoing&&fact.Kind==ComponentContinuityKind.Hard
                 ?text+"，注意"+(actualTurn!.Side==NavigationSide.Left?"右":"左")+"侧来车":null;
             actions.Add(new(id,kind,position.Value,edge.Id,edge.Id)
-            {JunctionId=$"prefab:{fact.PrefabUid:X16}",JunctionKind=NavigationJunctionKind.Ramp,EntryDistanceMeters=offsets[visit],EndDistanceMeters=end,
+            {JunctionId=$"prefab:{fact.PrefabUid:X16}",JunctionKind=NavigationJunctionKind.Ramp,EntryDistanceMeters=referenceStarts[visit],EndDistanceMeters=end,
                 Instruction=text,ExecutionInstruction=execution,ForkInstruction=fork,ApproachInterval=interval,
                 UseJunctionOrdinal=outgoing && fact.LegalExitCount>=2 && interval is null && kind!=ManeuverKind.Merge,
-                SpeechSequenceId=fact.StructuralConstraintId,SpeechSequenceStartDistanceMeters=fact.StructuralConstraintId is null?null:offsets[visit],
+                SpeechSequenceId=fact.StructuralConstraintId,SpeechSequenceStartDistanceMeters=fact.StructuralConstraintId is null?null:referenceStarts[visit],
                 HasSeparateApproachRoad=visit>0&&NativeLaneGraph.Prefab(route[visit-1]) is null});
         }
         // Only a direction-bearing action requires a selected lane. Natural
@@ -205,11 +204,11 @@ public static class ComponentManeuverProjection
             // it does not turn an unfinished side query into unsupported input.
             var sideQuery=JunctionExitSides.OtherSides(exitFacts,fact.PrefabUid,edge.StartNodeUid,edge.EndNodeUid);
             issues.AddRange(sideQuery.Issues);
-            if(sideQuery.Issues.Count>0)unresolved.Add(new(offsets[visit],offsets[visit+1])
+            if(sideQuery.Issues.Count>0)unresolved.Add(new(referenceStarts[visit],referenceStarts[visit+1])
                 {NeedsMapObjects=sideQuery.Issues.Any(issue=>issue is MissingMapObjects)});
-            actions.Add(new($"component:{fact.EdgeId}:through",ManeuverKind.Straight,offsets[visit],edge.Id,edge.Id)
+            actions.Add(new($"component:{fact.EdgeId}:through",ManeuverKind.Straight,referenceStarts[visit],edge.Id,edge.Id)
             {JunctionId=$"prefab:{fact.PrefabUid:X16}",JunctionKind=NavigationJunctionKind.Ramp,
-                EntryDistanceMeters=offsets[visit],EndDistanceMeters=end,IsMainRoadContinuation=true,
+                EntryDistanceMeters=referenceStarts[visit],EndDistanceMeters=end,IsMainRoadContinuation=true,
                 // fact may describe the entrance. The reference lane orders must
                 // instead belong to this route visit's selected outlet.
                 StraightExitSides=sideQuery.Sides});
@@ -237,11 +236,11 @@ public static class ComponentManeuverProjection
             {
                 if(route[i].Id==boundary.EdgeId&&route[i].StartNodeUid==boundary.StartNodeUid&&route[i].EndNodeUid==boundary.EndNodeUid)
                 {
-                    if(boundary.Interface==ComponentBoundaryInterface.Start)return offsets[i];
-                    if(boundary.Interface==ComponentBoundaryInterface.End)return offsets[i+1];
-                    double length=RouteGeometry.Length(route[i]);
+                    if(boundary.Interface==ComponentBoundaryInterface.Start)return referenceStarts[i];
+                    if(boundary.Interface==ComponentBoundaryInterface.End)return referenceStarts[i+1];
+                    double length=referenceStarts[i+1]-referenceStarts[i];
                     if(boundary.OffsetMeters<-.001||boundary.OffsetMeters>length+.001)return null;
-                    return offsets[i]+Math.Clamp(boundary.OffsetMeters,0,length);
+                    return referenceStarts[i]+Math.Clamp(boundary.OffsetMeters,0,length);
                 }
                 // Only builder-proven interface endpoints may alias another
                 // passage of the same prefab. An internal point's shared end
@@ -249,8 +248,8 @@ public static class ComponentManeuverProjection
                 if(boundary.InterfaceNodeUid is {} node&&Owner(boundary.EdgeId) is {} owner
                     &&NativeLaneGraph.Prefab(route[i])==owner)
                 {
-                    if(boundary.Interface==ComponentBoundaryInterface.Start&&route[i].StartNodeUid==node)return offsets[i];
-                    if(boundary.Interface==ComponentBoundaryInterface.End&&route[i].EndNodeUid==node)return offsets[i+1];
+                    if(boundary.Interface==ComponentBoundaryInterface.Start&&route[i].StartNodeUid==node)return referenceStarts[i];
+                    if(boundary.Interface==ComponentBoundaryInterface.End&&route[i].EndNodeUid==node)return referenceStarts[i+1];
                 }
             }
             return null;

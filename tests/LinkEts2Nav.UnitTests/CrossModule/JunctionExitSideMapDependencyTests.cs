@@ -103,7 +103,7 @@ public sealed class JunctionExitSideMapDependencyTests
         Assert.True(Assert.Single(pending.Unresolved).NeedsMapObjects);
 
         var ready=ComponentManeuverProjection.Build([selected],0,[entry],
-            [exit,otherExit with{Kind=ComponentContinuityKind.Main,Issue=null}],selected.LanePaths[0],pending.SilentMerge);
+            [exit,otherExit with{Kind=ComponentContinuityKind.Main,Issue=null}],selected.LanePaths[0],pending.SilentMerge,RouteGeometry.Stations([selected]));
         Assert.Empty(ready.Issues);
         Assert.Same(merge,ready.Actions[0]);
         var outlet=Assert.Single(ready.Actions,action=>action.Kind==ManeuverKind.ChooseLanes);

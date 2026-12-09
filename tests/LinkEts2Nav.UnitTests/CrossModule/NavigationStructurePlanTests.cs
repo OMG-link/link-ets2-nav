@@ -12,6 +12,7 @@ public sealed partial class NavigationStructurePlanTests
     [Trait("Group", "CrossModule")]
     [Trait("Interface", "MapPublicationRouteQuery")]
     [Trait("Interface", "RouteManeuverPlanning")]
+    [Trait("Interface", "ManeuverPlayback")]
     [Fact]
     public void PublishedTailWaitsForTheExactMissingBridgeBeforePlanningMoreActions()
     {
@@ -102,6 +103,7 @@ public sealed partial class NavigationStructurePlanTests
         Assert.Equal(referenceBuilds+2,runtime.ReferenceBuildCount);
         Assert.Equal([3,4],runtime.RebuiltReferenceVisits);
         Assert.DoesNotContain(runtime.RebuiltSpeechActionIds,id=>id.StartsWith("prefab:A0:",StringComparison.Ordinal));
+        Assert.DoesNotContain(runtime.HandedOffSpeechActionIds,id=>id.StartsWith("prefab:A0:",StringComparison.Ordinal));
         Assert.Same(finalized,Assert.Single(Plan().Sequences,sequence=>sequence.Id==finalized.Id));
         Assert.Equal(TriggerDisposition.Queued,guidance.Scheduler.Disposition("navigation",spoken.TriggerId));
         var actions=Assert.Single(guidance.Timeline.Sources,s=>s.Source=="navigation").ActionPlanning;
@@ -117,7 +119,8 @@ public sealed partial class NavigationStructurePlanTests
         Assert.Equal(referenceBuilds+3,runtime.ReferenceBuildCount);
         Assert.Equal([4],runtime.RebuiltReferenceVisits);
         var newTail=Assert.Single(Plan().ActionPlanning,action=>action.EventId==oldTail.EventId);
-        Assert.NotEqual(oldTail.ExitAlong,newTail.ExitAlong);
+        Assert.Equal(oldTail.ExitAlong,newTail.ExitAlong);
+        Assert.DoesNotContain(runtime.HandedOffSpeechActionIds,id=>id.StartsWith("prefab:A2:",StringComparison.Ordinal));
         Assert.Contains(queued,item=>item.EventId.StartsWith("prefab:A2:",StringComparison.Ordinal));
         Tick(changed,77,197);
         Assert.Contains(queued,item=>item.EventId.StartsWith("prefab:A2:",StringComparison.Ordinal)
@@ -279,6 +282,51 @@ public sealed partial class NavigationStructurePlanTests
         Assert.DoesNotContain(queued, q => q.Text.Contains("右转"));
         Assert.Equal(2, runtime.StructureBuildCount);
         Assert.Equal(2, runtime.EventPlanBuildCount);
+    }
+
+    [Trait("Group", "CrossModule")]
+    [Trait("Interface", "RouteManeuverPlanning")]
+    [Trait("Interface", "ManeuverPlayback")]
+    [Fact]
+    public void SameTurnSurvivesMapShorteningButIsRebuiltForAChangedSdkGoal()
+    {
+        var scene=Scene();
+        var map=scene.Scene.Map;
+        var exit=map.MapItems.Values.OfType<Road>().Single(road=>road.ForwardNode.Uid==scene.Route.ConfirmedGoalUid);
+        var extension=exit.Append(new(-900,0,730));
+        var missing=new TruckLib.ScsMap.Map();
+        foreach(var item in map.MapItems.Where(pair=>pair.Key!=exit.Uid))missing.MapItems.Add(item.Key,item.Value);
+        foreach(var node in map.Nodes)missing.Nodes.Add(node.Key,node.Value);
+
+        var guidance=new GuidanceCoordinator();
+        using var runtime=new NavigationRuntime(guidance:guidance);
+        var stable=NavigationRouteState.Empty.Accept(scene.Route);
+        SpeechSequence Drive(NearbyMapSnapshot window)
+        {
+            var data=Data(stable.CurrentSnapshot,250,Now) with{NavigationRoute=stable};
+            guidance.Observe(data,Now,processJourney:false);
+            runtime.Process(data,window,Now);
+            guidance.Tick(data,Now);
+            var plan=Assert.Single(guidance.Timeline.Sources,source=>source.Source=="navigation");
+            return Assert.Single(plan.Sequences,sequence=>sequence.Id.StartsWith("prefab:ABC:",StringComparison.Ordinal));
+        }
+
+        var original=Drive(scene.Scene);
+        var consumed=Assert.Single(original.Triggers,trigger=>trigger.Kind==SpeechTriggerKind.Overview);
+        Assert.True(guidance.Scheduler.IsConsumed("navigation",consumed.Id));
+        long oldVersion=guidance.RoutePlanVersion;
+        Assert.Same(original,Drive(scene.Scene with{Map=missing}));
+        Assert.Equal(oldVersion,guidance.RoutePlanVersion);
+        Assert.Empty(runtime.HandedOffSpeechActionIds);
+
+        var extended=scene.Route.Nodes.Select((node,index)=>index==scene.Route.Nodes.Count-1
+            ?node with{DistanceToEndMeters=300}:node);
+        stable=stable.Accept(RouteSnapshot.Parse(extended.Append(new(extension.ForwardNode.Uid,0,0)),Now));
+        var rebuilt=Drive(scene.Scene);
+        Assert.True(guidance.RoutePlanVersion>oldVersion);
+        Assert.NotEqual(original.Id,rebuilt.Id);
+        Assert.False(guidance.Scheduler.IsConsumed("navigation",consumed.Id));
+        Assert.Contains(runtime.HandedOffSpeechActionIds,id=>id.StartsWith("prefab:ABC:",StringComparison.Ordinal));
     }
 
     [Trait("Group", "CrossModule")]

@@ -61,6 +61,8 @@ public sealed record NavigationManeuver(string Id, ManeuverKind Kind, double Dis
     public string? DestinationCompanyName { get; init; }
     public NamedSpeech? PlaceSpeech { get; init; }
     public bool ExecutionOnly { get; init; }
+    internal long? PlanningVisitOrdinal { get; init; }
+    internal bool ProvisionalPassage { get; init; }
     /// <summary>False when an adjacent prefab, rather than an explicit approach road, precedes this decision.</summary>
     public bool HasSeparateApproachRoad { get; init; } = true;
     /// <summary>True when a straight decision explicitly continues the main road.</summary>
@@ -135,14 +137,14 @@ public sealed class NavigationManeuverDetector
         out double firstUnresolvedJoinAlong,LaneNavigationPlan? selectedLanes=null,
         IReadOnlyList<RoundaboutRouteRange>? roundaboutRanges=null)
         =>FindSequence(route,vehicleAlong,graph,out confirmedUntil,out hasUnresolvedJoin,out firstUnresolvedJoinAlong,
-            selectedLanes,roundaboutRanges,0,0,null,null);
+            selectedLanes,roundaboutRanges,0,null,null,null);
 
     internal IReadOnlyList<NavigationManeuver> FindSequence(IReadOnlyList<RouteEdge> route,double vehicleAlong,
         IReadOnlyList<RouteEdge> graph,out double confirmedUntil,out bool hasUnresolvedJoin,out double firstUnresolvedJoinAlong,
-        LaneNavigationPlan? selectedLanes,IReadOnlyList<RoundaboutRouteRange>? roundaboutRanges,int startVisit,double startAlong,
-        IReadOnlySet<int>? recheckVisits,IReadOnlyDictionary<int,ConfirmedSilentMerge>? previousMerges)
+        LaneNavigationPlan? selectedLanes,IReadOnlyList<RoundaboutRouteRange>? roundaboutRanges,int startVisit,
+        IReadOnlySet<int>? recheckVisits,IReadOnlyDictionary<int,ConfirmedSilentMerge>? previousMerges,IReadOnlyList<double>? referenceStarts)
     {
-        confirmedUntil = startAlong;
+        confirmedUntil = referenceStarts?[startVisit]??0;
         hasUnresolvedJoin = false;
         firstUnresolvedJoinAlong = double.PositiveInfinity;
         var unresolvedSpans=new List<NavigationUnresolvedSpan>();UnresolvedSpans=unresolvedSpans;
@@ -158,12 +160,13 @@ public sealed class NavigationManeuverDetector
         ValidateRoundaboutRanges(route,ranges);
         bool InRoundabout(int visit)=>ranges.Any(r=>r.ContainsVisit(visit));
         if (!double.IsFinite(vehicleAlong) || vehicleAlong < 0 || route.Count == 0) return result;
-        if (route.Any(r => !HasPassageGeometry(r))) return result;
-        for (int i = 1; i < route.Count; i++)
+        if (route.Skip(startVisit).Any(r => !HasPassageGeometry(r))) return result;
+        for (int i = Math.Max(1,startVisit); i < route.Count; i++)
             if (!Connected(route[i - 1], route[i])) return result;
+        referenceStarts??=RouteGeometry.Stations(route);
         Index(graph);
         var componentActions=Components.Build(route,graph,selectedLanes,MissingConnection,
-            visit=>InRoundabout(visit)||recheckVisits is not null&&!recheckVisits.Contains(visit),startVisit,previousMerges);
+            visit=>InRoundabout(visit)||recheckVisits is not null&&!recheckVisits.Contains(visit),startVisit,previousMerges,referenceStarts);
         foreach(var issue in Components.Unresolved)
         {hasUnresolvedJoin=true;firstUnresolvedJoinAlong=Math.Min(firstUnresolvedJoinAlong,issue.StartMeters);unresolvedSpans.Add(issue);}
         visitUnresolved.AddRange(Components.VisitUnresolved.Select(item=>(item.Visit,item.Span,false)));
@@ -171,10 +174,9 @@ public sealed class NavigationManeuverDetector
 
         if (route.Count == 1 && PrefabKey(route[0]) is null&&!InRoundabout(0))
         {
-            if (PrefabKey(route[0]) is null) confirmedUntil = Length(route[0]);
+            if (PrefabKey(route[0]) is null) confirmedUntil = referenceStarts[1];
             return result;
         }
-        double offset = startAlong;
         int visit=startVisit;
         for (int i = startVisit; i < route.Count; i++)
         {
@@ -182,16 +184,16 @@ public sealed class NavigationManeuverDetector
             var current = route[i];
             if(recheckVisits is not null&&!recheckVisits.Contains(i))
             {
-                offset+=Length(current);confirmedUntil=offset;continue;
+                confirmedUntil=referenceStarts[i+1];continue;
             }
             if(current.JunctionLaneComponent is not null)current=ResolveJunctionLaneComponent(route,i);
-            double end = offset + Length(current);
+            double offset=referenceStarts[i],end=referenceStarts[i+1];
             if (ranges.FirstOrDefault(r=>r.StartVisitIndex==i) is {} ring)
             {
                 foreach(var action in ring.Actions.Where(a=>a.DistanceMeters>=vehicleAlong).Select(a=>a with
                 {DistanceMeters=a.DistanceMeters-vehicleAlong,EntryDistanceMeters=a.EntryDistanceMeters-vehicleAlong,EndDistanceMeters=a.EndDistanceMeters-vehicleAlong,
                     SpeechSequenceStartDistanceMeters=a.SpeechSequenceStartDistanceMeters-vehicleAlong}))AddAction(action);
-                confirmedUntil=ring.EndMeters;offset=ring.EndMeters;i=ring.EndVisitIndexExclusive-1;continue;
+                confirmedUntil=ring.EndMeters;i=ring.EndVisitIndexExclusive-1;continue;
             }
             var actions=componentActions.GetValueOrDefault(i)??[];
             if (end >= vehicleAlong && current.JunctionLaneDependency is not null)
@@ -201,7 +203,7 @@ public sealed class NavigationManeuverDetector
                 double pendingAt=Math.Max(offset,merges.Select(merge=>merge.EndDistanceMeters).Max()??offset);
                 AddUnresolved(new(pendingAt,Math.Max(pendingAt,end))
                     {NeedsMapObjects=current.JunctionLaneDependency is MissingMapObjects});
-                confirmedUntil=end;offset=end;continue;
+                confirmedUntil=end;continue;
             }
             // A PPD can assign both ends of parallel, straight service lanes to
             // one SDK interface. A U-turn requires the permitted lanes to reverse.
@@ -215,7 +217,7 @@ public sealed class NavigationManeuverDetector
                             UseJunctionOrdinal=current.Junction?.IsAnyJunction==true});
                 else if (end >= vehicleAlong)
                     noActions[i] = JunctionNoActionReason.NativeReturnDoesNotReverseHeading;
-                confirmedUntil=end;offset=end;continue;
+                confirmedUntil=end;continue;
             }
             // Non-crossing components have one authority for roles, lane fate,
             // wording and action/lifetime anchors. Legacy lamps and auxiliary
@@ -223,7 +225,7 @@ public sealed class NavigationManeuverDetector
             if(PrefabKey(current) is not null&&current.Junction?.IsJunction!=true)
             {
                 if(end>=vehicleAlong)AddComponentActions(actions);
-                confirmedUntil=end;offset=end;continue;
+                confirmedUntil=end;continue;
             }
             // A road is known up to its exit even if the choice beyond it is unknown.
             // A prefab requires its connection to be validated before advancing.
@@ -247,7 +249,7 @@ public sealed class NavigationManeuverDetector
                         { hasUnresolvedJoin = true; firstUnresolvedJoinAlong = Math.Min(firstUnresolvedJoinAlong, offset); AddUnresolved(new(offset,end){NeedsMapObjects=current.JoinPriorityDependency is MissingMapObjects}); }
                     }
                     noActions[i] = JunctionNoActionReason.AlreadyEntered;
-                    confirmedUntil = end; offset = end; continue;
+                    confirmedUntil = end;  continue;
                 }
                 if (!connections.Any(g => g[0].EndNodeUid == current.EndNodeUid))
                 {
@@ -273,7 +275,7 @@ public sealed class NavigationManeuverDetector
                             HasSeparateApproachRoad = previous is not null && PrefabKey(previous) is null
                         });
                         confirmedUntil = end;
-                        offset = end;
+
                         continue;
                     }
                     // Native shared curves prove an immediate side-road join even
@@ -293,7 +295,7 @@ public sealed class NavigationManeuverDetector
                         {EntryDistanceMeters=offset-vehicleAlong,EndDistanceMeters=end-vehicleAlong,JunctionId="prefab:"+prefab,
                             ExecutionInstruction=warning is null?null:NavigationPrompts.Action(kind)+"，"+warning,
                             HasSeparateApproachRoad=i>0&&PrefabKey(route[i-1]) is null});
-                        confirmedUntil=end;offset=end;continue;
+                        confirmedUntil=end;continue;
                     }
                     var merge = MergeDecision(current, prefab);
                     if (merge.Ambiguous && HasNativePassage(current) && current.JoinPriorityDependency is null)
@@ -316,7 +318,7 @@ public sealed class NavigationManeuverDetector
                                 HasSeparateApproachRoad = previous is not null && PrefabKey(previous) is null
                             });
                         confirmedUntil = end;
-                        offset = end;
+
                         continue;
                     }
                     if (merge.Ambiguous)
@@ -394,7 +396,7 @@ public sealed class NavigationManeuverDetector
                 if (exits.Length >= 2 && exits.Any(e => !HasPassageGeometry(e) || !Connected(current, e))) return result;
             }
             confirmedUntil = end;
-            offset = end;
+
         }
         return result.OrderBy(a=>a.DistanceMeters).ToArray();
 

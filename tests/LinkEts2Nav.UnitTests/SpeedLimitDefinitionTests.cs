@@ -1,5 +1,6 @@
 using System.Text;
 using LinkEts2Nav.Map;
+using LinkEts2Nav.Runtime;
 using TruckLib;
 using TruckLib.ScsMap;
 namespace LinkEts2Nav.UnitTests;
@@ -177,9 +178,21 @@ public sealed class SpeedLimitDefinitionTests
     public void GameDataPublishesOneRoadCenterlineWithIndependentDirectedLayout(bool shown)
     {
         var fs = new Fs();
+        fs.Files["/def/world/traffic_rules.sii"] = """
+            SiiNunit {
+              traffic_rule_data : traffic_rule.open {
+                rule: actor_access
+                num_params[]: 1
+                num_params[]: 1
+                num_params[]: 1
+                num_params[]: 1
+                num_params[]: 1
+              }
+            }
+            """;
         fs.Files["/def/world/traffic_lane.sii"] = """
             SiiNunit {
-              traffic_lane_data : traffic_lane.local { speed_class: local_road }
+              traffic_lane_data : traffic_lane.local { speed_class: local_road traffic_rules[]: traffic_rule.open }
               traffic_lane_data : traffic_lane.fast { speed_class: motorway }
             }
             """;
@@ -209,12 +222,88 @@ public sealed class SpeedLimitDefinitionTests
         Assert.Equal("motorway", navigation.Forward.SpeedClass);
         Assert.Equal("local_road", navigation.Backward.SpeedClass);
         Assert.Equal(RoadLaneSource.SpeedClassCompatibility, navigation.Forward.LaneSource);
+        Assert.Null(data.SpeedLimits.RoadTrafficDirections(road).Forward);
+        Assert.Null(data.SpeedLimits.RoadLanePlayerAccess(road, forward: true));
+        Assert.Equal(new bool?[] { true }, navigation.Forward.LanePlayerAccess);
+        var sampled = Assert.Single(RandomRouteSampler.RoadTraversals(navigation), step => step.From == road.Node.Uid);
+        Assert.Equal((0, 0, road.ForwardNode.Uid), (sampled.Entry, sampled.Exit, sampled.To));
         Assert.True(navigation.Forward.OffsetFallback);
         Assert.Equal([3.25], navigation.Forward.LaneCenterOffsets);
         Assert.Equal([-3.25], navigation.Backward.LaneCenterOffsets);
         Assert.Equal(6.5, navigation.LaneWidth);
         Assert.Equal(new RoadLaneRange(0, 6.5), navigation.Forward.Range);
         Assert.Equal(new RoadLaneRange(-6.5, 0), navigation.Backward.Range);
+
+        road.Right.TrafficRule = default;
+        Assert.True(data.SpeedLimits.RoadPlayerAccess(road, forward: true));
+    }
+
+    [Fact]
+    public void RandomRouteSelectsTheFirstPermittedReferenceLaneOnAOneWayRoad()
+    {
+        var fs = new Fs();
+        fs.Files["/def/world/traffic_rules.sii"] = """
+            SiiNunit { traffic_rule_data : traffic_rule.closed {
+                rule: actor_access
+                num_params[]: 1
+                num_params[]: 1
+                num_params[]: 1
+                num_params[]: 1
+                num_params[]: 0
+            } }
+            """;
+        fs.Files["/def/world/traffic_lane.sii"] = """
+            SiiNunit {
+                traffic_lane_data : traffic_lane.road.local { speed_class: local_road }
+                traffic_lane_data : traffic_lane.closed { speed_class: local_road traffic_rules[]: traffic_rule.closed }
+            }
+            """;
+        fs.Files["/def/world/road_look.sii"] = """
+            SiiNunit { road_look : road.un11 {
+                lanes_right[]: traffic_lane.closed
+                lanes_right[]: traffic_lane.road.local
+                lanes_right[]: traffic_lane.road.local
+                lanes_right[]: traffic_lane.road.local
+            } }
+            """;
+        var map = new TruckLib.ScsMap.Map();
+        var road = Road.Add(map, new(0, 0, 0), new(100, 0, 0), "un11");
+        using var data = new GameDataManager(fs, map: map);
+        var navigation = data.GetRoadNavigation(road.Uid)!;
+        Assert.Equal(new bool?[] { false, null, null, null }, navigation.Forward.LanePlayerAccess);
+        var sampled = Assert.Single(RandomRouteSampler.RoadTraversals(navigation));
+        Assert.Equal((road.Node.Uid, 1, 1), (sampled.From, sampled.Entry, sampled.Exit));
+    }
+
+    [Theory]
+    [InlineData(true, false, 2.25)]
+    [InlineData(false, false, -2.25)]
+    [InlineData(true, true, -2.25)]
+    [InlineData(false, true, 2.25)]
+    public void RandomRouteRoadReplayStaysOnItsReferenceLane(bool forward, bool leftHandTraffic, double z)
+    {
+        var fs = new Fs();
+        fs.Files["/def/world/road_look.sii"] = """
+            SiiNunit { road_look : road.un11 {
+                lanes_left[]: traffic_lane.road.local
+                lanes_left[]: traffic_lane.road.local
+                lanes_right[]: traffic_lane.road.local
+                lanes_right[]: traffic_lane.road.local
+            } }
+            """;
+        var map = new TruckLib.ScsMap.Map();
+        var road = Road.Add(map, new(0, 0, 0), new(100, 0, 0), default);
+        road.RoadType = "un11";
+        road.LeftHandTraffic = leftHandTraffic;
+        using var data = new GameDataManager(fs, map: map);
+        var step = new RandomRouteStep(road.Uid, (forward ? road.Node : road.ForwardNode).Uid,
+            (forward ? road.ForwardNode : road.Node).Uid, 0, 1, 2, 2, road.Length, road, null);
+        var lane = RandomRouteAudit.RoadReplayLine(step, data.GetRoadNavigation(road.Uid)!);
+
+        Assert.Equal(z, lane.At(0).Z, 3);
+        Assert.Equal(z, lane.At(lane.Length).Z, 3);
+        Assert.Equal(z, lane.At(lane.Length / 2).Z, 3);
+        Assert.Equal(forward ? 1 : -1, Math.Sign(lane.Heading(lane.Length / 2).X));
     }
 
     [Fact]

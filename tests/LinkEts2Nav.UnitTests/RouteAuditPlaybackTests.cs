@@ -58,7 +58,16 @@ public sealed class RouteAuditPlaybackTests
             Assert.Equal(SpeechAudioSource.RecordedFragments, (await worker.PrepareAsync(new(composed), token)).Source);
             string routes = Path.Combine(root, "routes.json"), output = Path.Combine(root, "report.json");
             var cues = Enumerable.Repeat(composed, 38).Prepend(whole).Select(text => new { text, content = (SpeechContent?)null, triggerId = text });
-            File.WriteAllText(routes, JsonSerializer.Serialize(new { seed = 0, speechRoutes = new[] { new { attempt = 1, played = cues } } }));
+            File.WriteAllText(routes, JsonSerializer.Serialize(new
+            {
+                seed = 0,
+                speechRoutes = new object[]
+                {
+                    new { attempt = 1, played = cues.Take(1) },
+                    new { attempt = 2, replayStatus = "completed", played = cues.Skip(1) },
+                    new { attempt = 3, replayStatus = "failed", played = cues }
+                }
+            }));
             Assert.Equal(0, V1SpeechReplay.Run(["--replay-speech-v1", "--routes", routes, "--output", output,
                 "--pack-dir", pack, "--cache-dir", options.CacheDirectory, "--prepared-only"]));
             using var replay = JsonDocument.Parse(File.ReadAllText(output));

@@ -373,17 +373,20 @@ public sealed class SpeedLimitDefinitionReader
         var forwardLayout = road.LeftHandTraffic ? l : r;
         var backwardLayout = road.LeftHandTraffic ? r : l;
         bool singleTrack = SingleTrack(left.Lanes) && SingleTrack(right.Lanes);
-        return new(road, points, width, Direction(forwardLayout, points), Direction(backwardLayout, reverse),
+        return new(road, points, width,
+            Direction(forwardLayout, road.LeftHandTraffic ? left : right, points),
+            Direction(backwardLayout, road.LeftHandTraffic ? right : left, reverse),
             RoadCountryIndex.CaptureCountry(road, countryNames), singleTrack);
 
         bool SingleTrack(object[] lanes) => lanes.Length > 0 && lanes.All(lane => singleTrackLanes.Contains(Link(lane)));
 
-        DirectedRoad Direction(RoadSideLayout side, SampledGeometry view)
+        DirectedRoad Direction(RoadSideLayout layout, ResolvedRoadSide side, SampledGeometry view)
         {
-            RoadLaneRange? range = side.Centers.Length > 0
-                ? new(side.Centers.Min() - width / 2, side.Centers.Max() + width / 2)
+            RoadLaneRange? range = layout.Centers.Length > 0
+                ? new(layout.Centers.Min() - width / 2, layout.Centers.Max() + width / 2)
                 : l.Centers.Length + r.Centers.Length == 0 ? new(0, 0) : null;
-            return new(side.SpeedClass, view, side.Centers, range, side.Source, side.OffsetFallback);
+            var permissions = side.Lanes.Select(lane => lanePlayerAccess.GetValueOrDefault(Link(lane))).ToArray();
+            return new(layout.SpeedClass, view, layout.Centers, permissions, range, layout.Source, layout.OffsetFallback);
         }
 
         RoadSideLayout Layout(ResolvedRoadSide side, int leftCount, int rightCount, bool leftSide)

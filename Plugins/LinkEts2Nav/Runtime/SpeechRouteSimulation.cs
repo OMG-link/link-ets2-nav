@@ -1,4 +1,3 @@
-using System.Numerics;
 using System.Threading.Channels;
 using LinkEts2Nav.Core;
 using LinkEts2Nav.Map;
@@ -6,10 +5,9 @@ using LinkEts2Nav.SpeechProtocol;
 
 namespace LinkEts2Nav.Runtime;
 
-internal sealed record SpeechSimulationStart(string GamePath, string[] GameLog, Vector3 Center)
+internal sealed record SpeechSimulationStart(string GamePath, string[] GameLog)
 {
     internal const int Seed = 432917;
-    internal const float Radius = 2500;
 }
 
 internal sealed class SpeechRouteSimulation : IAsyncDisposable
@@ -48,7 +46,7 @@ internal sealed class SpeechRouteSimulation : IAsyncDisposable
             using var data = GameDataManager.FromMountedArchives(mount);
             int routes = 0, lastTotal = 0;
             var counts = new Dictionary<(string Text, SpeechTemplateUse Template), long>();
-            int result = RandomRouteAudit.Run(new(data), start.Center, SpeechSimulationStart.Radius, count,
+            int result = RandomRouteAudit.Run(new(data), mount: null, count,
                 SpeechSimulationStart.Seed, output: null, cues =>
                 {
                     foreach (var cue in cues)

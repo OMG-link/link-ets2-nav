@@ -4,6 +4,10 @@ using TruckLib.ScsMap;
 using LinkEts2Nav.Core;
 namespace LinkEts2Nav.Map;
 
+internal sealed record PrefabInterfaceLanes(
+    IReadOnlyDictionary<(ulong Node, int Slot), (int Order, int Count)> Inputs,
+    IReadOnlyDictionary<(ulong Node, int Slot), (int Order, int Count)> Outputs);
+
 /// <summary>Preserves every reachable input/output lane pair and a compatible representative path.</summary>
 public static class PrefabPathGeometry
 {
@@ -55,25 +59,8 @@ public static class PrefabPathGeometry
         var laneConnections=PrefabLaneTopology.Build(prefab,descriptor);
         var junction=PrefabJunctionClassifier.Analyze(descriptor);
         var result=new List<RouteEdge>();
-        Dictionary<int,int> Order(int node,bool input)
-        {
-            var lines=input?control[node].InputLines:control[node].OutputLines;
-            var valid=lines.Select((line,slot)=>(line,slot)).Where(p=>p.line!=-1).ToArray();
-            if(valid.Length==0)return [];
-            Vector3 Position(int line)=>placement.ToWorld(input?curves[line].StartPosition:curves[line].EndPosition);
-            Vector3 heading=Vector3.Zero;
-            foreach(var p in valid)
-            {
-                var q=input?curves[p.line].StartRotation:curves[p.line].EndRotation;
-                var local=Vector3.Transform(-Vector3.UnitZ,q);
-                heading+=placement.ToWorld(local)-placement.ToWorld(Vector3.Zero);
-            }
-            var right=new Vector3(-heading.Z,0,heading.X);
-            return valid.OrderBy(p=>Vector3.Dot(Position(p.line)-prefab.Nodes[node].Position,right)).ThenBy(p=>p.slot)
-                .Select((p,rank)=>(p.slot,rank)).ToDictionary(p=>p.slot,p=>p.rank);
-        }
-        var entryOrders = Enumerable.Range(0, count).Select(node => Order(node, true)).ToArray();
-        var exitOrders = Enumerable.Range(0, count).Select(node => Order(node, false)).ToArray();
+        var entryOrders = InterfaceOrders(prefab, descriptor, placement, input: true);
+        var exitOrders = InterfaceOrders(prefab, descriptor, placement, input: false);
         NativeLanePort[] Ports(IReadOnlyList<Dictionary<int, int>> orders, bool input)
             => orders.SelectMany((slots, node) => slots.Select(slot => new NativeLanePort(
                 prefab.Nodes[node].Uid, slot.Key, slot.Value,
@@ -119,6 +106,48 @@ public static class PrefabPathGeometry
                     NativeExitTangent=placement.ToWorldDirection(Vector3.Transform(-Vector3.UnitZ,curves[indices[^1]].EndRotation))});
         }
         return (result, nativeGeometry);
+    }
+
+    internal static PrefabInterfaceLanes? ReadInterfaceLanes(Prefab prefab, PrefabDescriptor descriptor)
+    {
+        PrefabDescriptorInput.AssertInstance(prefab, descriptor);
+        PrefabDescriptorInput.AssertCurveIndices(descriptor);
+        if (descriptor.NavCurves.Count == 0 || !PrefabPlacement.TryCreate(prefab, descriptor, out var placement))
+            return null;
+
+        return new(Flatten(input: true), Flatten(input: false));
+
+        Dictionary<(ulong Node, int Slot), (int Order, int Count)> Flatten(bool input) =>
+            InterfaceOrders(prefab, descriptor, placement, input)
+                .SelectMany((slots, node) => slots.Select(slot =>
+                    (Key: (prefab.Nodes[node].Uid, slot.Key), Value: (slot.Value, slots.Count))))
+                .ToDictionary(port => port.Key, port => port.Value);
+    }
+
+    private static Dictionary<int, int>[] InterfaceOrders(Prefab prefab, PrefabDescriptor descriptor,
+        PrefabPlacement placement, bool input)
+    {
+        var curves = descriptor.NavCurves;
+        var orders = new Dictionary<int, int>[placement.ControlNodes.Count];
+        for (int node = 0; node < orders.Length; node++)
+        {
+            var control = placement.ControlNodes[node];
+            var lines = input ? control.InputLines : control.OutputLines;
+            var valid = lines.Select((line, slot) => (line, slot)).Where(port => port.line != -1).ToArray();
+            Vector3 heading = Vector3.Zero;
+            foreach (var port in valid)
+            {
+                var rotation = input ? curves[port.line].StartRotation : curves[port.line].EndRotation;
+                var local = Vector3.Transform(-Vector3.UnitZ, rotation);
+                heading += placement.ToWorld(local) - placement.ToWorld(Vector3.Zero);
+            }
+            var right = new Vector3(-heading.Z, 0, heading.X);
+            var origin = prefab.Nodes[node].Position;
+            Vector3 Position(int line) => placement.ToWorld(input ? curves[line].StartPosition : curves[line].EndPosition);
+            orders[node] = valid.OrderBy(port => Vector3.Dot(Position(port.line) - origin, right)).ThenBy(port => port.slot)
+                .Select((port, order) => (port.slot, order)).ToDictionary(port => port.slot, port => port.order);
+        }
+        return orders;
     }
 
     internal static RouteEdge WithReferenceLane(RouteEdge edge,PrefabLanePath lane)

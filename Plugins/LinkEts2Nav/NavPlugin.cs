@@ -306,8 +306,7 @@ public sealed class NavPlugin : Plugin
                             PublishStatus(now, reason, data);
                         continue;
                     }
-                    SpeechRouteSimulation.Current = new(currentInstallation.Path, gameLog,
-                        new((float)vehicle.X, (float)vehicle.Y, (float)vehicle.Z));
+                    SpeechRouteSimulation.Current = new(currentInstallation.Path, gameLog);
                     // Announce after startup/session resets, before waiting for the nearby map scan.
                     hostSession.Observe(data, now, mapScanner);
                     logOutput.Change("scan-coverage", data.RouteAvailability == RouteAvailability.Available

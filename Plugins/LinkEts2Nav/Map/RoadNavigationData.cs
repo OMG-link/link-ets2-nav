@@ -10,12 +10,13 @@ public readonly record struct RoadLaneRange(double Minimum, double Maximum);
 /// <summary>Lane geometry in the native road's fixed Node-to-ForwardNode coordinates.</summary>
 public readonly struct DirectedRoad
 {
-    internal DirectedRoad(string? speedClass, SampledGeometry points, double[] offsets, RoadLaneRange? range,
+    internal DirectedRoad(string? speedClass, SampledGeometry points, double[] offsets, bool?[] playerAccess, RoadLaneRange? range,
         RoadLaneSource laneSource, bool offsetFallback)
     {
         SpeedClass = speedClass;
         Geometry = points;
         LaneCenterOffsets = Array.AsReadOnly(offsets);
+        LanePlayerAccess = Array.AsReadOnly(playerAccess);
         Range = range;
         LaneSource = laneSource;
         OffsetFallback = offsetFallback;
@@ -25,6 +26,8 @@ public readonly struct DirectedRoad
     public SampledGeometry Geometry { get; }
     public IReadOnlyList<Vector3> Points => Geometry;
     public IReadOnlyList<double> LaneCenterOffsets { get; }
+    /// <summary>Player permission indexed by the same native lane slot as the center offsets.</summary>
+    internal IReadOnlyList<bool?> LanePlayerAccess { get; }
     public int LaneCount => LaneCenterOffsets.Count;
     public RoadLaneRange? Range { get; }
     internal RoadLaneSource LaneSource { get; }
@@ -66,6 +69,15 @@ public sealed class RoadNavigationData
     internal RoadSpeedContext SpeedContext { get; }
     internal MapQueryResult<string> QueryCountry() => country.Value;
     internal DirectedRoad Direction(bool forward) => forward ? Forward : Backward;
+    internal int LaneOrderForSlot(int slot, int laneCount) => Road.LeftHandTraffic ? laneCount - 1 - slot : slot;
+    internal int? ReferenceLaneSlot(bool forward)
+    {
+        var direction = Direction(forward);
+        for (int slot = 0; slot < direction.LaneCount; slot++)
+            if (direction.LanePlayerAccess[slot] != false)
+                return slot;
+        return null;
+    }
     internal double? ReferenceHalfWidth => Forward.LaneCount + Backward.LaneCount == 0 ? null : Math.Max(
         Extent(Forward.Range), Extent(Backward.Range));
 

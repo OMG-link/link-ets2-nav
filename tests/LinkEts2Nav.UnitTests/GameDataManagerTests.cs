@@ -355,6 +355,9 @@ public sealed class GameDataManagerTests
         var description=prefab.Description!;
         Assert.True(PrefabLaneTopology.Reaches(prefab.Instance,description,10,11));
         Assert.NotEmpty(PrefabPathGeometry.Build(prefab.Instance,description));
+        var ports = Assert.IsType<PrefabInterfaceLanes>(data.GetPrefabInterfaceLanes(prefab.Instance.Uid));
+        Assert.Equal((0, 1), ports.Inputs[(10UL, 0)]);
+        Assert.Equal((0, 1), ports.Outputs[(11UL, 0)]);
         var access=PrefabPlayerAccess.Build(prefab.Description!,[false,null],[null,false]);
         Assert.Empty(PrefabPassageLengths.Read(prefab.Instance,access.Descriptor,10,11));
         window=window with{PrefabPaths=PrefabPathGeometry.Build(prefab.Instance,access.Descriptor)};

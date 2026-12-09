@@ -33,6 +33,9 @@ internal static class V1SpeechReplay
             ["recording"] = 0, ["assembly"] = 0, ["tts"] = 0, ["failure"] = 0
         };
         foreach (var route in tree.RootElement.GetProperty("speechRoutes").EnumerateArray())
+        {
+            if (route.TryGetProperty("replayStatus", out var status) && !status.ValueEquals("completed"))
+                continue;
             foreach (var cue in route.GetProperty("played").EnumerateArray())
             {
                 var text = cue.GetProperty("text").GetString() ?? throw new InvalidDataException("Missing replay wording.");
@@ -52,6 +55,7 @@ internal static class V1SpeechReplay
                     triggerId = cue.GetProperty("triggerId").GetString(), original,
                     playable = outcome.Playable, category = outcome.Category, failureReason = outcome.FailureReason });
             }
+        }
 
         long total = counts.Values.Sum();
         var report = new { seed = tree.RootElement.GetProperty("seed").GetInt32(), total, counts, auditions, played,

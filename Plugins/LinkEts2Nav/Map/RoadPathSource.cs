@@ -34,7 +34,6 @@ public sealed class RoadPathSource:IDisposable
     internal Func<Road,bool,IReadOnlyList<bool?>?>? RoadLaneAccess { private get; init; }
     private AnchoredRoadLanes? anchoredLanes;
     private readonly Dictionary<(ulong, ulong), RouteEdge> junctionLinks = new();
-    private readonly HashSet<ulong> boundaryNodes = new();
     private readonly DirectedPathMatcher matcher = new();
     private readonly IReadOnlyList<RouteEdge> prefabGeometry;
     private PrefabLanePositionIndex? prefabPositions;
@@ -115,16 +114,12 @@ public sealed class RoadPathSource:IDisposable
             AddIncidentRoad(road.ForwardNode.Uid, road);
             if(CanUse(road,true))AddLink((road.Node.Uid, road.ForwardNode.Uid), road);
             if(CanUse(road,false))AddLink((road.ForwardNode.Uid, road.Node.Uid), road);
-            boundaryNodes.Add(road.Node.Uid);
-            boundaryNodes.Add(road.ForwardNode.Uid);
         }
         var annotated=native?.Edges.Where(e=>NativeLaneGraph.Prefab(e) is not null).ToArray()
             ??new RoadJoinPriorityBuilder(incidentRoads,log,DescribeMissingConnection).Annotate(junctions??[]);
         prefabGeometry = native?.Edges ?? annotated;
         foreach (var group in annotated.GroupBy(p => (p.StartNodeUid, p.EndNodeUid)))
         {
-            boundaryNodes.Add(group.Key.StartNodeUid);
-            boundaryNodes.Add(group.Key.EndNodeUid);
             if (group.Count() != 1 || links.ContainsKey(group.Key)) ambiguous.Add(group.Key);
             else junctionLinks[group.Key] = group.First();
         }
@@ -339,18 +334,6 @@ public sealed class RoadPathSource:IDisposable
                 // a player-location search filter, not a limit on known route tails.
                 if (links.TryGetValue(key, out var road)) directed = Orient(road, key.Item1);
                 else if (junctionLinks.TryGetValue(key, out var junction)) directed = junction;
-                else
-                {
-                    // An unmatched physical UID is not a PPD curve index or proof of an internal node.
-                    // Preserve the legacy verified-span fallback, never skipping a known road boundary.
-                    for (int next = i + 1; next < Math.Min(ids.Length, i + 16); next++)
-                    {
-                        if (boundaryNodes.Contains(ids[next - 1])) break;
-                        var span = (ids[i - 1], ids[next]);
-                        if (junctionLinks.TryGetValue(span, out junction) && !ambiguous.Contains(span))
-                        { directed = junction; i = next; break; }
-                    }
-                }
             }
             MapQueryIssue? laneIssue=null;
             bool proved = directed is not null && (!confirmInOrder || ConfirmLanes(directed,out laneIssue));
@@ -416,6 +399,12 @@ public sealed class RoadPathSource:IDisposable
         var from=sourceMap.Nodes.TryGetValue(key.From,out var rawFrom)?rawFrom as Node:null;
         var to=sourceMap.Nodes.TryGetValue(key.To,out var rawTo)?rawTo as Node:null;
         var anchor=from?.Position??firstIssue.QueryAnchor;
+        if(confirmInOrder && (from is null || to is null))
+        {
+            if(from is null)RecordMapIssue(firstIssue with {QueryAnchor=anchor});
+            if(to is null&&key.To!=key.From)RecordMapIssue(secondIssue with {QueryAnchor=anchor});
+            return;
+        }
         if(from is not null&&to is not null)
         {
             var owners=new[]{from.BackwardItem?.Uid,from.ForwardItem?.Uid}

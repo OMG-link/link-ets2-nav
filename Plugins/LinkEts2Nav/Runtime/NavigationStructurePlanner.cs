@@ -58,7 +58,11 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
                 Instruction="进入码头",NearInstruction=string.Concat(names.Parts().Select(part=>part.Text)),PlaceSpeech=names
             }).OrderBy(m=>m.DistanceMeters).ToArray();
         }
-        foreach(var dependency in route.Select(edge=>edge.JunctionLaneDependency).OfType<MissingMapObjects>())paths.ReportMapIssue(dependency);
+        foreach(var edge in route)
+        {
+            if(edge.JunctionLaneDependency is MissingMapObjects laneDependency)paths.ReportMapIssue(laneDependency);
+            if(edge.JoinPriorityDependency is MissingMapObjects joinDependency)paths.ReportMapIssue(joinDependency);
+        }
         foreach(var issue in detector.Components.Issues)paths.ReportMapIssue(issue);
         var merges=mergeDetector.Find(route,paths.GetNavigationGraph(),lanes,paths.DescribeMissingConnection)
             .Where(m=>!ranges.Any(range=>range.ContainsVisit(m.SourceVisitIndex))).ToArray();

@@ -97,8 +97,9 @@ public sealed class JunctionNavigationTests
         Assert.Equal(600, noRoute.RoadDistanceMeters!.Value, 2);
         var internalNodes = RouteSnapshot.Parse([new(incoming.Node.Uid, 800, 40), new(incoming.ForwardNode.Uid, 600, 30),
             new(123456, 580, 29), new(outgoing.Node.Uid, 560, 28), new(outgoing.ForwardNode.Uid, 0, 0)], Now);
-        Assert.Equal(480, source.MatchCamera(new(0, 0, 220), Vector3.UnitZ, camera, internalNodes,
-            RouteAvailability.Available).RoadDistanceMeters!.Value, 2);
+        var unconfirmed=source.MatchCamera(new(0,0,220),Vector3.UnitZ,camera,internalNodes,RouteAvailability.Available);
+        Assert.Equal(CameraApproach.Unknown,unconfirmed.Approach);
+        Assert.Null(unconfirmed.RoadDistanceMeters);
     }
 
     [Fact]

@@ -274,8 +274,9 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
                 playerAlong,progressFrame.PlannedActions,true,false,tail,Coordinator.Scheduler,progressFrame.CoordinateFrame,initialEnd,
                 false,routeOrigin+progressFrame.ContinuationEnd,stable.ContinuityGeneration,
                 passageConstraints: tolls,unresolvedSpans:structure.UnresolvedSpans
-                    .Select(span=>new NavigationUnresolvedSpan(routeOrigin+span.StartMeters,routeOrigin+span.EndMeters)).ToArray(),
-                confirmedRouteEndAlong:routeOrigin+route.Sum(RouteGeometry.Length)));
+                    .Select(span=>span with{StartMeters=routeOrigin+span.StartMeters,EndMeters=routeOrigin+span.EndMeters}).ToArray(),
+                confirmedRouteEndAlong:routeOrigin+route.Sum(RouteGeometry.Length),
+                routeEndKnown:structure.Actions.Any(action=>action.Kind is ManeuverKind.Destination or ManeuverKind.BoardFerry)));
             publishedTollExits = tollExits;
             EventPlanBuildCount++;
         }

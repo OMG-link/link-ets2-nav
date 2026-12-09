@@ -342,6 +342,14 @@ internal static class NavigationSpeechTemplates
             [MoreSpoken.Please.Instance, MoreSpoken.SingleLaneLeft.Instance, SpeechComma.Instance, new SpeechValues.ThenMeters("五十"), MoreSpoken.Please.Instance, MoreSpoken.SingleLaneRight.Instance]) { }
     }
 
+    internal sealed class ActionThenTurnWithLane : NavigationPhraseTemplate
+    {
+        internal static ActionThenTurnWithLane Instance { get; } = new();
+        private ActionThenTurnWithLane() : base(
+            [Spoken.Left.Instance, SpeechComma.Instance, new SpeechValues.ThenMeters("五十"), Spoken.Right.Instance,
+                SpeechComma.Instance, MoreSpoken.Please.Instance, MoreSpoken.SingleLaneRight.Instance]) { }
+    }
+
     internal sealed class ActionThenPrefixedForkAndLane : NavigationPhraseTemplate
     {
         internal static ActionThenPrefixedForkAndLane Instance { get; } = new();

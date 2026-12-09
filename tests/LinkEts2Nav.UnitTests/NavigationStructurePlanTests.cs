@@ -71,7 +71,9 @@ public sealed class NavigationStructurePlanTests
 
         Tick(Publish(1,false,false),0);
         Assert.Equal([new MapObjectKey(MapObjectKind.Item,bridge.Uid)],Assert.Single(retries.RouteReads).Missing);
-        Assert.Contains(queued,item=>item.EventId.StartsWith("prefab:A1:",StringComparison.Ordinal));
+        Assert.Empty(queued);
+        var pendingAction=Assert.Single(guidance.Timeline.Sources.Single(s=>s.Source=="navigation").ActionPlanning);
+        Assert.Equal(NavigationBriefingReason.WaitingForCombination,pendingAction.Reason);
         Tick(Publish(2,true,false),7);
         Assert.All(retries.RouteReads,read=>Assert.Equal([new MapObjectKey(MapObjectKind.Item,bridge.Uid)],read.Missing));
         Assert.All(guidance.Timeline.Sources.SelectMany(s=>s.Events),entry=>
@@ -85,12 +87,52 @@ public sealed class NavigationStructurePlanTests
         var actions=Assert.Single(guidance.Timeline.Sources,s=>s.Source=="navigation").ActionPlanning;
         Assert.Contains(actions,action=>action.EventId.StartsWith("prefab:A2:",StringComparison.Ordinal));
         Assert.Contains(actions,action=>action.Kind==ManeuverKind.Destination);
+        Assert.Contains(queued,item=>item.EventId.StartsWith("prefab:A1:",StringComparison.Ordinal));
         Assert.DoesNotContain(queued,item=>item.EventId.StartsWith("destination:"));
         Tick(joined,40,100,.75);
         Assert.Contains(queued,item=>item.EventId.StartsWith("prefab:A2:",StringComparison.Ordinal));
         Tick(joined,77,197);
         Assert.Contains(queued,item=>item.EventId.StartsWith("prefab:A2:",StringComparison.Ordinal)
             &&item.Stage==nameof(SpeechTriggerKind.Execution) && item.Text.Contains(NavigationPrompts.Action(ManeuverKind.Destination)));
+    }
+
+    [Fact]
+    public void PublishedLongPrefabPassageCannotSkipTheMissingMiddleSdkNode()
+    {
+        var native=new TruckLib.ScsMap.Map();
+        var road=Road.Add(native,Vector3.Zero,new(0,0,100),default);
+        var a=road.Node;
+        var b=road.ForwardNode;
+        var c=Road.Add(native,new(0,0,220),new(0,0,330),default).Node;
+        var route=RouteSnapshot.Parse([new(a.Uid,220,22),new(b.Uid,120,12),new(c.Uid,0,0)],Now);
+        RouteEdge Link(string id,INode from,INode to)=>new(id,from.Uid,to.Uid,[from.Position,to.Position]);
+        var direct=Link("prefab:AC:0:2",a,c);
+        var first=Link("prefab:AB:0:1",a,b);
+        var second=Link("prefab:BC:1:2",b,c);
+        var retries=new ObservedMapRetries();
+        NearbyMapSnapshot Publish(long revision,bool ready)
+        {
+            var map=new TruckLib.ScsMap.Map();
+            map.Nodes.Add(a.Uid,a);
+            map.Nodes.Add(c.Uid,c);
+            if(ready)map.Nodes.Add(b.Uid,b);
+            var scene=new NearbyMapSnapshot(map,[],[],[]){PrefabPaths=ready?[direct,first,second]:[direct],Retries=retries};
+            retries.Owner.Adopt(scene,revision);
+            return scene;
+        }
+        using var runtime=new NavigationRuntime();
+        var initial=runtime.Process(Data(route,0,Now),Publish(1,false),Now);
+        Assert.Empty(initial.Upcoming);
+        Assert.Equal([new MapObjectKey(MapObjectKind.Node,b.Uid)],Assert.Single(retries.RouteReads).Missing);
+        var ready=Publish(2,true);
+        Assert.Contains(retries.RouteReads,read=>read.Revision==2&&read.Missing.Count==0);
+        using var source=new RoadPathSource(ready.Map,ready.PrefabPaths,confirmInOrder:true);
+        var component=Assert.Single(source.GetRouteComponents(route));
+        Assert.Equal([first.Id,second.Id],component.Select(edge=>edge.Id));
+        Assert.Equal([(0,1),(1,2)],component.SourceNodeRanges);
+        var arrival=Assert.Single(runtime.Process(Data(route,0,Now),ready,Now).Upcoming,
+            action=>action.Kind==ManeuverKind.Destination);
+        Assert.Equal(220,arrival.DistanceMeters,2);
     }
 
     [Fact]

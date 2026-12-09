@@ -3,10 +3,26 @@ namespace LinkEts2Nav.Core.Guidance;
 /// <summary>Composes adjacent action wording and preserves independent ownership of straight-ahead cues.</summary>
 internal static class NavigationSpeechTransitions
 {
-    public static SpeechSequence[] Apply(IReadOnlyList<NavigationActionVisit> ordered,
-        IReadOnlyList<SpeechSequence> sequences, IReadOnlyList<SpeechSequence> auxiliaries, double playerAlong)
+    private const double CombinationRange=100;
+
+    internal static bool CanCombineAfter(NavigationManeuver action) =>
+        !action.ExecutionOnly && action.Kind is not (ManeuverKind.EnterRoundabout or ManeuverKind.ApproachTollGate or ManeuverKind.Destination)
+        && action.AnnouncementMode==NavigationAnnouncementMode.Normal;
+
+    internal static bool KnowsFollowingWording(NavigationActionVisit current,NavigationActionVisit? next,
+        double knownThrough,bool routeEndKnown)
     {
-        var instructions = ordered.Select((visit, index) => (visit.Id, Wording: Execution(ordered, index, playerAlong)))
+        if(!CanCombineAfter(current.Maneuver))return true;
+        if(next is not null)return next.BoundaryOnly || next.BriefingAlong is not null
+            || next.Maneuver.ExecutionOnly || next.Maneuver.AnnouncementMode!=NavigationAnnouncementMode.Normal
+            || next.Maneuver.JunctionId==current.Maneuver.JunctionId
+            || current.EndAlong is {} end && next.Along-end is not (>=0 and <CombinationRange);
+        return routeEndKnown || current.EndAlong is {} boundary && knownThrough-boundary>=CombinationRange;
+    }
+    public static SpeechSequence[] Apply(IReadOnlyList<NavigationActionVisit> ordered,
+        IReadOnlyList<SpeechSequence> sequences, IReadOnlyList<SpeechSequence> auxiliaries)
+    {
+        var instructions = ordered.Select((visit, index) => (visit.Id, Wording: Execution(ordered, index)))
             .ToDictionary(visit => visit.Id, visit => visit.Wording);
         var spoken = sequences.Select(sequence => sequence.MapTriggers(trigger => trigger.Kind == SpeechTriggerKind.Execution
             ? trigger with { Text = instructions[trigger.EventId].Text,Content=instructions[trigger.EventId].Content }
@@ -26,12 +42,11 @@ internal static class NavigationSpeechTransitions
         {
             if(t.Kind!=SpeechTriggerKind.Execution)return t;
             var state=ordered.FirstOrDefault(p=>p.Id==t.EventId);
-            if(state is null||state.Maneuver.ExecutionOnly||state.Maneuver.Kind is ManeuverKind.EnterRoundabout or ManeuverKind.ApproachTollGate
-                ||state.Maneuver.AnnouncementMode!=NavigationAnnouncementMode.Normal)return t;
+            if(state is null||!CanCombineAfter(state.Maneuver))return t;
             double nextAction=ordered.Where(p=>p.Along>state.Along&&NavigationEventPlanner.IsNavigationAction(p.Maneuver))
                 .Select(p=>p.Along).DefaultIfEmpty(double.PositiveInfinity).Min();
             var following=passages.FirstOrDefault(p=>p.Event.AlongMeters>state.Along
-                &&p.Event.AlongMeters<nextAction&&p.Event.AlongMeters-state.Along<100);
+                &&p.Event.AlongMeters<nextAction&&p.Event.AlongMeters-state.Along<CombinationRange);
             if(following.Event is null)return t;
             string? instruction = state.Maneuver.ExecutionInstruction ?? NavigationSpeechStages.Instruction(state.Maneuver, 0);
             string alone = NavigationPrompts.Execute(state.Maneuver.Kind, instruction);
@@ -43,13 +58,13 @@ internal static class NavigationSpeechTransitions
 
     private static int ActionIndex(IReadOnlyList<NavigationActionVisit> list,int start)
     {for(int i=start;i<list.Count;i++)if(NavigationEventPlanner.IsNavigationAction(list[i].Maneuver))return i;return -1;}
-    private static SpeechUtterance Execution(IReadOnlyList<NavigationActionVisit> list,int i,double playerAlong)
+    private static SpeechUtterance Execution(IReadOnlyList<NavigationActionVisit> list,int i)
     {
         var m = list[i].Maneuver;
         string? instruction = m.ExecutionInstruction ?? NavigationSpeechStages.Instruction(m, 0);
         string text = NavigationPrompts.Execute(m.Kind, instruction);
         var main = NavigationAudioWording.Bind(text, NavigationSpeechStages.Content(m, text, allowRecordedFallback: true), instruction);
-        if(m.ExecutionOnly||m.Kind is ManeuverKind.EnterRoundabout or ManeuverKind.ApproachTollGate||m.AnnouncementMode!=NavigationAnnouncementMode.Normal)return main;
+        if(!CanCombineAfter(m))return main;
         int next=ActionIndex(list,i+1);if(next<0||list[next].Maneuver.AnnouncementMode!=NavigationAnnouncementMode.Normal||list[next].Maneuver.ExecutionOnly||list[next].Maneuver.JunctionId==m.JunctionId)return main;
         var current = list[i];
         var following = list[next];
@@ -58,13 +73,14 @@ internal static class NavigationSpeechTransitions
         double available = following.Along - briefing;
         // Eligibility starts at the physical exit. The spoken distance starts at the current action.
         double spokenDistance = following.Along - current.Along;
-        if (afterExit is not (>= 0 and < 100) || available is not (>= 0 and < 100)
+        if (afterExit is not (>= 0 and < CombinationRange) || available is not (>= 0 and < CombinationRange)
             || spokenDistance is not (> 0 and < 10_000)) return main;
         string? nextInstruction=list[next].Maneuver.Kind==ManeuverKind.Destination&&list[next].Maneuver.DestinationCompanyName is {} company
             ?"到达"+company+"货场":list[next].Maneuver.Instruction;
         if(list[next].Maneuver.JunctionLaneInstruction is {} lanes)
         {
-            if(list[next].Along-playerAlong<=NavigationSpeechStages.JunctionLaneDistance)nextInstruction=lanes;
+            double executionPoint=NavigationSpeechStages.ExecutionPoint(current);
+            if(following.Along-executionPoint<=NavigationSpeechStages.JunctionLaneDistance)nextInstruction=lanes;
             else if(list[next].Maneuver.Kind==ManeuverKind.ChooseLanes)return main;
         }
         string combined=NavigationPrompts.Then(text,list[next].Maneuver.Kind,spokenDistance,nextInstruction);

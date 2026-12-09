@@ -1,10 +1,14 @@
 using System.Numerics;
+using LinkEts2Nav.Map;
 
 namespace LinkEts2Nav.Core;
 
 public enum ManeuverKind { TurnLeft, TurnRight, KeepLeft, KeepRight, Straight, UTurn, MergeLeft, MergeRight, EnterRoundabout, ExitRoundabout, PassRoundaboutExit, ChooseLanes, Destination, BoardFerry, RearLeft, RearRight, Merge, ApproachTollGate }
 
-public sealed record NavigationUnresolvedSpan(double StartMeters,double EndMeters);
+public sealed record NavigationUnresolvedSpan(double StartMeters,double EndMeters)
+{
+    public bool NeedsMapObjects { get; init; }
+}
 
 public enum NavigationAnnouncementMode { Normal, Silent, DistancePreview, SilentPassage }
 public enum NavigationJunctionKind { Ordinary, Ramp }
@@ -170,9 +174,14 @@ public sealed class NavigationManeuverDetector
                     SpeechSequenceStartDistanceMeters=a.SpeechSequenceStartDistanceMeters-vehicleAlong}));
                 confirmedUntil=ring.EndMeters;offset=ring.EndMeters;i=ring.EndVisitIndexExclusive-1;continue;
             }
+            var actions=componentActions.GetValueOrDefault(i)??[];
             if (end >= vehicleAlong && current.JunctionLaneDependency is not null)
             {
-                unresolvedSpans.Add(new(offset,end));
+                var merges=actions.Where(action=>action.AnnouncementMode==NavigationAnnouncementMode.SilentPassage).ToArray();
+                AddComponentActions(merges);
+                double pendingAt=Math.Max(offset,merges.Select(merge=>merge.EndDistanceMeters).Max()??offset);
+                unresolvedSpans.Add(new(pendingAt,Math.Max(pendingAt,end))
+                    {NeedsMapObjects=current.JunctionLaneDependency is MissingMapObjects});
                 confirmedUntil=end;offset=end;continue;
             }
             // A PPD can assign both ends of parallel, straight service lanes to
@@ -194,11 +203,7 @@ public sealed class NavigationManeuverDetector
             // timing must never override these structural results.
             if(PrefabKey(current) is not null&&current.Junction?.IsJunction!=true)
             {
-                if(end>=vehicleAlong)
-                    foreach(var action in componentActions.GetValueOrDefault(i)??[])
-                        result.Add(action with{DistanceMeters=action.DistanceMeters-vehicleAlong,
-                            EntryDistanceMeters=action.EntryDistanceMeters-vehicleAlong,EndDistanceMeters=action.EndDistanceMeters-vehicleAlong,
-                            SpeechSequenceStartDistanceMeters=action.SpeechSequenceStartDistanceMeters-vehicleAlong});
+                if(end>=vehicleAlong)AddComponentActions(actions);
                 confirmedUntil=end;offset=end;continue;
             }
             // A road is known up to its exit even if the choice beyond it is unknown.
@@ -220,7 +225,7 @@ public sealed class NavigationManeuverDetector
                         var role = RoadJoinClassifier.Classify(current).Role;
                         if (role == RoadJoinRole.Entering || role == RoadJoinRole.Ambiguous
                             && (!HasNativePassage(current) || current.JoinPriorityDependency is not null))
-                        { hasUnresolvedJoin = true; firstUnresolvedJoinAlong = Math.Min(firstUnresolvedJoinAlong, offset); unresolvedSpans.Add(new(offset,end)); }
+                        { hasUnresolvedJoin = true; firstUnresolvedJoinAlong = Math.Min(firstUnresolvedJoinAlong, offset); unresolvedSpans.Add(new(offset,end){NeedsMapObjects=current.JoinPriorityDependency is MissingMapObjects}); }
                     }
                     noActions[i] = JunctionNoActionReason.AlreadyEntered;
                     confirmedUntil = end; offset = end; continue;
@@ -296,7 +301,7 @@ public sealed class NavigationManeuverDetector
                         continue;
                     }
                     if (merge.Ambiguous)
-                    { hasUnresolvedJoin = true; firstUnresolvedJoinAlong = Math.Min(firstUnresolvedJoinAlong, offset); unresolvedSpans.Add(new(offset,end)); }
+                    { hasUnresolvedJoin = true; firstUnresolvedJoinAlong = Math.Min(firstUnresolvedJoinAlong, offset); unresolvedSpans.Add(new(offset,end){NeedsMapObjects=current.JoinPriorityDependency is MissingMapObjects}); }
                     if (merge.Kind is { } mergeKind)
                     {
                         result.Add(new($"merge:{prefab}:{current.StartNodeUid:X16}:{current.EndNodeUid:X16}",
@@ -373,6 +378,14 @@ public sealed class NavigationManeuverDetector
             offset = end;
         }
         return result.OrderBy(a=>a.DistanceMeters).ToArray();
+
+        void AddComponentActions(IEnumerable<NavigationManeuver> actions)
+        {
+            foreach(var action in actions)
+                result.Add(action with{DistanceMeters=action.DistanceMeters-vehicleAlong,
+                    EntryDistanceMeters=action.EntryDistanceMeters-vehicleAlong,EndDistanceMeters=action.EndDistanceMeters-vehicleAlong,
+                    SpeechSequenceStartDistanceMeters=action.SpeechSequenceStartDistanceMeters-vehicleAlong});
+        }
     }
 
     private List<(ulong End, Vector2 Direction, string? RoadType)>? JunctionExitDirections(RouteEdge current,

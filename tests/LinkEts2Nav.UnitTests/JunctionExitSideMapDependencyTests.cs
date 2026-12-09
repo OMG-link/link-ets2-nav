@@ -1,5 +1,6 @@
 using System.Numerics;
 using LinkEts2Nav.Core;
+using LinkEts2Nav.Core.Guidance;
 using LinkEts2Nav.Map;
 
 namespace LinkEts2Nav.UnitTests;
@@ -39,7 +40,7 @@ public sealed class JunctionExitSideMapDependencyTests
         var result=ComponentManeuverProjection.Build([main],0,[],index.Exits,main.LanePaths[0]);
         Assert.Empty(result.Actions);
         Assert.IsType<MissingMapObjects>(Assert.Single(result.Issues));
-        Assert.Equal(new NavigationUnresolvedSpan(0,RouteGeometry.Length(main)),Assert.Single(result.Unresolved));
+        Assert.Equal(new NavigationUnresolvedSpan(0,RouteGeometry.Length(main)){NeedsMapObjects=true},Assert.Single(result.Unresolved));
         var planner=new ComponentManeuverPlanner();RouteEdge[] graph=[main,side];
         planner.UseIndex(graph,index);
         Assert.Empty(planner.Build([main],graph)[0]);
@@ -48,7 +49,7 @@ public sealed class JunctionExitSideMapDependencyTests
     }
 
     [Fact]
-    public void PendingExitDefersProjectionOfAKnownEntranceAtTheSameVisit()
+    public void PendingExitKeepsTheConfirmedEntranceAtTheSameVisit()
     {
         var geometry=NativeLaneFixture.WithInterfaces(42,
             [Curve(0,Vector3.Zero,new(40,0,0),[2],[]),Curve(1,new(0,0,15),new(40,0,0),[2],[]),
@@ -67,13 +68,70 @@ public sealed class JunctionExitSideMapDependencyTests
         Assert.Equal(ComponentContinuityKind.NeedsMapObjects,index.ForExit(selected.Id)!.Kind);
         Assert.IsType<MissingMapObjects>(index.ForExit(selected.Id)!.Issue);
         var result=ComponentManeuverProjection.Build([selected],0,[entry],index.Exits,selected.LanePaths[0]);
-        Assert.Empty(result.Actions);
+        Assert.True(Assert.Single(result.Actions).IsMainRoadContinuation);
         Assert.NotEmpty(result.Issues);Assert.All(result.Issues,i=>Assert.IsType<MissingMapObjects>(i));
         Assert.NotEmpty(result.Unresolved);
     }
 
     [Fact]
-    public void PendingEntryAndExitCombineOnlyTheSelectedVisitsLookupKeys()
+    public void SilentMergeKeepsItsBoundaryWhileTheSelectedExitWaitsForTheOtherOutlet()
+    {
+        var geometry=NativeLaneFixture.WithInterfaces(42,
+            [Curve(0,Vector3.Zero,new(100,0,0),[2],[]),Curve(1,new(0,0,20),new(100,0,0),[2],[]),
+             Curve(2,new(100,0,0),new(180,0,0),[3,4],[0,1]),
+             Curve(3,new(180,0,0),new(220,0,0),[],[2]),Curve(4,new(180,0,0),new(220,0,20),[],[2])]);
+        var priority=RoadJoinPriorityScorer.Evaluate([new(10,1,0,0,10),new(11,1,0,0,10)]);
+        var selected=Passage(10,20,[0,2,3],geometry,join:priority);
+        var otherEntry=Passage(11,20,[1,2,3],geometry,join:priority);
+        var entry=ComponentContinuityIndex.Build(new([selected,otherEntry])).ForEntry(selected.Id)!;
+        Assert.Equal(ComponentContinuityKind.UnprioritizedMerge,entry.Kind);
+        ComponentBoundary Boundary(double distance)=>new(selected.Id,distance,new((float)distance,0,0))
+            {StartNodeUid=10,EndNodeUid=20};
+        var exit=entry with{Kind=ComponentContinuityKind.Natural,ActionPoint=Boundary(180),LifecycleEnd=Boundary(220),
+            LegalExitCount=2,EntryLaneCount=2};
+        var dependency=new MissingMapObjects([new(MapObjectKind.Item,34)],"neighboring outlet");
+        var otherExit=exit with{EdgeId="prefab:000000000000002A:10:30",ExitNodeUid=30,
+            Kind=ComponentContinuityKind.NeedsMapObjects,Issue=dependency,ExitTurnRadians=.3};
+        var pending=ComponentManeuverProjection.Build([selected],0,[entry],[exit,otherExit],selected.LanePaths[0]);
+        var merge=Assert.Single(pending.Actions);
+        Assert.Equal(NavigationAnnouncementMode.SilentPassage,merge.AnnouncementMode);
+        Assert.Equal(100,merge.EndDistanceMeters!.Value,5);
+        Assert.Equal(dependency,Assert.Single(pending.Issues));
+        Assert.True(Assert.Single(pending.Unresolved).NeedsMapObjects);
+
+        var ready=ComponentManeuverProjection.Build([selected],0,[entry],
+            [exit,otherExit with{Kind=ComponentContinuityKind.Main,Issue=null}],selected.LanePaths[0]);
+        Assert.Empty(ready.Issues);
+        Assert.Equal(merge,ready.Actions[0]);
+        var outlet=Assert.Single(ready.Actions,action=>action.Kind==ManeuverKind.ChooseLanes);
+        var destination=new NavigationManeuver("goal",ManeuverKind.Destination,400,"tail","tail"){EndDistanceMeters=400};
+        var scheduler=new SpeechTriggerScheduler();
+        var timeline=new GuidanceTimeline();
+        var planner=new NavigationEventPlanner();
+        var now=DateTimeOffset.UnixEpoch;
+        timeline.Publish(planner.Build("s","r",now,0,[merge,destination],true,false,false,scheduler,"road",
+            unresolvedSpans:pending.Unresolved,confirmedRouteEndAlong:400,routeEndKnown:true));
+        Assert.Empty(timeline.Sources.Single().Triggers);
+        Assert.Equal(100,Assert.Single(timeline.Sources.Single().Sequences).EndAlongMeters!.Value,5);
+
+        var published=planner.Build("s","r",now,0,[..ready.Actions,destination],true,false,false,scheduler,"road",
+            confirmedRouteEndAlong:400,routeEndKnown:true);
+        timeline.Publish(published);
+        var preview=Assert.Single(published.Triggers,trigger=>trigger.EventId.StartsWith(outlet.Id)&&trigger.Kind==SpeechTriggerKind.Overview);
+        Assert.Equal(100,preview.AlongMeters,5);
+        Assert.True(preview.StrictCrossing);
+        foreach(double position in new[]{99,100})
+        {
+            timeline.UpdateProgress("navigation","s",position,now,true);
+            Assert.DoesNotContain(scheduler.Update(timeline,now,0),result=>result.Disposition==TriggerDisposition.Queued);
+        }
+        timeline.UpdateProgress("navigation","s",101,now,true);
+        Assert.Equal(preview.Id,Assert.Single(scheduler.Update(timeline,now,0),
+            result=>result.Disposition==TriggerDisposition.Queued).Trigger.Id);
+    }
+
+    [Fact]
+    public void PendingEntryAndExitRetainTheirOwnLookupKeys()
     {
         var geometry=NativeLaneFixture.WithInterfaces(42,
             [Curve(0,Vector3.Zero,new(100,0,0),[],[])]);
@@ -89,9 +147,9 @@ public sealed class JunctionExitSideMapDependencyTests
             [Pending(selected,exitKey),Pending(other,new(MapObjectKind.Item,36))]);
 
         Assert.Empty(result.Actions);
-        var missing=Assert.IsType<MissingMapObjects>(Assert.Single(result.Issues));
-        Assert.Equal(new[]{entryKey,exitKey}.OrderBy(key=>key.Kind),missing.Keys);
-        Assert.Equal(new NavigationUnresolvedSpan(0,RouteGeometry.Length(selected)),Assert.Single(result.Unresolved));
+        Assert.Equal([entryKey,exitKey],result.Issues.Select(issue=>Assert.Single(Assert.IsType<MissingMapObjects>(issue).Keys)));
+        Assert.All(result.Unresolved,span=>Assert.Equal(new NavigationUnresolvedSpan(0,RouteGeometry.Length(selected))
+            {NeedsMapObjects=true},span));
     }
 
     [Fact]

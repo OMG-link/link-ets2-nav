@@ -8,7 +8,10 @@ public enum NavigationBriefingReason
     PreviousExit,
     LaneAndDirection,
     PassageOnly,
-    EnvironmentPreview
+    EnvironmentPreview,
+    WaitingForActionEvidence,
+    WaitingForCombination,
+    WaitingForPreviousPlan
 }
 
 /// <summary>Evidence and timing for one action in its source's route coordinate frame.</summary>

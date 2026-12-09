@@ -284,17 +284,18 @@ public sealed class ComponentContinuityTests
         var missing=new MapObjectKey(MapObjectKind.Item,99);
         var dependency=new MissingMapObjects([missing],"The branch origin has not loaded.");
         var retries=new ObservedMapRetries();
+        var onward=new RouteEdge("prefab:0000000000000002:20:21",20,21,[new(100,0,0),new(550,0,0)]);
         NearbyMapSnapshot Snapshot(bool ready)
         {
             var map=new TruckLib.ScsMap.Map();
             if(ready)map.MapItems.Add(missing.Uid,new TruckLib.ScsMap.Road{Uid=missing.Uid});
             var fork=ready?side:side with{SplitPriorityDependency=dependency};
-            var graph=new NativeLaneGraph([approach,main,fork]);
-            return new(map,[],[],[]){NativeGraph=graph,PrefabPaths=[main,fork],Components=ComponentContinuityIndex.Build(graph),Retries=retries};
+            var graph=new NativeLaneGraph([approach,main,fork,onward]);
+            return new(map,[],[],[]){NativeGraph=graph,PrefabPaths=[main,fork,onward],Components=ComponentContinuityIndex.Build(graph),Retries=retries};
         }
 
         var now=DateTimeOffset.UnixEpoch;
-        var route=RouteSnapshot.Parse([new(10,100,10),new(20,0,0)],now) with{MayBeTruncated=true};
+        var route=RouteSnapshot.Parse([new(10,550,55),new(20,450,45),new(21,0,0)],now) with{MayBeTruncated=true};
         var guidance=new GuidanceCoordinator();
         using var runtime=new NavigationRuntime(guidance:guidance);
         var queued=new List<QueuedGuidanceSpeech>();

@@ -12,7 +12,7 @@ namespace LinkEts2Nav.UnitTests;
 public sealed class RandomRouteOfficialTransportTests(ITestOutputHelper output)
 {
     [Fact]
-    public void CalaisToDoverFerryAndChannelTunnelTrainResumeTheirJourneys()
+    public void OfficialFerryAndTrainConnectionsResumeTheirJourneys()
     {
         string? root = Environment.GetEnvironmentVariable("LINK_ETS2_ROUTE_TEST_GAME");
         Assert.SkipWhen(string.IsNullOrEmpty(root), "Set LINK_ETS2_ROUTE_TEST_GAME to the ETS2 installation directory.");
@@ -22,18 +22,21 @@ public sealed class RandomRouteOfficialTransportTests(ITestOutputHelper output)
         data.PrepareSignAssociations(token, Console.WriteLine);
         var sectors = data.GetFiles(data.MapPath[..^4]).Where(path => Path.GetExtension(path) == ".base")
             .Select(Sector.SectorCoordsFromSectorFilePath).Distinct().ToArray();
-        var channel = ChannelSectors(sectors);
+        var transportSectors = TransportSectors(sectors);
         var scanner = new NearbyCameraScanner(data);
-        var (map, estimator) = RandomRouteAudit.ReadMap(scanner, channel, token);
+        var (map, estimator) = RandomRouteAudit.ReadMap(scanner, transportSectors, token);
         Assert.NotNull(map.Ferries);
         var sampler = new RandomRouteSampler(map, data, token);
-        output.WriteLine($"ETS2 {GameDataManager.ReadGameVersion(root!)}; {channel.Length}/{sectors.Length} sectors; {mount.ArchivePaths.Count} archives; {mount.ActiveModPaths.Count} mods.");
+        output.WriteLine($"ETS2 {GameDataManager.ReadGameVersion(root!)}; {transportSectors.Length}/{sectors.Length} sectors; {mount.ArchivePaths.Count} archives; {mount.ActiveModPaths.Count} mods.");
         var ferry = Assert.Single(map.Ferries.DirectedLinks, link => !link.Source.Train
             && link.Source.Id == "calais" && link.Target.Id == "dover");
         var train = Assert.Single(map.Ferries.DirectedLinks, link => link.Source.Train
             && link.Source.Id == "tunnel_c" && link.Target.Id == "tunnel_d");
+        var shortFerry = Assert.Single(map.Ferries.DirectedLinks, link => !link.Source.Train
+            && link.Source.Id == "priwall" && link.Target.Id == "travemunde_p");
+        Assert.InRange(Vector3.Distance(shortFerry.Source.Position, shortFerry.Target.UnloadPosition), 188, 190);
         var results = new List<object>();
-        foreach (var (source, target) in new[] { ferry, train })
+        foreach (var (source, target) in new[] { ferry, train, shortFerry })
         {
             IEnumerable<ulong> LandEndpoints(FerryPort station, bool arrive)
             {
@@ -89,7 +92,7 @@ public sealed class RandomRouteOfficialTransportTests(ITestOutputHelper output)
             Assert.Equal(!source.Train, cues.Any(cue => cue.Text.Contains("\u7801\u5934", StringComparison.Ordinal)));
             Assert.Single(cues, cue => cue.Text.StartsWith("\u51c6\u5907\u51fa\u53d1", StringComparison.Ordinal));
             Assert.DoesNotContain(cues, cue => cue.Text.StartsWith("\u91cd\u65b0\u89c4\u5212", StringComparison.Ordinal));
-            Assert.Contains(cues, cue => cue.Text.Contains("\u5230\u8fbe", StringComparison.Ordinal));
+            Assert.Contains(cues, cue => cue.Text.EndsWith("\u5bfc\u822a\u7ed3\u675f\u3002", StringComparison.Ordinal));
             output.WriteLine($"{source.Id} -> {target.Id}: {route.Start:X16} -> {route.Goal:X16}; {input.Frames.Length} frames.");
             results.Add(new { source.Id, target = target.Id, route = input.Key, arrivals, played });
         }
@@ -101,11 +104,11 @@ public sealed class RandomRouteOfficialTransportTests(ITestOutputHelper output)
         }
     }
 
-    private static SectorCoordinate[] ChannelSectors(SectorCoordinate[] sectors)
+    private static SectorCoordinate[] TransportSectors(SectorCoordinate[] sectors)
     {
         // Native station locations in the pinned ETS2 1.62.3.3 fixture.
-        Vector3[] stations = [new(-30888, 0, -5464), new(-32502, 0, -7178), new(-30794, 0, -3108), new(-36082, 0, -7001)];
-        var channel = stations.SelectMany(position => NearbyCameraScanner.SectorsNear(position, 2600)).ToHashSet();
-        return sectors.Where(channel.Contains).ToArray();
+        Vector3[] stations = [new(-30888, 0, -5464), new(-32502, 0, -7178), new(-30794, 0, -3108), new(-36082, 0, -7001), new(3497, 0, -19532)];
+        var transportSectors = stations.SelectMany(position => NearbyCameraScanner.SectorsNear(position, 2600)).ToHashSet();
+        return sectors.Where(transportSectors.Contains).ToArray();
     }
 }

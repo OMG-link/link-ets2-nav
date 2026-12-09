@@ -195,18 +195,8 @@ internal sealed class RandomRouteSampler
             token.ThrowIfCancellationRequested();
             if (road.GpsAvoid || road.Node is not Node || road.ForwardNode is not Node ||
                 !float.IsFinite(road.Length) || road.Length <= 0) continue;
-            var traffic = data.SpeedLimits.RoadTrafficDirections(road);
-            foreach (bool forward in new[] { true, false })
-            {
-                if ((forward ? traffic.Forward : traffic.Reverse) != true ||
-                    data.SpeedLimits.RoadLanePlayerAccess(road, forward) is not { Count: > 0 } lanes) continue;
-                var start = forward ? road.Node : road.ForwardNode;
-                var end = forward ? road.ForwardNode : road.Node;
-                for (int entry = 0; entry < lanes.Count; entry++)
-                for (int exit = 0; exit < lanes.Count; exit++)
-                    if (Enumerable.Range(Math.Min(entry, exit), Math.Abs(entry - exit) + 1).All(i => lanes[i] != false))
-                        yield return new(road.Uid, start.Uid, end.Uid, entry, exit, lanes.Count, lanes.Count, road.Length, road, null);
-            }
+            foreach (var step in RoadTraversals(data.GetRoadNavigation(road)!))
+                yield return step;
         }
         foreach (var group in map.PrefabPaths.SelectMany(edge => edge.LanePaths).GroupBy(lane => lane.PrefabUid))
         {
@@ -221,6 +211,23 @@ internal sealed class RandomRouteSampler
                 yield return new(group.Key, lane.EntryNodeUid, lane.ExitNodeUid, port.EntryOrder, port.ExitOrder,
                     port.EntryLaneCount, port.ExitLaneCount, lane.LengthMeters, null, lane);
             }
+        }
+    }
+
+    internal static IEnumerable<RandomRouteStep> RoadTraversals(RoadNavigationData navigation)
+    {
+        var road = navigation.Road;
+        foreach (bool forward in new[] { true, false })
+        {
+            var direction = navigation.Direction(forward);
+            int count = direction.LaneCount;
+            var start = forward ? road.Node : road.ForwardNode;
+            var end = forward ? road.ForwardNode : road.Node;
+            for (int entry = 0; entry < count; entry++)
+            for (int exit = 0; exit < count; exit++)
+                if (Enumerable.Range(Math.Min(entry, exit), Math.Abs(entry - exit) + 1)
+                    .All(order => direction.LanePlayerAccess[navigation.LaneSlotInTravelOrder(order, count)] != false))
+                    yield return new(road.Uid, start.Uid, end.Uid, entry, exit, count, count, road.Length, road, null);
         }
     }
 }

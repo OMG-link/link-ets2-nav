@@ -320,7 +320,7 @@ internal static class RandomRouteAudit
         var direction = navigation.Direction(forward);
         double TravelOffset(int order)
         {
-            int slot = road.LeftHandTraffic ? direction.LaneCount - 1 - order : order;
+            int slot = navigation.LaneSlotInTravelOrder(order, direction.LaneCount);
             if ((uint)slot >= (uint)direction.LaneCount)
                 throw new NavigationContractException($"Replay road {road.Uid:X16}, from {step.From:X16} to {step.To:X16}: lane order {order} is outside the GDM direction's {direction.LaneCount} lanes.");
             return direction.LaneCenterOffsets[slot] * (forward ? 1 : -1);

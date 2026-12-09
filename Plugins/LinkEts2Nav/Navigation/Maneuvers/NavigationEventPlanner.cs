@@ -8,10 +8,16 @@ public sealed class NavigationEventPlanner(string source = "navigation")
     private readonly NavigationSpeechTransitions transitions=new();
     private readonly HashSet<(string Id,long Ordinal)> finalizedOccurrences=[];
     private readonly Dictionary<string,PreparedAction> preparedActions=new(StringComparer.Ordinal);
+    private Dictionary<string,PreparedPassages> preparedPassages=new(StringComparer.Ordinal);
+    private Dictionary<string,JunctionSpeechSite> straightSites=new(StringComparer.Ordinal);
     private Dictionary<string,SpeechSequence> publishedSequences=new(StringComparer.Ordinal);
     internal IReadOnlyList<string> RebuiltSpeechActionIds { get; private set; }=[];
+    internal IReadOnlyList<string> RebuiltPassageActionIds { get; private set; }=[];
     private sealed record StageInput(NavigationManeuver Wording,double Along,double? End,double? Briefing,bool Strict,bool Active);
     private sealed record PreparedAction(StageInput Input,int Ordinal,SpeechTrigger[] Triggers);
+    private sealed record PassageInput(string PhysicalId,double Along,double Briefing,bool Strict,bool Active,
+        NavigationSide Side,double Early,double? Count);
+    private sealed record PreparedPassages(PassageInput Input,int Ordinal,SpeechSequence[] Sequences);
     private string? session, frame;
     private double? origin;
     private long? continuity;
@@ -20,7 +26,7 @@ public sealed class NavigationEventPlanner(string source = "navigation")
     internal bool IsFinalized(NavigationManeuver action)
         =>action.PlanningVisitOrdinal is {} ordinal&&finalizedOccurrences.Contains((action.Id,ordinal));
     internal void ResumeAfterFerry(string nextSession) => session = nextSession;
-    public void Reset(){visits.Reset(null);environment.Reset();transitions.Reset();preparedActions.Clear();finalizedOccurrences.Clear();publishedSequences.Clear();session=frame=null;origin=null;continuity=null;}
+    public void Reset(){visits.Reset(null);environment.Reset();transitions.Reset();preparedActions.Clear();preparedPassages.Clear();straightSites.Clear();finalizedOccurrences.Clear();publishedSequences.Clear();session=frame=null;origin=null;continuity=null;}
 
     public GuidanceSourcePlan Build(string sessionId,string routeRevision,DateTimeOffset observedAt,
         double playerAlong,IReadOnlyList<NavigationManeuver> maneuvers,bool active,bool deferred,
@@ -144,7 +150,15 @@ public sealed class NavigationEventPlanner(string source = "navigation")
             .ToDictionary(sequence=>sequence.Id,StringComparer.Ordinal):new Dictionary<string,SpeechSequence>(StringComparer.Ordinal);
         var sites=increment.JunctionEvidence.Select(p=>new JunctionSpeechSite(p.Id,p.Maneuver.JunctionId??p.Id,p.Along,p.EndAlong,p.DiscoveredAlong,
             p.Maneuver.Kind==ManeuverKind.Straight,p.Maneuver.IsMinorStraight&&p.Maneuver.JunctionKind==NavigationJunctionKind.Ordinary,
-            IsNavigationAction(p.Maneuver)&&!p.Maneuver.ExecutionOnly,p.Maneuver.StraightExitSides)).ToArray();
+            IsNavigationAction(p.Maneuver)&&!p.Maneuver.ExecutionOnly,p.Maneuver.StraightExitSides,p.Maneuver.StraightExitSidesPending)).ToArray();
+        var nextStraightSites=sites.Where(site=>site.Straight&&!site.Minor).ToDictionary(site=>site.Id,StringComparer.Ordinal);
+        // Compare route-wide evidence once. Only briefing windows containing a changed site need to be scanned again.
+        var changedStraightPositions=straightSites.Values.Where(site=>nextStraightSites.GetValueOrDefault(site.Id)!=site)
+            .Concat(nextStraightSites.Values.Where(site=>straightSites.GetValueOrDefault(site.Id)!=site))
+            .Select(site=>site.Along).Distinct().Order().ToArray();
+        straightSites=nextStraightSites;
+        var nextPassages=new Dictionary<string,PreparedPassages>(StringComparer.Ordinal);
+        var rebuiltPassages=new List<string>();
         var auxiliaries=new List<SpeechSequence>();
         var newlyConfirmed=confirmed.Where(visit=>!Locked(visit)).ToHashSet();
         var rebuiltActions=new HashSet<string>(StringComparer.Ordinal);
@@ -183,23 +197,37 @@ public sealed class NavigationEventPlanner(string source = "navigation")
             const int countStage=200;
             bool hasCountStage=UsesJunctionOrdinal(m)&&(firstStage is null||firstStage>=countStage);
             double? countAlong=state.BriefingAlong is {} first?firstStage==countStage?first:Math.Max(first,state.Along-countStage):null;
-            var countedSites=hasCountStage&&countAlong is {} countPoint
-                ?JunctionSpeechPlanner.CountedStraights(sites,countPoint,state.Along,m.JunctionId??state.Id):[];
-            double? earlyAlong=state.BriefingAlong is {} discovered?firstStage==500?discovered:Math.Max(discovered,state.Along-500):null;
-            var earlySites=UsesPassageHelpers(m)&&earlyAlong is {} earlyPoint
-                ?JunctionSpeechPlanner.CountedStraights(sites,earlyPoint,
-                    hasCountStage?countAlong!.Value:state.Along,m.JunctionId??state.Id):[];
-            var targetSide=NavigationManeuverDirections.Side(m);
-            if(state.BriefingAlong is {} earliest)
-                auxiliaries.AddRange(JunctionSpeechPlanner.Current(state.Id,earliest,earlySites,targetSide,active,state.BriefingStrict));
-            if(countAlong is {} at)
-                auxiliaries.AddRange(JunctionSpeechPlanner.Numbered(state.Id,at,countedSites,targetSide,active,state.BriefingStrict&&at==state.BriefingAlong));
+            int ordinal=0;
+            if(UsesPassageHelpers(m)&&state.BriefingAlong is {} briefing)
+            {
+                double early=firstStage==500?briefing:Math.Max(briefing,state.Along-500);
+                var passageInput=new PassageInput(m.JunctionId??state.Id,state.Along,briefing,state.BriefingStrict,active,
+                    NavigationManeuverDirections.Side(m),early,hasCountStage?countAlong:null);
+                double start=Math.Min(early,passageInput.Count??early);
+                int changed=Array.BinarySearch(changedStraightPositions,start);
+                if(changed<0)changed=~changed;
+                bool junctionChanged=changed<changedStraightPositions.Length&&changedStraightPositions[changed]<state.Along;
+                if(!preparedPassages.TryGetValue(state.Id,out var passages)||passages.Input!=passageInput||junctionChanged)
+                {
+                    var counted=passageInput.Count is {} countPoint
+                        ?JunctionSpeechPlanner.CountedStraights(sites,countPoint,state.Along,passageInput.PhysicalId):[];
+                    var earlySites=passageInput.Side!=NavigationSide.None
+                        ?JunctionSpeechPlanner.CountedStraights(sites,early,passageInput.Count??state.Along,passageInput.PhysicalId):[];
+                    var current=JunctionSpeechPlanner.Current(state.Id,briefing,earlySites,passageInput.Side,active,state.BriefingStrict,retained);
+                    var numbered=passageInput.Count is {} at
+                        ?JunctionSpeechPlanner.Numbered(state.Id,at,counted,passageInput.Side,active,state.BriefingStrict&&at==briefing,retained):[];
+                    passages=new(passageInput,counted.Length==0?0:counted.Length+1,[..current,..numbered]);
+                    rebuiltPassages.Add(state.Id);
+                }
+                nextPassages.Add(state.Id,passages);
+                ordinal=passages.Ordinal;
+                auxiliaries.AddRange(passages.Sequences);
+            }
             if(!planAction)continue;
             // A newly known decision takes ownership of the same physical stretch.
             if(!m.ExecutionOnly&&IsNavigationAction(m)&&state.EndAlong is not null)
                 replacedSequences.Add(ContinuationId(increment.Predecessors.GetValueOrDefault(state.Id)));
             var input=new StageInput(state.Wording,state.Along,state.EndAlong,state.BriefingAlong,state.BriefingStrict,active);
-            int ordinal=countedSites.Length==0?0:countedSites.Length+1;
             state.OrdinalCountAlong=hasCountStage?countAlong:null;
             state.JunctionOrdinal=ordinal>1?ordinal:null;
             if(!preparedActions.TryGetValue(state.Id,out var prepared)||input!=prepared.Input||ordinal!=prepared.Ordinal)
@@ -211,6 +239,8 @@ public sealed class NavigationEventPlanner(string source = "navigation")
             }
             triggers.AddRange(prepared.Triggers);
         }
+        preparedPassages=nextPassages;
+        RebuiltPassageActionIds=rebuiltPassages;
         if(confirmedContinuation&&increment.ResumeAlong is null)
         {
             // Plan the final visible straight stretch now, including its future predecessor end.

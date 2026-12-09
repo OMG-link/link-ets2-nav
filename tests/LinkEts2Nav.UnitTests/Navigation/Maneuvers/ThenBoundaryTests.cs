@@ -98,7 +98,7 @@ public sealed class ThenBoundaryTests
         var b=Turn("b",ManeuverKind.TurnLeft,160,190);
         var straight=Turn("straight",ManeuverKind.Straight,210,225) with
         {
-            StraightExitSides=sideEvidencePending?NavigationSide.None:NavigationSide.Right,
+            StraightExitSides=NavigationSide.Right,
             StraightExitSidesPending=sideEvidencePending
         };
         var c=Turn("c",ManeuverKind.TurnRight,240,265);

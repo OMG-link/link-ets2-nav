@@ -63,6 +63,33 @@ public sealed class StructuralStraightGuidanceTests
         Assert.Equal(new double[]{830,930},assists.Select(t=>t.AlongMeters));
         Assert.All(assists,t=>Assert.Equal(10,t.Priority));
     }
+
+    [Fact]
+    public void AnIncrementReplansOnlyThePassagesInTheChangedBriefingWindow()
+    {
+        var early=S("early",160);
+        var late=S("late",560) with{StraightExitSidesPending=true};
+        var planner=new NavigationEventPlanner();
+        var scheduler=new SpeechTriggerScheduler();
+        var initial=planner.Build("s","r",Now,0,[early,A("first",200),late,A("second",600)],true,false,false,
+            scheduler,"road",sdkRouteGeneration:1,confirmedRouteEndAlong:630,routeEndKnown:true);
+        var original=Assert.Single(initial.Sequences,sequence=>sequence.Id.Contains(":through:"));
+        Assert.Contains("early@",original.Id);
+
+        GuidanceSourcePlan Continue(params NavigationManeuver[] evidence)
+            =>planner.Continue(planner.ConfirmIncrement("s",0,evidence,scheduler,"road",null,1,[],[],630,true),
+                "s","r",Now,0,true,false,scheduler,"road",null,null,[],630);
+
+        Assert.Same(original,Assert.Single(Continue().Sequences,sequence=>sequence.Id.Contains(":through:")));
+        Assert.Empty(planner.RebuiltPassageActionIds);
+        var updated=Continue(late with{StraightExitSidesPending=false});
+        Assert.StartsWith("second@",Assert.Single(planner.RebuiltPassageActionIds));
+        Assert.Same(original,Assert.Single(updated.Sequences,sequence=>sequence.Id==original.Id));
+        Assert.Contains(updated.Sequences,sequence=>sequence.Id.Contains(":through:late@"));
+        Assert.Empty(planner.RebuiltSpeechActionIds);
+        Continue();
+        Assert.Empty(planner.RebuiltPassageActionIds);
+    }
     [Fact]
     public void RampCountsAtTwoHundredAndEarlierJunctionGetsAnUnnumberedHelper()
     {

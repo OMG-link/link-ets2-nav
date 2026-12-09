@@ -53,8 +53,7 @@ git submodule update --init --recursive --depth 1
 覆盖源码生成在忽略提交的 `artifacts/host-overrides/`，不直接修改子模块实现。更新上游后如源码锚点检查失败，应核对接口再适配。只发布插件 DLL 时不携带这些宿主限制。
 
 ```powershell
-dotnet test tests/Tests.slnx
-# 或使用开发脚本与 VS Code 的 Nav: Test 任务
+# The VS Code Nav: Test task runs the same selection.
 .\scripts\dev.ps1 -Action Test
 ```
 
@@ -68,22 +67,30 @@ README 面向玩家，保留功能、安装、使用和限制说明。开发指�
 
 使用 xUnit.net v3 3.2.2，通过 VSTest 适配器运行，可使用 `dotnet test` 与 VS Code 测试面板；依赖由 NuGet 恢复，无需系统级安装。测试项目不随插件部署。
 
-`dotnet test tests/Tests.slnx` 和 `scripts/dev.ps1 -Action Test` 使用上游现有的 `.po` 文件构建翻译资源，保留工作区的 `messages.pot` 和 `messages.pot.bak`。测试解决方案只构建两类测试及其实际依赖。开发脚本默认执行全部单元测试和集成测试，也可按改动范围选择测试。
+`dotnet test tests/Tests.slnx` and `scripts/dev.ps1 -Action Test` build translations from the existing upstream `.po` files. The script and VS Code's `Nav: Test` task select tests from staged, unstaged, and untracked paths in the current worktree. Pass an explicit base to include changes already committed on a branch. Selection checks commit pointers and local edits in the source submodules listed in the selection map, including their initialized nested submodules. Generated Tailwind CSS and Gettext templates are excluded by their exact paths in the map.
 
 ```powershell
-# 插件算法、地图匹配、语音规则
+# Review selection without building or running tests.
+.\scripts\dev.ps1 -Action Test -TestPlan
+.\scripts\dev.ps1 -Action Test -TestBase main -TestPlan
+# Run the lane and speech asset groups.
+.\scripts\dev.ps1 -Action Test -TestGroup Lanes,SpeechAssets
+# Run all tests in a single project.
 .\scripts\dev.ps1 -Action Test -TestScope Unit
-# 开发宿主覆盖、插件加载、页面行为
 .\scripts\dev.ps1 -Action Test -TestScope Integration
-# 依赖已恢复，只重建并执行本次相关用例
+# Rebuild and run a specific test after restore.
 .\scripts\dev.ps1 -Action Test -TestScope Unit -NoRestore -TestFilter 'FullyQualifiedName~JunctionNavigationTests|FullyQualifiedName~NavigationInstructionPolicyTests'
-# 源码未变，仅重跑已有测试产物；不会重新构建，也不会恢复依赖
+# Rerun the same configuration after a successful build.
 .\scripts\dev.ps1 -Action Test -TestScope Unit -NoBuild -TestFilter 'FullyQualifiedName~NavigationInstructionPolicyTests'
-# 变更影响广泛或明确要求时的全量验证
-.\scripts\dev.ps1 -Action Test
+# Run both projects without a group or case filter.
+.\scripts\dev.ps1 -Action Test -TestScope All
 ```
 
-`TestFilter` 使用 `dotnet test --filter` 的语法。改过源码后应保留构建；`NoBuild` 只用于重跑已构建的同配置产物，不能用于验证新代码。首次运行、依赖或 SDK／上游版本变更后不要跳过恢复。单元测试入口不需要 Bun；集成测试涉及 UI 构建时仍需要。算法修改运行相关单元测试，涉及宿主覆盖时补集成测试；只有变更影响广泛、失败证据或明确要求时才扩大到全量入口。
+`TestGroup` accepts the names in [the selection map](../scripts/test-selection.json). A plain `TestFilter` uses VSTest syntax and searches both projects. Specify a scope to restrict it to one project, or combine it with a group filter. To rerun a specific handoff, use `-TestGroup CrossModule -TestFilter 'Interface=LaneRouteSeam'`.
+
+Keep the build when source files change. Use `NoBuild` for matching, current artifacts in the same worktree and configuration. Restore after dependency or SDK changes. The unit test project builds without Bun. The integration test project needs Bun when building the host UI.
+
+Assign each test one `Group` based on the failure it is meant to catch and put it in the matching directory. Treat helpers, fixtures, and incidental calls to other modules as setup. Use `CrossModule/` when the assertions verify a handoff between production modules. Add `Interface` traits for the handoffs the test verifies and select them on changes to the files that define those handoffs.
 
 宿主集成测试禁止并行执行，诱饵文件仅创建于测试输出目录并在结束时清理。插件测试产物由 MSBuild 自动复制，不需要手工指定宿主路径。页面测试使用 Blazor HtmlRenderer。
 

@@ -105,6 +105,22 @@
       "group": "test"
     },
     {
+      "label": "Nav: Test Plan",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}/scripts/dev.ps1",
+        "-Action",
+        "Test",
+        "-TestPlan"
+      ],
+      "problemMatcher": []
+    },
+    {
       "label": "Nav: Test Unit",
       "type": "process",
       "command": "powershell.exe",

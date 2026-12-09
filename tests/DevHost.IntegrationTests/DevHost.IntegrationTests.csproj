@@ -12,6 +12,10 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" PrivateAssets="all" />
     <Using Include="Xunit" />
+    <AssemblyAttribute Include="Xunit.TraitAttribute">
+      <_Parameter1>TestProject</_Parameter1>
+      <_Parameter2>Integration</_Parameter2>
+    </AssemblyAttribute>
   </ItemGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

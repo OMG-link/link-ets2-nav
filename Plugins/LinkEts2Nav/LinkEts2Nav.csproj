@@ -6,7 +6,7 @@
     <Version>0.2.0</Version>
   </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Data/special-roundabouts.json" LogicalName="LinkEts2Nav.special-roundabouts.json" />
+    <EmbeddedResource Include="Navigation/Maneuvers/special-roundabouts.json" LogicalName="LinkEts2Nav.special-roundabouts.json" />
     <EmbeddedResource Include="Ui/Assets/index.html;Ui/Assets/settings.css;Ui/Assets/settings.js"
                       LogicalName="LinkEts2Nav.Ui.%(Filename)%(Extension)" />
     <ProjectReference Include="../../tools/LinkEts2Nav.SpeechGenerator/LinkEts2Nav.SpeechGenerator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />

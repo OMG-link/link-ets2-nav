@@ -86,6 +86,11 @@
       "Unit"
     ]
   },
+  "generatedSubmodulePaths": [
+    "ETS2LA/ETS2LA.Translations/Localization/messages.pot",
+    "ETS2LA/ETS2LA.Translations/Localization/messages.pot.bak",
+    "ETS2LA/ETS2LA.UI/wwwroot/css/app.css"
+  ],
   "paths": [
     {"path": "Plugins/LinkEts2Nav/MapData/", "groups": ["MapData"]},
     {"path": "tests/LinkEts2Nav.UnitTests/MapData/", "groups": ["MapData"]},
@@ -126,6 +131,7 @@
     {"path": "tests/DevHost.IntegrationTests/Host/", "groups": ["Host"]},
     {"path": "Plugins/LinkEts2Nav/Navigation/Lanes/Interfaces/NativeLaneSeamIndex.cs", "groups": ["Lanes"], "interfaces": ["LaneRouteSeam", "LaneManeuverSeam"]},
     {"path": "Plugins/LinkEts2Nav/Navigation/Lanes/LaneRouteConnections.cs", "groups": ["Lanes"], "interfaces": ["LaneRouteSeam"]},
+    {"path": "Plugins/LinkEts2Nav/Navigation/Lanes/Merges/LaneMergeDetector.cs", "groups": ["Lanes"], "interfaces": ["LaneManeuverSeam"]},
     {"path": "Plugins/LinkEts2Nav/Navigation/RouteGeometry/RoadPathSource.cs", "groups": ["RouteGeometry"], "interfaces": ["LaneRouteSeam", "MapPublicationRouteQuery", "RouteManeuverPlanning", "RouteTrafficRules"]},
     {"path": "Plugins/LinkEts2Nav/Navigation/RouteGeometry/RoadSlopeWindowSampler.cs", "groups": ["RouteGeometry"], "interfaces": ["LaneRouteSeam"]},
     {"path": "Plugins/LinkEts2Nav/Navigation/RouteGeometry/NavigationRouteMap.cs", "groups": ["RouteGeometry"], "interfaces": ["MapPublicationRouteQuery", "RouteManeuverPlanning"]},
@@ -164,15 +170,15 @@
     {"path": "dev-host/LinkEts2Nav.Host/", "groups": ["Host"], "interfaces": ["HostPluginLoad", "HostReplaySession"]},
     {"path": "dev-host/NavigationArchiveEntry.cs", "groups": ["MapData"], "interfaces": ["MapArchiveReader"]},
     {"path": "dev-host/TruckLibNodeDictionary.cs", "groups": ["MapData"], "interfaces": ["MapSpatialIndex"]},
-    {"path": "dev-host/TruckLib.HashFs", "groups": ["MapData"], "interfaces": ["MapArchiveReader"]},
-    {"path": "dev-host/TruckLib.Sii", "groups": ["MapData"], "interfaces": ["MapArchiveReader"]},
+    {"path": "dev-host/TruckLib.HashFs", "sourceSubmodule": true, "groups": ["MapData"], "interfaces": ["MapArchiveReader"]},
+    {"path": "dev-host/TruckLib.Sii", "sourceSubmodule": true, "groups": ["MapData"], "interfaces": ["MapArchiveReader"]},
     {"path": "dev-host/prepare-local-host.ps1", "groups": ["Host", "MapData"], "interfaces": ["HostPluginLoad", "MapSpatialIndex", "MapArchiveReader"]},
     {"path": "docs/calibration-profiles/", "groups": ["TrafficRules"]},
     {"path": "Directory.Build.targets", "requiresAll": true},
     {"path": "global.json", "requiresAll": true},
     {"path": "LinkEts2Nav.slnx", "requiresAll": true},
     {"path": ".gitmodules", "requiresAll": true},
-    {"path": "ETS2LA", "requiresAll": true},
+    {"path": "ETS2LA", "sourceSubmodule": true, "requiresAll": true},
     {"path": "tests/Tests.slnx", "requiresAll": true},
     {"path": "tests/TestTranslations.targets", "requiresAll": true},
     {"path": "tests/LinkEts2Nav.UnitTests/LinkEts2Nav.UnitTests.csproj", "requiresAll": true},

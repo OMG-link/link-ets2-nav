@@ -1,11 +1,11 @@
 function Read-NavGitPaths {
-    param([string]$Arguments)
+    param([string]$Arguments, [string]$Directory)
 
     # Read Git's UTF-8, NUL-delimited output without PowerShell 5.1's native-output decoding.
     $startInfo = New-Object Diagnostics.ProcessStartInfo
     $startInfo.FileName = (Get-Command git -CommandType Application -ErrorAction Stop).Source
     $startInfo.Arguments = $Arguments
-    $startInfo.WorkingDirectory = (Get-Location).ProviderPath
+    $startInfo.WorkingDirectory = $Directory
     $startInfo.UseShellExecute = $false
     $startInfo.CreateNoWindow = $true
     $startInfo.RedirectStandardOutput = $true
@@ -23,10 +23,12 @@ function Read-NavGitPaths {
 }
 
 function Get-NavChangedPath {
-    param([string]$Commit)
+    param([string]$Directory, [string]$Commit)
 
-    foreach ($range in @("$Commit HEAD", '--cached HEAD', '')) {
-        $changes = @(Read-NavGitPaths "diff --name-status -z --find-renames --no-ext-diff --ignore-submodules=dirty $range --")
+    $ranges = @('--cached HEAD', '')
+    if ($Commit) { $ranges = @("$Commit HEAD") + $ranges }
+    foreach ($range in $ranges) {
+        $changes = @(Read-NavGitPaths "diff --name-status -z --find-renames --no-ext-diff --ignore-submodules=dirty $range --" $Directory)
         for ($index = 0; $index -lt $changes.Count;) {
             $status = $changes[$index++]
             $path = $changes[$index++]
@@ -38,8 +40,27 @@ function Get-NavChangedPath {
             else { [pscustomobject]@{ Path = $path } }
         }
     }
-    foreach ($path in @(Read-NavGitPaths 'ls-files --others --exclude-standard -z')) {
+    foreach ($path in @(Read-NavGitPaths 'ls-files --others --exclude-standard -z' $Directory)) {
         [pscustomobject]@{ Path = $path }
+    }
+}
+
+function Get-NavSubmoduleChangedPath {
+    param([string]$Root, [string]$Path)
+
+    $directory = Join-Path $Root $Path
+    if (-not (Test-Path -LiteralPath (Join-Path $directory '.git'))) { return }
+
+    # Each submodule's worktree supplies local edits. The parent diff tracks commit changes.
+    foreach ($change in Get-NavChangedPath $directory) {
+        $entry = @{ Path = "$Path/$($change.Path)" }
+        if ($change.MovedTo) { $entry.MovedTo = "$Path/$($change.MovedTo)" }
+        [pscustomobject]$entry
+    }
+    foreach ($entry in Read-NavGitPaths 'ls-files --stage -z' $directory) {
+        if ($entry -match '^160000 [a-f0-9]+ 0\t(.+)$') {
+            Get-NavSubmoduleChangedPath $Root "$Path/$($Matches[1])"
+        }
     }
 }
 
@@ -50,7 +71,8 @@ function Find-NavTestRule {
         if ($rule.path.EndsWith('/')) {
             if ($Path.StartsWith($rule.path, [StringComparison]::OrdinalIgnoreCase)) { return $rule }
         }
-        elseif ($Path -ieq $rule.path) { return $rule }
+        elseif ($Path -ieq $rule.path -or ($rule.sourceSubmodule -and
+            $Path.StartsWith("$($rule.path)/", [StringComparison]::OrdinalIgnoreCase))) { return $rule }
     }
 }
 
@@ -86,12 +108,19 @@ function Get-NavTestPlan {
         $unknown = @()
         $shared = @()
         # Retain a rename destination when the same path also appears in another Git layer.
-        $changes = Get-NavChangedPath $commit | Group-Object Path
+        $root = (Get-Location).ProviderPath
+        $changes = & {
+            Get-NavChangedPath $root $commit
+            foreach ($rule in $rules | Where-Object sourceSubmodule) {
+                Get-NavSubmoduleChangedPath $root $rule.path
+            }
+        } | Group-Object Path
         foreach ($change in $changes) {
             $path = $change.Name
+            if ($path -in $map.generatedSubmodulePaths -or $path -match '\.(md|mdx|rst)$') { continue }
             $rule = Find-NavTestRule $path $rules
             if (-not $rule) {
-                if ($path -match '\.(md|mdx|rst)$' -or $path -in @('LICENSE', '.gitignore', '.gitattributes') -or
+                if ($path -in @('LICENSE', '.gitignore', '.gitattributes') -or
                     ($path -like 'docs/*' -and $path -match '\.(json|tsv|csv|txt|png|svg|pdf)$')) { continue }
                 $move = $change.Group | Where-Object MovedTo | Select-Object -First 1
                 if ($move -and (Find-NavTestRule $move.MovedTo $rules)) {

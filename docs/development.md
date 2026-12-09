@@ -67,7 +67,7 @@ README 面向玩家，保留功能、安装、使用和限制说明。开发指�
 
 使用 xUnit.net v3 3.2.2，通过 VSTest 适配器运行，可使用 `dotnet test` 与 VS Code 测试面板；依赖由 NuGet 恢复，无需系统级安装。测试项目不随插件部署。
 
-`dotnet test tests/Tests.slnx` and `scripts/dev.ps1 -Action Test` build translations from the existing upstream `.po` files. The script and VS Code's `Nav: Test` task select tests from staged, unstaged, and untracked paths in the current worktree. Pass an explicit base to include changes already committed on a branch. Selection tracks changes to the submodule commit pointers. Use an explicit scope for edits made inside a submodule.
+`dotnet test tests/Tests.slnx` and `scripts/dev.ps1 -Action Test` build translations from the existing upstream `.po` files. The script and VS Code's `Nav: Test` task select tests from staged, unstaged, and untracked paths in the current worktree. Pass an explicit base to include changes already committed on a branch. Selection checks commit pointers and local edits in the source submodules listed in the selection map, including their initialized nested submodules. Generated Tailwind CSS and Gettext templates are excluded by their exact paths in the map.
 
 ```powershell
 # Review selection without building or running tests.

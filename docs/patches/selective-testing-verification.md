@@ -13,7 +13,7 @@ Each xUnit case has one registered `Group` matching its source directory and a `
 | --- | ---: | ---: |
 | MapData | 134 | 0 |
 | RouteGeometry | 149 | 0 |
-| Lanes | 288 | 0 |
+| Lanes | 291 | 0 |
 | Maneuvers | 419 | 0 |
 | TrafficRules | 224 | 0 |
 | GuidancePlayback | 139 | 0 |
@@ -21,7 +21,7 @@ Each xUnit case has one registered `Group` matching its source directory and a `
 | Runtime | 77 | 0 |
 | Host | 2 | 11 |
 | Replay | 15 | 0 |
-| CrossModule | 132 | 7 |
+| CrossModule | 129 | 7 |
 
 ## Regression coverage
 
@@ -60,7 +60,7 @@ The priority inspection covered the following unit classes and all 18 integratio
 - Empty and documentation-only worktrees reported that no tests ran. An unmapped code file in `docs/` reported its path and the explicit group option.
 - Staged and unstaged changes and an untracked unit test selected their union. A staged rename between modules selected both paths. A staged deletion selected the old path.
 - A committed lane change was selected against an explicit earlier base. An invalid base and a shared build configuration change produced actionable errors.
-- Running `Lanes` alone passed 395 VSTest cases. The `LaneRouteSeam` filter passed its two handoff cases. A duplicated group matched one execution of the explicitly named case. An unknown group and a valid filter with zero matches both exited with errors.
+- The original `Lanes` run passed 395 VSTest cases. The `LaneRouteSeam` filter passed its two handoff cases. A duplicated group matched one execution of the explicitly named case. An unknown group and a valid filter with zero matches both exited with errors.
 - The three cases that need a Kokoro model passed when rerun with a local model. That rerun also included the API theory row, for four passing cases.
 
 ## Build and execution comparison
@@ -77,3 +77,10 @@ For each comparison, a reversible source edit was applied to the same file befor
 MSBuild logged one output per project in each run, including the shared plugin and speech tool projects. Each full run passed 2,508 cases and skipped the same three optional model cases.
 
 A reversible edit to `dev-host/LocalHost.cs` selected Host in both projects and `HostPluginLoad` in the integration project. The run passed two unit cases and 19 integration cases, with one build per project.
+
+## Review follow-up
+
+- The isolated Git fixture exercised staged, unstaged, untracked, renamed, and deleted submodule files. A HashFs source edit selected MapData and `MapArchiveReader`. A nested TruckLib edit required explicit full scope and reported its source path. Generated CSS and Gettext templates alone left the plan empty. Editing the Tailwind input still required full scope. The fixture also checked a changed gitlink and an explicit comparison base.
+- Editing only `LaneMergeDetector.cs` selected Lanes and `LaneManeuverSeam`. Filtering that handoff to `RuntimeSchedulesMergeAndResumesRoadGuidanceAfterPassing` passed both theory rows.
+- The survivor and blinker regressions and the short native merge theory now run in Lanes. The generic reduction guidance case still exercises the handoff in CrossModule. The unfiltered unit discovery names and multiplicity remained unchanged, and the Lanes run passed 399 cases.
+- The full Debug run passed 2,508 cases and skipped the three cases that require a local Kokoro model.

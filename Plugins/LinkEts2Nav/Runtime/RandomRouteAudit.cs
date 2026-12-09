@@ -12,6 +12,22 @@ internal static class RandomRouteAudit
     private static readonly double[] VisitFractions = [.2, .5, .8];
     internal sealed record Mount(string GameVersion, string[] Archives, string[] Mods);
 
+    private sealed record RouteReport(long Attempt, string Key, RandomRoute Sampled, bool StartCompany,
+        bool GoalCompany, string? GoalCompanyName, List<RandomRouteStep> Traversed, List<object> Reroutes, List<object> Played)
+    {
+        internal bool Completed { get; set; }
+
+        internal object Snapshot() => new
+        {
+            attempt = Attempt, nodes = Key, startUid = Sampled.Start.ToString("X16"), goalUid = Sampled.Goal.ToString("X16"),
+            startCompany = StartCompany, goalCompany = GoalCompany, goalCompanyName = GoalCompanyName,
+            meters = Sampled.Meters, sampledSteps = Sampled.Steps.Select(Witness).ToArray(),
+            steps = Traversed.Select(step => new { owner = step.Owner.ToString("X16"), from = step.From.ToString("X16"), to = step.To.ToString("X16"),
+                type = step.Road is null ? "prefab" : "road", entry = step.Entry, exit = step.Exit, inputs = step.Inputs, outputs = step.Outputs }).ToArray(),
+            reroutes = Reroutes, played = Played, replayStatus = Completed ? "completed" : "failed"
+        };
+    }
+
     public static int Run(NearbyCameraScanner scanner, Mount? mount, int count, int seed, string? output,
         Func<IReadOnlyList<SpeechUtterance>, int>? sampleSpeech = null, CancellationToken token = default,
         Action<string>? log = null)
@@ -24,7 +40,7 @@ internal static class RandomRouteAudit
         var unmatched = new List<object>();
         var unmatchedSamples = new List<object>();
         var unplanned = new List<object>();
-        var speechRoutes = new List<object>();
+        var speechRoutes = new List<RouteReport>();
         long frames = 0, matchedFrames = 0, completeLaneFrames = 0;
         long attempts = 0;
         int finished = 0, matchedRoutes = 0, routesWithPrefabs = 0, prefabStarts = 0, prefabSeams = 0;
@@ -54,8 +70,7 @@ internal static class RandomRouteAudit
                 var sampled = sampler.Next(random, token);
                 attempts = sampler.Draws.Draws;
                 var walk = sampled.Steps;
-                var nodes = Nodes(walk, sdkScale);
-                string key = string.Join('-', nodes.Select(n => n.Uid.ToString("X16")));
+                string key = string.Join('-', walk.Select(step => step.From).Append(sampled.Goal).Select(uid => uid.ToString("X16")));
                 if (walk.Any(s => s.Lane is not null)) routesWithPrefabs++;
                 prefabSeams += walk.Zip(walk.Skip(1)).Count(pair => pair.First.Lane is not null && pair.Second.Lane is not null);
                 if (walk[0].Lane is not null) prefabStarts++;
@@ -67,9 +82,17 @@ internal static class RandomRouteAudit
                 var played = new List<object>();
                 var reroutes = new List<object>();
                 var traversed = new List<RandomRouteStep>();
+                RouteReport? routeReport = null;
+                if (output is not null)
+                {
+                    routeReport = new(attempts, key, sampled, sampler.IsCompany(sampled.Start), sampler.IsCompany(sampled.Goal),
+                        map.Companies.AtTerminal(sampled.Goal)?.DisplayName, traversed, reroutes, played);
+                    speechRoutes.Add(routeReport);
+                }
                 var cues = new List<SpeechUtterance>();
                 try
                 {
+                    var nodes = Nodes(walk, sdkScale);
                     foreach (var (nav, hasStructure, step, visit, fraction) in Replay(walk, nodes, sampler, sampled.Goal, map, estimator,
                         sdkScale, played, reroutes, cues, sampleSpeech is not null, finished + 1, token))
                     {
@@ -93,12 +116,7 @@ internal static class RandomRouteAudit
                     if (matched) matchedRoutes++;
                     else unmatched.Add(new { attempt = attempts, nodes = key, state = lastState, steps = walk.Select(Witness) });
                     if (!planned) unplanned.Add(new { attempt = attempts, nodes = key, steps = walk.Select(Witness) });
-                    if (output is not null) speechRoutes.Add(new { attempt = attempts, nodes = key, startUid = sampled.Start.ToString("X16"),
-                        goalUid = sampled.Goal.ToString("X16"), startCompany = sampler.IsCompany(sampled.Start),
-                        goalCompany = sampler.IsCompany(sampled.Goal), goalCompanyName = map.Companies.AtTerminal(sampled.Goal)?.DisplayName,
-                        meters = sampled.Meters, sampledSteps = walk.Select(Witness).ToArray(),
-                        steps = traversed.Select(s => new { owner = s.Owner.ToString("X16"), from = s.From.ToString("X16"), to = s.To.ToString("X16"),
-                            type = s.Road is null ? "prefab" : "road", entry = s.Entry, exit = s.Exit, inputs = s.Inputs, outputs = s.Outputs }).ToArray(), reroutes, played });
+                    if (routeReport is not null) routeReport.Completed = true;
                     finished++;
                 }
                 catch (Exception error) when (output is not null && error is not OperationCanceledException)
@@ -131,14 +149,21 @@ internal static class RandomRouteAudit
             var draws = sampler?.Draws ?? new(0, 0, 0, 0, 0, 0);
             var report = new { GameVersion = mount?.GameVersion, Archives = mount?.Archives, Mods = mount?.Mods, loadedSectors, seed, requested = count,
                 attempts = draws.Draws, endpointCandidates = new { company = sampler?.CompanyNodes ?? 0, ordinary = sampler?.OrdinaryNodes ?? 0 },
-                endpointDraws = draws, generated = draws.Draws - draws.SameNode - draws.Unreachable, finished, plannedRoutes = finished - unplanned.Count, matchedRoutes, routesWithPrefabs,
+                endpointDraws = draws, generated = speechRoutes.Count, finished, plannedRoutes = finished - unplanned.Count, matchedRoutes, routesWithPrefabs,
                 prefabStarts, prefabSeams, frames, matchedFrames, completeLaneFrames, audioMode = "silent-sampling",
                 journeyEstimate = sampleSpeech is null ? "navigation-map" : "simulated-physical-route",
-                failures, unplanned, unmatched, unmatchedSamples, speechRoutes };
+                failures, unplanned, unmatched, unmatchedSamples, speechRoutes = speechRoutes.Select(route => route.Snapshot()) };
             var path = Path.GetFullPath(output);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
-            Console.WriteLine($"Seed {seed}: generated {draws.Draws - draws.SameNode - draws.Unreachable}/{count}, finished {finished}, unplanned {unplanned.Count}, matched {matchedRoutes}, failures {failures.Count}. {path}");
+            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var stream = new FileStream(temporary, FileMode.CreateNew))
+                    JsonSerializer.Serialize(stream, report, new JsonSerializerOptions { WriteIndented = true });
+                File.Move(temporary, path, overwrite: true);
+            }
+            finally { File.Delete(temporary); }
+            Console.WriteLine($"Seed {seed}: generated {speechRoutes.Count}/{count}, finished {finished}, unplanned {unplanned.Count}, matched {matchedRoutes}, failures {failures.Count}. {path}");
         }
         if (finished != count || failures.Count != 0 || unplanned.Count != 0) return 1;
         return unmatched.Count == 0 ? 0 : 2;
@@ -186,6 +211,11 @@ internal static class RandomRouteAudit
         {
             for (int visit = 0; visit < walk.Count; visit++)
             {
+                var step = walk[visit];
+                var roadLane = step.Road is {} road
+                    ? RoadReplayLine(step, map.Data!.GetRoadNavigation(road) ??
+                        throw new NavigationContractException($"Replay road {road.Uid:X16} has no navigation geometry."))
+                    : null;
                 var fractions = visit == walk.Count - 1
                     ? VisitFractions.Append(1 - Math.Min(.1, 1 / walk[visit].Meters)) : VisitFractions;
                 foreach (double fraction in fractions)
@@ -206,7 +236,7 @@ internal static class RandomRouteAudit
                     state = state.Accept(route);
                     double remaining = nodes[visit].DistanceToEndMeters - walk[visit].Meters * fraction * sdkScale;
                     simulatedRemaining = remaining / sdkScale;
-                    var vehicle = Pose(walk[visit], fraction, remaining, now);
+                    var vehicle = Pose(step, roadLane, fraction, remaining, now);
                     if (routeBefore is not null)
                         reroutes.Add(new { visit, fraction, session = "route-audit", at = now, vehicle.X, vehicle.Z,
                             before = routeBefore.Nodes.Select(node => node.Uid.ToString("X16")).ToArray(),
@@ -283,16 +313,34 @@ internal static class RandomRouteAudit
         return nodes;
     }
 
-    private static VehicleSnapshot Pose(RandomRouteStep step, double fraction, double remaining, DateTimeOffset now)
+    internal static LanePolyline RoadReplayLine(RandomRouteStep step, RoadNavigationData navigation)
+    {
+        var road = navigation.Road;
+        bool forward = step.From == road.Node.Uid;
+        var direction = navigation.Direction(forward);
+        double TravelOffset(int order)
+        {
+            int slot = road.LeftHandTraffic ? direction.LaneCount - 1 - order : order;
+            if ((uint)slot >= (uint)direction.LaneCount)
+                throw new NavigationContractException($"Replay road {road.Uid:X16}, from {step.From:X16} to {step.To:X16}: lane order {order} is outside the GDM direction's {direction.LaneCount} lanes.");
+            return direction.LaneCenterOffsets[slot] * (forward ? 1 : -1);
+        }
+        double entry = TravelOffset(step.Entry), exit = TravelOffset(step.Exit);
+        var reference = direction.Geometry.ToArray();
+        if (entry == exit) return new LanePolyline(SignOwnershipGeometry.Offset(reference, entry));
+        var center = new LanePolyline(reference);
+        return new LanePolyline(reference.Select((_, index) => SignOwnershipGeometry.OffsetAt(reference,
+            entry + (exit - entry) * (center.Along[index] / center.Length), index)));
+    }
+
+    private static VehicleSnapshot Pose(RandomRouteStep step, LanePolyline? roadLane, double fraction, double remaining, DateTimeOffset now)
     {
         Vector3 position, direction;
-        if (step.Road is {} road)
+        if (roadLane is not null)
         {
-            bool forward = step.From == road.Node.Uid;
-            float t = (float)(forward ? fraction : 1 - fraction);
-            position = road.InterpolateCurve(t).Position;
-            direction = road.InterpolateCurve(t + .001f).Position - road.InterpolateCurve(t - .001f).Position;
-            if (!forward) direction = -direction;
+            double station = roadLane.Length * fraction;
+            position = roadLane.At(station);
+            direction = roadLane.Heading(station);
         }
         else
         {

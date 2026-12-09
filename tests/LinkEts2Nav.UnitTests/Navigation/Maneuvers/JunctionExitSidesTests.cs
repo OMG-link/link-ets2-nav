@@ -100,6 +100,26 @@ public sealed class JunctionExitSidesTests
         Assert.Equal(0,action.DistanceMeters);Assert.Equal(100,action.EndDistanceMeters);
     }
 
+    [Fact]
+    public void AConfirmedMainPassageOnlyWaitsForItsOwnSideReminder()
+    {
+        var edge=new RouteEdge("prefab:000000000000002A:0:20",10,20,[Vector3.Zero,new(0,0,100)]);
+        var selected=Exit(20,ComponentContinuityKind.Main,[0]) with{EdgeId=edge.Id};
+        var missing=new MissingMapObjects([new(MapObjectKind.Item,34)],"side outlet geometry");
+        var other=Exit(30,ComponentContinuityKind.NeedsMapObjects,[1]) with{Issue=missing};
+        var projection=ComponentManeuverProjection.Build([edge],0,[],[selected,other],null,null,[0,100],stopAtMissing:true);
+        var straight=Assert.Single(projection.Actions);
+        Assert.Equal(ManeuverKind.Straight,straight.Kind);
+        Assert.True(straight.StraightExitSidesPending);
+        Assert.Same(missing,Assert.Single(projection.Issues));
+        Assert.Empty(projection.Unresolved);
+
+        var ready=ComponentManeuverProjection.Build([edge],0,[],[selected,Exit(30,ComponentContinuityKind.Natural,[1])]);
+        straight=Assert.Single(ready.Actions);
+        Assert.False(straight.StraightExitSidesPending);
+        Assert.Equal(NavigationSide.Right,straight.StraightExitSides);
+    }
+
 #if DEBUG
     [Fact]
     public void SelectedReferenceMustBeAUniqueInheritedOutletFact()

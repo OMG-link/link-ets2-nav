@@ -389,7 +389,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             if(continuing&&speechResumeAlong is {} retry)
             {
                 // Retrying an action may find the vehicle between its action and end points.
-                planned=[..structure.Actions.Where(action=>!action.HasSdkVisitIdentity&&action.DistanceMeters<along.Value
+                planned=[..structure.Actions.Where(action=>!action.HasSdkVisitIdentity&&action.Kind!=ManeuverKind.Straight&&action.DistanceMeters<along.Value
                         &&action.EndDistanceMeters>=along.Value&&routeOrigin+(action.EntryDistanceMeters??action.DistanceMeters)>=retry-.0001)
                     .Select(action=>NavigationRouteProgress.Relative(action,along.Value)),..planned];
             }

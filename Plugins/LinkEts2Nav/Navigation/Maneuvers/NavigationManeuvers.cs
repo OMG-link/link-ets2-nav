@@ -42,6 +42,7 @@ public sealed record NavigationManeuver(string Id, ManeuverKind Kind, double Dis
     public bool IsMinorStraight { get; init; }
     /// <summary>Other legal outlets reachable from this visit's entrance, relative to the straight continuation.</summary>
     public NavigationSide StraightExitSides { get; init; }
+    internal bool StraightExitSidesPending { get; init; }
     /// <summary>Selected route position where this action's physical component ends, relative to the player.</summary>
     public double? EndDistanceMeters { get; init; }
     /// <summary>Optional common playback series; event IDs remain distinct for reconciliation.</summary>

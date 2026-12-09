@@ -1,6 +1,6 @@
 namespace LinkEts2Nav.Core.Guidance;
 
-/// <summary>Composes adjacent action wording and preserves independent ownership of straight-ahead cues.</summary>
+/// <summary>Composes wording for adjacent navigation actions.</summary>
 internal sealed class NavigationSpeechTransitions
 {
     private const double CombinationRange=100;
@@ -20,19 +20,15 @@ internal sealed class NavigationSpeechTransitions
         return routeEndKnown || current.EndAlong is {} boundary && knownThrough-boundary>=CombinationRange;
     }
     private sealed record ExecutionInput(NavigationManeuver Action,double Along,double? End,double? Briefing,
-        NavigationManeuver? Next,double? NextAlong,double? NextBriefing,double? AssistAlong,string? AssistText);
+        NavigationManeuver? Next,double? NextAlong,double? NextBriefing);
     private readonly Dictionary<string,(ExecutionInput Input,SpeechUtterance Wording)> wordingByAction=new(StringComparer.Ordinal);
 
     internal void Reset()=>wordingByAction.Clear();
 
     public SpeechSequence[] Apply(IReadOnlyList<NavigationActionVisit> ordered,
-        IReadOnlyList<SpeechSequence> sequences,IReadOnlyList<SpeechSequence> auxiliaries,ICollection<string> rebuilt)
+        IReadOnlyList<SpeechSequence> sequences,ICollection<string> rebuilt)
     {
         var positions=ordered.Select((visit,index)=>(visit.Id,index)).ToDictionary(item=>item.Id,item=>item.index,StringComparer.Ordinal);
-        var passages=auxiliaries.Where(sequence=>!sequence.Ended).SelectMany(sequence=>sequence.Triggers
-            .Where(trigger=>trigger.Kind==SpeechTriggerKind.ActionAssist&&trigger.Window is not null&&!trigger.Silent)
-            .Select(trigger=>(Trigger:trigger,Event:sequence.Events.First(e=>e.Id==trigger.EventId))))
-            .OrderBy(passage=>passage.Event.AlongMeters).ToArray();
         return sequences.Select(sequence=>sequence.MapTriggers(trigger=>
         {
             if(trigger.Kind!=SpeechTriggerKind.Execution)return trigger;
@@ -41,32 +37,16 @@ internal sealed class NavigationSpeechTransitions
             var next=nextIndex>=0?ordered[nextIndex]:null;
             var canCombine=CanCombineAfter(state.Maneuver);
             if(next is not null&&state.EndAlong is {} end&&next.Along-end is not (>=0 and <CombinationRange))next=null;
-            var nextAction=canCombine?ordered.FirstOrDefault(visit=>visit.Along>state.Along
-                &&NavigationEventPlanner.IsNavigationAction(visit.Maneuver)):null;
-            var assist=canCombine?passages.FirstOrDefault(passage=>passage.Event.AlongMeters>state.Along
-                &&passage.Event.AlongMeters<(nextAction?.Along??double.PositiveInfinity)
-                &&passage.Event.AlongMeters-state.Along<CombinationRange):default;
             var input=new ExecutionInput(state.Wording,state.Along,state.EndAlong,state.BriefingAlong,
-                canCombine?next?.Wording:null,canCombine?next?.Along:null,canCombine?next?.BriefingAlong:null,
-                assist.Event?.AlongMeters,assist.Trigger?.Text);
+                canCombine?next?.Wording:null,canCombine?next?.Along:null,canCombine?next?.BriefingAlong:null);
             if(!wordingByAction.TryGetValue(state.Id,out var cached)||cached.Input!=input)
             {
-                var wording=assist.Event is null?Execution(state,next):JoinPassage(state,assist.Event,assist.Trigger);
+                var wording=Execution(state,next);
                 wordingByAction[state.Id]=cached=(input,wording);
                 rebuilt.Add(state.Id);
             }
             return trigger with{Text=cached.Wording.Text,Content=cached.Wording.Content};
         })).ToArray();
-    }
-
-    // The straight assist keeps its independent series and is only covered by completed playback.
-    private static SpeechUtterance JoinPassage(NavigationActionVisit state,GuidanceEvent following,SpeechTrigger trigger)
-    {
-        var action=state.Maneuver;
-        string? instruction=action.ExecutionInstruction??NavigationSpeechStages.Instruction(action,0);
-        string alone=NavigationPrompts.Execute(action.Kind,instruction);
-        string text=NavigationPrompts.Then(alone,ManeuverKind.Straight,following.AlongMeters-state.Along,trigger.Text.TrimEnd('\u3002'));
-        return NavigationAudioWording.Bind(text,NavigationSpeechStages.Content(action,text),instruction,trigger.Text);
     }
 
     private static int ActionIndex(IReadOnlyList<NavigationActionVisit> list,int start)

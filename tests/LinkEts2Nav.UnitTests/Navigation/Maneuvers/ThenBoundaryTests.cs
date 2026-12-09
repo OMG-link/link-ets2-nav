@@ -93,6 +93,50 @@ public sealed class ThenBoundaryTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void AConfirmedStraightUsesItsOwnWindowWhileTheFollowingActionWaits(bool sideEvidencePending)
+    {
+        var b=Turn("b",ManeuverKind.TurnLeft,160,190);
+        var straight=Turn("straight",ManeuverKind.Straight,210,225) with
+        {
+            StraightExitSides=sideEvidencePending?NavigationSide.None:NavigationSide.Right,
+            StraightExitSidesPending=sideEvidencePending
+        };
+        var c=Turn("c",ManeuverKind.TurnRight,240,265);
+        var planner=new NavigationEventPlanner();
+        var scheduler=new SpeechTriggerScheduler();
+        var timeline=new GuidanceTimeline();
+        NavigationUnresolvedSpan[] missing=[new(300,315){NeedsMapObjects=true}];
+        var plan=planner.Build("s","r",Now,0,[b,straight,c],true,false,false,scheduler,"road",
+            sdkRouteGeneration:1,unresolvedSpans:missing,confirmedRouteEndAlong:450);
+        string Execution(GuidanceSourcePlan current)=>Assert.Single(current.Triggers,
+            trigger=>trigger.EventId.StartsWith("b@")&&trigger.Kind==SpeechTriggerKind.Execution).Text;
+        var execution=Execution(plan);
+        Assert.Equal("左转，然后八十米右转。",execution);
+        Assert.Equal(240,plan.NavigationResumeAlong);
+        Assert.Equal(!sideEvidencePending,plan.Triggers.Any(trigger=>trigger.Kind==SpeechTriggerKind.ActionAssist));
+        Assert.DoesNotContain(plan.ActionPlanning,action=>action.EventId.StartsWith("c@"));
+        timeline.Publish(plan);
+
+        if(sideEvidencePending)
+        {
+            var ready=straight with{StraightExitSidesPending=false,StraightExitSides=NavigationSide.Right};
+            var evidence=planner.ConfirmIncrement("s",0,[ready,c],scheduler,"road",null,1,[],missing,450,false);
+            plan=planner.Continue(evidence,"s","r",Now,0,true,false,scheduler,"road",null,null,missing,450);
+            Assert.Equal(execution,Execution(plan));
+            Assert.Equal(240,plan.NavigationResumeAlong);
+            timeline.Publish(plan);
+        }
+        timeline.UpdateProgress("navigation","s",191,Now,true);
+        var cue=Assert.Single(scheduler.Update(timeline,Now,0),result=>result.Trigger.Kind==SpeechTriggerKind.ActionAssist);
+        Assert.Equal(TriggerDisposition.Queued,cue.Disposition);
+        Assert.Equal("直行通过当前路口。",cue.Trigger.Text);
+        timeline.UpdateProgress("navigation","s",226,Now,true);
+        Assert.Contains(scheduler.Update(timeline,Now,0),result=>result.Sequence.Id==cue.Sequence.Id&&result.Disposition==TriggerDisposition.Ended);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void ContinueFinalizesAWaitingPlanFromOnlyNewEvidence(bool nextActionPublished)
     {
         var a=Turn("a",ManeuverKind.TurnRight,200,220) with{UseJunctionOrdinal=true};

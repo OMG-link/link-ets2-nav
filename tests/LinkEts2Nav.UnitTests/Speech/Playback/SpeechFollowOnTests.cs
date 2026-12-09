@@ -19,7 +19,7 @@ public sealed class SpeechFollowOnTests
     }
 
     [Fact]
-    public void NearbyPassageIsAppendedWithoutChangingEitherPhysicalSeries()
+    public void NearbyStraightPassageKeepsItsOwnWordingAndPhysicalSeries()
     {
         var now=DateTimeOffset.UtcNow;
         NavigationManeuver[] actions=[
@@ -30,7 +30,7 @@ public sealed class SpeechFollowOnTests
         var scheduler=new SpeechTriggerScheduler();
         var plan=new NavigationEventPlanner().Build("s","r",now,0,actions,true,false,false,scheduler);
         var first=Assert.Single(plan.Triggers,t=>t.EventId.StartsWith("first@")&&t.Kind==SpeechTriggerKind.Execution);
-        Assert.Equal("向右前方行驶，然后八十米直行通过当前路口。",first.Text);
+        Assert.Equal("向右前方行驶。",first.Text);
         var passage=Assert.Single(plan.Sequences,s=>s.Triggers.Any(t=>t.Kind==SpeechTriggerKind.ActionAssist));
         Assert.Equal(232.665,passage.EndAlongMeters);
         Assert.Equal(143.925,Assert.Single(plan.Sequences,s=>s.Events.Any(e=>e.Id==first.EventId)).EndAlongMeters);

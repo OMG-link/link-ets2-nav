@@ -29,7 +29,8 @@ public static class ComponentManeuverProjection
         bool Selected(ComponentPassageContinuity fact)=>fact.EdgeId==edge.Id&&fact.EntryNodeUid==edge.StartNodeUid&&fact.ExitNodeUid==edge.EndNodeUid;
         var selectedOutlet=exitFacts.FirstOrDefault(Selected);
         // A natural fork choice depends on how the other outlets inherit the approach lanes.
-        var forkAlternatives=selectedOutlet?.Kind is ComponentContinuityKind.Main or ComponentContinuityKind.Natural
+        var forkAlternatives=selectedOutlet is {Kind:ComponentContinuityKind.Natural}
+            or {Kind:ComponentContinuityKind.Main,HasNaturalAlternative:true}
             ?exitFacts.Where(fact=>fact.PrefabUid==selectedOutlet.PrefabUid&&fact.EntryNodeUid==edge.StartNodeUid) : [];
         var arrivals=entryFacts.Where(Selected).ToArray();
         var departures=exitFacts.Where(Selected).ToArray();
@@ -206,14 +207,12 @@ public static class ComponentManeuverProjection
             // it does not turn an unfinished side query into unsupported input.
             var sideQuery=JunctionExitSides.OtherSides(exitFacts,fact.PrefabUid,edge.StartNodeUid,edge.EndNodeUid);
             issues.AddRange(sideQuery.Issues);
-            if(sideQuery.Issues.Count>0)unresolved.Add(new(referenceStarts[visit],referenceStarts[visit+1])
-                {NeedsMapObjects=sideQuery.Issues.Any(issue=>issue is MissingMapObjects)});
             actions.Add(new($"component:{fact.EdgeId}:through",ManeuverKind.Straight,referenceStarts[visit],edge.Id,edge.Id)
             {JunctionId=$"prefab:{fact.PrefabUid:X16}",JunctionKind=NavigationJunctionKind.Ramp,
                 EntryDistanceMeters=referenceStarts[visit],EndDistanceMeters=end,IsMainRoadContinuation=true,
                 // fact may describe the entrance. The reference lane orders must
                 // instead belong to this route visit's selected outlet.
-                StraightExitSides=sideQuery.Sides});
+                StraightExitSides=sideQuery.Sides,StraightExitSidesPending=sideQuery.Issues.Count>0});
         }
         bool UsesOwnSideExit(ComponentPassageContinuity fact)
         {

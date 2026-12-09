@@ -49,8 +49,10 @@ internal sealed class NavigationRouteProgress
         priorProjection = projection;
         double playerAlong=routeOrigin+along;
         var upcoming=structure.Actions.Select(m=>Relative(m,along)).Where(m=>m.DistanceMeters>=0).ToArray();
-        IReadOnlyList<NavigationManeuver> plannedActions=structuralUpdate && structure.RoundaboutRanges.Count>0
-            ?[..structure.Actions.Where(m=>m.HasSdkVisitIdentity && m.DistanceMeters<along).Select(m=>Relative(m,along)),..upcoming]
+        IReadOnlyList<NavigationManeuver> plannedActions=structuralUpdate
+            ?[..structure.Actions.Where(m=>m.DistanceMeters<along &&
+                (m.HasSdkVisitIdentity && structure.RoundaboutRanges.Count>0 ||
+                    m.Kind==ManeuverKind.Straight && m.EndDistanceMeters>=along)).Select(m=>Relative(m,along)),..upcoming]
             :upcoming;
         bool confirmedContinuation=!yardApproach&&!upcoming.Any(NavigationEventPlanner.IsNavigationAction);
         double confirmedAhead=Math.Max(0,structure.ConfirmationEndAfter(along)-along);

@@ -114,7 +114,7 @@ public sealed class SpeedLimitTests
     [Fact] public void SpeedLimitIsCarriedThroughPlanAndAlert()
     {
         var e=new CameraWarningEngine();
-        var data=new WarningSnapshot("s","r",true,true,Now,[new("camera",CameraApproach.RouteAhead,499,499){SpeedLimitKph=50}]);
+        var data=new WarningSnapshot("s",true,true,Now,[new("camera",CameraApproach.RouteAhead,499,499){SpeedLimitKph=50}]);
         Assert.All(e.GetPlans(data,Now), p=>Assert.Equal(50,p.SpeedLimitKph));
         Assert.Equal(50,Assert.Single(e.Update(data,Now)).SpeedLimitKph);
     }

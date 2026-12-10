@@ -7,8 +7,8 @@ public sealed class CameraWarningEngineTests
 {
     private static readonly DateTimeOffset Now = new(2026, 11, 6, 0, 0, 0, TimeSpan.Zero);
     private static WarningSnapshot Snapshot(CameraCandidate candidate, bool route = true,
-        bool active = true, string session = "session", string revision = "route") =>
-        new(session, revision, route, active, Now, [candidate]);
+        bool active = true, string session = "session") =>
+        new(session, route, active, Now, [candidate]);
     private static CameraCandidate Camera(double direct = 250, double? road = null,
         CameraApproach approach = CameraApproach.RouteAhead, string id = "camera") =>
         new(id, approach, direct, road);
@@ -103,9 +103,9 @@ public sealed class CameraWarningEngineTests
     {
         var engine = new CameraWarningEngine();
         Assert.Single(engine.Update(Snapshot(Camera()), Now));
-        Assert.Empty(engine.Update(new("session", "new-route", true, true, Now, []), Now));
-        Assert.Empty(engine.Update(Snapshot(Camera(220), revision: "new-route"), Now));
-        Assert.Equal(200, Assert.Single(engine.Update(Snapshot(Camera(200), revision: "new-route"), Now)).StageDistanceMeters);
+        Assert.Empty(engine.Update(new("session", true, true, Now, []), Now));
+        Assert.Empty(engine.Update(Snapshot(Camera(220)), Now));
+        Assert.Equal(200, Assert.Single(engine.Update(Snapshot(Camera(200)), Now)).StageDistanceMeters);
     }
 
     [Fact]

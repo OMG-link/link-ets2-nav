@@ -14,7 +14,7 @@ public sealed class ThenBoundaryTests
     private static SpeechTrigger Execution(GuidanceSourcePlan plan)
         =>Assert.Single(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Execution&&t.EventId.StartsWith("first@"));
     private static GuidanceSourcePlan Plan(double end,double next)
-        =>new NavigationEventPlanner().Build("s","r",Now,0,[First(end),Next(next)],true,false,false,new());
+        =>new NavigationEventPlanner().Build("s",Now,0,[First(end),Next(next)],true,false,false,new());
 
     [Fact]
     public void EarlyExecutionUsesRealEndForEligibilityButRealActionGapForSpokenDistance()
@@ -36,9 +36,9 @@ public sealed class ThenBoundaryTests
     public void LateDiscoveryRetainsItsFirstBriefingButCannotBridgeADistantExit(double afterExit, string expected)
     {
         var planner=new NavigationEventPlanner();var scheduler=new SpeechTriggerScheduler();
-        planner.Build("s","r",Now,0,[First(200)],true,false,false,scheduler);
+        planner.Build("s",Now,0,[First(200)],true,false,false,scheduler);
         // Refinement discovers the following decision after its predecessor's end.
-        var plan=planner.Build("s","r",Now.AddSeconds(1),220,
+        var plan=planner.Build("s",Now.AddSeconds(1),220,
             [First(200) with{DistanceMeters=-120,EndDistanceMeters=-20},Next(200 + afterExit - 220)],
             true,false,false,scheduler);
         Assert.Equal(220,Assert.Single(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Overview&&t.EventId.StartsWith("next@")).AlongMeters);
@@ -61,7 +61,7 @@ public sealed class ThenBoundaryTests
         var timeline=new GuidanceTimeline();
         GuidanceSourcePlan Build(NavigationManeuver[] actions,double pending)
         {
-            var plan=planner.Build("s","r",Now,0,actions,true,false,false,scheduler,"road",
+            var plan=planner.Build("s",Now,0,actions,true,false,false,scheduler,"road",
                 unresolvedSpans:[new(pending,pending+15){NeedsMapObjects=true}],confirmedRouteEndAlong:450,routeEndKnown:true);
             timeline.Publish(plan);
             return plan;
@@ -83,7 +83,7 @@ public sealed class ThenBoundaryTests
         Assert.DoesNotContain(pendingD.Triggers,trigger=>trigger.EventId.StartsWith("c@")||trigger.EventId.StartsWith("goal@"));
         Assert.Contains(scheduler.PreparationPoints(timeline,Now),point=>point.Trigger.Id==execution.Id);
 
-        var allReady=planner.Build("s","r",Now,0,[a,b,c,d,destination],true,false,false,scheduler,"road",
+        var allReady=planner.Build("s",Now,0,[a,b,c,d,destination],true,false,false,scheduler,"road",
             confirmedRouteEndAlong:450,routeEndKnown:true);
         Assert.Equal(execution.Text,Assert.Single(allReady.Triggers,trigger=>trigger.Id==execution.Id).Text);
         Assert.Contains(allReady.Triggers,trigger=>trigger.EventId.StartsWith("c@")&&trigger.Kind==SpeechTriggerKind.Execution);
@@ -106,7 +106,7 @@ public sealed class ThenBoundaryTests
         var scheduler=new SpeechTriggerScheduler();
         var timeline=new GuidanceTimeline();
         NavigationUnresolvedSpan[] missing=[new(300,315){NeedsMapObjects=true}];
-        var plan=planner.Build("s","r",Now,0,[b,straight,c],true,false,false,scheduler,"road",
+        var plan=planner.Build("s",Now,0,[b,straight,c],true,false,false,scheduler,"road",
             sdkRouteGeneration:1,unresolvedSpans:missing,confirmedRouteEndAlong:450);
         string Execution(GuidanceSourcePlan current)=>Assert.Single(current.Triggers,
             trigger=>trigger.EventId.StartsWith("b@")&&trigger.Kind==SpeechTriggerKind.Execution).Text;
@@ -121,7 +121,7 @@ public sealed class ThenBoundaryTests
         {
             var ready=straight with{StraightExitSidesPending=false,StraightExitSides=NavigationSide.Right};
             var evidence=planner.ConfirmIncrement("s",0,[ready,c],scheduler,"road",null,1,[],missing,450,false);
-            plan=planner.Continue(evidence,"s","r",Now,0,true,false,scheduler,"road",null,null,missing,450);
+            plan=planner.Continue(evidence,"s",Now,0,true,false,scheduler,"road",null,null,missing,450);
             Assert.Equal(execution,Execution(plan));
             Assert.Equal(240,plan.NavigationResumeAlong);
             timeline.Publish(plan);
@@ -145,7 +145,7 @@ public sealed class ThenBoundaryTests
         var c=Turn("c",ManeuverKind.TurnRight,410,425);
         var planner=new NavigationEventPlanner();
         var scheduler=new SpeechTriggerScheduler();
-        var initial=planner.Build("session","route",Now,0,[straight,a,b],true,false,false,scheduler,"frame",
+        var initial=planner.Build("session",Now,0,[straight,a,b],true,false,false,scheduler,"frame",
             sdkRouteGeneration:1,confirmedRouteEndAlong:390);
         var original=Assert.Single(initial.Sequences,sequence=>sequence.Id.StartsWith("a@")&&!sequence.Id.Contains(":through:"));
         var assist=Assert.Single(initial.Sequences,sequence=>sequence.Id.Contains(":through:"));
@@ -154,7 +154,7 @@ public sealed class ThenBoundaryTests
 
         GuidanceSourcePlan Continue(NavigationManeuver[] delta,double end)
             =>planner.Continue(planner.ConfirmIncrement("session",0,delta,scheduler,"frame",null,1,[],[],end,false),
-                "session","route",Now,0,true,false,scheduler,"frame",null,null,[],end);
+                "session",Now,0,true,false,scheduler,"frame",null,null,[],end);
         var shorter=Continue([],115);
         Assert.Empty(planner.RebuiltSpeechActionIds);
         Assert.Same(original,Assert.Single(shorter.Sequences,sequence=>sequence.Id==original.Id));
@@ -179,7 +179,7 @@ public sealed class ThenBoundaryTests
     {
         var a=Turn("a",ManeuverKind.TurnLeft,80,100);
         var b=Turn("b",ManeuverKind.TurnRight,200,230);
-        var plan=new NavigationEventPlanner().Build("s","r",Now,0,[a,b],true,false,false,new(),
+        var plan=new NavigationEventPlanner().Build("s",Now,0,[a,b],true,false,false,new(),
             unresolvedSpans:[new(145,165){NeedsMapObjects=true}],confirmedRouteEndAlong:600);
         Assert.Empty(plan.Events);Assert.Empty(plan.Triggers);
         Assert.Equal(80,plan.NavigationResumeAlong);
@@ -193,12 +193,12 @@ public sealed class ThenBoundaryTests
         var b=Turn("b",ManeuverKind.TurnRight,200,230);
         var planner=new NavigationEventPlanner();
         var scheduler=new SpeechTriggerScheduler();
-        var pending=planner.Build("s","r",Now,0,[a,b],true,false,false,scheduler,
+        var pending=planner.Build("s",Now,0,[a,b],true,false,false,scheduler,
             confirmedRouteEndAlong:600);
         Assert.Empty(pending.Triggers);
         Assert.Equal(80,pending.NavigationResumeAlong);
         Assert.Empty(pending.ActionPlanning);
-        var ready=planner.Build("s","r",Now,0,[a with{EndDistanceMeters=110},b],true,false,false,scheduler,
+        var ready=planner.Build("s",Now,0,[a with{EndDistanceMeters=110},b],true,false,false,scheduler,
             confirmedRouteEndAlong:600);
         Assert.Contains(ready.Triggers,trigger=>trigger.EventId.StartsWith("b@")&&trigger.StrictCrossing&&trigger.AlongMeters==110);
     }
@@ -210,7 +210,7 @@ public sealed class ThenBoundaryTests
     public void RouteEvidenceCanExcludeCombinationAndFinalizeASingleSentence(double through,bool terminal,bool finalized)
     {
         var action=Turn("a",ManeuverKind.TurnLeft,160,190);
-        var plan=new NavigationEventPlanner().Build("s","r",Now,0,[action],true,false,false,new(),
+        var plan=new NavigationEventPlanner().Build("s",Now,0,[action],true,false,false,new(),
             confirmedRouteEndAlong:through,routeEndKnown:terminal);
         if(finalized)
             Assert.Equal(NavigationPrompts.Execute(action.Kind),Assert.Single(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Execution).Text);
@@ -228,7 +228,7 @@ public sealed class ThenBoundaryTests
         var scheduler=new SpeechTriggerScheduler();
         string ExecutionAt(double position)
         {
-            var plan=planner.Build("s","r",Now,position,[Relative(a),Relative(b)],true,false,false,scheduler,
+            var plan=planner.Build("s",Now,position,[Relative(a),Relative(b)],true,false,false,scheduler,
                 confirmedRouteEndAlong:660,routeEndKnown:true);
             return Assert.Single(plan.Triggers,t=>t.EventId.StartsWith("a@")&&t.Kind==SpeechTriggerKind.Execution).Text;
             NavigationManeuver Relative(NavigationManeuver action)=>action with
@@ -245,7 +245,7 @@ public sealed class ThenBoundaryTests
     {
         var a=Turn("a",ManeuverKind.TurnLeft,80,110);
         var toll=Turn("toll",ManeuverKind.ApproachTollGate,150,150);
-        var plan=new NavigationEventPlanner().Build("s","r",Now,0,[a],true,false,false,new(),
+        var plan=new NavigationEventPlanner().Build("s",Now,0,[a],true,false,false,new(),
             passageConstraints:[toll],confirmedRouteEndAlong:160);
         Assert.Equal(NavigationPrompts.Execute(a.Kind),Assert.Single(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Execution).Text);
     }

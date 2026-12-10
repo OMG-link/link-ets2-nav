@@ -66,7 +66,7 @@ public sealed class NavigationDestinationTests
         var next=new NavigationManeuver("next",ManeuverKind.TurnLeft,110,"c","d"){EndDistanceMeters=150,JunctionId="next"};
         var scheduler=new SpeechTriggerScheduler();
         var timeline=new GuidanceTimeline();
-        var plan=new NavigationEventPlanner().Build("s","r",Now,0,[before,merge,next],true,false,false,scheduler);
+        var plan=new NavigationEventPlanner().Build("s",Now,0,[before,merge,next],true,false,false,scheduler);
         timeline.Publish(plan);
         Assert.Empty(Assert.Single(plan.Sequences,sequence=>sequence.Id.StartsWith("merge@")).Triggers);
         var execution=Assert.Single(plan.Triggers,t=>t.EventId.StartsWith("before@")&&t.Kind==SpeechTriggerKind.Execution);
@@ -88,7 +88,7 @@ public sealed class NavigationDestinationTests
         var turn=new NavigationManeuver("turn",ManeuverKind.TurnLeft,100,"a","b"){EndDistanceMeters=150,JunctionId="turn"};
         var straight=new NavigationManeuver("straight",ManeuverKind.Straight,180,"b","c"){EndDistanceMeters=190,JunctionId="straight"};
         var destination=new NavigationManeuver("destination",ManeuverKind.Destination,300,"c","d"){EndDistanceMeters=300};
-        var plan=planner.Build("s","r",Now,0,[turn,straight,destination],true,false,false,scheduler);
+        var plan=planner.Build("s",Now,0,[turn,straight,destination],true,false,false,scheduler);
         var overview=Assert.Single(plan.Triggers,t=>t.EventId.StartsWith("destination@")&&t.Kind==SpeechTriggerKind.Overview);
         Assert.Equal(150,overview.AlongMeters);Assert.True(overview.StrictCrossing);
         Assert.Equal("一百五十米后，到达目的地。",overview.Text);
@@ -106,7 +106,7 @@ public sealed class NavigationDestinationTests
     public void DestinationSharesAllOrdinaryDistanceStagesAndTheTwentyMeterExecutionPoint()
     {
         var cue=new NavigationManeuver("destination",ManeuverKind.Destination,6000,"a","b"){EndDistanceMeters=6000};
-        var plan=new NavigationEventPlanner().Build("s","r",Now,0,[cue],true,false,false,new());
+        var plan=new NavigationEventPlanner().Build("s",Now,0,[cue],true,false,false,new());
         foreach(int stage in new[]{1000,500,200,100})
             Assert.Contains(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Advance&&t.AlongMeters==6000-stage
                 &&t.Text==NavigationPrompts.AtDistance(ManeuverKind.Destination,stage));

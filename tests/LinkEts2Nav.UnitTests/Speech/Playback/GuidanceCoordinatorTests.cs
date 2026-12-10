@@ -12,10 +12,10 @@ public sealed partial class GuidanceCoordinatorTests
     {
         await using var playback=new GuidancePlaybackManager(null,new NoPlayer(),()=>null);
         var coordinator=new GuidanceCoordinator(playback:playback);
-        coordinator.Publish(new("navigation","s","r",0,true,Now,[GuidanceTestSeries.Route("unknown",10000,
+        coordinator.Publish(new("navigation","s",0,true,Now,[GuidanceTestSeries.Route("unknown",10000,
             [new("unknown",0,"unknown")],[new("unknown:first","unknown",SpeechTriggerKind.Overview,0,"unknown")])]){CoordinateFrame="f"});
         coordinator.Tick(Data(),Now);Assert.Equal("unknown",Assert.Single(playback.Pending).Text);
-        var replacement=new GuidanceSourcePlan("navigation","s","r",1,true,Now,[GuidanceTestSeries.Route("known",9400,
+        var replacement=new GuidanceSourcePlan("navigation","s",1,true,Now,[GuidanceTestSeries.Route("known",9400,
             [new("known",9400,"known")],[new("known:first","known",SpeechTriggerKind.Overview,0,"9.4km")])])
             {CoordinateFrame="f",ReplacedSequenceIds=["unknown"]};
         coordinator.Publish(replacement);Assert.Empty(playback.Pending);
@@ -78,7 +78,7 @@ public sealed partial class GuidanceCoordinatorTests
             return new(new(0,0,0,0,10,remaining,true,false,(ulong)(seconds*10+1),time),route,availability,"s",true);
         }
         var start=Step(0,100,RouteAvailability.Available);c.Observe(start,Now);
-        c.Publish(new("navigation","s",start.Route.Revision,0,true,Now,[GuidanceTestSeries.Route("turn",100,
+        c.Publish(new("navigation","s",0,true,Now,[GuidanceTestSeries.Route("turn",100,
             [new("turn",50,"left")],[new("left","turn",SpeechTriggerKind.Execution,0,"left")])]));
         c.Tick(start,Now);Assert.Single(manager.Pending);
         c.Notify("traffic-light","s",new("light","???"));
@@ -124,12 +124,12 @@ public sealed partial class GuidanceCoordinatorTests
     {
         await using var playback=new GuidancePlaybackManager(null,new NoPlayer(),()=>null);
         var c=new GuidanceCoordinator(playback:playback);
-        c.Publish(new("e","s","r",0,true,Now,[GuidanceTestSeries.Route("camera",150,[new("camera",100,"camera")],
+        c.Publish(new("e","s",0,true,Now,[GuidanceTestSeries.Route("camera",150,[new("camera",100,"camera")],
             [new("first","camera",SpeechTriggerKind.Advance,0,"camera")])]){CoordinateFrame="f"});
         c.Tick(Data(),Now);Assert.Single(playback.Pending);
         foreach(double player in new[]{110d,150d,160d})
         {
-            c.Publish(new("e","s","r",player,true,Now,[]){CoordinateFrame="f"});c.Tick(Data(),Now);
+            c.Publish(new("e","s",player,true,Now,[]){CoordinateFrame="f"});c.Tick(Data(),Now);
             if(player<=150)Assert.Single(playback.Pending);else Assert.Empty(playback.Pending);
         }
     }
@@ -140,10 +140,10 @@ public sealed partial class GuidanceCoordinatorTests
     public void SharedCameraStagesSurviveANavigationToCameraFrameChange(bool temporarilyMissing)
     {
         var c=new GuidanceCoordinator();var queued=new List<QueuedGuidanceSpeech>();c.Queued+=queued.Add;
-        var snapshot=new WarningSnapshot("s","r",true,true,Now,[]);
+        var snapshot=new WarningSnapshot("s",true,true,Now,[]);
         PlannedCameraWarning[] Plans(double distance)=>[new("shared",500,distance,WarningDistanceKind.Road,Math.Max(0,distance-500)),
             new("shared",200,distance,WarningDistanceKind.Road,Math.Max(0,distance-200))];
-        void Navigation(double player)=>c.Publish(new("navigation","s","r",player,true,Now,[]){CoordinateFrame="nav"});
+        void Navigation(double player)=>c.Publish(new("navigation","s",player,true,Now,[]){CoordinateFrame="nav"});
         Navigation(1000);c.PublishLandmarks(snapshot,Plans(600),observations:Cameras);c.Tick(Data(),Now);
         Navigation(1100);c.PublishLandmarks(snapshot,Plans(500),observations:Cameras);c.Tick(Data(),Now);
         Assert.StartsWith("五百米",Assert.Single(queued).Text);
@@ -165,7 +165,7 @@ public sealed partial class GuidanceCoordinatorTests
     public void PhysicalProximityBoundaryDoesNotBlockTheSeparateCalibratedCameraChain()
     {
         var c=new GuidanceCoordinator();var queued=new List<QueuedGuidanceSpeech>();c.Queued+=queued.Add;
-        c.PublishLandmarks(new("s","r",false,true,Now,[]),
+        c.PublishLandmarks(new("s",false,true,Now,[]),
             [new("unknown",500,300,WarningDistanceKind.Euclidean,0){Kind=CameraWarningKind.UncalibratedProximity},
              new("known",500,450,WarningDistanceKind.Road,0)],observations:Cameras);
         c.Tick(Data(),Now);
@@ -178,12 +178,12 @@ public sealed partial class GuidanceCoordinatorTests
     public void EuclideanFallbackStillHonorsTheKnownRouteLengthLowerBound()
     {
         var c=new GuidanceCoordinator();var queued=new List<QueuedGuidanceSpeech>();c.Queued+=queued.Add;
-        c.PublishLandmarks(new("s","r",true,true,Now,[]),
+        c.PublishLandmarks(new("s",true,true,Now,[]),
             [new("detour",500,100,WarningDistanceKind.Euclidean,1500),
              new("detour",200,100,WarningDistanceKind.Euclidean,1800)],observations:Cameras);
         c.Tick(Data(),Now);Assert.Empty(queued);
         Assert.Empty(c.Timeline.Sources[0].Triggers);
-        c.PublishLandmarks(new("s","r",true,true,Now,[]),
+        c.PublishLandmarks(new("s",true,true,Now,[]),
             [new("detour",500,100,WarningDistanceKind.Euclidean,0),
              new("detour",200,100,WarningDistanceKind.Euclidean,250)],observations:Cameras);
         c.Tick(Data(),Now);
@@ -225,7 +225,7 @@ public sealed partial class GuidanceCoordinatorTests
         void Publish(GameDataSnapshot data,params string[] ids)
         {
             c.Observe(data,Now);
-            c.Publish(new("navigation","s",data.Route.Revision,0,true,Now,
+            c.Publish(new("navigation","s",0,true,Now,
                 ids.Select(id=>GuidanceTestSeries.Route(id,100,[new(id,100,id)],
                     [new(id+":cue",id,SpeechTriggerKind.Advance,0,id)])).ToArray()));
             c.Tick(data,Now);
@@ -243,7 +243,7 @@ public sealed partial class GuidanceCoordinatorTests
     public void LandmarkHasOrdinaryAdvancePointsAndDynamicTextWithoutAnExecutionPoint()
     {
         var coordinator=new GuidanceCoordinator();var queued=new List<QueuedGuidanceSpeech>();coordinator.Queued+=queued.Add;
-        var snapshot=new WarningSnapshot("s","r",true,true,Now,[]);
+        var snapshot=new WarningSnapshot("s",true,true,Now,[]);
         PlannedCameraWarning[] Plans(int limit)=>[new("camera",500,500,WarningDistanceKind.Road,0){SpeedLimitKph=limit},
             new("camera",200,500,WarningDistanceKind.Road,300){SpeedLimitKph=limit}];
         coordinator.PublishLandmarks(snapshot,Plans(50),observations:Cameras);
@@ -259,8 +259,8 @@ public sealed partial class GuidanceCoordinatorTests
     public void RoadLandmarksUseTheNavigationCoordinateFrameWithoutAcquiringExecutionStages()
     {
         var c=new GuidanceCoordinator();
-        c.Publish(new("navigation","s","r",1200,true,Now,[]){CoordinateFrame="frame"});
-        c.PublishLandmarks(new("s","r",true,true,Now,[]),
+        c.Publish(new("navigation","s",1200,true,Now,[]){CoordinateFrame="frame"});
+        c.PublishLandmarks(new("s",true,true,Now,[]),
             [new("camera",500,600,WarningDistanceKind.Road,100),new("camera",200,600,WarningDistanceKind.Road,400)],observations:Cameras);
         var plan=Assert.Single(c.Timeline.Sources,p=>p.Source=="landmarks");
         Assert.Equal(1200,plan.PlayerAlongMeters);
@@ -273,9 +273,9 @@ public sealed partial class GuidanceCoordinatorTests
     public void ExecutionAndOrdinaryDistancePointsShareOneTriggerTableAndPriority()
     {
         var c=new GuidanceCoordinator();var queued=new List<QueuedGuidanceSpeech>();c.Queued+=queued.Add;
-        c.Publish(new("navigation","s","r",0,true,Now,[GuidanceTestSeries.Route("turn",50,[new("turn",20,"turn")],
+        c.Publish(new("navigation","s",0,true,Now,[GuidanceTestSeries.Route("turn",50,[new("turn",20,"turn")],
             [new("execute","turn",SpeechTriggerKind.Execution,0,"左转。"){Priority=0}])]));
-        c.PublishLandmarks(new("s","r",true,true,Now,[]),[new("camera",200,200,WarningDistanceKind.Road,0)],observations:Cameras);
+        c.PublishLandmarks(new("s",true,true,Now,[]),[new("camera",200,200,WarningDistanceKind.Road,0)],observations:Cameras);
         c.Tick(Data(),Now);Assert.Equal(2,queued.Count);
         Assert.Equal(0,Assert.Single(queued,q=>q.Text=="左转。").Priority);
         Assert.Equal(10,Assert.Single(queued,q=>q.EventId.StartsWith("landmark:")).Priority);

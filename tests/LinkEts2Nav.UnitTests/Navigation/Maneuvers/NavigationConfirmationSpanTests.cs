@@ -41,7 +41,7 @@ public sealed class NavigationConfirmationSpanTests
         double boundary=structure.ConfirmationEndAfter(action.EndDistanceMeters!.Value);
         var planner=new NavigationEventPlanner();var scheduler=new SpeechTriggerScheduler();var timeline=new GuidanceTimeline();
         var now=DateTimeOffset.UtcNow;
-        var plan=planner.Build("session","route",now,0,[action],true,false,true,scheduler,"frame",confirmedContinuationEndAlong:boundary);
+        var plan=planner.Build("session",now,0,[action],true,false,true,scheduler,"frame",confirmedContinuationEndAlong:boundary);
         var continuation=Assert.Single(plan.Sequences,s=>s.Id.StartsWith("continuation:"));
         Assert.Equal(430,Assert.Single(continuation.Triggers).AlongMeters);Assert.Equal(1000,continuation.EndAlongMeters);
         timeline.Publish(plan);scheduler.Update(timeline,now,10);

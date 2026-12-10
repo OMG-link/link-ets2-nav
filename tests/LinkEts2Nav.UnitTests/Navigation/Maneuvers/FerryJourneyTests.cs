@@ -23,7 +23,7 @@ public sealed class FerryJourneyTests
         var s=Scene();var ids=new[]{s.Before.Node.Uid,s.Before.ForwardNode.Uid,s.After.Node.Uid,s.After.ForwardNode.Uid};
         if(reverse)Array.Reverse(ids);
         var index=new FerryJourneyIndex(s.Map,[("a","b"),("b","a")]);
-        var result=new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),1.028,index).Estimate(Route(ids));
+        var result=new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),1.028,index).Estimate(NavigationRouteState.Empty.Accept(Route(ids)));
         Assert.True(result.Ready,result.Failure);Assert.Equal(300,result.WorldMeters!.Value,2);
         Assert.Equal(300/(80*.8/3.6)+60,result.RealSeconds!.Value,2);
     }
@@ -32,14 +32,14 @@ public sealed class FerryJourneyTests
     {
         var s=Scene();var index=new FerryJourneyIndex(s.Map,[("a","b")]);
         var result=new RouteJourneyEstimator(s.Map,(_,_)=>throw new Exception("No road speed for ferry"),1,index)
-            .Estimate(Route(itemUid?s.A.Uid:s.A.Node.Uid,itemUid?s.B.Uid:s.B.Node.Uid));
+            .Estimate(NavigationRouteState.Empty.Accept(Route(itemUid?s.A.Uid:s.A.Node.Uid,itemUid?s.B.Uid:s.B.Node.Uid)));
         Assert.True(result.Ready,result.Failure);Assert.Equal(0,result.WorldMeters);Assert.Equal(60,result.RealSeconds);
     }
     [Fact]
     public void RepeatedCrossingsAreChargedOncePerOccurrence()
     {
         var s=Scene();var route=Route(s.A.Node.Uid,s.B.Node.Uid,s.A.Node.Uid,s.B.Node.Uid);
-        var result=new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),1,new(s.Map,[("a","b"),("b","a")])).Estimate(route);
+        var result=new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),1,new(s.Map,[("a","b"),("b","a")])).Estimate(NavigationRouteState.Empty.Accept(route));
         Assert.True(result.Ready,result.Failure);Assert.Equal(0,result.WorldMeters);Assert.Equal(180,result.RealSeconds);
     }
     [Fact]
@@ -48,14 +48,14 @@ public sealed class FerryJourneyTests
         var s=Scene();var index=new FerryJourneyIndex(s.Map,[("a","other")]);
         Assert.False(index.Connects(s.Before.ForwardNode.Uid,s.After.Node.Uid));
         Assert.False(new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),1,index)
-            .Estimate(Route(s.Before.Node.Uid,s.Before.ForwardNode.Uid,s.After.Node.Uid,s.After.ForwardNode.Uid)).Ready);
+            .Estimate(NavigationRouteState.Empty.Accept(Route(s.Before.Node.Uid,s.Before.ForwardNode.Uid,s.After.Node.Uid,s.After.ForwardNode.Uid))).Ready);
     }
     [Fact]
     public void UnknownIntermediateUidIsNotSilentlyDroppedBetweenPorts()
     {
         var s=Scene();
         Assert.False(new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),1,new(s.Map,[("a","b")]))
-            .Estimate(Route(s.A.Node.Uid,999,s.B.Node.Uid)).Ready);
+            .Estimate(NavigationRouteState.Empty.Accept(Route(s.A.Node.Uid,999,s.B.Node.Uid))).Ready);
     }
     [Fact]
     public void ReversePrefabReferenceAloneIsEnoughWithoutFerryBackReference()
@@ -72,7 +72,7 @@ public sealed class FerryJourneyTests
         var s=Scene();var ids=new[]{s.Before.Node.Uid,s.Before.ForwardNode.Uid,s.A.Node.Uid,
             s.B.Node.Uid,s.After.Node.Uid,s.After.ForwardNode.Uid};
         if(reverse)Array.Reverse(ids);
-        var result=new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),1.028,new(s.Map,[("a","b"),("b","a")])).Estimate(Route(ids));
+        var result=new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),1.028,new(s.Map,[("a","b"),("b","a")])).Estimate(NavigationRouteState.Empty.Accept(Route(ids)));
         double expected=300+2*1.028;
         Assert.True(result.Ready,result.Failure);Assert.Equal(expected,result.WorldMeters!.Value,4);
         Assert.Equal(expected/(80*.8/3.6)+60,result.RealSeconds!.Value,4);
@@ -83,8 +83,8 @@ public sealed class FerryJourneyTests
     {
         var s=Scene();
         var result=new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),1,new(s.Map,[("a","b")]))
-            .Estimate(Route(s.Before.Node.Uid,s.Before.ForwardNode.Uid,s.A.Node.Uid,s.A.Uid,
-                s.B.Uid,s.B.Node.Uid,s.After.Node.Uid,s.After.ForwardNode.Uid));
+            .Estimate(NavigationRouteState.Empty.Accept(Route(s.Before.Node.Uid,s.Before.ForwardNode.Uid,s.A.Node.Uid,s.A.Uid,
+                s.B.Uid,s.B.Node.Uid,s.After.Node.Uid,s.After.ForwardNode.Uid)));
         Assert.True(result.Ready,result.Failure);Assert.Equal(302,result.WorldMeters!.Value,4);
         Assert.Equal(302/(80*.8/3.6)+60,result.RealSeconds!.Value,4);
     }

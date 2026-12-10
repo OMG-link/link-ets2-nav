@@ -135,7 +135,7 @@ public sealed class CameraComponentTests
         var engine = new CameraWarningEngine();
         var now = DateTimeOffset.UnixEpoch;
         WarningSnapshot At(string id, double distance) =>
-            new("session", "route", true, true, now,
+            new("session", true, true, now,
                 [new(id, distance < 0 ? CameraApproach.Behind : CameraApproach.RouteAhead, Math.Abs(distance), distance)
                     { ReferenceVisit = true }]);
 

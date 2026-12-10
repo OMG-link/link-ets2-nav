@@ -11,7 +11,7 @@ public sealed class DetourWarningTests
 {
     private static readonly DateTimeOffset Now = new(2026,11,7,7,0,0,TimeSpan.Zero);
     private static WarningSnapshot Snapshot(CameraCandidate candidate)
-        => new("session","route",true,true,Now,[candidate]);
+        => new("session",true,true,Now,[candidate]);
     private static CameraCandidate Direct(double distance, CameraApproach approach = CameraApproach.RouteAhead,
         double? road = null, double? bound = null) => new("camera",approach,distance,road)
         { RouteDistanceLowerBoundMeters = bound };
@@ -19,26 +19,18 @@ public sealed class DetourWarningTests
     [Fact]
     public void PhysicallyNearCameraAfterLongRouteDetourDoesNotConsumeWarningsBeforeRealApproach()
     {
-        var map = new TruckLib.ScsMap.Map();
-        var outgoing = Road.Add(map, new(0,0,0), new(1000,0,0), default);
-        var returning = Road.Add(map, new(1000,0,20), new(-400,0,20), default);
-        var route = RouteSnapshot.Parse([new(outgoing.Node.Uid,4000,40),
-            new(outgoing.ForwardNode.Uid,3000,30),new(returning.Node.Uid,2000,20),
-            new(returning.ForwardNode.Uid,0,0)],Now);
-        var camera = new MonitoredCamera("camera",new(50,0,20),-Vector3.UnitX);
-        var paths = new RoadPathSource(map);
         var engine = new CameraWarningEngine();
         foreach(float x in new[]{-0f,40f,50f,70f,100f})
         {
-            var candidate = paths.MatchCamera(new(x,0,0),Vector3.UnitX,camera,route,RouteAvailability.Available);
+            var candidate = Direct(Math.Abs(x-50)+20,bound:1900);
             Assert.Equal(CameraApproach.RouteAhead,candidate.Approach);
             Assert.Null(candidate.RoadDistanceMeters);
             Assert.True(candidate.RouteDistanceLowerBoundMeters > 1500);
             Assert.Empty(engine.Update(Snapshot(candidate),Now));
         }
-        var far = paths.MatchCamera(new(549,0,20),-Vector3.UnitX,camera,route,RouteAvailability.Available);
+        var far = Direct(499,road:499);
         Assert.Equal(500,Assert.Single(engine.Update(Snapshot(far),Now)).StageDistanceMeters);
-        var near = paths.MatchCamera(new(249,0,20),-Vector3.UnitX,camera,route,RouteAvailability.Available);
+        var near = Direct(199,road:199);
         var warning = Assert.Single(engine.Update(Snapshot(near),Now));
         Assert.Equal(200,warning.StageDistanceMeters);
         Assert.False(warning.FirstConfirmedInside200Meters);

@@ -239,9 +239,9 @@ internal static class RandomRouteAudit
                 origin = receipt.Origin.ToString(), unavailableReason = receipt.UnavailableReason?.ToString() });
         });
         var guidance = speech.Guidance;
-        guidance.JourneyEstimateProvider = data =>
+        guidance.JourneyEstimateProvider = stableRoute =>
         {
-            if (!sampleStates) return estimator.Estimate(data.Route);
+            if (!sampleStates) return estimator.Estimate(stableRoute);
             double driving = current!.Remaining / sdkScale;
             double transportTime = 0;
             foreach (var step in input.Steps.Skip(current.Visit + (current.Arrival ? 1 : 0)).Where(step => step.Transport is not null))

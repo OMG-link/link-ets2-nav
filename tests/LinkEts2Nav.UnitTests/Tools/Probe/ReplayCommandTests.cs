@@ -44,6 +44,22 @@ public sealed class ReplayCommandTests : IDisposable
     }
 
     [Fact]
+    public void LegacyTraceAdvancesTheStableRoutePointerAndRestoresOmittedNodes()
+    {
+        RouteNode[] full = [new(3, 120, 30), .. Nodes(90)];
+        Trace("motion.jsonl", Row(7, 0, "a", full), Row(8, 1, "a", Nodes(60)), Row(9, 2, "a", null));
+        var cursor = new NavigationRouteCursor();
+        var states = new ReplayReader(directory.FullName).Frames.Select(frame =>
+            cursor.Observe(new(null, RouteSnapshot.Parse(frame.Nodes!, frame.Row.Route.ReceivedAt),
+                frame.Row.RouteAvailability, frame.Row.SessionId, false))).ToArray();
+
+        Assert.Equal(new[] { 0, 1, 1 }, states.Select(state => state.CurrentNodeIndex));
+        Assert.All(states, state => Assert.Same(states[0].FullRoute, state.FullRoute));
+        Assert.Equal(60, states[2].LatestDistanceToEnd(1));
+        Assert.Equal(90, states[2].FullRoute.Nodes[1].DistanceToEndMeters);
+    }
+
+    [Fact]
     public void MissingFramesAndMissingPrefixAreDistinctFromMalformedInput()
     {
         Trace("motion.previous.jsonl", Row(7, 0, "a", Nodes(90)));

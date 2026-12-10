@@ -10,7 +10,7 @@ public sealed partial class SpeechSequenceLifecycleTests
     public void CameraVicinityIsNotPassageAndNoRouteSignedPassageFinishesOnlyTheCurrentEncounter()
     {
         var e=new CameraWarningEngine();
-        WarningSnapshot Sample(CameraApproach a,double distance,double? along)=>new("s","r",false,true,Now,[new("c",a,distance,along)]);
+        WarningSnapshot Sample(CameraApproach a,double distance,double? along)=>new("s",false,true,Now,[new("c",a,distance,along)]);
         e.GetPlans(Sample(CameraApproach.UnavoidableAhead,10,10),Now);Assert.Empty(e.PassedEncounters);
         e.GetPlans(Sample(CameraApproach.Unknown,3,null),Now);Assert.Empty(e.PassedEncounters);
         e.GetPlans(Sample(CameraApproach.Behind,0,0),Now);Assert.Empty(e.PassedEncounters);

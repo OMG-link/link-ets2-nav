@@ -62,7 +62,7 @@ public sealed class TollApproachTests
         var planner = new NavigationEventPlanner();
         var scheduler = new SpeechTriggerScheduler();
         var turn = new NavigationManeuver("next", ManeuverKind.TurnRight, 425, "exit", "right") { EndDistanceMeters = 443 };
-        var plan = planner.Build("test", "route", Now, 0, [toll, turn], true, false, false, scheduler,
+        var plan = planner.Build("test", Now, 0, [toll, turn], true, false, false, scheduler,
             confirmedRouteEndAlong: 500, routeEndKnown: true);
         var tollPlan = Assert.Single(plan.ActionPlanning, action => action.Kind == ManeuverKind.ApproachTollGate);
         var turnPlan = Assert.Single(plan.ActionPlanning, action => action.Kind == ManeuverKind.TurnRight);

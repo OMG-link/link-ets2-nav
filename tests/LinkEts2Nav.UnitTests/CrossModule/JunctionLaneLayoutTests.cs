@@ -66,7 +66,7 @@ public partial class JunctionLaneLayoutTests
         var scheduler = new SpeechTriggerScheduler();
         var planner = new NavigationEventPlanner();
         var now = DateTimeOffset.UnixEpoch;
-        timeline.Publish(planner.Build("session", "route", now, 300,
+        timeline.Publish(planner.Build("session", now, 300,
             [action with { DistanceMeters = 200, EntryDistanceMeters = 200, EndDistanceMeters = action.EndDistanceMeters - 300 }],
             true, false, false, scheduler));
         Assert.Contains(scheduler.Update(timeline, now, 0), report => report.Disposition == TriggerDisposition.Queued

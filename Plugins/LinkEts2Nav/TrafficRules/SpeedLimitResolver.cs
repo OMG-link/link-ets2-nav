@@ -21,13 +21,6 @@ public sealed class SpeedLimitResolver
         this.data=data.SignProjections is not null||data.Error is not null?data:
             ProjectedSignBuilder.Build(data,paths.GetNavigationGraph().Where(e=>e.Id.StartsWith("prefab:")).ToArray());
     }
-    public SpeedLimitResult ResolveToCamera(GameDataSnapshot game,MonitoredCamera camera)
-    {
-        if(game.Vehicle is not {} vehicle)return new(null,"Vehicle data is unavailable");
-        var position=new Vector3((float)vehicle.X,(float)vehicle.Y,(float)vehicle.Z);
-        var route=paths.GetPath(position,vehicle.ForwardDirection,game.Route,game.RouteAvailability);
-        return ResolveOnPath(position,vehicle.ForwardDirection,vehicle.CurrentSpeedLimitKph,camera,route);
-    }
     public SpeedLimitResult ResolveOnPath(Vector3 position,Vector3 heading,double? currentSdkKph,
         MonitoredCamera camera,IReadOnlyList<RouteEdge> route)
     {

@@ -8,7 +8,7 @@ public sealed partial class SpeechSequenceLifecycleTests
     private static readonly DateTimeOffset Now=DateTimeOffset.Parse("2026-11-12T00:00:00Z");
     private static NavigationManeuver Turn(string id,double start,double? end)=>new(id,ManeuverKind.TurnLeft,start,"in","out")
         {JunctionId=id,EndDistanceMeters=end};
-    private static GuidanceSourcePlan Plan(double player)=>new("navigation","s","r",player,true,Now,
+    private static GuidanceSourcePlan Plan(double player)=>new("navigation","s",player,true,Now,
         [GuidanceTestSeries.Route("event",150,[new("event",100,"turn")],
             [new("500","event",SpeechTriggerKind.Advance,-400,"500"){SequenceOrder=-500},
             new("execute","event",SpeechTriggerKind.Execution,80,"turn"){SequenceOrder=0,Priority=0}])])

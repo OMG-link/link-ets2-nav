@@ -14,7 +14,7 @@ public sealed class StructuralStraightGuidanceTests
     private static NavigationManeuver A(string id,double distance,NavigationJunctionKind kind=NavigationJunctionKind.Ordinary)
         =>new(id,ManeuverKind.TurnLeft,distance,"in","out"){JunctionId=id,EndDistanceMeters=distance+30,JunctionKind=kind,UseJunctionOrdinal=true};
     private static GuidanceSourcePlan Plan(params NavigationManeuver[] input)
-        =>new NavigationEventPlanner().Build("s","r",Now,0,input,true,false,false,new());
+        =>new NavigationEventPlanner().Build("s",Now,0,input,true,false,false,new());
     private static SpeechTrigger[] Assist(GuidanceSourcePlan plan)=>plan.Triggers.Where(t=>t.Kind==SpeechTriggerKind.ActionAssist).ToArray();
     [Theory]
     [InlineData(false)]
@@ -27,7 +27,7 @@ public sealed class StructuralStraightGuidanceTests
         var planner=new NavigationEventPlanner();
         var scheduler=new SpeechTriggerScheduler();
         GuidanceSourcePlan Build(NavigationManeuver[] actions,double end,bool terminal)
-            =>planner.Build("s","r",Now,0,actions,true,false,false,scheduler,"road",
+            =>planner.Build("s",Now,0,actions,true,false,false,scheduler,"road",
                 sdkRouteGeneration:1,confirmedRouteEndAlong:end,routeEndKnown:terminal);
         if(publishInBatches)
         {
@@ -37,7 +37,7 @@ public sealed class StructuralStraightGuidanceTests
         }
         var plan=publishInBatches
             ?planner.Continue(planner.ConfirmIncrement("s",0,[b,c],scheduler,"road",null,1,[],[],210,true),
-                "s","r",Now,0,true,false,scheduler,"road",null,null,[],210)
+                "s",Now,0,true,false,scheduler,"road",null,null,[],210)
             :Build([b,straight,c],210,true);
         Assert.False(NavigationEventPlanner.IsNavigationAction(S("s",0)));
         Assert.Contains(plan.Events,e=>e.Id.StartsWith("straight@"));
@@ -71,14 +71,14 @@ public sealed class StructuralStraightGuidanceTests
         var late=S("late",560) with{StraightExitSidesPending=true};
         var planner=new NavigationEventPlanner();
         var scheduler=new SpeechTriggerScheduler();
-        var initial=planner.Build("s","r",Now,0,[early,A("first",200),late,A("second",600)],true,false,false,
+        var initial=planner.Build("s",Now,0,[early,A("first",200),late,A("second",600)],true,false,false,
             scheduler,"road",sdkRouteGeneration:1,confirmedRouteEndAlong:630,routeEndKnown:true);
         var original=Assert.Single(initial.Sequences,sequence=>sequence.Id.Contains(":through:"));
         Assert.Contains("early@",original.Id);
 
         GuidanceSourcePlan Continue(params NavigationManeuver[] evidence)
             =>planner.Continue(planner.ConfirmIncrement("s",0,evidence,scheduler,"road",null,1,[],[],630,true),
-                "s","r",Now,0,true,false,scheduler,"road",null,null,[],630);
+                "s",Now,0,true,false,scheduler,"road",null,null,[],630);
 
         Assert.Same(original,Assert.Single(Continue().Sequences,sequence=>sequence.Id.Contains(":through:")));
         Assert.Empty(planner.RebuiltPassageActionIds);
@@ -198,15 +198,15 @@ public sealed class StructuralStraightGuidanceTests
         var planner=new NavigationEventPlanner();
         var scheduler=new SpeechTriggerScheduler();
         var timeline=new GuidanceTimeline();
-        var partial=planner.Build("s","r",Now,0,input[..3],true,false,false,scheduler,"road",
+        var partial=planner.Build("s",Now,0,input[..3],true,false,false,scheduler,"road",
             sdkRouteGeneration:1,confirmedRouteEndAlong:585);
         timeline.Publish(partial);
         Assert.DoesNotContain(partial.Sequences,sequence=>sequence.Id.StartsWith("straight-chain:"));
         double end=atDestination?690:850;
         var delta=planner.ConfirmIncrement("s",0,input[3..],scheduler,"road",null,1,[],[],end,atDestination);
-        var ready=planner.Continue(delta,"s","r",Now,0,true,false,scheduler,"road",null,null,[],end);
+        var ready=planner.Continue(delta,"s",Now,0,true,false,scheduler,"road",null,null,[],end);
         timeline.Publish(ready);
-        var full=new NavigationEventPlanner().Build("s","r",Now,0,input,true,false,false,new(),"road",
+        var full=new NavigationEventPlanner().Build("s",Now,0,input,true,false,false,new(),"road",
             sdkRouteGeneration:1,confirmedRouteEndAlong:end,routeEndKnown:atDestination);
         SpeechSequence Dense(GuidanceSourcePlan plan)=>Assert.Single(plan.Sequences,sequence=>sequence.Id.StartsWith("straight-chain:"));
         Assert.Equal(480,Dense(ready).EndAlongMeters);
@@ -232,10 +232,10 @@ public sealed class StructuralStraightGuidanceTests
     public void DenseSummaryIsNotCaughtUpIfTheThirdJunctionIsDiscoveredAfterItsPoint()
     {
         var planner=new NavigationEventPlanner();var scheduler=new SpeechTriggerScheduler();
-        planner.Build("s","r",Now,0,[S("a",300),S("b",400)],true,false,false,scheduler);
-        var late=planner.Build("s","r",Now,150,[S("a",150),S("b",250),S("c",350)],true,false,false,scheduler);
+        planner.Build("s",Now,0,[S("a",300),S("b",400)],true,false,false,scheduler);
+        var late=planner.Build("s",Now,150,[S("a",150),S("b",250),S("c",350)],true,false,false,scheduler);
         Assert.Empty(Assist(late));
-        var again=planner.Build("s","r",Now,160,[S("b",240),S("c",340)],true,false,false,scheduler);
+        var again=planner.Build("s",Now,160,[S("b",240),S("c",340)],true,false,false,scheduler);
         Assert.Empty(Assist(again));
     }
     [Theory]
@@ -251,7 +251,7 @@ public sealed class StructuralStraightGuidanceTests
     {
         Assert.Empty(Assist(Plan(A("previous",50) with{EndDistanceMeters=null},S("a",300),S("b",400),S("c",500))));
         var p=new NavigationEventPlanner();
-        var plan=p.Build("s","r",Now,0,[S("a",300),S("b",400),S("c",500)],true,false,false,new(),initialBoundaryAlong:150);
+        var plan=p.Build("s",Now,0,[S("a",300),S("b",400),S("c",500)],true,false,false,new(),initialBoundaryAlong:150);
         Assert.Empty(Assist(plan));
     }
     [Fact]
@@ -295,7 +295,7 @@ public sealed class StructuralStraightGuidanceTests
         {
             var relative=known.Select(m=>m with
                 {DistanceMeters=m.DistanceMeters-along,EndDistanceMeters=m.EndDistanceMeters-along}).ToArray();
-            guidance.Publish(planner.Build("s","r",Now,along,relative,true,false,false,guidance.Scheduler,"f"));
+            guidance.Publish(planner.Build("s",Now,along,relative,true,false,false,guidance.Scheduler,"f"));
             guidance.Tick(Frame(),Now);
         }
     }
@@ -317,11 +317,11 @@ public sealed class StructuralStraightGuidanceTests
     public void LearningTheDenseSeriesEndAfterItsPointDoesNotCatchUpOrResurrectSpeech()
     {
         var p=new NavigationEventPlanner();var scheduler=new SpeechTriggerScheduler();var timeline=new GuidanceTimeline();
-        timeline.Publish(p.Build("s","r",Now,0,[S("a",300) with{EndDistanceMeters=null},S("b",400),S("c",500)],true,false,false,scheduler));
+        timeline.Publish(p.Build("s",Now,0,[S("a",300) with{EndDistanceMeters=null},S("b",400),S("c",500)],true,false,false,scheduler));
         Assert.Empty(Assist(timeline.Sources[0]));
-        timeline.Publish(p.Build("s","r",Now,150,[S("a",150),S("b",250),S("c",350)],true,false,false,scheduler));
+        timeline.Publish(p.Build("s",Now,150,[S("a",150),S("b",250),S("c",350)],true,false,false,scheduler));
         Assert.DoesNotContain(scheduler.Update(timeline,Now,0),r=>r.Disposition==TriggerDisposition.Queued);
-        timeline.Publish(p.Build("s","r",Now,160,[S("a",140),S("b",240),S("c",340)],true,false,false,scheduler));
+        timeline.Publish(p.Build("s",Now,160,[S("a",140),S("b",240),S("c",340)],true,false,false,scheduler));
         Assert.DoesNotContain(scheduler.Update(timeline,Now,0),r=>r.Disposition==TriggerDisposition.Queued);
         Assert.DoesNotContain(scheduler.Prepare(timeline,Now),s=>s.StartsWith("注意在前方多个"));
     }
@@ -329,9 +329,9 @@ public sealed class StructuralStraightGuidanceTests
     public void LearningThePreviousActionEndAfterTheDensePointDoesNotCatchUpItsSummary()
     {
         var p=new NavigationEventPlanner();var scheduler=new SpeechTriggerScheduler();var timeline=new GuidanceTimeline();
-        timeline.Publish(p.Build("s","r",Now,0,[A("previous",50) with{EndDistanceMeters=null},S("a",300),S("b",400),S("c",500)],true,false,false,scheduler));
+        timeline.Publish(p.Build("s",Now,0,[A("previous",50) with{EndDistanceMeters=null},S("a",300),S("b",400),S("c",500)],true,false,false,scheduler));
         scheduler.Update(timeline,Now,0);
-        timeline.Publish(p.Build("s","r",Now,150,[A("previous",-100),S("a",150),S("b",250),S("c",350)],true,false,false,scheduler));
+        timeline.Publish(p.Build("s",Now,150,[A("previous",-100),S("a",150),S("b",250),S("c",350)],true,false,false,scheduler));
         Assert.DoesNotContain(scheduler.Update(timeline,Now,0),r=>r.Trigger.Kind==SpeechTriggerKind.ActionAssist&&r.Disposition==TriggerDisposition.Queued);
     }
     [Fact]
@@ -340,7 +340,7 @@ public sealed class StructuralStraightGuidanceTests
         var exit=new NavigationManeuver("ring-exit",ManeuverKind.ExitRoundabout,50,"ring","ring")
             {JunctionId="ring",EndDistanceMeters=200,SpeechSequenceId="ring",SpeechSequenceStartDistanceMeters=-100,
                 SpeechSequenceOrder=1,ExecutionOnly=true};
-        var plan=new NavigationEventPlanner().Build("s","r",Now,100,[exit,A("next",400)],true,false,false,new(),initialBoundaryAlong:300);
+        var plan=new NavigationEventPlanner().Build("s",Now,100,[exit,A("next",400)],true,false,false,new(),initialBoundaryAlong:300);
         Assert.Equal(130,Assert.Single(plan.Triggers,t=>t.EventId.StartsWith("ring-exit")).AlongMeters);
         Assert.Equal(300,Assert.Single(plan.Triggers,t=>t.Id.StartsWith("next@")&&t.Kind==SpeechTriggerKind.Overview).AlongMeters);
         Assert.Equal(300,Assert.Single(plan.Sequences,s=>s.Id.StartsWith("ring:")).EndAlongMeters);
@@ -361,7 +361,7 @@ public sealed class StructuralStraightGuidanceTests
     [Fact]
     public void AnUnknownNextActionUsesTheActualConfirmedEndEvenWithStraightStructureAhead()
     {
-        var p=new NavigationEventPlanner();var plan=p.Build("s","r",Now,0,[S("s",100)],true,false,true,new(),confirmedContinuationEndAlong:300);
+        var p=new NavigationEventPlanner();var plan=p.Build("s",Now,0,[S("s",100)],true,false,true,new(),confirmedContinuationEndAlong:300);
         var continuation=Assert.Single(plan.Sequences,s=>s.Id.StartsWith("continuation:"));
         Assert.Equal(300,continuation.EndAlongMeters);Assert.Equal(NavigationPrompts.Continue(),Assert.Single(continuation.Triggers).Text);
         Assert.Equal(0,Assert.Single(continuation.Triggers).AlongMeters);
@@ -428,11 +428,11 @@ public sealed class StructuralStraightGuidanceTests
     public void ChangingAPassageFromUnnumberedToNumberedDoesNotRepeatItsConsumedCue()
     {
         var planner=new NavigationEventPlanner();var scheduler=new SpeechTriggerScheduler();var timeline=new GuidanceTimeline();
-        var first=planner.Build("s","r",Now,0,[S("s",600),A("target",1000)],true,false,false,scheduler,"frame");
+        var first=planner.Build("s",Now,0,[S("s",600),A("target",1000)],true,false,false,scheduler,"frame");
         var original=Assert.Single(Assist(first));Assert.Equal("直行通过当前路口。",original.Text);
         timeline.Publish(first with{PlayerAlongMeters=580});
         Assert.Contains(scheduler.Update(timeline,Now,0),r=>r.Trigger.Id==original.Id&&r.Disposition==TriggerDisposition.Queued);
-        var refined=planner.Build("s","r",Now,580,[S("s",20),A("target",170)],true,false,false,scheduler,"frame");
+        var refined=planner.Build("s",Now,580,[S("s",20),A("target",170)],true,false,false,scheduler,"frame");
         var updated=Assert.Single(Assist(refined));Assert.Equal(original.Id,updated.Id);Assert.Equal("直行通过第一个路口。",updated.Text);
         timeline.Publish(refined);
         Assert.DoesNotContain(scheduler.Update(timeline,Now,0),r=>r.Trigger.Id==original.Id&&r.Disposition==TriggerDisposition.Queued);

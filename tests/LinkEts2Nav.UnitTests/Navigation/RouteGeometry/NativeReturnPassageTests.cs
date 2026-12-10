@@ -53,10 +53,6 @@ public sealed partial class NativeReturnPassageTests
         Assert.Equal(5, outer.AlongMeters!.Value, 3);
         Assert.Equal(40, RouteGeometry.Length(outer.Path[0]), 3);
         Assert.Equal(new[] { 0, 3 }, outer.Path[0].NativeCurveSpans.Select(span => span.CurveIndex));
-        var camera = source.MatchCamera(new(32, 0, -5), -Vector3.UnitZ,
-            new("after-exit", new(17, 0, -40), Vector3.UnitX), sdk, RouteAvailability.Available);
-        Assert.Equal(CameraApproach.RouteAhead, camera.Approach);
-        Assert.Equal(50, camera.RoadDistanceMeters!.Value, 3);
         var tail = source.MatchRouteVisit(new(2, 0, -30), -Vector3.UnitZ, sdk);
         Assert.Same(baseline, tail.Path);
         Assert.Equal(30, tail.AlongMeters!.Value, 3);
@@ -64,6 +60,7 @@ public sealed partial class NativeReturnPassageTests
         Assert.Same(baseline, after.Path);
         Assert.Equal(1, after.Visit);
         Assert.Equal(55, after.AlongMeters!.Value, 3);
+        Assert.Equal(50, after.AlongMeters.Value - outer.AlongMeters.Value, 3);
         Assert.Equal(40, source.GetRouteEntry(sdk, 1)!.AlongMeters, 3);
     }
 
@@ -180,7 +177,7 @@ public sealed partial class NativeReturnPassageTests
         Assert.Equal(15,Vector3.Distance(passage.Points[^1],passage.ExitInterface));
         using var paths=new RoadPathSource(map,[passage]);
         var noRoute=RouteSnapshot.Parse([],DateTimeOffset.UnixEpoch);
-        var route=paths.GetPath(new(0,0,25),-Vector3.UnitZ,noRoute,RouteAvailability.None);
+        var route=paths.CurrentRoad(new(0,0,25), -Vector3.UnitZ);
         Assert.Equal(new[]{approach.Uid.ToString("X16"),passage.Id,onward.Uid.ToString("X16")},route.Select(e=>e.Id));
         var match=new DirectedPathMatcher().Match(new(0,0,25),-Vector3.UnitZ,new("exit",new(0,0,-50),-Vector3.UnitZ),route,false);
         Assert.Equal(75,match.RoadDistanceMeters!.Value,3);
@@ -210,7 +207,7 @@ public sealed partial class NativeReturnPassageTests
         var source=new RoadPathSource(new TruckLib.ScsMap.Map(),[approach,returning,onward]);
         var sdk=RouteSnapshot.Parse([new(9,100,10),new(10,80,8),new(10,40,4),new(11,0,0)],DateTimeOffset.UtcNow);
         Assert.Equal(new[]{approach,returning,onward},Assert.Single(source.GetRouteComponents(sdk)));
-        var unplanned=source.GetPath(new(0,0,5),-Vector3.UnitZ,sdk,RouteAvailability.None);
+        var unplanned=source.CurrentRoad(new(0,0,5), -Vector3.UnitZ);
         Assert.Equal(new[]{approach,onward},unplanned);
     }
 

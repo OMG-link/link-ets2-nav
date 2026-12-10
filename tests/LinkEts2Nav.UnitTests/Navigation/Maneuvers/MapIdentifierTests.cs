@@ -39,7 +39,7 @@ public sealed partial class MapIdentifierTests
         var turn=new NavigationManeuver("turn",ManeuverKind.TurnRight,100,"a","b"){EndDistanceMeters=150,JunctionId="junction"};
         var destination=new NavigationManeuver("destination",ManeuverKind.Destination,150,"b","c")
             {EndDistanceMeters=150,DestinationCompanyName="Stórmarkaður",ExecutionInstruction="到达Stórmarkaður货场附近，本次导航结束"};
-        var plan=new NavigationEventPlanner().Build("s","r",DateTimeOffset.UtcNow,0,[turn,destination],true,false,false,new());
+        var plan=new NavigationEventPlanner().Build("s",DateTimeOffset.UtcNow,0,[turn,destination],true,false,false,new());
         Assert.Contains(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Execution&&t.Text=="右转，然后五十米到达Stórmarkaður货场。");
     }
 }

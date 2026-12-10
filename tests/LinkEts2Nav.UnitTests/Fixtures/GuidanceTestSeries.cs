@@ -15,7 +15,7 @@ internal static class GuidanceTestSeries
         var point=new SpeechTrigger(speech.TriggerId,speech.EventId,SpeechTriggerKind.Advance,0,speech.Text)
             {SequenceOrder=speech.SequenceOrder,Priority=speech.Priority,Content=speech.Content};
         var timeline=new GuidanceTimeline();
-        timeline.Publish(new(speech.Source,"test","r",ended?101:0,true,now,
+        timeline.Publish(new(speech.Source,"test",ended?101:0,true,now,
             [Route(speech.SequenceId,100,[e],ended?[]:[point],ended)]));
         return new SpeechTriggerScheduler().Update(timeline,now,0);
     }

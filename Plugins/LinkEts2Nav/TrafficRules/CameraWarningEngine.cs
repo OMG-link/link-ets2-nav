@@ -31,7 +31,6 @@ public sealed record CameraCandidate(
 /// <summary>A consistent input sample. SessionId must change after teleport, load or map change.</summary>
 public sealed record WarningSnapshot(
     string SessionId,
-    string RouteRevision,
     bool HasNavigationRoute,
     bool IsActive,
     DateTimeOffset ObservedAt,

@@ -19,7 +19,7 @@ public sealed class RouteJourneyEstimatorTests
     {
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,Vector3.Zero,new(1000,0,0),default);
         var route=reverse?Route(road.ForwardNode.Uid,road.Node.Uid):Route(road.Node.Uid,road.ForwardNode.Uid);
-        var estimate=new RouteJourneyEstimator(map,(_,forward)=>new(forward?80:60,"category")).Estimate(route);
+        var estimate=new RouteJourneyEstimator(map,(_,forward)=>new(forward?80:60,"category")).Estimate(NavigationRouteState.Empty.Accept(route));
         Assert.True(estimate.Ready,estimate.Failure);Assert.Equal(1000,estimate.WorldMeters!.Value,2);
         Assert.Equal(1000/((reverse?60:80)*.8/3.6),estimate.RealSeconds!.Value,2);
     }
@@ -38,7 +38,7 @@ public sealed class RouteJourneyEstimatorTests
     public void CompletePrefabSpanCrossesInternalUnknownUidAndUsesCorrectedChord(double factor)
     {
         var s=SplitScene();var route=Route(s.Before.Node.Uid,s.Before.ForwardNode.Uid,999,s.After.Node.Uid,s.After.ForwardNode.Uid);
-        var estimate=new RouteJourneyEstimator(s.Map,(r,_)=>new(r.Uid==s.Before.Uid?80:60,"category"),factor).Estimate(route);
+        var estimate=new RouteJourneyEstimator(s.Map,(r,_)=>new(r.Uid==s.Before.Uid?80:60,"category"),factor).Estimate(NavigationRouteState.Empty.Accept(route));
         double prefab=Vector3.Distance(s.Before.ForwardNode.Position,s.After.Node.Position)*factor;
         Assert.True(estimate.Ready,estimate.Failure);
         Assert.Equal(s.Before.Length+prefab+s.After.Length,estimate.WorldMeters!.Value,2);
@@ -50,7 +50,7 @@ public sealed class RouteJourneyEstimatorTests
     {
         var s=SplitScene();
         var route=Route(s.Before.ForwardNode.Uid,999,s.After.Node.Uid,s.After.ForwardNode.Uid);
-        var estimate=new RouteJourneyEstimator(s.Map,Eighty,1.028).Estimate(route);
+        var estimate=new RouteJourneyEstimator(s.Map,Eighty,1.028).Estimate(NavigationRouteState.Empty.Accept(route));
         Assert.True(estimate.Ready,estimate.Failure);
         Assert.Equal(Vector3.Distance(s.Before.ForwardNode.Position,s.After.Node.Position)*1.028+s.After.Length,estimate.WorldMeters!.Value,2);
     }
@@ -60,7 +60,7 @@ public sealed class RouteJourneyEstimatorTests
     {
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,Vector3.Zero,new(500,0,0),default);
         var route=Route(road.Node.Uid,road.ForwardNode.Uid,road.Node.Uid,road.ForwardNode.Uid);
-        var estimate=new RouteJourneyEstimator(map,Eighty).Estimate(route);
+        var estimate=new RouteJourneyEstimator(map,Eighty).Estimate(NavigationRouteState.Empty.Accept(route));
         Assert.True(estimate.Ready,estimate.Failure);
         Assert.Equal(1500,estimate.WorldMeters!.Value,2);
     }
@@ -71,7 +71,7 @@ public sealed class RouteJourneyEstimatorTests
         var s=SplitScene();var route=Route(s.Before.Node.Uid,s.Before.ForwardNode.Uid,s.After.Node.Uid,s.After.ForwardNode.Uid);
         var estimator=new RouteJourneyEstimator(s.Map,Eighty,1.028);
         var scaled=route with{Nodes=route.Nodes.Select(n=>n with{DistanceToEndMeters=n.DistanceToEndMeters*19,TimeToEndSeconds=n.TimeToEndSeconds*60}).ToArray()};
-        Assert.Equal(estimator.Estimate(route),estimator.Estimate(scaled));
+        Assert.Equal(estimator.Estimate(NavigationRouteState.Empty.Accept(route)),estimator.Estimate(NavigationRouteState.Empty.Accept(scaled)));
     }
 
     [Fact]
@@ -79,7 +79,7 @@ public sealed class RouteJourneyEstimatorTests
     {
         var s=SplitScene();var other=Road.Add(s.Map,new(150,0,0),new(150,0,50),default);
         var route=Route(s.Before.Node.Uid,s.Before.ForwardNode.Uid,999,other.Node.Uid,s.After.Node.Uid,s.After.ForwardNode.Uid);
-        Assert.False(new RouteJourneyEstimator(s.Map,Eighty).Estimate(route).Ready);
+        Assert.False(new RouteJourneyEstimator(s.Map,Eighty).Estimate(NavigationRouteState.Empty.Accept(route)).Ready);
     }
 
     [Fact]
@@ -90,7 +90,7 @@ public sealed class RouteJourneyEstimatorTests
         var after = Road.Add(map, new(200, 0, 100), new(500, 0, 100), default);
         var route = Route(before.Node.Uid, before.ForwardNode.Uid, 999, after.Node.Uid, after.ForwardNode.Uid);
 
-        var estimate = new RouteJourneyEstimator(map, Eighty).Estimate(route);
+        var estimate = new RouteJourneyEstimator(map, Eighty).Estimate(NavigationRouteState.Empty.Accept(route));
         Assert.Contains("Route connection is missing", estimate.Failure);
         Assert.Null(estimate.WorldMeters);
     }
@@ -101,7 +101,7 @@ public sealed class RouteJourneyEstimatorTests
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,Vector3.Zero,new(500,0,0),default);
         var prefab=new Prefab{Nodes=[road.Node,road.ForwardNode]};map.MapItems[prefab.Uid]=prefab;
         road.Node.BackwardItem=prefab;road.ForwardNode.ForwardItem=prefab;
-        Assert.Contains("claimed by both",new RouteJourneyEstimator(map,Eighty).Estimate(Route(road.Node.Uid,road.ForwardNode.Uid)).Failure);
+        Assert.Contains("claimed by both",new RouteJourneyEstimator(map,Eighty).Estimate(NavigationRouteState.Empty.Accept(Route(road.Node.Uid,road.ForwardNode.Uid))).Failure);
     }
 
     [Fact]
@@ -109,9 +109,9 @@ public sealed class RouteJourneyEstimatorTests
     {
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,Vector3.Zero,new(500,0,0),default);
         var route=Route(road.Node.Uid,road.ForwardNode.Uid);var estimator=new RouteJourneyEstimator(map,Eighty);
-        Assert.False(estimator.Estimate(route with{MayBeTruncated=true}).Ready);
-        Assert.False(estimator.Estimate(route with{Nodes=[route.Nodes[0],route.Nodes[1] with{DistanceToEndMeters=100}]}).Ready);
-        Assert.False(new RouteJourneyEstimator(map,(_,_)=>new(null,"unknown category")).Estimate(route).Ready);
+        Assert.False(estimator.Estimate(NavigationRouteState.Empty.Accept(route with{MayBeTruncated=true})).Ready);
+        Assert.False(estimator.Estimate(NavigationRouteState.Empty.Accept(route with{Nodes=[route.Nodes[0],route.Nodes[1] with{DistanceToEndMeters=100}]})).Ready);
+        Assert.False(new RouteJourneyEstimator(map,(_,_)=>new(null,"unknown category")).Estimate(NavigationRouteState.Empty.Accept(route)).Ready);
     }
 
     [Theory]
@@ -134,7 +134,7 @@ public sealed class RouteJourneyEstimatorTests
         };
         var path = new RouteEdge("road", road.Node.Uid, road.ForwardNode.Uid, [Vector3.Zero, new(500, 0, 0)]);
         Assert.Equal(expected ? road.ForwardNode.Uid : (ulong?)null, route.ConfirmedGoalUid);
-        Assert.Equal(expected, new RouteJourneyEstimator(map, Eighty).Estimate(route).Ready);
+        Assert.Equal(expected, new RouteJourneyEstimator(map, Eighty).Estimate(NavigationRouteState.Empty.Accept(route)).Ready);
         Assert.Equal(expected, NavigationDestination.Find(route, new RouteComponent([path],[(0,1)],2), RouteGeometry.Length(path), 0) is not null);
         Assert.Null((route with { Availability = RouteAvailability.Invalid }).ConfirmedGoalUid);
     }
@@ -146,14 +146,14 @@ public sealed class RouteJourneyEstimatorTests
         road.Node.Rotation=Quaternion.CreateFromAxisAngle(Vector3.UnitY,MathF.PI);
         road.ForwardNode.Rotation=Quaternion.CreateFromAxisAngle(Vector3.UnitY,-MathF.PI/2);
         road.Length=180;
-        var estimate=new RouteJourneyEstimator(map,Eighty).Estimate(Route(road.Node.Uid,road.ForwardNode.Uid));
+        var estimate=new RouteJourneyEstimator(map,Eighty).Estimate(NavigationRouteState.Empty.Accept(Route(road.Node.Uid,road.ForwardNode.Uid)));
         Assert.True(estimate.Ready,estimate.Failure);Assert.Equal(180,estimate.WorldMeters!.Value,2);
     }
     [Fact]
     public void ASingleNodeIsStillAnUnavailableJourneyEstimate()
     {
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,Vector3.Zero,new(1000,0,0),default);
-        Assert.False(new RouteJourneyEstimator(map,Eighty).Estimate(Route(road.Node.Uid)).Ready);
+        Assert.False(new RouteJourneyEstimator(map,Eighty).Estimate(NavigationRouteState.Empty.Accept(Route(road.Node.Uid))).Ready);
     }
 
 }

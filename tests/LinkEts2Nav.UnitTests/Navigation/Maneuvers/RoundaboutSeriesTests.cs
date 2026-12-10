@@ -30,35 +30,35 @@ public sealed class RoundaboutSeriesTests
     public void EntryAndDeparturesReplaceEarlierPendingPointsAndEndTogether()
     {
         var p=new NavigationEventPlanner();var scheduler=new SpeechTriggerScheduler();var timeline=new GuidanceTimeline();
-        var plan=p.Build("s","r",Now,0,Visit(0),true,false,false,scheduler);
+        var plan=p.Build("s",Now,0,Visit(0),true,false,false,scheduler);
         Assert.Single(plan.Sequences);Assert.Single(plan.Events.Select(e=>e.SequenceId).Distinct());
         timeline.Publish(plan);scheduler.Update(timeline,Now,0);
-        timeline.Publish(p.Build("s","r",Now,780,Visit(780).Where(m=>m.DistanceMeters>=0).ToArray(),true,false,false,scheduler));
+        timeline.Publish(p.Build("s",Now,780,Visit(780).Where(m=>m.DistanceMeters>=0).ToArray(),true,false,false,scheduler));
         var result=scheduler.Update(timeline,Now,0);
         Assert.Equal("驶出环岛。",Assert.Single(result,r=>r.Disposition==TriggerDisposition.Queued).Trigger.Text);
         Assert.Contains(result,r=>r.Trigger.Kind==SpeechTriggerKind.Execution&&r.Trigger.SequenceOrder==0&&r.Disposition==TriggerDisposition.Superseded);
-        timeline.Publish(p.Build("s","r",Now,801,[],true,false,false,scheduler));
+        timeline.Publish(p.Build("s",Now,801,[],true,false,false,scheduler));
         Assert.Single(scheduler.Update(timeline,Now,0),r=>r.Disposition==TriggerDisposition.Ended);
     }
     [Fact]
     public void RoutePrefixAndExitChangesReuseEntranceAnchorAndUpdateWholeVisitEnd()
     {
         var p=new NavigationEventPlanner();var s=new SpeechTriggerScheduler();
-        var first=p.Build("s","old",Now,0,Visit(0),true,false,false,s,coordinateFrame:"f");
+        var first=p.Build("s",Now,0,Visit(0),true,false,false,s,coordinateFrame:"f");
         string id=Assert.Single(first.Sequences).Id;
         var changed=Visit(550,500.00000001,900,"fourth").Where(m=>m.DistanceMeters>=0).ToArray();
-        var next=p.Build("s","new",Now,550,changed,true,false,false,s,coordinateFrame:"f",replaceRoute:true);
+        var next=p.Build("s",Now,550,changed,true,false,false,s,coordinateFrame:"f",replaceRoute:true);
         Assert.Equal(id,Assert.Single(next.Sequences).Id);
         Assert.All(next.Sequences,q=>Assert.Equal(900,q.EndAlongMeters));
         Assert.Contains(next.Events,e=>e.Id.Contains(":enter"));
-        var later=p.Build("s","new",Now,910,[],true,false,false,s,coordinateFrame:"f");
+        var later=p.Build("s",Now,910,[],true,false,false,s,coordinateFrame:"f");
         Assert.Equal(900,Assert.Single(later.Sequences).EndAlongMeters);
     }
     [Fact]
     public void TwoFutureVisitsWithIdenticalModelAndPortsAreDifferentSeries()
     {
         var p=new NavigationEventPlanner();var s=new SpeechTriggerScheduler();
-        var plan=p.Build("s","r",Now,0,[..Visit(0),..Visit(0,1500,1800)],true,false,false,s);
+        var plan=p.Build("s",Now,0,[..Visit(0),..Visit(0,1500,1800)],true,false,false,s);
         Assert.Equal(2,plan.Sequences.Count);Assert.Equal(6,plan.Events.Count);
         Assert.Equal(6,plan.Events.Select(e=>e.Id).Distinct().Count());
     }
@@ -69,13 +69,13 @@ public sealed class RoundaboutSeriesTests
         static NavigationManeuver[] OnRoute(double player,double entry,double end,int visit)=>Visit(player,entry,end)
             .Select(m=>m with{Id=m.Id+":visit:"+visit,SpeechSequenceId="ring:in:visit:"+visit,HasSdkVisitIdentity=true}).ToArray();
         var planner=new NavigationEventPlanner();var scheduler=new SpeechTriggerScheduler();var timeline=new GuidanceTimeline();
-        var first=planner.Build("s","r",Now,0,OnRoute(0,120,270,21),true,false,false,scheduler,sdkRouteGeneration:1);
+        var first=planner.Build("s",Now,0,OnRoute(0,120,270,21),true,false,false,scheduler,sdkRouteGeneration:1);
         timeline.Publish(first);scheduler.Update(timeline,Now,0);
         var original=Assert.Single(first.Sequences);
         var overview=Assert.Single(original.Triggers,t=>t.Kind==SpeechTriggerKind.Overview);
         Assert.True(scheduler.IsConsumed("navigation",overview.Id));
 
-        var next=planner.Build("s","r",Now,25,OnRoute(25,145,295,21),true,false,false,scheduler,sdkRouteGeneration:1);
+        var next=planner.Build("s",Now,25,OnRoute(25,145,295,21),true,false,false,scheduler,sdkRouteGeneration:1);
         var moved=Assert.Single(next.Sequences);
         Assert.Equal(original.Id,moved.Id);
         Assert.Equal(original.Events.Select(e=>e.Id),moved.Events.Select(e=>e.Id));
@@ -83,7 +83,7 @@ public sealed class RoundaboutSeriesTests
         Assert.Equal(295,moved.EndAlongMeters);
         Assert.True(scheduler.IsConsumed("navigation",Assert.Single(moved.Triggers,t=>t.Kind==SpeechTriggerKind.Overview).Id));
 
-        var replacement=planner.Build("s","new",Now,0,OnRoute(0,145,295,21),true,false,false,scheduler,sdkRouteGeneration:2);
+        var replacement=planner.Build("s",Now,0,OnRoute(0,145,295,21),true,false,false,scheduler,sdkRouteGeneration:2);
         var nextTrip=Assert.Single(replacement.Sequences);
         Assert.NotEqual(original.Id,nextTrip.Id);Assert.Contains(original.Id,replacement.ReplacedSequenceIds);
         Assert.False(scheduler.IsConsumed("navigation",Assert.Single(nextTrip.Triggers,t=>t.Kind==SpeechTriggerKind.Overview).Id));

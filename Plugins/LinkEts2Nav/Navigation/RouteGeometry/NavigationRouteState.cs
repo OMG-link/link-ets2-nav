@@ -23,8 +23,16 @@ public sealed record NavigationRouteState(
     private long forwardWindowOrdinal;
     private object? source;
     internal bool HasSameSource(NavigationRouteState other) => source is not null && ReferenceEquals(source, other.source);
-    internal bool MatchesAvailableRevision(string revision) =>
-        Availability == RouteAvailability.Available && CurrentSnapshot.Revision == revision;
+    internal RouteNode? CurrentNode => Availability==RouteAvailability.Available&&(uint)CurrentNodeIndex<(uint)FullRoute.Nodes.Count
+        ?FullRoute.Nodes[CurrentNodeIndex]:null;
+    internal DateTimeOffset LatestSampleAt=>CurrentSnapshot.ReceivedAt;
+
+    internal double? LatestDistanceToEnd(int nodeIndex)
+    {
+        int index=nodeIndex-CurrentNodeIndex;
+        return Availability==RouteAvailability.Available&&(uint)nodeIndex<(uint)FullRoute.Nodes.Count
+            &&(uint)index<(uint)CurrentSnapshot.Nodes.Count?CurrentSnapshot.Nodes[index].DistanceToEndMeters:null;
+    }
 
     public NavigationRouteState Accept(RouteSnapshot next) => Accept(next, next.Availability);
 

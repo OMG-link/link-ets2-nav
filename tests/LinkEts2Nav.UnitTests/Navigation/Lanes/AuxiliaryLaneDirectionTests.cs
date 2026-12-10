@@ -239,9 +239,9 @@ public sealed class AuxiliaryLaneDirectionTests
         var updated=Assert.Single(new LaneExitApproach().Apply([scene.Action],scene.Route,scene.Graph,0));
         var previous=updated with{Kind=ManeuverKind.ChooseLanes,Instruction=scene.Action.Instruction,ForkInstruction=scene.Action.ForkInstruction};
         var now=DateTimeOffset.UtcNow;var planner=new NavigationEventPlanner();var scheduler=new SpeechTriggerScheduler();var timeline=new GuidanceTimeline();
-        var oldPlan=planner.Build("session","route",now,0,[previous],true,false,false,scheduler,"frame");
+        var oldPlan=planner.Build("session",now,0,[previous],true,false,false,scheduler,"frame");
         timeline.Publish(oldPlan);scheduler.Update(timeline,now,10);
-        var refined=planner.Build("session","route",now,20,[updated with{DistanceMeters=updated.DistanceMeters-20,EndDistanceMeters=updated.EndDistanceMeters-20}],true,false,false,scheduler,"frame");
+        var refined=planner.Build("session",now,20,[updated with{DistanceMeters=updated.DistanceMeters-20,EndDistanceMeters=updated.EndDistanceMeters-20}],true,false,false,scheduler,"frame");
         Assert.Equal(oldPlan.Events[0].Id,refined.Events[0].Id);Assert.Equal(oldPlan.Events[0].AlongMeters,refined.Events[0].AlongMeters);
         Assert.Equal(oldPlan.Sequences[0].EndAlongMeters,refined.Sequences[0].EndAlongMeters);
         timeline.Publish(refined);

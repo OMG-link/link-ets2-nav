@@ -42,7 +42,7 @@ public sealed class NavigationRouteMapTests
         var route = RouteSnapshot.Parse(roads.Select(r => r.Node.Uid).Append(portRoad.ForwardNode.Uid)
             .Select((uid, i) => new RouteNode(uid, (roads.Count - i) * 18000, 0)), DateTimeOffset.UtcNow);
         var complete = NativeMap.Open(files.Path, new DiskFileSystem());
-        var actual = NavigationRouteMap.ReadRoute(files, files.Path, index, route, token);
+        var actual = NavigationRouteMap.ReadRoute(files, files.Path, index,route.Nodes, token);
         Assert.Equal(complete.NormalScale, actual.NormalScale);
         Assert.Equal(complete.CityScale, actual.CityScale);
         Assert.Equal(complete.EditorMapId, actual.EditorMapId);
@@ -74,10 +74,10 @@ public sealed class NavigationRouteMapTests
         var ports = new FerryJourneyIndex(terminals, []);
         Assert.True(ports.TryPortPassage(resultPort.Node.Uid, resultPrefab.Nodes[0].Uid, out _));
 
-        var expected = new RouteJourneyEstimator(complete, (_, _) => new(80, "category")).Estimate(route);
+        var expected = new RouteJourneyEstimator(complete, (_, _) => new(80, "category")).Estimate(NavigationRouteState.Empty.Accept(route));
         Assert.True(expected.Ready, expected.Failure);
-        Assert.Equal(expected, new RouteJourneyEstimator(actual, (_, _) => new(80, "category")).Estimate(route));
-        MapScanCoverage Corridor(NativeMap map) => MapScanCoverage.Create(first.Node.Position, 1100, map, route, roads.Count * 18000);
+        Assert.Equal(expected, new RouteJourneyEstimator(actual, (_, _) => new(80, "category")).Estimate(NavigationRouteState.Empty.Accept(route)));
+        MapScanCoverage Corridor(NativeMap map) => MapScanCoverage.Create(first.Node.Position, 1100, map,NavigationRouteState.Empty.Accept(route), roads.Count * 18000);
         var corridor = Corridor(actual);
         Assert.Equal(Corridor(complete).RouteSegments, corridor.RouteSegments);
         Assert.InRange(corridor.RouteSegments.Sum(s => (double)Vector3.Distance(s.From, s.To)), 9999.9, 10000.1);
@@ -122,7 +122,7 @@ public sealed class NavigationRouteMapTests
             new(approach.ForwardNode.Uid, 345, 0), new(approach.Node.Uid, 0, 0)
         ], DateTimeOffset.UnixEpoch);
         files.Opens.Clear();
-        var routed = NavigationRouteMap.ReadRoute(files, files.Path, index, route, token);
+        var routed = NavigationRouteMap.ReadRoute(files, files.Path, index,route.Nodes, token);
         Assert.Equal(new[] { approach.Uid, prefab.Uid, exit.Uid }.Order(), routed.MapItems.Keys.Order());
         Assert.DoesNotContain(files.SectorFile(14, "base"), files.Opens.Keys);
         Assert.DoesNotContain(files.SectorFile(5, "base"), files.Opens.Keys);
@@ -143,7 +143,7 @@ public sealed class NavigationRouteMapTests
 
         var complete = NativeMap.Open(files.Path, new DiskFileSystem());
         RouteJourneyEstimate EstimateReturn(NativeMap map) => new RouteJourneyEstimator(map, (_, _) => new(80, "category"),
-            prefabLengths: (junction, from, to) => PrefabPassageLengths.Read(junction, model, from, to)).Estimate(route);
+            prefabLengths: (junction, from, to) => PrefabPassageLengths.Read(junction, model, from, to)).Estimate(NavigationRouteState.Empty.Accept(route));
         var expectedReturn = EstimateReturn(complete);
         Assert.True(expectedReturn.Ready, expectedReturn.Failure);
         Assert.Equal(expectedReturn, EstimateReturn(routed));
@@ -205,7 +205,7 @@ public sealed class NavigationRouteMapTests
         Assert.Equal(new SectorCoordinate(0, 0), physical.Sector);
         files.Opens.Clear();
         var route = RouteSnapshot.Parse([new(road.Node.Uid, 70, 0), new(road.ForwardNode.Uid, 0, 0)], DateTimeOffset.UnixEpoch);
-        var actual = NavigationRouteMap.ReadRoute(files, files.Path, index, route, token);
+        var actual = NavigationRouteMap.ReadRoute(files, files.Path, index,route.Nodes, token);
         var loaded = Assert.IsType<Road>(Assert.Single(actual.MapItems).Value);
         Assert.Equal(((Road)full.MapItems[road.Uid]).InterpolateCurve(.5f), loaded.InterpolateCurve(.5f));
         Assert.Same(actual.Nodes[road.Node.Uid], loaded.Node);

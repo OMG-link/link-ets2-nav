@@ -9,11 +9,8 @@ namespace LinkEts2Nav.Runtime;
 public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoordinator? guidance=null)
 {
     private readonly CameraWarningEngine engine = new();
-    private readonly LinkEts2Nav.Core.Guidance.RouteProgressTracker progress=new();
     private readonly DirectedPathMatcher matcher=new();
     private readonly CameraWarningEngine uncalibrated = new(kind: CameraWarningKind.UncalibratedProximity);
-    private TruckLib.ScsMap.Map? previousMap;
-    private RoadPathSource? paths;
     private SpeedLimitResolver? speedLimits;
     private RoadPathSource? limitPaths;
     private SpeedLimitData? projectedLimits;
@@ -31,30 +28,15 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
     internal CameraRouteQuery? CurrentQuery { get; private set; }
     private readonly Dictionary<string, (double Along, CameraObservation Camera, long Visit, long Passage)> activeVisits = new(StringComparer.Ordinal);
 
-    // Compatibility entry point for diagnostics using pre-association recordings.
-    public NavDiagnosticSnapshot Process(GameDataSnapshot data, NearbyMapSnapshot nearby, DateTimeOffset now)
-    {
-        if (data.IsVehicleUsable && !ReferenceEquals(previousMap, nearby.Map))
-        {
-            previousMap = nearby.Map;
-            paths?.Dispose();
-            paths = new RoadPathSource(nearby);
-        }
-        return ProcessCore(data, nearby, now, paths, null, 0, null, data.NavigationRoute, legacyEntry: true);
-    }
-
+    // Older diagnostics without camera projections still use the shared route reference.
     internal NavDiagnosticSnapshot Collect(GameDataSnapshot data, NearbyMapSnapshot nearby, DateTimeOffset now,
         RoadPathSource? source, RouteReferenceProjection? player, double origin, string? frame, NavigationRouteState route)
-        => ProcessCore(data, nearby, now, source, player, origin, frame, route, legacyEntry: false);
-
-    private NavDiagnosticSnapshot ProcessCore(GameDataSnapshot data, NearbyMapSnapshot nearby, DateTimeOffset now,
-        RoadPathSource? source, RouteReferenceProjection? player, double origin, string? frame, NavigationRouteState route, bool legacyEntry)
     {
         CurrentQuery = null;
         if (!GuidanceCoordinator.IsPositionUsable(data,now) || data.Vehicle is not { } vehicle)
         {
             planner?.ClearPlan();guidance?.Suspend("landmarks");
-            return new(now, "等待有效的车辆数据；暂停或连接中断期间不预警。", data.RouteAvailability.ToString(), nearby.Cameras.Count, [], lastWarning, LatestFine: data.LatestFine, LatestCameraFine: data.LatestCameraFine,
+            return new(now, "等待有效的车辆数据；暂停或连接中断期间不预警。", route.Availability.ToString(), nearby.Cameras.Count, [], lastWarning, LatestFine: data.LatestFine, LatestCameraFine: data.LatestCameraFine,
                 FineHistory: data.FineHistory, DroppedFineCount: data.DroppedFineCount)
                 { DiagnosticState = "Waiting for valid vehicle data; warnings are suspended while paused or disconnected." };
         }
@@ -66,8 +48,8 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
             speedLimits = source is null ? null : new SpeedLimitResolver(
                 nearby.Data is null ? projectedLimits : projectedLimits.RequireProjection(), source);
         }
-        bool hasRoute = data.RouteAvailability == RouteAvailability.Available;
-        bool usableRoute = hasRoute || data.RouteAvailability == RouteAvailability.None;
+        bool hasRoute = route.Availability == RouteAvailability.Available;
+        bool usableRoute = hasRoute || route.Availability == RouteAvailability.None;
         var candidates = new List<CameraCandidate>();
         var unknownCameras = new List<CameraCandidate>();
         var diagnostics = new List<CameraDiagnostic>();
@@ -86,7 +68,6 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
         }
         CurrentQuery = query;
         double? fixedAlong = player is null ? null : origin + player.Along;
-        string? fixedFrame = frame;
         string scope = hasRoute ? "route" : "unavoidable";
         if (query is not null && (routeScope != scope || !hasRoute && frame is not null && cameraFrame != frame))
         {
@@ -155,17 +136,12 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
             string decision;
             var limit = new SpeedLimitResult(null, "等待测速探头动作点或限速资料。");
             var monitor = new MonitoredCamera(camera.Id, camera.MonitoredPosition, camera.TravelDirection);
-            if (!usableRoute) decision = $"Route data is missing or stale (SDK nodes={data.Route.Nodes.Count}, telemetry remaining={vehicle.NavigationDistanceRemainingMeters:F0} m)";
+            if (!usableRoute) decision = $"Navigation route is {route.Availability}.";
             else if (!camera.DirectionVerified) decision = "The monitoring position and direction are uncalibrated";
-            else if (source is null || !legacyEntry && player is null) decision = "等待确认车辆所在的路线段。";
+            else if (source is null || player is null) decision = "等待确认车辆所在的路线段。";
             else
             {
-                if (legacyEntry)
-                {
-                    candidate = source.MatchCamera(position, vehicle.ForwardDirection, monitor, data.Route, data.RouteAvailability);
-                    limit = speedLimits!.ResolveToCamera(data, monitor);
-                }
-                else if (player is { } placement && matcher.LocateVisit(monitor.MonitoringPosition, monitor.TravelDirection,
+                if (player is { } placement && matcher.LocateVisit(monitor.MonitoringPosition, monitor.TravelDirection,
                     placement.Structure.Route) is int monitorVisit && placement.Structure.Project(monitorVisit, monitor.MonitoringPosition) is { } action)
                 {
                     double distance = action.Along - placement.Along;
@@ -193,11 +169,11 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
             diagnostics.Add(new(camera.Id, camera.Hookup, directDistance, camera.DirectionVerified, decision,
                 candidate.RoadDistanceMeters, camera.SourceDescriptor, camera.ModelVariant, camera.MetadataFingerprint, candidate.RouteDistanceLowerBoundMeters, limit.Kph, limit.Reason));
         }
-        bool canRefresh = legacyEntry || player is not null;
+        bool canRefresh = player is not null;
         // Raw pose age, not processing time, controls whether alerts may fire.
-        var warningSnapshot = new WarningSnapshot(data.SessionId, data.Route.Revision, hasRoute,
+        var warningSnapshot = new WarningSnapshot(data.SessionId, hasRoute,
             usableRoute && vehicle.SpeedMetersPerSecond >= 0, vehicle.ReceivedAt, candidates);
-        var proximitySnapshot = new WarningSnapshot(data.SessionId, data.Route.Revision, false,
+        var proximitySnapshot = new WarningSnapshot(data.SessionId, false,
             vehicle.SpeedMetersPerSecond >= 0, vehicle.ReceivedAt, unknownCameras);
         // Proximity notices do not assert route membership or a measured traffic direction.
         var plans = canRefresh ? engine.GetPlans(warningSnapshot, now)
@@ -208,17 +184,8 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
         }
         else if(guidance is not null)
         {
-            double? playerAlong = fixedAlong;
-            string? playbackFrame = fixedFrame;
-            if (!nativeCameras && legacyEntry && source is not null)
-            {
-                var path=source.GetPath(position,vehicle.ForwardDirection,data.Route,data.RouteAvailability);
-                var local=matcher.ProjectDistance(position,vehicle.ForwardDirection,path);
-                playerAlong=local is {} value?progress.Update(data.SessionId,path,value):null;
-                playbackFrame=playerAlong is null?null:"camera:"+progress.Frame;
-            }
             guidance.PublishLandmarks(nativeCameras ? warningSnapshot with { IsActive = warningSnapshot.IsActive && query is not null } : proximitySnapshot,
-                plans,engine.PassedEncounters.Concat(uncalibrated.PassedEncounters).ToArray(),playerAlong,playbackFrame,nearby.Cameras,
+                plans,engine.PassedEncounters.Concat(uncalibrated.PassedEncounters).ToArray(),fixedAlong,frame,nearby.Cameras,
                 fixedReference:nativeCameras);
             lastWarning=guidance.LastQueued("landmarks")??lastWarning;
         }
@@ -236,7 +203,7 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
             ? new("预警运行中；已校准目标按路线预警，未校准目标仅作500米接近提醒。", "Warnings active; calibrated cameras use route matching, uncalibrated cameras use 500 m approach alerts.")
             : new("附近探头识别运行中；未校准目标仅作500米接近提醒。", "Nearby camera detection active; uncalibrated cameras use 500 m approach alerts.");
         string detail = nearby.Diagnostics.Count > 0 ? " " + nearby.Diagnostics[0] : "";
-        return new(now, state.Text, data.RouteAvailability.ToString(), nearby.Cameras.Count,
+        return new(now, state.Text, route.Availability.ToString(), nearby.Cameras.Count,
             diagnostics.OrderBy(d => d.DistanceMeters).Take(30).ToArray(), lastWarning,
             FormattableString.Invariant($"{vehicle.X:F1}, {vehicle.Y:F1}, {vehicle.Z:F1}"), data.LatestFine, data.LatestCameraFine, data.FineHistory, data.DroppedFineCount)
             { DiagnosticState = state.Diagnostic + detail };
@@ -251,12 +218,10 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
 
     public void Reset()
     {
-        engine.Reset();progress.Reset();activeVisits.Clear();cameraFrame=null;routeScope=null;
+        engine.Reset();activeVisits.Clear();cameraFrame=null;routeScope=null;
         cameraStructures.Clear();limitPaths=null;projectedLimits=null;routeGeneration=-1;
         uncalibrated.Reset();
         planner?.ClearPlan();guidance?.Suspend("landmarks");
-        previousMap = null;
-        paths?.Dispose();paths = null;
         speedLimits = null;
         lastWarning = null;
     }

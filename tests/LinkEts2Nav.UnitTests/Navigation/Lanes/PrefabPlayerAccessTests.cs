@@ -94,7 +94,7 @@ public sealed class PrefabPlayerAccessTests
         var source=new RoadPathSource(map,playerAccess:(r,forward)=>forward?false:null);
         var edge=Assert.Single(source.GetNavigationGraph());
         Assert.Equal(road.ForwardNode.Uid,edge.StartNodeUid);
-        Assert.Empty(source.GetPath(new(50,0,0),Vector3.UnitX,new([],"r",RouteAvailability.None,default),RouteAvailability.None));
-        Assert.NotEmpty(source.GetPath(new(50,0,0),-Vector3.UnitX,new([],"r",RouteAvailability.None,default),RouteAvailability.None));
+        Assert.Empty(source.CurrentRoad(new(50,0,0), Vector3.UnitX));
+        Assert.NotEmpty(source.CurrentRoad(new(50,0,0), -Vector3.UnitX));
     }
 }

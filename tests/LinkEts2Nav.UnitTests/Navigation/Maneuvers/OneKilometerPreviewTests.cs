@@ -13,7 +13,7 @@ public sealed class OneKilometerPreviewTests
     {
         var now=DateTimeOffset.UtcNow;var scheduler=new SpeechTriggerScheduler();var timeline=new GuidanceTimeline();
         var action=new NavigationManeuver("target",kind,2500,"in","out"){EndDistanceMeters=2550};
-        var plan=new NavigationEventPlanner().Build("s","r",now,0,[action],true,false,false,scheduler);
+        var plan=new NavigationEventPlanner().Build("s",now,0,[action],true,false,false,scheduler);
         Assert.Equal("沿当前道路，继续行驶二点五公里。",Assert.Single(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Overview).Text);
         Assert.Equal(new[]{1000d,500,200,100},plan.Triggers.Where(t=>t.Kind==SpeechTriggerKind.Advance).Select(t=>2500-t.AlongMeters).ToArray());
         timeline.Publish(plan);scheduler.Update(timeline,now,0);

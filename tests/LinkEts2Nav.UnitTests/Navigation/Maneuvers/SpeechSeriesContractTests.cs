@@ -12,8 +12,8 @@ public sealed partial class SpeechSeriesContractTests
     public void ContinuationRequiresTheActualConfirmedCorridorEnd()
     {
         var p=new NavigationEventPlanner();var s=new SpeechTriggerScheduler();
-        Assert.Empty(p.Build("s","r",Now,40,[],true,false,true,s).Sequences);
-        var plan=p.Build("s","r",Now,40,[],true,false,true,s,confirmedContinuationEndAlong:2040);
+        Assert.Empty(p.Build("s",Now,40,[],true,false,true,s).Sequences);
+        var plan=p.Build("s",Now,40,[],true,false,true,s,confirmedContinuationEndAlong:2040);
         var series=Assert.Single(plan.Sequences);Assert.Equal(2040,series.EndAlongMeters);
         Assert.Equal(40,Assert.Single(series.Triggers).AlongMeters);
     }

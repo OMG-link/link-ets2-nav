@@ -8,15 +8,15 @@ internal sealed class RecordedWarningPipeline
     public GuidanceCoordinator Guidance {get;}=new();
     public List<QueuedGuidanceSpeech> Queued {get;}=[];
     public NavDiagnosticSnapshot? Latest {get;private set;}
-    private readonly WarningPipeline pipeline;
+    private readonly NavigationRuntime runtime;
     public RecordedWarningPipeline()
     {
-        Guidance.Queued+=Queued.Add;
-        pipeline=new(guidance:Guidance);
+        Guidance.Queued+=cue=>{if(cue.Source=="landmarks")Queued.Add(cue);};
+        runtime=new(guidance:Guidance);
     }
     public NavDiagnosticSnapshot Process(GameDataSnapshot data,NearbyMapSnapshot nearby,DateTimeOffset now)
     {
-        Guidance.Observe(data,now);Latest=pipeline.Process(data,nearby,now);Guidance.Tick(data,now);
+        Guidance.Observe(data,now);Latest=runtime.ProcessFrame(data,nearby,now);Guidance.Tick(data,now);
         return Latest;
     }
 }

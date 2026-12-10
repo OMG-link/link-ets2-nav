@@ -8,7 +8,7 @@ public sealed class AnnouncementDistanceTests
 {
     private static readonly DateTimeOffset Now = new(2026,11,7,6,0,0,TimeSpan.Zero);
     private static WarningSnapshot Snapshot(double distance, CameraApproach approach = CameraApproach.RouteAhead,
-        bool route = true, string session = "session") => new(session,"route",route,true,Now,
+        bool route = true, string session = "session") => new(session,route,true,Now,
             [new CameraCandidate("camera", approach, distance, distance)]);
 
     [Theory]
@@ -61,7 +61,7 @@ public sealed class AnnouncementDistanceTests
         Assert.Empty(engine.Update(Snapshot(300) with { IsActive = false }, Now));
         Assert.Single(engine.Update(Snapshot(300), Now));
         Assert.Empty(engine.Update(Snapshot(250,CameraApproach.Unknown), Now));
-        var warning = Assert.Single(engine.Update(Snapshot(198) with { RouteRevision = "changed" }, Now));
+        var warning = Assert.Single(engine.Update(Snapshot(198), Now));
         Assert.False(warning.FirstConfirmedInside200Meters);
     }
 

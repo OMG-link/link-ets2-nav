@@ -200,7 +200,7 @@ public sealed class RoundaboutNavigationTests
         Assert.Equal(1,action.SpeechSequenceOrder);
         var next=new NavigationManeuver("next",ManeuverKind.TurnRight,range.EndMeters+150,"in","out")
             {EndDistanceMeters=range.EndMeters+160};
-        var plan=new NavigationEventPlanner().Build("s","r",DateTimeOffset.UtcNow,0,[action,next],true,false,false,new(),
+        var plan=new NavigationEventPlanner().Build("s",DateTimeOffset.UtcNow,0,[action,next],true,false,false,new(),
             initialBoundaryAlong:range.EndMeters);
         Assert.Contains(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Execution&&t.AlongMeters<range.EndMeters&&t.Text=="驶出环岛。");
         Assert.All(plan.Triggers.Where(t=>t.EventId.StartsWith("next",StringComparison.Ordinal)),

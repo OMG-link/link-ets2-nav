@@ -17,7 +17,7 @@ public sealed partial class NavigationPlanningPipelineTests
         var planner = new NavigationEventPlanner();
         var maneuver = new NavigationManeuver("turn", ManeuverKind.TurnRight, distance, "in", "out")
             { EntryDistanceMeters = distance - 4, EndDistanceMeters = distance + 25, UseJunctionOrdinal = true };
-        var planned = planner.Build("session", "route", Now, 1000, [maneuver], true, false, false, new());
+        var planned = planner.Build("session", Now, 1000, [maneuver], true, false, false, new());
         var evidence = Assert.Single(planned.ActionPlanning);
         Assert.Equal(NavigationBriefingReason.ConfirmedPosition, evidence.Reason);
         Assert.Equal(1000, evidence.ConfirmedAt);

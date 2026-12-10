@@ -28,10 +28,10 @@ public sealed class SelectedStraightPassageTests
         var straight=Assert.Single(actions);Assert.Equal(ManeuverKind.Straight,straight.Kind);
         Assert.Equal(NavigationSide.Right,straight.StraightExitSides);Assert.Equal(100,straight.EndDistanceMeters);
         var target=new NavigationManeuver("target",ManeuverKind.TurnRight,400,"a","b"){JunctionId="next",EndDistanceMeters=450};
-        var plan=new NavigationEventPlanner().Build("s","r",DateTimeOffset.UtcNow,0,[straight,target],true,false,false,new());
+        var plan=new NavigationEventPlanner().Build("s",DateTimeOffset.UtcNow,0,[straight,target],true,false,false,new());
         Assert.Contains(plan.Triggers,t=>t.Kind==SpeechTriggerKind.ActionAssist);
         var environmental=target with{AnnouncementMode=NavigationAnnouncementMode.DistancePreview};
-        var env=new NavigationEventPlanner().Build("s","r",DateTimeOffset.UtcNow,0,[straight,environmental],true,false,false,new());
+        var env=new NavigationEventPlanner().Build("s",DateTimeOffset.UtcNow,0,[straight,environmental],true,false,false,new());
         Assert.DoesNotContain(env.Triggers,t=>t.Kind==SpeechTriggerKind.ActionAssist);
     }
     [Fact]

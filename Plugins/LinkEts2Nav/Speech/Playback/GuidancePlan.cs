@@ -115,7 +115,7 @@ public sealed class SpeechSequence
     public static string EndTriggerId(string id) => "sequence-end:"+id;
 }
 
-public sealed record GuidanceSourcePlan(string Source,string SessionId,string RouteRevision,
+public sealed record GuidanceSourcePlan(string Source,string SessionId,
     double PlayerAlongMeters,bool Active,DateTimeOffset ObservedAt,IReadOnlyList<SpeechSequence> Sequences)
 {
     private IReadOnlyList<SpeechSequence> sequences=Array.AsReadOnly(Sequences.ToArray());

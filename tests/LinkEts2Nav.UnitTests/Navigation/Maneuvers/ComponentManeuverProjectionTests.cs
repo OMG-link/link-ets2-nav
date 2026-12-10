@@ -138,7 +138,7 @@ public sealed class ComponentManeuverProjectionTests
         Assert.Empty(passage.Actions);Assert.Empty(passage.Issues);
         var target=new NavigationManeuver("target",ManeuverKind.TurnRight,500,"in","out")
             {JunctionId="target",EndDistanceMeters=540,UseJunctionOrdinal=true};
-        var plan=new LinkEts2Nav.Core.Guidance.NavigationEventPlanner().Build("s","r",DateTimeOffset.UtcNow,0,
+        var plan=new LinkEts2Nav.Core.Guidance.NavigationEventPlanner().Build("s",DateTimeOffset.UtcNow,0,
             [..passage.Actions,target],true,false,false,new());
         Assert.Equal("两百米后，右转。",Assert.Single(plan.Triggers,t=>t.Id.EndsWith(":200")).Text);
         Assert.DoesNotContain(plan.Triggers,t=>t.Kind==LinkEts2Nav.Core.Guidance.SpeechTriggerKind.ActionAssist);
@@ -147,7 +147,7 @@ public sealed class ComponentManeuverProjectionTests
             Turn=new(NavigationSide.Right,ComponentTurnKind.Forward)};
         var fork=ComponentManeuverProjection.Build([before,merge],1,[outlet],[outlet,side]);
         Assert.Single(fork.Actions);
-        var counted=new LinkEts2Nav.Core.Guidance.NavigationEventPlanner().Build("s","r",DateTimeOffset.UtcNow,0,
+        var counted=new LinkEts2Nav.Core.Guidance.NavigationEventPlanner().Build("s",DateTimeOffset.UtcNow,0,
             [..fork.Actions,target],true,false,false,new());
         Assert.Equal("两百米后，在第二个路口右转。",Assert.Single(counted.Triggers,t=>t.Id.EndsWith(":200")).Text);
     }

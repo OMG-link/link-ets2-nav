@@ -66,7 +66,7 @@ public sealed class TrafficSignalBinder
         {reason="The stop line has an ambiguous signal group";return null;}
         if(!routed)
         {
-            var approach=paths!.GetPath(position,vehicle.ForwardDirection,game.Route,RouteAvailability.None);
+            var approach=paths!.CurrentRoad(position,vehicle.ForwardDirection);
             if(!approach.Any(e=>e.EndNodeUid==closest.Path.EntryNodeUid))
             {reason="Without a route, the junction has not been established as unavoidable";return null;}
             var alternatives=throughTraffic!.From(closest.Path.EntryNodeUid).SelectMany(p=>p.LanePaths).ToArray();

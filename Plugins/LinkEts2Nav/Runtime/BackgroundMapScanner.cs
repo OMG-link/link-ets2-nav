@@ -11,7 +11,9 @@ public sealed record MapScanRequest(string ResourceId, string SessionId, string 
     public TruckLib.ScsMap.Map? HostMap { get; init; }
     internal bool UseNavigationIndex { get; init; }
     public bool PreparationOnly { get; init; }
-    public RouteSnapshot? Route { get; init; }
+    public NavigationRouteState? Route { get; init; }
+    internal (long Generation,int NodeIndex)? RouteProgress=>Route?.CurrentNode is not null
+        ?(Route.GeometryGeneration,Route.CurrentNodeIndex):null;
     internal long RoutePlanVersion {get;init;}
     public long RouteGeneration {get;init;}
     public double NavigationRemainingMeters { get; init; }
@@ -31,7 +33,7 @@ public sealed record MapScanState(NearbyMapSnapshot? Map, Vector3 Position, Time
     public bool IsPrepared { get; init; }
     public RouteJourneyEstimator? JourneyEstimator {get;init;}
     internal LoadedNavigationRoute? LoadedRoute {get;init;}
-    internal RouteJourneyEstimate? Estimate(RouteSnapshot route)
+    internal RouteJourneyEstimate? Estimate(NavigationRouteState route)
         =>LoadedRoute is {} loaded?loaded.Estimate(route):JourneyEstimator?.Estimate(route);
 }
 
@@ -54,7 +56,8 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
     private readonly Channel<bool> wake = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
     { SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite });
     private readonly Task worker;
-    private string? resourceId, sessionId, requestedRoute;
+    private string? resourceId, sessionId;
+    private (long Generation,int NodeIndex)? requestedRoute;
     private long generation, routePlanVersion;
     private (MapScanRequest Request,long Generation,bool RouteRefresh)? pending;
     private MapScanRequest? lastScan;
@@ -100,9 +103,10 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
         {
             request=request with {RoutePlanVersion=routePlanVersion};
             bool newSession=resourceId!=request.ResourceId||sessionId!=request.SessionId;
-            bool changedRoute=requestedRoute!=request.Route?.Revision;
-            if(newSession){retries.Reset();routeScope=request.RouteGeneration;}
-            else ObserveRoute(request.RouteGeneration);
+            bool changedRoute=requestedRoute!=request.RouteProgress;
+            long routeGeometry=request.Route?.GeometryGeneration??request.RouteGeneration;
+            if(newSession){retries.Reset();routeScope=routeGeometry;}
+            else ObserveRoute(routeGeometry);
             if(newSession)
             {
                 generation++;resourceId=request.ResourceId;sessionId=request.SessionId;
@@ -110,11 +114,12 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
                 requestedAt=retryAfter=DateTimeOffset.MinValue;
                 state=new(null,default,default,state.Revision,null,false);
             }
-            requestedRoute=request.Route?.Revision;
+            requestedRoute=request.RouteProgress;
             if(!request.PreparationOnly)lastScan=request;
             if(stop.IsCancellationRequested||now<retryAfter)return false;
             if(inFlight is {} active&&active.ResourceId==request.ResourceId&&active.SessionId==request.SessionId
-                &&active.Position==request.Position&&active.Route?.Revision==request.Route?.Revision)
+                &&active.RoutePlanVersion==request.RoutePlanVersion
+                &&active.Position==request.Position&&active.RouteProgress==request.RouteProgress)
             {
                 pending=pending is {RouteRefresh:true}?(request,generation,true):null;
                 requestedPosition=request.Position;requestedAt=now;return false;
@@ -156,7 +161,7 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
     {
         lock(gate)
         {
-            retries.Reset();generation++;routePlanVersion++;resourceId=sessionId=requestedRoute=null;routeScope=null;
+            retries.Reset();generation++;routePlanVersion++;resourceId=sessionId=null;requestedRoute=null;routeScope=null;
             pending=null;lastScan=null;completedWindows.Clear();requestedPosition=new(float.PositiveInfinity);
             requestedAt=retryAfter=DateTimeOffset.MinValue;
             state=new(null,default,default,state.Revision,null,false);
@@ -256,7 +261,7 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
                 {
                     var readyBackend=backend??throw new InvalidOperationException("Map scan backend was not initialized.");
                     bool needsNearby;
-                    lock (gate) needsNearby = state.Map is null && !completedWindows.Any(p=>p.Map is not null) && item.Request.Route is not null;
+                    lock (gate) needsNearby = state.Map is null && !completedWindows.Any(p=>p.Map is not null) && item.Request.RouteProgress is not null;
                     if (needsNearby)
                     {
                         var read=ReadResource(()=>readyBackend.Read(item.Request with { Route = null },stop.Token),out error);
@@ -350,12 +355,12 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
             }
             finally { if(!prepared){routes?.Dispose();data.Dispose();} }
         }
-        public RouteJourneyEstimator? JourneyEstimator=>scanner.JourneyEstimator;
+        public RouteJourneyEstimator? JourneyEstimator=>routes is null?scanner.JourneyEstimator:null;
         public NearbyMapSnapshot Read(Vector3 position, CancellationToken cancellationToken)
             => scanner.ReadNearby(position, 1100, cancellationToken);
         public NearbyMapSnapshot Read(MapScanRequest request, CancellationToken cancellationToken)
         {
-            LoadedRoute=routes?.Resolve(request.Route,request.RoutePlanVersion);
+            LoadedRoute=routes?.Resolve(request.Route,request.SessionId,request.RoutePlanVersion);
             var coverage=routes is null
                 ?MapScanCoverage.CreateFromData(request.Position,1100,data.Map,request.Route,request.NavigationRemainingMeters)
                 :MapScanCoverage.Create(request.Position,1100,LoadedRoute?.Map,request.Route,request.NavigationRemainingMeters);

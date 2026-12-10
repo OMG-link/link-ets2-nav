@@ -3,26 +3,30 @@ using NativeMap=TruckLib.ScsMap.Map;
 
 namespace LinkEts2Nav.Map;
 
-internal sealed record LoadedNavigationRoute(RouteSnapshot Source,NativeMap Map,RouteJourneyEstimator Estimator)
+internal sealed record LoadedNavigationRoute(NavigationRouteState Source,NativeMap Map,RouteJourneyEstimator Estimator)
 {
-    internal static bool Covers(RouteSnapshot loaded,RouteSnapshot requested)
-    {
-        return requested.Availability == RouteAvailability.Available
-            && RouteContinuity.ExactSuffixOffset(loaded, requested) >= 0;
-    }
+    internal bool Covers(NavigationRouteState requested)
+        =>Covers(Source,requested);
 
-    internal RouteJourneyEstimate? Estimate(RouteSnapshot requested)
-        =>Covers(Source,requested)?Estimator.Estimate(requested):null;
+    internal static bool Covers(NavigationRouteState source,NavigationRouteState? requested)
+        =>requested?.CurrentNode is not null&&source.CurrentNodeIndex<=requested.CurrentNodeIndex
+            &&source.HasSameSource(requested)&&source.GeometryGeneration==requested.GeometryGeneration
+            &&ReferenceEquals(source.FullRoute,requested.FullRoute);
+
+    internal RouteJourneyEstimate? Estimate(NavigationRouteState requested)
+        =>Covers(requested)?Estimator.Estimate(requested):null;
 }
 
 /// <summary>Loads only the latest trip on a background task while local scans continue.</summary>
-internal sealed class NavigationRouteCache(GameDataManager data,string indexFile,Action<long> refresh) : IDisposable
+internal sealed class NavigationRouteCache(GameDataManager data,string indexFile,Action<long> refresh,
+    Func<NavigationRouteState,CancellationToken,LoadedNavigationRoute>? readRoute=null) : IDisposable
 {
     private readonly CancellationTokenSource stop=new();
     private Task<LoadedNavigationRoute>? loading;
     private CancellationTokenSource? routeStop;
-    private RouteSnapshot? loadingRoute;
-    private long? loadedPlanVersion;
+    private NavigationRouteState? loadingRoute;
+    private (string Session,long Version)? scope;
+    private long? loadingWakeVersion;
     private LoadedNavigationRoute? loaded;
     private NavigationSectorIndex? index;
     private FerryJourneyIndex? ferries;
@@ -37,59 +41,70 @@ internal sealed class NavigationRouteCache(GameDataManager data,string indexFile
     }
 
     // Only the map scanner calls this method and publishes completed results.
-    internal LoadedNavigationRoute? Resolve(RouteSnapshot? route,long planVersion)
+    internal LoadedNavigationRoute? Resolve(NavigationRouteState? route,string session,long planVersion)
     {
-        bool changedPlan = loadedPlanVersion != planVersion;
-        if(changedPlan)
+        var requestedScope=(session,planVersion);
+        if(scope!=requestedScope)
         {
             routeStop?.Cancel();
-            loaded = null;
-            loadedPlanVersion = planVersion;
+            loaded=null;
+            scope=requestedScope;
         }
+
         if(loading is {IsCompleted:true} completed)
         {
             try
             {
                 var result=completed.GetAwaiter().GetResult();
-                if(!changedPlan && routeStop?.IsCancellationRequested!=true && route is not null&&LoadedNavigationRoute.Covers(result.Source,route))loaded=result;
+                if(routeStop?.IsCancellationRequested!=true&&LoadedNavigationRoute.Covers(result.Source,route))loaded=result;
             }
-            catch(OperationCanceledException) when(routeStop?.IsCancellationRequested==true) { }
+            catch(Exception error) when(routeStop?.IsCancellationRequested==true
+                &&error is OperationCanceledException or IOException or UnauthorizedAccessException) { }
             finally
             {
                 loading=null;
                 loadingRoute=null;
+                loadingWakeVersion=null;
                 routeStop?.Dispose();
                 routeStop=null;
             }
         }
-        if(route is not {Availability:RouteAvailability.Available})
+
+        if(route?.CurrentNode is null)
         {
             routeStop?.Cancel();
             loaded=null;
             return null;
         }
-        if(loaded is {} available&&LoadedNavigationRoute.Covers(available.Source,route))return available;
+        if(loaded is {} available&&available.Covers(route))return available;
         loaded=null;
         if(loadingRoute is {} inFlight)
         {
             if(!LoadedNavigationRoute.Covers(inFlight,route))routeStop?.Cancel();
-            if(changedPlan)
-                _=loading!.ContinueWith(_=>refresh(planVersion),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+            WakeWhenFinished(planVersion);
             return null;
         }
         var cancellation=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         routeStop=cancellation;
         loadingRoute=route;
-        loading=Task.Run(()=>Read(route,cancellation.Token));
-        _=loading.ContinueWith(_=>refresh(planVersion),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+        loading=Task.Run(()=>(readRoute??Read)(route,cancellation.Token));
+        WakeWhenFinished(planVersion);
         return null;
     }
 
-    private LoadedNavigationRoute Read(RouteSnapshot route,CancellationToken token)
+    private void WakeWhenFinished(long planVersion)
+    {
+        if(loadingWakeVersion==planVersion)return;
+        loadingWakeVersion=planVersion;
+        _=loading!.ContinueWith(_=>refresh(planVersion),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+    }
+
+    private LoadedNavigationRoute Read(NavigationRouteState route,CancellationToken token)
     {
         var files=data.SequentialMapReads();
-        var map=NavigationRouteMap.ReadRoute(files,data.MapPath,index!,route,token);
-        var estimator=data.CreateRouteEstimator(map,ferries!,route,token);
+        var nodes=route.FullRoute.Nodes.Skip(route.CurrentNodeIndex).ToArray();
+        var map=NavigationRouteMap.ReadRoute(files,data.MapPath,index!,nodes,token);
+        var estimator=data.CreateRouteEstimator(map,ferries!,nodes,token);
         token.ThrowIfCancellationRequested();
         return new(route,map,estimator);
     }

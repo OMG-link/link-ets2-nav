@@ -1,24 +1,27 @@
 using LinkEts2Nav.Core;
 using LinkEts2Nav.Map;
 using LinkEts2Nav.Runtime;
+using TruckLib.ScsMap;
+using GameMap = TruckLib.ScsMap.Map;
 namespace LinkEts2Nav.UnitTests;
 [Trait("Group", "TrafficRules")]
 public sealed class UncalibratedWarningTests
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.UtcNow;
+    private static readonly GameMap RoadMap = new();
+    private static readonly Road Road = TruckLib.ScsMap.Road.Add(RoadMap, new(-50, 0, 0), new(650, 0, 0), default);
     private static GameDataSnapshot Data(double distance, RouteAvailability state = RouteAvailability.None,
         bool usable = true, bool stale = false, double speed = 20) => new(
-        new(distance,0,0,0,speed,0,true,!usable,1,stale?Now.AddSeconds(-3):Now),
-        RouteSnapshot.Parse([],Now), state, "session", usable);
-    private static NearbyMapSnapshot Map(bool active = true, bool verified = false) => new(new(),
-        [new("camera",new(0,0,0),new(10000,0,0),new(0,0,0),verified,"/camera.pmd","speedcam.20")
-            { ActivePartVerified=active }],[],[]);
+        new(distance, 0, 0, 0.75, speed, 650 - distance, true, !usable, 1, stale ? Now.AddSeconds(-3) : Now),
+        RouteSnapshot.Parse(state == RouteAvailability.Available
+            ? [new(Road.Node.Uid, 700, 10), new(Road.ForwardNode.Uid, 0, 0)] : [], Now), state, "session", usable);
+    private static NearbyMapSnapshot Map(bool active = true, bool verified = false) => new(RoadMap,
+        [new("camera", new(0, 0, 0), new(10000, 0, 0), new(0, 0, 0), verified, "/camera.pmd", "speedcam.20")
+            { ActivePartVerified = active }], [], []);
 
     [Theory]
     [InlineData(RouteAvailability.None)]
     [InlineData(RouteAvailability.Available)]
-    [InlineData(RouteAvailability.Invalid)]
-    [InlineData(RouteAvailability.Stale)]
     public void NoticeUsesLocatorDistanceWithoutDirectionOrRouteAndHasOnlyOneStage(RouteAvailability state)
     {
         var audio = new RecordedWarningPipeline();
@@ -30,7 +33,7 @@ public sealed class UncalibratedWarningTests
         pipeline.Process(Data(100,state),Map(),Now);
         var warning = Assert.Single(audio.Queued);
         Assert.Contains(":UncalibratedProximity:",warning.EventId);
-        Assert.Equal(WarningDistanceKind.Euclidean,Assert.Single(audio.Guidance.Timeline.Sources[0].Events).DistanceKind);
+        Assert.Equal(WarningDistanceKind.Euclidean,Assert.Single(Assert.Single(audio.Guidance.Timeline.Sources.Where(source => source.Source == "landmarks")).Events).DistanceKind);
         Assert.Equal(PlannedSpeechAnnouncer.UncalibratedText,warning.Text);
     }
 
@@ -53,7 +56,7 @@ public sealed class UncalibratedWarningTests
         var audio = new RecordedWarningPipeline();
         var pipeline = audio;
         pipeline.Process(Data(499),Map(),Now);
-        pipeline.Process(Data(490),new(new(),[],[],[]),Now);
+        pipeline.Process(Data(490),new(RoadMap, [], [], []),Now);
         pipeline.Process(Data(480),Map(),Now);
         Assert.Single(audio.Queued);
         foreach(double d in new[]{10d,50,60,70})pipeline.Process(Data(d),Map(),Now);

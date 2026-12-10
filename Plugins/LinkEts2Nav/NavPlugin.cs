@@ -131,7 +131,7 @@ public sealed class NavPlugin : Plugin
         using var source = new Ets2LaGameDataSource(Events.Current);
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
         bool navigationOnly = standalone || (AppContext.TryGetSwitch("LinkEts2Nav.NavigationOnly", out bool enabled) && enabled);
-        (string Resource,string? Session,DateTimeOffset ReceivedAt,long PlanVersion)? lastScanSample=null;
+        (string Resource,string? Session,DateTimeOffset ReceivedAt,long PlanVersion,NavigationRouteState Route)? lastScanSample=null;
         var logOutput = new NavigationLogReporter();
         await using var speechUsage=new SpeechUsageStore(Path.Combine(AppContext.BaseDirectory,"Cache","LinkEts2Nav","SpeechUsage"),
             message=>logOutput.Event(message,DateTimeOffset.UtcNow),
@@ -167,7 +167,7 @@ public sealed class NavPlugin : Plugin
             => Publish(new(now, status.Text, data.RouteAvailability.ToString(), 0, []) { DiagnosticState = status.Diagnostic }, isWarning);
 
         BackgroundMapScanner? mapScanner = null;
-        guidance.JourneyEstimateProvider=data=>mapScanner?.Capture().Estimate(data.Route);
+        guidance.JourneyEstimateProvider=route=>mapScanner?.Capture().Estimate(route);
         string[] gameLog = [];
         long resourceVersion = 0;
         long observedScanRevision = 0;
@@ -309,11 +309,13 @@ public sealed class NavPlugin : Plugin
                     SpeechRouteSimulation.Current = new(currentInstallation.Path, gameLog);
                     // Announce after startup/session resets, before waiting for the nearby map scan.
                     hostSession.Observe(data, now, mapScanner);
-                    logOutput.Change("scan-coverage", data.RouteAvailability == RouteAvailability.Available
+                    var stableRoute=guidance.CurrentRoute;
+                    logOutput.Change("scan-coverage", stableRoute.Availability == RouteAvailability.Available
                         ? "Map scan coverage: 1100 m nearby and "+(MapScanCoverage.LookaheadMeters/1000).ToString(System.Globalization.CultureInfo.InvariantCulture)+" km ahead on the game route; nearby map preparation has priority."
                         : "Map scan coverage: 1100 m nearby; no valid route.", now);
                     var position = new Vector3((float)vehicle.X, (float)vehicle.Y, (float)vehicle.Z);
-                    var scanSample=(resourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),data.SessionId,vehicle.ReceivedAt,guidance.RoutePlanVersion);
+                    var scanSample=(resourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),data.SessionId,
+                        vehicle.ReceivedAt,guidance.RoutePlanVersion,stableRoute);
                     if(lastScanSample!=scanSample)
                     {
                     lastScanSample=scanSample;
@@ -321,8 +323,7 @@ public sealed class NavPlugin : Plugin
                         data.SessionId, currentInstallation.Path, gameLog, position) {
                         HostMap = installationMap,
                         UseNavigationIndex = standalone,
-                        Route = guidance.CurrentRoute.Availability == RouteAvailability.Available ? guidance.CurrentRoute.CurrentSnapshot : null,
-                        RouteGeneration=guidance.CurrentRoute.GeometryGeneration,
+                        Route=stableRoute,
                         NavigationRemainingMeters = vehicle.NavigationDistanceRemainingMeters }, now))
                         logOutput.ScanStarted(position, now);
                     }

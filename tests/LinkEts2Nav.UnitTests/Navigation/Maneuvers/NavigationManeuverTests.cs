@@ -61,7 +61,7 @@ public sealed class NavigationManeuverTests
         string[] Step(int distance)
         {
             double along=500-distance;
-            timeline.Publish(planner.Build("s","route",now,along,[action with{DistanceMeters=distance,
+            timeline.Publish(planner.Build("s",now,along,[action with{DistanceMeters=distance,
                 EndDistanceMeters=action.EndDistanceMeters-along}],true,false,false,scheduler));
             return scheduler.Update(timeline,now,0).Where(r=>r.Disposition==TriggerDisposition.Queued).Select(r=>r.Trigger.Text).ToArray();
         }

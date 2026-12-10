@@ -15,7 +15,7 @@ public sealed partial class JunctionNavigationTests
     {
         var engine = new CameraWarningEngine();
         WarningSnapshot Data(double distance, CameraApproach approach=CameraApproach.RouteAhead) =>
-            new("s","r",true,true,Now,[new("camera",approach,distance)]);
+            new("s",true,true,Now,[new("camera",approach,distance)]);
         Assert.Single(engine.Update(Data(490),Now));
         Assert.Empty(engine.Update(Data(900),Now));
         Assert.Empty(engine.Update(Data(490),Now));

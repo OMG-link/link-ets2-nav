@@ -40,11 +40,11 @@ public sealed partial class BackgroundMapScannerTests
         await using var scanner = new BackgroundMapScanner(_ => new RouteBackend((request, token) =>
         {
             if (request.Route is null) return near;
-            if (request.Route.Revision == "old") { started.TrySetResult(); release.Wait(token); return Map("old"); }
+            if (request.Route.CurrentNode?.Uid==1) { started.TrySetResult(); release.Wait(token); return Map("old"); }
             return updated;
         }), TestContext.Current.CancellationToken);
         var now=DateTimeOffset.UtcNow;
-        var route=new RouteSnapshot([new(1,0,0)],"old",RouteAvailability.Available,now);
+        var route=NavigationRouteState.Empty.Accept(RouteSnapshot.Parse([new(1,0,0)],now));
         scanner.Request(Request() with { Route=route, NavigationRemainingMeters=10000 },now);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(8),TestContext.Current.CancellationToken);
         try
@@ -52,11 +52,42 @@ public sealed partial class BackgroundMapScannerTests
             Assert.Same(near.Map,scanner.AdoptReady().Map?.Map);
             Assert.True(scanner.AdoptReady().IsScanning);
             // Same position/time must not suppress a changed route.
-            Assert.True(scanner.Request(Request(x:50) with{Route=route with{Revision="new",Nodes=[new(2,0,0)]}},now));
+            Assert.True(scanner.Request(Request() with{Route=route.Accept(RouteSnapshot.Parse([new(2,0,0)],now))},now));
         }
         finally { release.Set(); }
         await WaitFor(()=>ReferenceEquals(updated.Map,scanner.AdoptReady().Map?.Map));
         Assert.Equal(3,scanner.AdoptReady().Revision); // nearby + completed old coverage + new route; only route waits are reset.
+    }
+
+    [Trait("Group","Runtime")]
+    [Fact]
+    public async Task AStationaryPointerAdvanceQueuesTheLatestScanWithoutChangingGeometry()
+    {
+        var token=TestContext.Current.CancellationToken;
+        using var release=new ManualResetEventSlim();
+        var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ready=Map("advanced");
+        await using var scanner=new BackgroundMapScanner(_=>new RouteBackend((request,cancellation)=>
+        {
+            if(request.Route?.CurrentNodeIndex is not {} current)return Map("nearby");
+            if(current==1)return ready;
+            entered.TrySetResult();
+            release.Wait(cancellation);
+            return Map("old");
+        }),token);
+        var now=DateTimeOffset.UtcNow;
+        var initial=NavigationRouteState.Empty.Accept(RouteSnapshot.Parse([new(1,200,0),new(2,100,0),new(3,0,0)],now));
+        var advanced=initial.Accept(RouteSnapshot.Parse([new(2,100,0),new(3,0,0)],now));
+        Assert.Equal(initial.GeometryGeneration,advanced.GeometryGeneration);
+        Assert.True(scanner.Request(Request() with{Route=initial},now));
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(8),token);
+            Assert.True(scanner.Request(Request() with{Route=advanced},now));
+            Assert.False(scanner.Request(Request() with{Route=advanced},now));
+        }
+        finally {release.Set();}
+        await WaitFor(()=>ReferenceEquals(ready.Map,scanner.AdoptReady().Map?.Map));
     }
 
     [Trait("Group", "Runtime")]

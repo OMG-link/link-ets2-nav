@@ -33,7 +33,7 @@ public sealed class NavigationEventPlanner(string source = "navigation")
     internal void ResumeAfterFerry(string nextSession) => session = nextSession;
     public void Reset(){visits.Reset(null);environment.Reset();transitions.Reset();preparedActions.Clear();preparedPassages.Clear();straightSites.Clear();finalizedOccurrences.Clear();publishedSequences.Clear();publishedActions.Clear();session=frame=null;origin=null;continuity=null;}
 
-    public GuidanceSourcePlan Build(string sessionId,string routeRevision,DateTimeOffset observedAt,
+    public GuidanceSourcePlan Build(string sessionId,DateTimeOffset observedAt,
         double playerAlong,IReadOnlyList<NavigationManeuver> maneuvers,bool active,bool deferred,
         bool confirmedContinuation,SpeechTriggerScheduler scheduler,string? coordinateFrame=null,
         double? initialBoundaryAlong=null,bool replaceRoute=false,double? confirmedContinuationEndAlong=null,long? sdkRouteGeneration=null,
@@ -42,7 +42,7 @@ public sealed class NavigationEventPlanner(string source = "navigation")
     {
         var actions=ConfirmActions(sessionId,playerAlong,maneuvers,scheduler,coordinateFrame,initialBoundaryAlong,replaceRoute,
             sdkRouteGeneration,passageConstraints,unresolvedSpans,confirmedRouteEndAlong,routeEndKnown,false);
-        return Publish(actions,sessionId,routeRevision,observedAt,playerAlong,active,confirmedContinuation,scheduler,
+        return Publish(actions,sessionId,observedAt,playerAlong,active,confirmedContinuation,scheduler,
             coordinateFrame,initialBoundaryAlong,replaceRoute,confirmedContinuationEndAlong,unresolvedSpans,confirmedRouteEndAlong,false);
     }
 
@@ -62,11 +62,11 @@ public sealed class NavigationEventPlanner(string source = "navigation")
             passageConstraints,unresolvedSpans,confirmedRouteEndAlong,routeEndKnown,true);
     }
 
-    internal GuidanceSourcePlan Continue(ConfirmedIncrement increment,string sessionId,string routeRevision,DateTimeOffset observedAt,
+    internal GuidanceSourcePlan Continue(ConfirmedIncrement increment,string sessionId,DateTimeOffset observedAt,
         double playerAlong,bool active,bool confirmedContinuation,SpeechTriggerScheduler scheduler,string coordinateFrame,
         double? initialBoundaryAlong,double? confirmedContinuationEndAlong,IReadOnlyList<NavigationUnresolvedSpan> unresolvedSpans,
         double confirmedRouteEndAlong)
-        =>Publish(increment,sessionId,routeRevision,observedAt,playerAlong,active,confirmedContinuation,scheduler,coordinateFrame,
+        =>Publish(increment,sessionId,observedAt,playerAlong,active,confirmedContinuation,scheduler,coordinateFrame,
             initialBoundaryAlong,false,confirmedContinuationEndAlong,unresolvedSpans,confirmedRouteEndAlong,true);
 
     private ConfirmedIncrement ConfirmActions(string sessionId,double playerAlong,IReadOnlyList<NavigationManeuver> maneuvers,
@@ -150,7 +150,7 @@ public sealed class NavigationEventPlanner(string source = "navigation")
         return new(confirmed,followingWording,predecessors,known,replacedSequences,resumeAlong,knownThrough,routeEndKnown&&pending is null);
     }
 
-    private GuidanceSourcePlan Publish(ConfirmedIncrement increment,string sessionId,string routeRevision,DateTimeOffset observedAt,
+    private GuidanceSourcePlan Publish(ConfirmedIncrement increment,string sessionId,DateTimeOffset observedAt,
         double playerAlong,bool active,bool confirmedContinuation,SpeechTriggerScheduler scheduler,string? coordinateFrame,
         double? initialBoundaryAlong,bool replaceRoute,double? confirmedContinuationEndAlong,
         IReadOnlyList<NavigationUnresolvedSpan>? unresolvedSpans,double? confirmedRouteEndAlong,bool continuing)
@@ -340,7 +340,7 @@ public sealed class NavigationEventPlanner(string source = "navigation")
         if(!continuing)publishedActions.Clear();
         foreach(var visit in confirmed.Where(visit=>finalizedEvents.Contains(visit.Id)))
             publishedActions.TryAdd(visit.Id,DescribePlanning(visit));
-        return new(source,sessionId,routeRevision,playerAlong,active,observedAt,nextSequences)
+        return new(source,sessionId,playerAlong,active,observedAt,nextSequences)
             {PrepareWhileInactive=active,CoordinateFrame=coordinateFrame,ReplacedSequenceIds=replacedSequences.ToArray(),
                 ActionPlanning=publishedActions.Values.OrderBy(action=>action.ActionAlong).ToArray(),
                 NavigationContinuityGeneration=continuity,

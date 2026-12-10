@@ -54,7 +54,7 @@ public sealed partial class NativeReturnPassageTests
         var maneuver=Assert.Single(new NavigationManeuverDetector().FindSequence([returning],0,[returning]));
         Assert.Equal(ManeuverKind.UTurn,maneuver.Kind);Assert.Equal(end,maneuver.EndDistanceMeters);
         var now=DateTimeOffset.UtcNow;var scheduler=new SpeechTriggerScheduler();var timeline=new GuidanceTimeline();
-        timeline.Publish(new NavigationEventPlanner().Build("s","r",now,0,[maneuver],true,false,false,scheduler));
+        timeline.Publish(new NavigationEventPlanner().Build("s",now,0,[maneuver],true,false,false,scheduler));
         await using var playback=new GuidancePlaybackManager(null,new NeverPlayer(),()=>null);
         playback.ApplyBatch(scheduler.Update(timeline,now,0),false);Assert.Single(playback.Pending);
         timeline.UpdateProgress("navigation","s",end+.1,now.AddSeconds(1),true);

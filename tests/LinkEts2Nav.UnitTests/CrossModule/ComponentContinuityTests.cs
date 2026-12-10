@@ -33,7 +33,7 @@ public sealed partial class ComponentContinuityTests
         var structure=new NavigationStructurePlanner().Build(path,sdk,scene,source,selected,path.SourceNodeIndices);
         Assert.Equal(middle=="scored",structure.Actions.Any(m=>m.AnnouncementMode==NavigationAnnouncementMode.SilentPassage));
         if(middle=="unresolved-lanes")Assert.Contains(source.MapIssues,issue=>issue is MissingMapObjects);
-        if(middle=="unresolved-lanes")
+        if(middle!="scored")
         {
             Assert.Equal(0,structure.FirstPendingVisit);
             Assert.DoesNotContain(structure.Actions,action=>action.Kind==ManeuverKind.Destination);

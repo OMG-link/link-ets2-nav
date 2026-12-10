@@ -45,10 +45,12 @@ public sealed class ComponentManeuverPlanner
                     .Any(e=>e.StartNodeUid!=edge.StartNodeUid||e.EndNodeUid!=edge.EndNodeUid)
                     ||edge.LaneConnections?.Any(c=>c.EntryNode!=edge.StartNodeUid||c.ExitNode!=edge.EndNodeUid)==true))
                 {
-                    issues.Add(new MapQueryFailure(MapQueryFailureKind.DefinitionUnavailable,"Multi-port component lacks native lane geometry; lane continuity is unavailable.")
-                        {QueryAnchor=edge.Points.FirstOrDefault()});
+                    var issue=new MapQueryFailure(MapQueryFailureKind.DefinitionUnavailable,"Multi-port component lacks native lane geometry; lane continuity is unavailable.")
+                        {QueryAnchor=edge.Points.FirstOrDefault()};
+                    issues.Add(issue);visitIssues.Add((i,issue));
                     var span=new NavigationUnresolvedSpan(referenceStarts[i],referenceStarts[i+1]);
                     unresolved.Add(span);visitUnresolved.Add((i,span));
+                    if(stopAtMissing)break;
                 }
                 continue;
             }
@@ -60,7 +62,7 @@ public sealed class ComponentManeuverPlanner
             result[i]=projected.Actions;issues.AddRange(projected.Issues);unresolved.AddRange(projected.Unresolved);
             visitIssues.AddRange(projected.Issues.Select(issue=>(i,issue)));
             visitUnresolved.AddRange(projected.Unresolved.Select(span=>(i,span)));
-            if(stopAtMissing&&projected.Unresolved.Any(span=>span.NeedsMapObjects))break;
+            if(stopAtMissing&&projected.Unresolved.Count>0)break;
         }
         // Only visited component issues become guidance barriers; distant graph
         // defects remain in the index instead of blocking unrelated navigation.

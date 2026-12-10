@@ -33,6 +33,44 @@ public sealed partial class LaneMergeDetectorTests
         var road=new RouteEdge("road",5,10,roadPoints);
         return(edge,[road,edge],new([new(edge.Id,e,0)],[],true,null));
     }
+    [Fact]
+    public void SixtyPrefabsReuseOneOriginIndexPerMapWindow()
+    {
+        var scene=Scene();
+        var expected=Assert.Single(new LaneMergeDetector().Find([scene.Edge],scene.Graph,scene.Plan));
+        var visits=new List<RouteEdge>();
+        var window=new List<RouteEdge>();
+        for(int index=0;index<60;index++)
+        {
+            ulong uid=(ulong)(index+1),entry=uid*10+1,exit=uid*10+2;
+            var geometry=scene.Edge.LanePaths[0].NativeGeometry! with{PrefabUid=uid};
+            var lanes=scene.Edge.LanePaths.Select(lane=>lane with
+                {PrefabUid=uid,EntryNodeUid=entry,ExitNodeUid=exit,NativeGeometry=geometry}).ToArray();
+            var visit=scene.Edge with{Id=$"prefab:{uid:X16}:0:1",StartNodeUid=entry,EndNodeUid=exit,
+                LanePaths=lanes,ReferenceLane=lanes.Single(lane=>lane.EntryLane==expected.EndingEntryLane)};
+            visits.Add(visit);
+            window.Add(scene.Graph[0] with{Id=$"approach-{uid}",StartNodeUid=uid*10,EndNodeUid=entry});
+            window.Add(visit);
+        }
+        for(int index=window.Count;index<8_000;index++)
+            window.Add(new($"road-{index}",(ulong)(100_000+index*2),(ulong)(100_001+index*2),
+                [Vector3.Zero,new(0,0,30)]));
+        var detector=new LaneMergeDetector();
+        var graph=new NativeLaneGraph(window);
+        var observations=detector.Find(visits,graph,null);
+        Assert.Equal(60,observations.Count);
+        Assert.All(observations,merge=>
+        {
+            Assert.Equal(expected.Kind,merge.Kind);
+            Assert.Equal(expected.MoveLeft,merge.MoveLeft);
+            Assert.Equal(expected.Origin!.BackwardMeters,merge.Origin!.BackwardMeters);
+        });
+        detector.Find(visits,graph,null);
+        Assert.Equal(1,detector.OriginIndexBuildCount);
+        detector.Find(visits,new NativeLaneGraph(window),null);
+        Assert.Equal(2,detector.OriginIndexBuildCount);
+    }
+
     [Trait("Group", "Lanes")]
     [Theory]
     [InlineData(false)]

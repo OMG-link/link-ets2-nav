@@ -17,6 +17,18 @@ public sealed class CompanyPlaceIndex
         prefabsByTerminal=prefabs.SelectMany(p=>p.Nodes.Select(n=>(n.Uid,p.Uid)))
             .GroupBy(p=>p.Item1).ToDictionary(g=>g.Key,g=>g.Select(p=>p.Item2).Distinct().ToArray());
     }
+    internal static MissingMapObjects? PendingOwnership(TruckLib.ScsMap.Map map,ulong nodeUid)
+    {
+        if(!map.Nodes.TryGetValue(nodeUid,out var raw)||raw is not Node node)return null;
+        var keys=new[]{node.BackwardItem,node.ForwardItem}.OfType<IMapObject>()
+            .Select(owner=>map.MapItems.GetValueOrDefault(owner.Uid)).OfType<Prefab>()
+            .SelectMany(prefab=>prefab.SlaveItems).OfType<IMapObject>()
+            .Where(item=>item is not MapItem&&!map.MapItems.ContainsKey(item.Uid))
+            .Select(item=>new MapObjectKey(MapObjectKind.Item,item.Uid)).Distinct().ToArray();
+        return keys.Length==0?null:new(keys,$"Terminal {nodeUid:X16} needs the prefab's ownership references.")
+            {QueryAnchor=node.Position};
+    }
+
     public CompanyPlace? AtTerminal(ulong nodeUid)
     {
         if(!prefabsByTerminal.TryGetValue(nodeUid,out var prefabs))return null;

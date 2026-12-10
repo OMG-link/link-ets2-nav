@@ -51,7 +51,7 @@ internal static class JunctionSpeechPlanner
     }
 
     public static IEnumerable<SpeechSequence> Dense(IReadOnlyList<JunctionSpeechSite> route,
-        bool enabled,double? initialBoundary)
+        bool enabled,double? initialBoundary,double knownThrough,bool routeEndKnown)
     {
         var chain=new List<JunctionSpeechSite>();
         var actions=route.Where(site=>site.BreaksStraightChain).ToLookup(site=>site.PhysicalId);
@@ -71,7 +71,8 @@ internal static class JunctionSpeechPlanner
             {if(Summary(chain,enabled,previousAction,previousEnd) is {} closed)yield return closed;chain.Clear();}
             chain.Add(site);
         }
-        if(Summary(chain,enabled,previousAction,previousEnd) is {} last)yield return last;
+        if(chain.Count>0&&(routeEndKnown||knownThrough-chain[^1].Along>=200)
+            &&Summary(chain,enabled,previousAction,previousEnd) is {} last)yield return last;
     }
     private static SpeechSequence? Summary(IReadOnlyList<JunctionSpeechSite> chain,bool enabled,bool previousAction,double? previousEnd)
     {

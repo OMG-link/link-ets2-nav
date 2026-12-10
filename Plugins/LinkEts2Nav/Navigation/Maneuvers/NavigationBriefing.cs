@@ -22,6 +22,7 @@ public sealed record NavigationActionPlanning(string EventId, string SequenceId,
     public string? ExitEdgeId { get; init; }
     public double? OrdinalCountAlong { get; init; }
     public int? JunctionOrdinal { get; init; }
+    internal (string Id,long Ordinal)? PhysicalOccurrence { get; init; }
 
     internal NavigationActionPlanning Translate(double offset) => this with
     {

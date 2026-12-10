@@ -189,6 +189,31 @@ public sealed class StructuralStraightGuidanceTests
         Assert.Equal("注意在前方多个路口保持直行。",trigger.Text);
         Assert.Equal(end,Assert.Single(plan.Sequences,s=>s.Id.StartsWith("straight-chain:")).EndAlongMeters);
     }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DenseSummaryWaitsForAClosedChainAndMatchesTheCompleteMap(bool atDestination)
+    {
+        NavigationManeuver[] input=[S("a",350),S("b",450),S("c",550),S("d",650)];
+        var planner=new NavigationEventPlanner();
+        var scheduler=new SpeechTriggerScheduler();
+        var timeline=new GuidanceTimeline();
+        var partial=planner.Build("s","r",Now,0,input[..3],true,false,false,scheduler,"road",
+            sdkRouteGeneration:1,confirmedRouteEndAlong:585);
+        timeline.Publish(partial);
+        Assert.DoesNotContain(partial.Sequences,sequence=>sequence.Id.StartsWith("straight-chain:"));
+        double end=atDestination?690:850;
+        var delta=planner.ConfirmIncrement("s",0,input[3..],scheduler,"road",null,1,[],[],end,atDestination);
+        var ready=planner.Continue(delta,"s","r",Now,0,true,false,scheduler,"road",null,null,[],end);
+        timeline.Publish(ready);
+        var full=new NavigationEventPlanner().Build("s","r",Now,0,input,true,false,false,new(),"road",
+            sdkRouteGeneration:1,confirmedRouteEndAlong:end,routeEndKnown:atDestination);
+        SpeechSequence Dense(GuidanceSourcePlan plan)=>Assert.Single(plan.Sequences,sequence=>sequence.Id.StartsWith("straight-chain:"));
+        Assert.Equal(480,Dense(ready).EndAlongMeters);
+        Assert.Equal(150,Assert.Single(Dense(ready).Triggers).AlongMeters);
+        Assert.True(NavigationEventPlanner.Equivalent(Dense(full),Dense(ready)));
+    }
+
     [Fact]
     public void MinorJunctionsDoNotCreateAChainAndTwoHundredMeterGapsBreakIt()
     {

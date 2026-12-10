@@ -17,6 +17,17 @@ internal sealed class NavigationStructureEvidence(NearbyMapSnapshot snapshot,IRe
 
     internal bool Published(MapObjectKey key)=>context.Contains(key);
     internal CompanyPlace? Company(ulong uid)=>snapshot.Companies.AtTerminal(uid);
+    internal bool SameToll(RouteEdge edge,NavigationStructureEvidence other)
+    {
+        if(ReferenceEquals(snapshot.TollGates,other.Tolls)
+            ||!ulong.TryParse(NativeLaneGraph.Prefab(edge),System.Globalization.NumberStyles.HexNumber,null,out ulong prefab))
+            return true;
+        var current=Tolls.Dependency(prefab);
+        var previous=other.Tolls.Dependency(prefab);
+        return Tolls.ForPrefab(prefab).SequenceEqual(other.Tolls.ForPrefab(prefab))
+            &&(current==previous||current is not null&&previous is not null&&current.Keys.SequenceEqual(previous.Keys));
+    }
+    private TollGateMap Tolls=>snapshot.TollGates;
     internal IEnumerable<(ulong Entrance,string Id,string Source,string Target)> FerryCalls(RouteSnapshot route)
         => snapshot.Ferries?.OnRoute(route).Where(leg=>!leg.Source.Train)
             .Select(leg=>(leg.EntranceUid,leg.Id,leg.Source.Name,leg.Target.Name))??[];

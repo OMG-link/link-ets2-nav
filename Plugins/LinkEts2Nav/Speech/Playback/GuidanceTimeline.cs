@@ -5,20 +5,34 @@ public sealed class GuidanceTimeline
 {
     private readonly Dictionary<string,GuidanceSourcePlan> sources=new(StringComparer.Ordinal);
     private string? session;
+    private GuidanceSourcePlan? finalizedNavigation;
     public IReadOnlyList<GuidanceSourcePlan> Sources=>sources.Values.OrderBy(p=>p.Source,StringComparer.Ordinal).ToArray();
 
     public void Publish(GuidanceSourcePlan plan)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(plan.Source);
-        if(session!=plan.SessionId){sources.Clear();session=plan.SessionId;}
+        if(session!=plan.SessionId){Reset();session=plan.SessionId;}
         if(!double.IsFinite(plan.PlayerAlongMeters))throw new ArgumentException("Invalid route progress.",nameof(plan));
         if(plan.Sequences.Select(s=>s.Id).Distinct(StringComparer.Ordinal).Count()!=plan.Sequences.Count
             ||plan.Events.Select(e=>e.Id).Distinct(StringComparer.Ordinal).Count()!=plan.Events.Count
             ||plan.Triggers.Select(t=>t.Id).Distinct(StringComparer.Ordinal).Count()!=plan.Triggers.Count)
             throw new ArgumentException("Duplicate published series, event or point.",nameof(plan));
         var replaced=plan.ReplacedSequenceIds.ToHashSet(StringComparer.Ordinal);
+        if(plan.Source=="navigation"&&finalizedNavigation is {} finalized)
+            ValidateNavigation(finalized,plan,replaced);
         if(replaced.Any(string.IsNullOrWhiteSpace)||plan.Sequences.Any(s=>replaced.Contains(s.Id)))
             throw new ArgumentException("A replacement must name a different, valid series.",nameof(plan));
+        if(plan.Source=="navigation"&&finalizedNavigation is not null)
+        {
+            if(sources.TryGetValue(plan.Source,out var previousNavigation))
+            {
+                var ended=previousNavigation.Sequences.Where(sequence=>sequence.Ended).ToDictionary(sequence=>sequence.Id);
+                finalizedNavigation=plan;
+                sources[plan.Source]=plan with{Sequences=plan.Sequences.Select(sequence=>ended.GetValueOrDefault(sequence.Id)??sequence).ToArray()};
+                return;
+            }
+        }
+        if(plan.Source=="navigation"&&plan.NavigationContinuityGeneration.HasValue)finalizedNavigation=plan;
         // A complete series survives a moving map window through its end; no
         // separate queue tombstones or loose event/point reconciliation are needed.
         if(plan.CoordinateFrame is not null&&sources.TryGetValue(plan.Source,out var previous)
@@ -40,6 +54,30 @@ public sealed class GuidanceTimeline
             plan=plan with{Sequences=[..plan.Sequences,..retained]};
         }
         sources[plan.Source]=plan;
+    }
+
+    private static void ValidateNavigation(GuidanceSourcePlan previous,GuidanceSourcePlan current,IReadOnlySet<string> replaced)
+    {
+        if(previous.ActionPlanning.Count==0&&previous.Sequences.All(s=>NavigationEventPlanner.IsTemporary(s.Id)))return;
+        if(current.NavigationContinuityGeneration!=previous.NavigationContinuityGeneration)
+            throw new NavigationContractException("Navigation publication requires the active route continuity.");
+        if(current.CoordinateFrame!=previous.CoordinateFrame)
+            throw new NavigationContractException("Navigation publication cannot change the established route coordinates.");
+        var sequences=current.Sequences.ToDictionary(sequence=>sequence.Id,StringComparer.Ordinal);
+        foreach(var sequence in previous.Sequences.Where(s=>!NavigationEventPlanner.IsTemporary(s.Id)))
+        {
+            if(replaced.Contains(sequence.Id)||!sequences.TryGetValue(sequence.Id,out var proposed)
+                ||!NavigationEventPlanner.Equivalent(sequence,proposed)
+                ||sequence.Events.Any(item=>current.DeferredEventIds.Contains(item.Id,StringComparer.Ordinal)))
+                throw new NavigationContractException($"Cannot change or withdraw published navigation series {sequence.Id}.");
+        }
+        var actions=current.ActionPlanning.ToDictionary(action=>action.EventId,StringComparer.Ordinal);
+        var occurrences=current.ActionPlanning.Where(action=>action.PhysicalOccurrence.HasValue).GroupBy(action=>action.PhysicalOccurrence);
+        if(occurrences.Any(group=>group.Count()>1))
+            throw new NavigationContractException("A physical navigation action cannot be published under another event ID.");
+        foreach(var action in previous.ActionPlanning)
+            if(!actions.TryGetValue(action.EventId,out var proposed)||proposed!=action)
+                throw new NavigationContractException($"Cannot change or withdraw published navigation action {action.EventId}.");
     }
 
     public void Suspend(string source)
@@ -64,13 +102,18 @@ public sealed class GuidanceTimeline
         sources[source]=plan with{ObservedAt=observedAt,Sequences=plan.Sequences.Select(s=>ended.Contains(s)
             ?new SpeechSequence(s.Id,s.End,s.Events,[],ended:true):s).ToArray()};
     }
-    public void Clear(string source)=>sources.Remove(source);
+    public void Clear(string source)
+    {
+        sources.Remove(source);
+        if(source=="navigation")finalizedNavigation=null;
+    }
     internal void ResumeAfterFerry(string nextSession)
     {
         session = nextSession;
+        if(finalizedNavigation is not null)finalizedNavigation=finalizedNavigation with{SessionId=nextSession};
         foreach (var source in sources.Keys.ToArray())
             sources[source] = sources[source] with {SessionId=nextSession,Active=false,PrepareWhileInactive=false};
     }
 
-    public void Reset(){sources.Clear();session=null;}
+    public void Reset(){sources.Clear();finalizedNavigation=null;session=null;}
 }

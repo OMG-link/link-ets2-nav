@@ -115,6 +115,50 @@ public sealed class NavigationDestinationTests
     }
 
     [Fact]
+    public void TerminalOwnershipWaitsThenPublishesTheSameNamedPlanAsTheCompleteMap()
+    {
+        var map=new TruckLib.ScsMap.Map();
+        var road=TruckLib.ScsMap.Road.Add(map,Vector3.Zero,new(0,0,180),default);
+        ulong terminal=road.ForwardNode.Uid;
+        var prefab=new Prefab{Uid=81,Nodes=[road.ForwardNode]};
+        var key=new MapObjectKey(MapObjectKind.Item,prefab.Uid);
+        var retries=new ObservedMapRetries();
+        var missing=new MissingMapObjects([key],"Terminal ownership is loading.");
+        var initial=new NearbyMapSnapshot(map,[],[],[]){Retries=retries,MissingConnection=uid=>
+            uid==terminal?missing:new MapQueryFailure(MapQueryFailureKind.DefinitionUnavailable,"No continuation.")};
+        var completeMap=new TruckLib.ScsMap.Map();
+        foreach(var (uid,node) in map.Nodes)completeMap.Nodes.Add(uid,node);
+        foreach(var (uid,item) in map.MapItems)completeMap.MapItems.Add(uid,item);
+        completeMap.MapItems.Add(prefab.Uid,prefab);
+        var ready=initial with{Map=completeMap,MissingConnection=uid=>GameDataManager.DescribeMissingNativeObjects(completeMap,uid),
+            Companies=new([new(80,prefab.Uid,"depot","city","Depot Name")],[prefab])};
+        var sdk=RouteSnapshot.Parse([new(road.Node.Uid,180,30),new(terminal,0,0)],Now);
+        var frame=new GameDataSnapshot(new(0,0,0,.5,0,180,true,false,1,Now),sdk,sdk.Availability,"s",true);
+        var guidance=new GuidanceCoordinator();
+        using var runtime=new NavigationRuntime(guidance:guidance);
+        retries.Owner.Adopt(initial,1);
+        guidance.Observe(frame,Now,processJourney:false);
+        runtime.ProcessFrame(frame,initial,Now);
+        var partial=Assert.Single(guidance.Timeline.Sources,plan=>plan.Source=="navigation");
+        Assert.Empty(partial.ActionPlanning);
+        Assert.Empty(partial.Sequences);
+        Assert.Equal(180,partial.NavigationResumeAlong!.Value,3);
+        Assert.Equal(1,retries.Waits);
+
+        retries.Owner.Adopt(ready,2);
+        runtime.ProcessFrame(frame,ready,Now);
+        var completed=Assert.Single(guidance.Timeline.Sources,plan=>plan.Source=="navigation");
+        Assert.Contains(completed.Triggers,trigger=>trigger.Text.Contains("Depot Name",StringComparison.Ordinal));
+        Assert.Equal(1,retries.CompletedReads);
+        var fresh=new GuidanceCoordinator();
+        using var fullRuntime=new NavigationRuntime(guidance:fresh);
+        fresh.Observe(frame,Now,processJourney:false);
+        fullRuntime.ProcessFrame(frame,ready,Now);
+        var full=Assert.Single(fresh.Timeline.Sources,plan=>plan.Source=="navigation");
+        Assert.True(NavigationEventPlanner.Equivalent(Assert.Single(full.Sequences),Assert.Single(completed.Sequences)));
+    }
+
+    [Fact]
     public void RuntimePublishesActualRouteTailDestinationAndSpeaksOnlyOnceAtExecution()
     {
         var map=new TruckLib.ScsMap.Map();var road=TruckLib.ScsMap.Road.Add(map,Vector3.Zero,new(0,0,200),default);

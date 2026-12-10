@@ -57,6 +57,47 @@ public sealed partial class SpeechSequenceLifecycleTests
         Assert.DoesNotContain(playback.Pending,item=>item.SequenceId==turnSeries.Id);
     }
 
+    [Theory]
+    [InlineData("withdraw")]
+    [InlineData("replace")]
+    [InlineData("rename")]
+    [InlineData("append")]
+    [InlineData("wording")]
+    [InlineData("point")]
+    [InlineData("end")]
+    [InlineData("frame")]
+    [InlineData("drop-action")]
+    public void TimelineRejectsChangesToPublishedNavigation(string change)
+    {
+        var timeline=new GuidanceTimeline();
+        var plan=new NavigationEventPlanner().Build("s","r",Now,0,[Turn("turn",100,140)],true,false,false,
+            new(),"frame",sdkRouteGeneration:1,confirmedRouteEndAlong:250);
+        timeline.Publish(plan);
+        var sequence=Assert.Single(plan.Sequences);
+        var item=Assert.Single(sequence.Events);
+        var changed=change switch
+        {
+            "withdraw"=>plan with{Sequences=[]},
+            "replace"=>plan with{Sequences=[],ReplacedSequenceIds=[sequence.Id]},
+            "rename"=>plan with{Sequences=[new("duplicate",sequence.End,[item with{Id="duplicate",SpeechSequenceId=null}],[])]},
+            "append"=>plan with{Sequences=[new(sequence.Id,sequence.End,[item,new("extra",110,"extra"){SpeechSequenceId=sequence.Id}],sequence.Triggers)]},
+            "wording"=>plan with{Sequences=[sequence.MapTriggers(trigger=>trigger with{Text="changed"})]},
+            "point"=>plan with{Sequences=[sequence.MapTriggers(trigger=>trigger with{AlongMeters=trigger.AlongMeters+1})]},
+            "end"=>plan with{Sequences=[new(sequence.Id,new RouteSpeechEnd(141),sequence.Events,sequence.Triggers)]},
+            "frame"=>plan with{CoordinateFrame="new-frame"},
+            "drop-action"=>plan with{ActionPlanning=[]},
+            _=>throw new ArgumentOutOfRangeException(nameof(change))
+        };
+        Assert.Throws<NavigationContractException>(()=>timeline.Publish(changed));
+        Assert.Same(sequence,Assert.Single(timeline.Sources[0].Sequences));
+        timeline.ObservePassage("navigation","turn",Now);
+        timeline.Publish(plan);
+        Assert.True(Assert.Single(timeline.Sources[0].Sequences).Ended);
+        timeline.Clear("navigation");
+        timeline.Publish(plan with{CoordinateFrame="new-frame",NavigationContinuityGeneration=2});
+        Assert.False(Assert.Single(timeline.Sources[0].Sequences).Ended);
+    }
+
     private sealed class IncrementPlayer : IGuidanceAudioPlayer
     {
         public Task PlayAsync(string path,CancellationToken token)=>Task.CompletedTask;

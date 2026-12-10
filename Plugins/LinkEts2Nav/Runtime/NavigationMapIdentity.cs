@@ -14,6 +14,7 @@ internal sealed class NavigationMapIdentity(NearbyMapSnapshot snapshot)
         && ReferenceEquals(snapshot.PublishedObjects,value.PublishedObjects)
         && ReferenceEquals(snapshot.Companies,value.Companies)
         && ReferenceEquals(snapshot.Ferries,value.Ferries)
+        && ReferenceEquals(snapshot.TollGates,value.TollGates)
         && ReferenceEquals(snapshot.FreeNavigationAreas,value.FreeNavigationAreas)
         && (ReferenceEquals(snapshot.RoadStructures,value.RoadStructures)
             || snapshot.RoadStructures.Count==value.RoadStructures.Count

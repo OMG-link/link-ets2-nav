@@ -123,9 +123,12 @@ public sealed record GuidanceSourcePlan(string Source,string SessionId,string Ro
     public IReadOnlyList<SpeechTrigger> Triggers=>Sequences.SelectMany(s=>s.Triggers).ToArray();
     public string? CoordinateFrame { get; init; }
     public bool PrepareWhileInactive { get; init; }
-    public IReadOnlyList<NavigationActionPlanning> ActionPlanning { get; init; } = [];
+    private IReadOnlyList<NavigationActionPlanning> actionPlanning=[];
+    public IReadOnlyList<NavigationActionPlanning> ActionPlanning
+    {get=>actionPlanning;init=>actionPlanning=Array.AsReadOnly(value.ToArray());}
     internal double? ConfirmedRouteEndAlong { get; init; }
     internal double? NavigationResumeAlong { get; init; }
+    internal long? NavigationContinuityGeneration { get; init; }
     internal bool PreservesFinalizedNavigation { get; init; }
     internal IReadOnlyList<string> DeferredEventIds { get; init; } = [];
     /// <summary>Explicit replacements are removed rather than retained through a moving map window.</summary>

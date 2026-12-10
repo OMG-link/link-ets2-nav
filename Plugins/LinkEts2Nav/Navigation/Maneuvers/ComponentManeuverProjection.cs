@@ -36,7 +36,7 @@ public static class ComponentManeuverProjection
         var departures=exitFacts.Where(Selected).ToArray();
         if(!WaitFor(arrivals,referenceStarts[visit]))
             foreach(var fact in arrivals)Add(fact,false);
-        if(stopAtMissing&&unresolved.Any(span=>span.NeedsMapObjects))
+        if(stopAtMissing&&unresolved.Count>0)
             return new(actions,issues,unresolved){SilentMerge=silentMerge};
         double? confirmedMergeEnd=actions.Where(action=>action.AnnouncementMode==NavigationAnnouncementMode.SilentPassage)
             .Select(action=>action.EndDistanceMeters).Max();

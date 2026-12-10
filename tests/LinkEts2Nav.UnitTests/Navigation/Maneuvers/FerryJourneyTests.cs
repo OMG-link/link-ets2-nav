@@ -125,7 +125,7 @@ public sealed class FerryJourneyTests
     }
 
     [Fact]
-    public void AmbiguousPrefabOwnershipRejectsTheCrossPortLink()
+    public void AmbiguousPrefabOwnershipDoesNotBlockPositionConfirmation()
     {
         var s=Scene();var road=Road.Add(s.Map,new(0,0,50),new(100,0,50),default);
         var second=new Prefab{Nodes=[road.ForwardNode],Ferry=s.A};
@@ -135,5 +135,9 @@ public sealed class FerryJourneyTests
         Assert.False(index.Connects(road.ForwardNode.Uid,s.B.Node.Uid));
         Assert.Empty(index.Ports.Single(p=>p.ItemUid==s.A.Uid).Interfaces);
         Assert.Single(index.ConnectionIssues);
+        Assert.Empty(index.LandLinks);
+        var transfer=Assert.Single(index.DirectedLinks);
+        Assert.Equal(transfer,index.MatchTransfer(s.A.Node.Position,s.B.Node.Position+s.B.UnloadOffset));
+        Assert.Null(index.MatchTransfer(s.B.Node.Position,s.A.Node.Position+s.A.UnloadOffset));
     }
 }

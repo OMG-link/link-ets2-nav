@@ -204,12 +204,12 @@ internal sealed class RandomRouteSampler
     private static IEnumerable<RandomRouteStep> TransportTraversals(RandomRouteStep[] land, FerryJourneyIndex? index,
         List<string> issues, CancellationToken token)
     {
-        if (index is null || index.DirectedLinks.Count == 0) yield break;
+        if (index is null || index.LandLinks.Count == 0) yield break;
         var interfaces = index.Ports.SelectMany(port => port.Interfaces).ToHashSet();
         var incoming = land.Where(step => interfaces.Contains(step.To)).ToLookup(step => step.To);
         var outgoing = land.Where(step => interfaces.Contains(step.From)).ToLookup(step => step.From);
         var emittedPassages = new HashSet<(ulong Station, ulong From, ulong To)>();
-        foreach (var (source, target) in index.DirectedLinks)
+        foreach (var (source, target) in index.LandLinks)
         {
             token.ThrowIfCancellationRequested();
             var entries = source.Interfaces.Where(uid => incoming[uid].Any(step => step.Owner != source.PrefabUid)

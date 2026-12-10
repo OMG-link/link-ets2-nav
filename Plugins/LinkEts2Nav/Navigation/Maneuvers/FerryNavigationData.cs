@@ -18,6 +18,11 @@ public sealed record FerryPort(string Id,string Name,ulong ItemUid,ulong NodeUid
 /// <summary>Ordered official navigation records explicitly select this transport connection.</summary>
 public sealed record FerryRouteLeg(FerryPort Source,FerryPort Target,ulong EntranceUid,ulong ExitUid,ulong? GoalUid)
 {
+    internal int EntranceIndex { get; init; } = -1;
+    internal int ExitIndex { get; init; } = -1;
     public string Id=>PassagePrefix(Source,Target)+EntranceUid.ToString("X16");
     internal static string PassagePrefix(FerryPort source,FerryPort target)=>$"ferry:{source.NodeUid:X16}:{target.NodeUid:X16}:";
 }
+
+/// <summary>One occurrence of a transport connection in the stable SDK route.</summary>
+internal sealed record SdkTransportPassage(long EntranceOrdinal,ulong EntranceUid,long ExitOrdinal,ulong ExitUid);

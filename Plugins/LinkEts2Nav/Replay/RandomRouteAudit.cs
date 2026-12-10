@@ -404,14 +404,20 @@ internal static class RandomRouteAudit
                 continue;
             }
 
-            var line = step.Road is {} road
-                ? RoadReplayLine(step, map.Data!.GetRoadNavigation(road) ??
-                    throw new NavigationContractException($"Replay road {road.Uid:X16} has no navigation geometry."))
-                : step.Lane is {} lane ? new LanePolyline(lane.Points, lane.SegmentStarts) : null;
+            var roadNavigation=step.Road is {} road
+                ?map.Data!.GetRoadNavigation(road)??throw new NavigationContractException($"Replay road {road.Uid:X16} has no navigation geometry.")
+                :null;
+            var line=roadNavigation is not null?RoadReplayLine(step,roadNavigation)
+                :step.Lane is {} lane?new LanePolyline(lane.Points,lane.SegmentStarts):null;
             bool entering = visit + 1 < walk.Count && walk[visit + 1].Transport is not null;
             bool beforeEntry = visit + 2 < walk.Count && walk[visit + 2].Transport is not null;
+            // Sample the SDK node on the same road reference used for route progress.
+            // A lane offset at the end of a curve can fall outside that reference.
+            var entrance=beforeEntry&&roadNavigation is not null
+                ?new LanePolyline(roadNavigation.Direction(step.From==roadNavigation.Road.Node.Uid).Points):line;
             bool last = visit == walk.Count - 1;
-            var fractions = last || beforeEntry ? VisitFractions.Append(1 - Math.Min(.1, 1 / step.Meters)) : VisitFractions;
+            var fractions = beforeEntry ? VisitFractions.Append(1)
+                : last ? VisitFractions.Append(1 - Math.Min(.1, 1 / step.Meters)) : VisitFractions;
             if (entering)
             {
                 fractions = new[] { Math.Min(.2, 1 / Math.Max(1, step.Meters)) }.Concat(fractions).Append(1).Distinct().Order();
@@ -420,11 +426,12 @@ internal static class RandomRouteAudit
             foreach (double fraction in fractions)
             {
                 Vector3 position, direction;
-                if (line is not null)
+                var geometry=beforeEntry&&fraction==1?entrance:line;
+                if(geometry is not null)
                 {
-                    double station = line.Length * fraction;
-                    position = line.At(station);
-                    direction = line.Heading(station);
+                    double station=geometry.Length*fraction;
+                    position=geometry.At(station);
+                    direction=geometry.Heading(station);
                 }
                 else
                 {

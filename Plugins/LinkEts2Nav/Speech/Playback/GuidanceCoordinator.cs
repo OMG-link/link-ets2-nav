@@ -223,28 +223,25 @@ public sealed class GuidanceCoordinator
         =>Timeline.ObservePassage(source,eventPrefix,observedAt);
     public void Observe(GameDataSnapshot data,DateTimeOffset now,bool processJourney=true)
     {
-        if (data.FerryArrival is { } arrival && arrival.CurrentSessionId == data.SessionId)
-            TryResumeAfterFerry(arrival);
         var route = ObserveFrame(data, now);
         if(processJourney) UpdateJourney(data, now, route);
     }
 
-    internal bool TryResumeAfterFerry(VerifiedFerryArrival arrival)
+    internal bool ContinuesRoute(GameDataSnapshot data)
+        =>activeRouteContinuity is {} continuity&&data.NavigationRoute.ContinuityGeneration==continuity
+            &&data.NavigationRoute.HasSameSource(routes.Current)
+            &&data.NavigationRoute.FullRoute.Availability==RouteAvailability.Available;
+
+    internal void ResumeRouteSession(GameDataSnapshot data)
     {
-        if (arrival.PreviousSessionId != session || !journey.ResumeAfterFerry(arrival.CurrentSessionId))
-            return false;
-        if (arrival is { Kind:TransportKind.Ferry, PassagePrefix:{} prefix })
-        {
-            ObservePassage("navigation",prefix,arrival.ObservedAt);
-            foreach(var ended in Scheduler.Update(Timeline,arrival.ObservedAt,0,"navigation",observedEndsOnly:true))
-                playback?.End(ended.Source,ended.Sequence.Id);
-        }
-        session = arrival.CurrentSessionId;
+        string? previous=session;
+        session=data.SessionId;
+        journey.ResumeAfterFerry(session);
         Timeline.ResumeAfterFerry(session);
         Scheduler.ResumeAfterFerry(session);
         routes.ResumeAfterFerry(session);
-        log("Confirmed ferry arrival: "+arrival.SourceId+" to "+arrival.TargetId+"; the original journey and its pending speech continue.");
-        return true;
+        if(data.FerryArrival is {} arrival&&arrival.PreviousSessionId==previous&&arrival.CurrentSessionId==session)
+            log("Confirmed ferry arrival: "+arrival.SourceId+" to "+arrival.TargetId+"; the original journey and its pending speech continue.");
     }
 
     internal NavigationRouteState ObserveFrame(GameDataSnapshot data,DateTimeOffset now)

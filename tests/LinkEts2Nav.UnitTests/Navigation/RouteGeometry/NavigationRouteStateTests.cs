@@ -88,7 +88,7 @@ public sealed partial class NavigationRouteStateTests
         var pose = new VehicleSnapshot(0, 0, 0, 0, 20, 1000, true, false, 100, Now);
         store.UpdateVehicle(pose); store.UpdateRoute(Route(1, 2));
         var previous = store.Capture(Now);
-        store.UpdateVehicle(pose with { X = 1000, SimulationTime = 101 });
+        store.UpdateVehicle(pose with { X = 1000, SimulationTime = 99 });
         var next = store.Capture(Now);
         Assert.NotEqual(previous.SessionId, next.SessionId);
         Assert.Empty(next.NavigationRoute.FullRoute.Nodes);

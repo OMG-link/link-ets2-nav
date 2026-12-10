@@ -164,16 +164,16 @@ public sealed class GameSnapshotStore
                 var transfer=!identityChanged&&next is {SdkActive:true,IsFinite:true}
                     &&lastTransportPose is {} before&&next.ReceivedAt>before.ReceivedAt
                     ?transportStations?.MatchTransfer(Position(before),Position(next)):null;
-                if (identityChanged || jumped || transfer is not null)
+                bool stableRoute=route.Availability==RouteAvailability.Available
+                    &&navigationRoute.FullRoute.Availability==RouteAvailability.Available
+                    &&next is {SdkActive:true,IsFinite:true,NavigationDistanceRemainingMeters:>0};
+                if (identityChanged || jumped&&!stableRoute || transfer is not null)
                 {
                     string oldSession=$"{instanceId}:{session}";session++;
                     ferryArrival=transfer is {} trip?new(trip.Source.Id,trip.Target.Id,
                         session,oldSession,$"{instanceId}:{session}",next.ReceivedAt)
                         {
-                            Kind=trip.Source.Train?TransportKind.Train:TransportKind.Ferry,
-                            PassagePrefix=FerryRouteLeg.PassagePrefix(trip.Source,trip.Target),
-                            RouteLegs=transportStations!.OnRoute(navigationRoute.FullRoute)
-                                .Where(leg=>leg.Source.NodeUid==trip.Source.NodeUid&&leg.Target.NodeUid==trip.Target.NodeUid).ToArray()
+                            Kind=trip.Source.Train?TransportKind.Train:TransportKind.Ferry
                         }:null;
                     if(transfer is null)route=new(Array.Empty<RouteNode>(),string.Empty,RouteAvailability.Unknown,default);
                     lastTransportPose=null;

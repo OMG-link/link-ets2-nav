@@ -6,7 +6,7 @@ internal sealed class NavigationHostSession(
     TrafficLightReminderRuntime trafficLights,
     GameSnapshotStore snapshots)
 {
-    private enum Transition { VehicleSession, FerryArrival, MapUnload }
+    private enum Transition { VehicleSession, ContinuedRoute, MapUnload }
 
     private string? sessionId;
 
@@ -15,10 +15,9 @@ internal sealed class NavigationHostSession(
         bool changed = sessionId != data.SessionId;
         if (changed)
         {
-            var arrival = data.FerryArrival;
-            var transition = arrival is not null && arrival.PreviousSessionId == sessionId && arrival.CurrentSessionId == data.SessionId
-                ? Transition.FerryArrival : Transition.VehicleSession;
-            Apply(transition, scanner, data.SessionId, arrival);
+            var transition=sessionId is not null&&guidance.ContinuesRoute(data)
+                ?Transition.ContinuedRoute:Transition.VehicleSession;
+            Apply(transition,scanner,data.SessionId,data);
             sessionId = data.SessionId;
         }
         long planVersion = guidance.RoutePlanVersion;
@@ -35,7 +34,7 @@ internal sealed class NavigationHostSession(
 
     internal void UnloadMap(BackgroundMapScanner scanner) => Apply(Transition.MapUnload, scanner, sessionId);
 
-    private void Apply(Transition transition, BackgroundMapScanner? scanner, string? nextSessionId, VerifiedFerryArrival? arrival = null)
+    private void Apply(Transition transition, BackgroundMapScanner? scanner, string? nextSessionId, GameDataSnapshot? continuingFrame = null)
     {
         // On map changes, discard ingress samples before they can seed a new route or transfer.
         if (transition == Transition.MapUnload)
@@ -43,10 +42,16 @@ internal sealed class NavigationHostSession(
 
         // Discard old scan work before relocating navigation to the next spatial context.
         scanner?.Invalidate();
-        bool continued = transition == Transition.FerryArrival && arrival is not null && guidance.TryResumeAfterFerry(arrival);
-        if (!continued) guidance.ResetForSession(nextSessionId);
-        if (continued) navigation.ResumeAfterFerry(arrival!);
-        else navigation.Reset();
-        if (!continued) trafficLights.Reset();
+        if(transition==Transition.ContinuedRoute&&continuingFrame is {} frame)
+        {
+            guidance.ResumeRouteSession(frame);
+            navigation.ResumeRouteSession(frame.SessionId);
+        }
+        else
+        {
+            guidance.ResetForSession(nextSessionId);
+            navigation.Reset();
+            trafficLights.Reset();
+        }
     }
 }

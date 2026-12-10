@@ -1,5 +1,6 @@
 using System.Numerics;
 using LinkEts2Nav.Map;
+using LinkEts2Nav.Core.Guidance;
 
 namespace LinkEts2Nav.Core;
 
@@ -62,6 +63,7 @@ public sealed record NavigationManeuver(string Id, ManeuverKind Kind, double Dis
     public string? DestinationCompanyName { get; init; }
     public NamedSpeech? PlaceSpeech { get; init; }
     public bool ExecutionOnly { get; init; }
+    internal SdkPassageSpeechEnd? SdkPassageEnd { get; init; }
     internal long? PlanningVisitOrdinal { get; init; }
     /// <summary>False when an adjacent prefab, rather than an explicit approach road, precedes this decision.</summary>
     public bool HasSeparateApproachRoad { get; init; } = true;

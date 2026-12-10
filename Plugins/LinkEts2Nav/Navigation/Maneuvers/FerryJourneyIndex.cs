@@ -14,6 +14,7 @@ public sealed class FerryJourneyIndex
     private readonly HashSet<(string From,string To)> connections=[];
     private readonly HashSet<(string From,string To)> landConnections=[];
     private readonly Dictionary<ulong,FerryPort> activationPorts=[];
+    private readonly Dictionary<ulong,FerryPort> stationActivations=[];
     private readonly FerryPort[] departureStations;
     private readonly FerryPort[] arrivalStations;
     public IReadOnlyList<FerryPort> Ports { get; }
@@ -61,10 +62,15 @@ public sealed class FerryJourneyIndex
         Ports=records.AsReadOnly();
         var unique = records.GroupBy(port => port.Id, StringComparer.Ordinal)
             .Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single(), StringComparer.Ordinal);
-        foreach (var uid in unique.Values.Where(port => port.PrefabUid != 0)
-            .SelectMany(port => new[] { port.NodeUid, port.ItemUid }.Distinct().Select(uid => (Uid: uid, Port: port)))
-            .GroupBy(alias => alias.Uid).Where(group => group.Key != 0 && group.Count() == 1))
-            activationPorts[uid.Key] = uid.Single().Port;
+        void IndexActivations(IEnumerable<FerryPort> candidates,Dictionary<ulong,FerryPort> lookup)
+        {
+            foreach(var group in candidates
+                .SelectMany(port=>new[]{port.NodeUid,port.ItemUid}.Distinct().Select(uid=>(Uid:uid,Port:port)))
+                .GroupBy(alias=>alias.Uid).Where(group=>group.Key!=0&&group.Count()==1))
+                lookup[group.Key]=group.Single().Port;
+        }
+        IndexActivations(unique.Values,stationActivations);
+        IndexActivations(unique.Values.Where(port=>port.PrefabUid!=0),activationPorts);
         var directed = new List<(FerryPort,FerryPort)>();
         var land = new List<(FerryPort,FerryPort)>();
         foreach(var (from,to) in connections.OrderBy(link=>link.From,StringComparer.Ordinal).ThenBy(link=>link.To,StringComparer.Ordinal).ToArray())
@@ -158,11 +164,15 @@ public sealed class FerryJourneyIndex
         ulong? goal=route.ConfirmedGoalUid;
         for(int i=1;i<nodes.Length;i++)
         {
-            if(!activationPorts.TryGetValue(nodes[i-1],out var from)||!activationPorts.TryGetValue(nodes[i],out var to)
-                ||!landConnections.Contains((from.Id,to.Id)))continue;
-            ulong entry=i>=2&&from.Interfaces.Contains(nodes[i-2])?nodes[i-2]:0;
-            ulong exit=i+1<nodes.Length&&to.Interfaces.Contains(nodes[i+1])?nodes[i+1]:0;
-            if(entry!=0)legs.Add(new(from,to,entry,exit,goal));
+            if(!stationActivations.TryGetValue(nodes[i-1],out var from)||!stationActivations.TryGetValue(nodes[i],out var to)
+                ||!connections.Contains((from.Id,to.Id)))continue;
+            bool Owns(ulong uid,FerryPort port)=>portsByUid.TryGetValue(uid,out var stations)&&stations.Count==1&&stations.Contains(port.Id)
+                &&!stationActivations.ContainsKey(uid);
+            int entry=i-2,exit=i+1;
+            while(entry>=0&&stationActivations.GetValueOrDefault(nodes[entry])==from)entry--;
+            while(exit<nodes.Length&&stationActivations.GetValueOrDefault(nodes[exit])==to)exit++;
+            if(entry>=0&&Owns(nodes[entry],from)&&exit<nodes.Length&&Owns(nodes[exit],to))
+                legs.Add(new(from,to,nodes[entry],nodes[exit],goal){EntranceIndex=entry,ExitIndex=exit});
         }
         return legs;
     }

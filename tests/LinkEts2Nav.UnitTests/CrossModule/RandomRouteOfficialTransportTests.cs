@@ -76,8 +76,9 @@ public sealed class RandomRouteOfficialTransportTests(ITestOutputHelper output)
             var played = new List<object>();
             var cues = new List<SpeechUtterance>();
             var arrivals = new List<object>();
-            var last = RandomRouteAudit.Replay(input, map, estimator, map.Map.NormalScale, played, cues, arrivals, false,
-                _ => { }, token).Last();
+            var replay = RandomRouteAudit.Replay(input, map, estimator, map.Map.NormalScale, played, cues, arrivals, false,
+                _ => { }, token).ToArray();
+            var last=replay[^1];
             var stationArrivals = new List<object>();
             var stationCues = new List<SpeechUtterance>();
             var stationStart = RandomRouteAudit.FromFirstStation(input);
@@ -93,7 +94,10 @@ public sealed class RandomRouteOfficialTransportTests(ITestOutputHelper output)
             Assert.Single(arrivals);
             Assert.Equal(input.Nodes[^1].Uid, route!.Goal);
             Assert.Equal(input.Frames[^1], last.Frame);
-            Assert.Equal(!source.Train, cues.Any(cue => cue.Text.Contains("\u7801\u5934", StringComparison.Ordinal)));
+            Assert.True(!source.Train==cues.Any(cue=>cue.Text.Contains("\u7801\u5934",StringComparison.Ordinal)),
+                string.Join(Environment.NewLine,replay.Where(item=>item.Frame.Visit<=2)
+                    .Select(item=>$"{item.Frame.Visit}/{item.Frame.Fraction}: {item.Navigation.State} " +
+                        string.Join(" ",item.Navigation.Upcoming.Select(action=>$"{action.Kind}@{action.DistanceMeters:R}")))));
             Assert.Single(cues, cue => cue.Text.StartsWith("\u51c6\u5907\u51fa\u53d1", StringComparison.Ordinal));
             Assert.DoesNotContain(cues, cue => cue.Text.StartsWith("\u91cd\u65b0\u89c4\u5212", StringComparison.Ordinal));
             Assert.Contains(cues, cue => cue.Text.EndsWith("\u5bfc\u822a\u7ed3\u675f\u3002", StringComparison.Ordinal));

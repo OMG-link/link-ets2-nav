@@ -102,6 +102,15 @@ public sealed class GuidanceTimeline
         sources[source]=plan with{ObservedAt=observedAt,Sequences=plan.Sequences.Select(s=>ended.Contains(s)
             ?new SpeechSequence(s.Id,s.End,s.Events,[],ended:true):s).ToArray()};
     }
+    internal void ObservePassage(string source,LinkEts2Nav.Runtime.SdkRoutePosition position,DateTimeOffset observedAt)
+    {
+        if(!sources.TryGetValue(source,out var plan)||!plan.Sequences.Any(Reached))return;
+        sources[source]=plan with{ObservedAt=observedAt,Sequences=plan.Sequences.Select(sequence=>Reached(sequence)
+            ?new SpeechSequence(sequence.Id,sequence.End,sequence.Events,[],ended:true):sequence).ToArray()};
+        bool Reached(SpeechSequence sequence)=>!sequence.Ended&&sequence.End is SdkPassageSpeechEnd boundary
+            &&position.HasReached(boundary.Ordinal,boundary.NodeUid);
+    }
+
     public void Clear(string source)
     {
         sources.Remove(source);

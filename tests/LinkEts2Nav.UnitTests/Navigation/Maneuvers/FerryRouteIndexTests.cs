@@ -35,6 +35,18 @@ public sealed class FerryRouteIndexTests
     }
 
     [Fact]
+    public void MultipleActivationAliasesStillSelectTheSdkRouteInterfaces()
+    {
+        var scene=Scene();
+        var index=new FerryJourneyIndex(scene.Map,[("a","b")]);
+        var route=Route(scene.Before.Node.Uid,scene.Before.ForwardNode.Uid,scene.A.Node.Uid,scene.A.Uid,
+            scene.B.Uid,scene.B.Node.Uid,scene.After.Node.Uid,scene.After.ForwardNode.Uid);
+        var leg=Assert.Single(index.OnRoute(route));
+        Assert.Equal((scene.Before.ForwardNode.Uid,scene.After.Node.Uid),(leg.EntranceUid,leg.ExitUid));
+        Assert.Equal((1,6),(leg.EntranceIndex,leg.ExitIndex));
+    }
+
+    [Fact]
     public void RailConnectionsRetainTheirTypeAndMixedStationTypesAreRejected()
     {
         var s=Scene();s.A.TrainTransport=true;

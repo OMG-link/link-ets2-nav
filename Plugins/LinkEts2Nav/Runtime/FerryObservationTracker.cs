@@ -11,8 +11,6 @@ public sealed record VerifiedFerryArrival(string SourceId,string TargetId,long E
     string PreviousSessionId,string CurrentSessionId,DateTimeOffset ObservedAt)
 {
     public TransportKind Kind { get; init; }
-    internal string? PassagePrefix { get; init; }
-    internal IReadOnlyList<LinkEts2Nav.Map.FerryRouteLeg> RouteLegs { get; init; }=[];
 }
 
 /// <summary>The native transport handlers toggle before writing their payload; confirm two equal reads.</summary>

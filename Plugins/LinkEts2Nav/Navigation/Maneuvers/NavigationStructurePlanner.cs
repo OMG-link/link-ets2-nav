@@ -128,18 +128,16 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
         }
         foreach(var leg in nearby.Ferries?.OnRoute(sdkRoute).Where(leg => !leg.Source.Train)??[])
         {
-            double? entry=null;
-            for(int visit=0;visit<route.Count;visit++)
+            if(route is not RouteComponent component)continue;
+            int visit=Enumerable.Range(0,route.Count).FirstOrDefault(index=>
+                component.SourceNodeRanges[index].End==leg.EntranceIndex&&route[index].EndNodeUid==leg.EntranceUid,-1);
+            if(visit<0)continue;
+            double at=Station(visit+1);
+            if(at>=limit)continue;
+            upcoming=upcoming.Append(new NavigationManeuver(leg.Id,ManeuverKind.BoardFerry,at,route[visit].Id,route[visit].Id)
             {
-                if(route[visit].StartNodeUid==leg.EntranceUid){entry=Station(visit);break;}
-                if(route[visit].EndNodeUid==leg.EntranceUid){entry=Station(visit+1);break;}
-            }
-            if(entry is not {} at||at>=limit)continue;
-            var names=FerryNavigationPrompts.Passage(leg.Source.Name,leg.Target.Name);
-            upcoming=upcoming.Append(new NavigationManeuver(leg.Id,ManeuverKind.BoardFerry,at,route[^1].Id,route[^1].Id)
-            {
-                EntryDistanceMeters=at,EndDistanceMeters=at,JunctionId="prefab:"+leg.Source.PrefabUid.ToString("X16"),
-                Instruction="进入码头",NearInstruction=string.Concat(names.Parts().Select(part=>part.Text)),PlaceSpeech=names
+                EntryDistanceMeters=at,JunctionId=leg.Id,
+                SdkPassageEnd=new(firstNodeOrdinal+leg.ExitIndex,leg.ExitUid)
             }).OrderBy(m=>m.DistanceMeters).ToArray();
         }
         var observedIssues=route.Take(pendingAction.Span is null?route.Count:pendingAction.Visit+1).SelectMany((edge,visit)=>new[]{edge.JunctionLaneDependency,edge.JoinPriorityDependency}

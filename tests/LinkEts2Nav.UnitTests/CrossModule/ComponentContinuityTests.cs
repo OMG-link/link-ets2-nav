@@ -14,7 +14,7 @@ public sealed partial class ComponentContinuityTests
     [InlineData("scored")]
     [InlineData("unresolved-merge")]
     [InlineData("unresolved-lanes")]
-    public void DestinationUsesConfirmedGeometryIndependentlyOfIntermediateManeuverEvidence(string middle)
+    public void DestinationWaitsForMissingMapEvidenceButKeepsTheConfirmedGeometry(string middle)
     {
         var priority=middle=="scored"
             ?RoadJoinPriorityScorer.Evaluate([new(10,1,0,0,10),new(20,1,0,0,10)])
@@ -33,6 +33,12 @@ public sealed partial class ComponentContinuityTests
         var structure=new NavigationStructurePlanner().Build(path,sdk,scene,source,selected,path.SourceNodeIndices);
         Assert.Equal(middle=="scored",structure.Actions.Any(m=>m.AnnouncementMode==NavigationAnnouncementMode.SilentPassage));
         if(middle=="unresolved-lanes")Assert.Contains(source.MapIssues,issue=>issue is MissingMapObjects);
+        if(middle!="scored")
+        {
+            Assert.Equal(0,structure.FirstPendingVisit);
+            Assert.DoesNotContain(structure.Actions,action=>action.Kind==ManeuverKind.Destination);
+            return;
+        }
         var destination=Assert.Single(structure.Actions,m=>m.Kind==ManeuverKind.Destination);
         Assert.Equal(200,destination.DistanceMeters,5);
         var scheduler=new SpeechTriggerScheduler();
@@ -91,6 +97,7 @@ public sealed partial class ComponentContinuityTests
         Frame(complete,false);
         Assert.DoesNotContain(queued,q=>q.EventId.StartsWith("component:",StringComparison.Ordinal));
         var resolved=Frame(complete,true);
+        Assert.Equal([0,1],runtime.RebuiltManeuverVisits);
         Assert.Equal(!decelerationLane,resolved.Upcoming.Any(m=>m.Kind==ManeuverKind.ChooseLanes));
         Assert.Equal(!decelerationLane,queued.Any(q=>q.EventId.StartsWith("component:",StringComparison.Ordinal)));
 

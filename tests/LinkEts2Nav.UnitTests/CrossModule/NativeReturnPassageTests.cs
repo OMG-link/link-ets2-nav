@@ -34,7 +34,7 @@ public sealed partial class NativeReturnPassageTests
             now=now.AddSeconds(1);
             var truck=new VehicleSnapshot(x,0,-5,0,10,180,true,false,1,now);
             var game=new GameDataSnapshot(truck,sdk,sdk.Availability,"session",true){NavigationRoute=navigation};
-            Assert.NotNull(runtime.Process(game,window,now).LaneRoute);
+            Assert.NotNull(runtime.Process(game,window,now).ReferenceLanes);
             return guidance.Timeline.Sources.Single(s=>s.Source=="navigation");
         }
         var before=Drive(2);var after=Drive(32);

@@ -127,9 +127,19 @@ public sealed class GuidanceCoordinator
         EnsureSession(plan.SessionId);
         if(journeyEndedAt==plan.ObservedAt)return;
         playback?.BeginUpdate();
-        cache?.InvalidateRequests(PreparationChannel,plan.Source+"\u001f");
         var previous=Timeline.Sources.FirstOrDefault(p=>p.Source==plan.Source);
         Timeline.Publish(plan);
+        if(cache is not null&&previous is not null)
+        {
+            var published=Timeline.Sources.Single(source=>source.Source==plan.Source);
+            var available=published.Active||published.PrepareWhileInactive
+                ?published.Triggers.Where(trigger=>!trigger.Silent).ToDictionary(trigger=>trigger.Id,StringComparer.Ordinal)
+                :new Dictionary<string,SpeechTrigger>(StringComparer.Ordinal);
+            var invalidated=previous.Triggers.Where(trigger=>!available.TryGetValue(trigger.Id,out var replacement)
+                    ||trigger.Text!=replacement.Text||trigger.Content!=replacement.Content)
+                .Select(trigger=>PreparationId(plan.Source,trigger.Id)).ToHashSet(StringComparer.Ordinal);
+            if(invalidated.Count>0)cache.InvalidateRequests(PreparationChannel,invalidated);
+        }
         if(previous is not null&&plan.ReplacedSequenceIds.Count>0)
         {
             var replaced=plan.ReplacedSequenceIds.ToHashSet(StringComparer.Ordinal);
@@ -329,6 +339,7 @@ public sealed class GuidanceCoordinator
         }
     }
     internal const string PreparationChannel="guidance-preparation";
+    internal static string PreparationId(string source,string triggerId)=>source+"\u001f"+triggerId;
     private IReadOnlyList<SpeechPreparationRequest> PreparationRequests(DateTimeOffset now)
     {
         if(cache is null)return [];
@@ -336,7 +347,7 @@ public sealed class GuidanceCoordinator
         foreach(var point in Scheduler.PreparationPoints(Timeline,now))
         {
             var trigger=point.Trigger;
-            string id=point.Source+"\u001f"+trigger.Id;
+            string id=PreparationId(point.Source,trigger.Id);
             double along=trigger.Window?.StartAlongMeters??trigger.AlongMeters;
             requests.Add(new(id,new(trigger.Text,trigger.Content),false,trigger.Priority,point.Distance,requests.Count)
                 {ExpectedAtAlongMeters=along});

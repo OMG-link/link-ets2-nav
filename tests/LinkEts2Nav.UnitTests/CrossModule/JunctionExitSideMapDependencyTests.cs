@@ -103,9 +103,9 @@ public sealed class JunctionExitSideMapDependencyTests
         Assert.True(Assert.Single(pending.Unresolved).NeedsMapObjects);
 
         var ready=ComponentManeuverProjection.Build([selected],0,[entry],
-            [exit,otherExit with{Kind=ComponentContinuityKind.Main,Issue=null}],selected.LanePaths[0]);
+            [exit,otherExit with{Kind=ComponentContinuityKind.Main,Issue=null}],selected.LanePaths[0],pending.SilentMerge,RouteGeometry.Stations([selected]));
         Assert.Empty(ready.Issues);
-        Assert.Equal(merge,ready.Actions[0]);
+        Assert.Same(merge,ready.Actions[0]);
         var outlet=Assert.Single(ready.Actions,action=>action.Kind==ManeuverKind.ChooseLanes);
         var destination=new NavigationManeuver("goal",ManeuverKind.Destination,400,"tail","tail"){EndDistanceMeters=400};
         var scheduler=new SpeechTriggerScheduler();
@@ -115,11 +115,13 @@ public sealed class JunctionExitSideMapDependencyTests
         timeline.Publish(planner.Build("s","r",now,0,[merge,destination],true,false,false,scheduler,"road",
             unresolvedSpans:pending.Unresolved,confirmedRouteEndAlong:400,routeEndKnown:true));
         Assert.Empty(timeline.Sources.Single().Triggers);
-        Assert.Equal(100,Assert.Single(timeline.Sources.Single().Sequences).EndAlongMeters!.Value,5);
+        var silentSeries=Assert.Single(timeline.Sources.Single().Sequences);
+        Assert.Equal(100,silentSeries.EndAlongMeters!.Value,5);
 
         var published=planner.Build("s","r",now,0,[..ready.Actions,destination],true,false,false,scheduler,"road",
             confirmedRouteEndAlong:400,routeEndKnown:true);
         timeline.Publish(published);
+        Assert.Same(silentSeries,Assert.Single(published.Sequences,sequence=>sequence.Id==silentSeries.Id));
         var preview=Assert.Single(published.Triggers,trigger=>trigger.EventId.StartsWith(outlet.Id)&&trigger.Kind==SpeechTriggerKind.Overview);
         Assert.Equal(100,preview.AlongMeters,5);
         Assert.True(preview.StrictCrossing);

@@ -56,6 +56,7 @@ public sealed record RouteEdge(
     public Vector3? NativeExitTangent { get; init; }
     public IReadOnlyList<PrefabLanePath> LanePaths { get; init; } = [];
     internal PrefabLanePath? ObservedLane { get; init; }
+    internal PrefabLanePath? ReferenceLane { get; init; }
     /// <summary>Native curve starts in this exact representative polyline.</summary>
     public IReadOnlyList<PrefabCurveSpan> NativeCurveSpans { get; init; } = [];
     public IReadOnlyList<LaneConnection>? LaneConnections { get; init; }

@@ -18,10 +18,16 @@ internal sealed class NavigationRouteProgress
     private string? session;
     private double routeOrigin;
     private RouteReferenceProjection? priorProjection;
+    private (ulong Exit,double Along)? transportExit;
 
     public AlignedNavigationFrame Align(string sessionId, long geometryGeneration, RouteComponent route,
         NavigationStructurePlan structure, double along, bool structuralUpdate, bool yardApproach,
         RouteReferenceProjection? projection = null)
+        => TryAlign(sessionId,geometryGeneration,route,structure,along,structuralUpdate,yardApproach,projection,false)!;
+
+    internal AlignedNavigationFrame? TryAlign(string sessionId,long geometryGeneration,RouteComponent route,
+        NavigationStructurePlan structure,double along,bool structuralUpdate,bool yardApproach,
+        RouteReferenceProjection? projection,bool requireAnchor)
     {
         if (session != sessionId)
         {
@@ -35,22 +41,32 @@ internal sealed class NavigationRouteProgress
                 && ReferenceEquals(priorComponent.SourceNodeRanges,route.SourceNodeRanges)?routeOrigin:null;
             if (priorProjection is { } previous && projection is { } current)
             {
-                long passage = current.PassageIds[current.Visit];
-                for (int i = 0; i < previous.PassageIds.Count; i++)
-                    if (previous.PassageIds[i] == passage)
-                    {
-                        knownOrigin = routeOrigin + previous.Structure.Starts[i] - current.Structure.Starts[current.Visit];
-                        break;
-                    }
+                var priorVisits=previous.PassageIds.Select((id,index)=>(id,index)).ToDictionary(p=>p.id,p=>p.index);
+                var shared=Enumerable.Range(0,current.PassageIds.Count).Where(index=>priorVisits.ContainsKey(current.PassageIds[index]))
+                    .OrderBy(index=>Math.Abs(index-current.Visit)).FirstOrDefault(-1);
+                if(shared>=0)
+                    knownOrigin=routeOrigin+previous.Structure.Starts[priorVisits[current.PassageIds[shared]]]-current.Structure.Starts[shared];
             }
-            routeOrigin=tracker.Update(sessionId,route,0,knownOrigin);
+            if(transportExit is {} exit)
+            {
+                var starts=projection?.Structure.Starts??RouteGeometry.Stations(route);
+                var exits=Enumerable.Range(0,route.Count).Where(index=>route[index].StartNodeUid==exit.Exit).Take(2).ToArray();
+                if(exits.Length==1)knownOrigin=exit.Along-starts[exits[0]];
+            }
+            bool hasVisitIdentities=priorProjection?.PassageIds.Count>0&&projection?.PassageIds.Count>0;
+            if(requireAnchor&&hasVisitIdentities&&knownOrigin is null)return null;
+            if(tracker.Update(sessionId,route,0,knownOrigin,requireAnchor) is not {} aligned)return null;
+            transportExit=null;
+            routeOrigin=aligned;
             priorComponent=route;priorGeneration=geometryGeneration;
         }
         priorProjection = projection;
         double playerAlong=routeOrigin+along;
         var upcoming=structure.Actions.Select(m=>Relative(m,along)).Where(m=>m.DistanceMeters>=0).ToArray();
-        IReadOnlyList<NavigationManeuver> plannedActions=structuralUpdate && structure.RoundaboutRanges.Count>0
-            ?[..structure.Actions.Where(m=>m.HasSdkVisitIdentity && m.DistanceMeters<along).Select(m=>Relative(m,along)),..upcoming]
+        IReadOnlyList<NavigationManeuver> plannedActions=structuralUpdate
+            ?[..structure.Actions.Where(m=>m.DistanceMeters<along &&
+                (m.HasSdkVisitIdentity && structure.RoundaboutRanges.Count>0 ||
+                    m.Kind==ManeuverKind.Straight && m.EndDistanceMeters>=along)).Select(m=>Relative(m,along)),..upcoming]
             :upcoming;
         bool confirmedContinuation=!yardApproach&&!upcoming.Any(NavigationEventPlanner.IsNavigationAction);
         double confirmedAhead=Math.Max(0,structure.ConfirmationEndAfter(along)-along);
@@ -67,8 +83,11 @@ internal sealed class NavigationRouteProgress
             confirmedAhead, continuationEnd, componentEnd, currentJunction, lastActionEnd, next);
     }
 
-    internal void ResumeAfterFerry(string nextSession)
+    internal void ResumeAfterFerry(string nextSession,FerryRouteLeg? leg)
     {
+        if(priorComponent is { } component&&leg is {ExitUid:>0}
+            &&component[^1].EndNodeUid==leg.EntranceUid)
+            transportExit=(leg.ExitUid,routeOrigin+(priorProjection?.Structure.Starts[^1]??RouteGeometry.Stations(component)[^1]));
         session = nextSession;
         tracker.ResumeAfterFerry(nextSession);
     }
@@ -78,11 +97,12 @@ internal sealed class NavigationRouteProgress
         tracker.Reset();
         priorComponent = null;
         priorProjection = null;
+        transportExit = null;
         session = null;
         routeOrigin = 0;
     }
 
-    private static NavigationManeuver Relative(NavigationManeuver m,double along)=>m with
+    internal static NavigationManeuver Relative(NavigationManeuver m,double along)=>m with
     {
         EntryDistanceMeters=m.EntryDistanceMeters-along,DistanceMeters=m.DistanceMeters-along,EndDistanceMeters=m.EndDistanceMeters-along,
         SpeechSequenceStartDistanceMeters=m.SpeechSequenceStartDistanceMeters-along,

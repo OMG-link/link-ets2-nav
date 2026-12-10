@@ -16,28 +16,43 @@ public static class RoundaboutRouteAdapter
 
     internal static IReadOnlyList<RoundaboutRouteRange> Build(IReadOnlyList<RouteEdge> route,
         IReadOnlyDictionary<ulong,RoundaboutStructure> annotations,IReadOnlyList<int> sourceNodeIndices,
-        long firstNodeOrdinal,Func<ulong,Vector3?>? mapNodePosition)
+        long firstNodeOrdinal,Func<ulong,Vector3?>? mapNodePosition,
+        int startVisit=0,IReadOnlyList<RoundaboutRouteRange>? previous=null,IReadOnlyList<double>? referenceStarts=null,IReadOnlySet<int>? recheckVisits=null,bool confirmedInternalGoal=false)
     {
         ValidateSourceNodes(route,sourceNodeIndices);
-        var result = new List<RoundaboutRouteRange>();
-        var offsets=new double[route.Count+1];
-        for(int i=0;i<route.Count;i++)offsets[i+1]=offsets[i]+RouteGeometry.Length(route[i]);
-        for (int i = 0; i < route.Count; i++)
+        var result = previous?.Where(range=>range.EndVisitIndexExclusive<=startVisit).ToList()??[];
+        var offsets=referenceStarts??Offsets(route);
+        var retained=recheckVisits is null?null:previous?.Where(range=>
+            !recheckVisits.Any(range.ContainsVisit)).ToDictionary(range=>range.StartVisitIndex);
+        for (int i = startVisit; i < route.Count; i++)
         {
+            if(retained?.GetValueOrDefault(i) is {} existing)
+            {
+                result.Add(existing);
+                i=existing.EndVisitIndexExclusive-1;
+                continue;
+            }
             if (!TryOwner(route[i], out ulong uid) || !annotations.TryGetValue(uid, out var ring))
                 continue;
             int last = i;
             while (last + 1 < route.Count && TryOwner(route[last + 1], out var nextUid)
                 && annotations.TryGetValue(nextUid, out var nextRing) && nextRing.Id == ring.Id
                 && !ring.ExitPorts.Any(p=>p.BoundaryNodeUid==route[last].EndNodeUid)) last++;
-            result.Add(BuildRange(route,ring,i,last,firstNodeOrdinal+sourceNodeIndices[i],offsets[i],offsets[last+1],mapNodePosition));
+            result.Add(BuildRange(route,ring,i,last,firstNodeOrdinal+sourceNodeIndices[i],offsets[i],offsets[last+1],mapNodePosition,confirmedInternalGoal));
             i = last;
         }
         return result;
     }
 
+    private static double[] Offsets(IReadOnlyList<RouteEdge> route)
+    {
+        var offsets=new double[route.Count+1];
+        for(int i=0;i<route.Count;i++)offsets[i+1]=offsets[i]+RouteGeometry.Length(route[i]);
+        return offsets;
+    }
+
     private static RoundaboutRouteRange BuildRange(IReadOnlyList<RouteEdge> route, RoundaboutStructure ring,
-        int first, int last, long sourceNodeIndex, double startMeters, double endMeters, Func<ulong,Vector3?>? mapNodePosition)
+        int first, int last, long sourceNodeIndex, double startMeters, double endMeters, Func<ulong,Vector3?>? mapNodePosition,bool confirmedInternalGoal)
     {
         ulong firstNode=route[first].StartNodeUid;
         var entry = ring.EntryPorts.SingleOrDefault(p => p.NodeUid == firstNode);
@@ -56,7 +71,10 @@ public static class RoundaboutRouteAdapter
             var actions=BuildActions(ring.Id,sourceNodeIndex,route[first],route[last],startMeters,endMeters,exitNumber,passed,departure,startsInside);
             return new(ring.Id,first,last+1,startMeters,endMeters,actions){StartsInside=startsInside,EndsInside=endsInside};
         }
-        if(endsInside)return Range(null,[],null);
+        if(endsInside)
+            return confirmedInternalGoal?Range(null,[],null)
+                :new(ring.Id,first,last+1,startMeters,endMeters,[])
+                    {StartsInside=startsInside,EndsInside=true,AwaitingExit=true};
         var exitMatches=ring.ExitPorts.Where(p=>p.BoundaryNodeUid==lastNode).ToArray();
         if(exitMatches.Length!=1)
             throw new InvalidDataException($"Roundabout {ring.Id}: invalid exit interface {lastNode:X16}.");

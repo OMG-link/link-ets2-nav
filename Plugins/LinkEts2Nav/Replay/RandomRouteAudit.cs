@@ -40,7 +40,7 @@ internal static class RandomRouteAudit
         var unmatchedSamples = new List<object>();
         var unplanned = new List<object>();
         var speechRoutes = new List<RouteReport>();
-        long frames = 0, transportFrames = 0, matchedFrames = 0, completeLaneFrames = 0;
+        long frames = 0, transportFrames = 0, matchedFrames = 0;
         if (cache is not null && (sampleSpeech is not null || output is null ||
             string.Equals(Path.GetFullPath(cache.Path), Path.GetFullPath(output),
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
@@ -132,7 +132,6 @@ internal static class RandomRouteAudit
                             }
                             fractions.Add(frame.Fraction);
                         }
-                        if (nav.LaneRoute?.Complete == true) completeLaneFrames++;
                     }
                     if (matched) matchedRoutes++;
                     else unmatched.Add(new { attempt = attempts, nodes = key, state = lastState, steps = walk.Select(Witness) });
@@ -175,7 +174,7 @@ internal static class RandomRouteAudit
                 routeInputs = cache is { Read: true } ? "cache" : "sampled",
                 transportIssues = sampler?.TransportIssues ?? mapTransportIssues, endpointCandidates = new { company = sampler?.CompanyNodes ?? 0, ordinary = sampler?.OrdinaryNodes ?? 0 },
                 endpointDraws = draws, generated = speechRoutes.Count, finished, plannedRoutes = finished - unplanned.Count, matchedRoutes, routesWithPrefabs,
-                prefabStarts, prefabSeams, frames, transportFrames, matchedFrames, completeLaneFrames, audioMode = "silent-sampling",
+                prefabStarts, prefabSeams, frames, transportFrames, matchedFrames, audioMode = "silent-sampling",
                 journeyEstimate = sampleSpeech is null ? "navigation-map" : "simulated-physical-route",
                 failures, unplanned, unmatched, unmatchedSamples, speechRoutes = speechRoutes.Select(route => route.Snapshot()) };
             var path = Path.GetFullPath(output);

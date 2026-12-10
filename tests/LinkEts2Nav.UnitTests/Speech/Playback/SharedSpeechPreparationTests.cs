@@ -46,6 +46,35 @@ public sealed partial class SharedSpeechPreparationTests : IDisposable
         =>request.Completion.SetResult(new(Clip(file),spoken??request.Utterance.Text,source,false));
 
     [Trait("Group", "GuidancePlayback")]
+    [Fact]
+    public async Task PublishingUpdatedGuidanceKeepsUnchangedPreparationRequestsLive()
+    {
+        var worker=new Worker();
+        await using var queue=new SpeechAnnouncementQueue(worker,_=>{},cancellationToken:Token);
+        var guidance=new GuidanceCoordinator(queue);
+        var retained=TurnTrigger(false) with{Id="retained",AlongMeters=80};
+        var old=retained with{Id="changed",Text="old cue",Content=null,AlongMeters=100,SequenceOrder=1};
+        var removed=old with{Id="removed",Text="removed cue",SequenceOrder=2};
+        var plan=TurnPlan(TurnTrigger(false),0);
+        var original=Assert.Single(plan.Sequences);
+        GuidanceSourcePlan With(params SpeechTrigger[] points)=>plan with
+            {Sequences=[new(original.Id,new RouteSpeechEnd(150),original.Events,points)]};
+        guidance.Publish(With(retained,old,removed));
+        const string channel=GuidanceCoordinator.PreparationChannel;
+        string Id(SpeechTrigger point)=>GuidanceCoordinator.PreparationId("navigation",point.Id);
+        SpeechUtterance Wording(SpeechTrigger point)=>new(point.Text,point.Content);
+        queue.UpdateRequests(channel,new[]{retained,old,removed}.Select((point,index)=>
+            new SpeechPreparationRequest(Id(point),Wording(point),false,0,point.AlongMeters,index)).ToArray());
+        var request=await worker.Next();
+        Assert.Equal(Wording(retained),request.Utterance);
+        guidance.Publish(With(retained,old with{Text="new cue"}));
+        Assert.True(queue.GetResult(channel,Id(retained),Wording(retained)).Current);
+        Assert.False(queue.GetResult(channel,Id(old),Wording(old)).Current);
+        Assert.False(queue.GetResult(channel,Id(removed),Wording(removed)).Current);
+        Complete(request,"retained");
+    }
+
+    [Trait("Group", "GuidancePlayback")]
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

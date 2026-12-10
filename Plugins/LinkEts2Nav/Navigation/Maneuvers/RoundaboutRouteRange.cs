@@ -10,5 +10,6 @@ public sealed record RoundaboutRouteRange(string RingId,int StartVisitIndex,int 
 {
     public bool StartsInside { get; init; }
     public bool EndsInside { get; init; }
+    internal bool AwaitingExit { get; init; }
     public bool ContainsVisit(int visitIndex)=>visitIndex>=StartVisitIndex&&visitIndex<EndVisitIndexExclusive;
 }

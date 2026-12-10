@@ -1,6 +1,7 @@
 using System.Numerics;
 using LinkEts2Nav.Core;
 using LinkEts2Nav.Map;
+using LinkEts2Nav.Runtime;
 using TruckLib.Models.Ppd;
 using TruckLib.ScsMap;
 namespace LinkEts2Nav.UnitTests;
@@ -24,6 +25,30 @@ public sealed class LaneNavigationTests
         Assert.True(Assert.Single(plan.Transfers).SameLaneVerified);
         Assert.Equal("road",Assert.Single(plan.Transfers[0].RoadIds));
     }
+    [Fact]
+    public void LocalReferencesCanDisagreeAtTheSeamWhileAnotherNativePathProvesPassage()
+    {
+        var shortLane=Lane(10,20,0,0,1,10) with{Points=[Vector3.Zero,new(0,0,20)]};
+        var longLane=Lane(10,20,2,2,2,30) with{Points=[new(20,0,0),new(20,0,20)]};
+        var continuation=Lane(20,30,2,2,3) with{PrefabUid=2,Points=[new(20,0,20),new(20,0,40)]};
+        var first=Edge("prefab:A:0:1",10,20,shortLane,longLane);
+        var second=Edge("prefab:B:0:1",20,30,continuation);
+        var route=RouteSnapshot.Parse([new(10,40,4),new(20,20,2),new(30,0,0)],DateTimeOffset.UnixEpoch);
+        var map=new TruckLib.ScsMap.Map();
+        var nearby=new NearbyMapSnapshot(map,[],[],[]){PrefabPaths=[first,second]};
+        using var source=new RoadPathSource(nearby,confirmInOrder:true);
+        var proved=Assert.Single(source.GetRouteComponents(route));
+        var reference=new RouteReferenceStructure(proved.WithReferences(edge=>RouteReferenceStructure.Reference(nearby,edge)));
+        Assert.Same(longLane,new LaneRoutePlanner().Build(proved).Sections[0].Path);
+        Assert.Same(shortLane,reference.Lanes[0].Path);
+        Assert.Same(continuation,reference.Lanes[1].Path);
+        Assert.False(LaneRouteConnections.Between(reference.Lanes[0].Path,reference.Lanes[1].Path,adjacent:true).Possible);
+        Assert.Equal(10,reference.Project(0,new(0,0,10))!.Along);
+        using var blocked=new RoadPathSource(nearby with{PrefabPaths=[first with{LanePaths=[shortLane]},second]},confirmInOrder:true);
+        Assert.Single(Assert.Single(blocked.GetRouteComponents(route)));
+        Assert.IsType<MapQueryFailure>(Assert.Single(blocked.MapIssues));
+    }
+
     [Fact]
     public void ParallelRoadLaneChangeIsExplicitAndLowerPriorityThanNativeContinuity()
     {

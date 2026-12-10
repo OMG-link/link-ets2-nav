@@ -1,6 +1,7 @@
 using System.Numerics;
 using LinkEts2Nav.Core;
 using LinkEts2Nav.Map;
+using LinkEts2Nav.Runtime;
 using TruckLib.Models.Ppd;
 using TruckLib.ScsMap;
 using NativeMap = TruckLib.ScsMap.Map;
@@ -57,6 +58,34 @@ public sealed partial class NativeLaneSeamTests
         Assert.True(new LaneRoutePlanner().Build([Edge(before with { LaneSeams = ready }),
             Edge(after with { LaneSeams = ready })]).Complete);
         Assert.Same(issue, pending.Get(20).Issue);
+    }
+
+    [Trait("Group", "Lanes")]
+    [Fact]
+    public void RouteConfirmationUsesTheNativeSeamEvenWhenLocalReferencesDisagree()
+    {
+        var fixture=Straight();
+        var sources=new[]{fixture.First,fixture.Second};
+        var map=Window(sources);
+        var seams=Index(map,sources);
+        var shortLane=Path(1,10,20,0,0,0,0,new(0,0,-2),new(10,0,-2),seams);
+        var compatible=Path(1,10,20,1,1,1,1,new(0,0,2),new(10,0,2),seams) with{LengthMeters=12};
+        var next=Path(2,20,30,0,0,0,0,new(10,0,2),new(20,0,2),seams);
+        var first=Edge(shortLane) with{LanePaths=[shortLane,compatible]};
+        var second=Edge(next);
+        var nearby=new NearbyMapSnapshot(map,[],[],[]){PrefabPaths=[first,second]};
+        var route=RouteSnapshot.Parse([new(10,20,2),new(20,10,1),new(30,0,0)],DateTimeOffset.UnixEpoch);
+        using var allowed=new RoadPathSource(nearby,confirmInOrder:true);
+        var passage=Assert.Single(allowed.GetRouteComponents(route));
+        Assert.Equal(2,passage.Count);
+        var reference=RouteReferenceStructure.Reference(nearby,passage[0]);
+        Assert.Same(shortLane,reference.ReferenceLane);
+        Assert.False(LaneRouteConnections.Between(shortLane,next,adjacent:true).Possible);
+        Assert.True(LaneRouteConnections.Between(compatible,next,adjacent:true).Possible);
+        using var disallowed=new RoadPathSource(nearby with{PrefabPaths=[Edge(shortLane),second]},confirmInOrder:true);
+        Assert.Single(Assert.Single(disallowed.GetRouteComponents(route)));
+        Assert.Equal([0,1],disallowed.CheckedSdkPassages);
+        Assert.Equal(MapQueryFailureKind.UnresolvedReference,Assert.IsType<MapQueryFailure>(Assert.Single(disallowed.MapIssues)).Kind);
     }
 
     [Trait("Group", "Lanes")]

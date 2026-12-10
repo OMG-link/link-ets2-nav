@@ -113,6 +113,13 @@ public sealed class SpeechAnnouncementQueue : IAsyncDisposable
                 ReplaceRequests(channel,requests.Where(request=>!request.Id.StartsWith(idPrefix,StringComparison.Ordinal)).ToArray());
     }
 
+    internal void InvalidateRequests(string channel,IReadOnlySet<string> ids)
+    {
+        lock(gate)
+            if(plans.TryGetValue(channel,out var requests))
+                ReplaceRequests(channel,requests.Where(request=>!ids.Contains(request.Id)).ToArray());
+    }
+
     public void ReplacePreparedAudio(IReadOnlyDictionary<string,string> files, Action replaceSynthesizer)
     {
         ThrowIfFaulted();

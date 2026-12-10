@@ -8,10 +8,7 @@ public enum NavigationBriefingReason
     PreviousExit,
     LaneAndDirection,
     PassageOnly,
-    EnvironmentPreview,
-    WaitingForActionEvidence,
-    WaitingForCombination,
-    WaitingForPreviousPlan
+    EnvironmentPreview
 }
 
 /// <summary>Evidence and timing for one action in its source's route coordinate frame.</summary>
@@ -25,6 +22,7 @@ public sealed record NavigationActionPlanning(string EventId, string SequenceId,
     public string? ExitEdgeId { get; init; }
     public double? OrdinalCountAlong { get; init; }
     public int? JunctionOrdinal { get; init; }
+    internal (string Id,long Ordinal)? PhysicalOccurrence { get; init; }
 
     internal NavigationActionPlanning Translate(double offset) => this with
     {

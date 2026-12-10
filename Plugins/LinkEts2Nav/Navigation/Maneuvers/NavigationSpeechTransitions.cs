@@ -1,7 +1,7 @@
 namespace LinkEts2Nav.Core.Guidance;
 
-/// <summary>Composes adjacent action wording and preserves independent ownership of straight-ahead cues.</summary>
-internal static class NavigationSpeechTransitions
+/// <summary>Composes wording for adjacent navigation actions.</summary>
+internal sealed class NavigationSpeechTransitions
 {
     private const double CombinationRange=100;
 
@@ -19,55 +19,47 @@ internal static class NavigationSpeechTransitions
             || current.EndAlong is {} end && next.Along-end is not (>=0 and <CombinationRange);
         return routeEndKnown || current.EndAlong is {} boundary && knownThrough-boundary>=CombinationRange;
     }
-    public static SpeechSequence[] Apply(IReadOnlyList<NavigationActionVisit> ordered,
-        IReadOnlyList<SpeechSequence> sequences, IReadOnlyList<SpeechSequence> auxiliaries)
-    {
-        var instructions = ordered.Select((visit, index) => (visit.Id, Wording: Execution(ordered, index)))
-            .ToDictionary(visit => visit.Id, visit => visit.Wording);
-        var spoken = sequences.Select(sequence => sequence.MapTriggers(trigger => trigger.Kind == SpeechTriggerKind.Execution
-            ? trigger with { Text = instructions[trigger.EventId].Text,Content=instructions[trigger.EventId].Content }
-            : trigger)).ToArray();
-        return JoinPassages(ordered, spoken, auxiliaries);
-    }
+    private sealed record ExecutionInput(NavigationManeuver Action,double Along,double? End,double? Briefing,
+        NavigationManeuver? Next,double? NextAlong,double? NextBriefing);
+    private readonly Dictionary<string,(ExecutionInput Input,SpeechUtterance Wording)> wordingByAction=new(StringComparer.Ordinal);
 
-    // Compose the wording while leaving the auxiliary series independent.
-    private static SpeechSequence[] JoinPassages(IReadOnlyList<NavigationActionVisit> ordered,
-        IReadOnlyList<SpeechSequence> sequences,IReadOnlyList<SpeechSequence> auxiliaries)
+    internal void Reset()=>wordingByAction.Clear();
+
+    public SpeechSequence[] Apply(IReadOnlyList<NavigationActionVisit> ordered,
+        IReadOnlyList<SpeechSequence> sequences,ICollection<string> rebuilt)
     {
-        var passages=auxiliaries.Where(s=>!s.Ended).SelectMany(s=>s.Triggers
-            .Where(t=>t.Kind==SpeechTriggerKind.ActionAssist&&t.Window is not null&&!t.Silent)
-            .Select(t=>(Trigger:t,Event:s.Events.First(e=>e.Id==t.EventId))))
-            .OrderBy(p=>p.Event.AlongMeters).ToArray();
-        return sequences.Select(s=>s.MapTriggers(t=>
+        var positions=ordered.Select((visit,index)=>(visit.Id,index)).ToDictionary(item=>item.Id,item=>item.index,StringComparer.Ordinal);
+        return sequences.Select(sequence=>sequence.MapTriggers(trigger=>
         {
-            if(t.Kind!=SpeechTriggerKind.Execution)return t;
-            var state=ordered.FirstOrDefault(p=>p.Id==t.EventId);
-            if(state is null||!CanCombineAfter(state.Maneuver))return t;
-            double nextAction=ordered.Where(p=>p.Along>state.Along&&NavigationEventPlanner.IsNavigationAction(p.Maneuver))
-                .Select(p=>p.Along).DefaultIfEmpty(double.PositiveInfinity).Min();
-            var following=passages.FirstOrDefault(p=>p.Event.AlongMeters>state.Along
-                &&p.Event.AlongMeters<nextAction&&p.Event.AlongMeters-state.Along<CombinationRange);
-            if(following.Event is null)return t;
-            string? instruction = state.Maneuver.ExecutionInstruction ?? NavigationSpeechStages.Instruction(state.Maneuver, 0);
-            string alone = NavigationPrompts.Execute(state.Maneuver.Kind, instruction);
-            string text=NavigationPrompts.Then(alone,ManeuverKind.Straight,
-                following.Event.AlongMeters-state.Along,following.Trigger.Text.TrimEnd('\u3002'));
-            return t with{Text=text,Content=NavigationAudioWording.Bind(text, NavigationSpeechStages.Content(state.Maneuver, text), instruction, following.Trigger.Text).Content};
+            if(trigger.Kind!=SpeechTriggerKind.Execution)return trigger;
+            int index=positions[trigger.EventId], nextIndex=ActionIndex(ordered,index+1);
+            var state=ordered[index];
+            var next=nextIndex>=0?ordered[nextIndex]:null;
+            var canCombine=CanCombineAfter(state.Maneuver);
+            if(next is not null&&state.EndAlong is {} end&&next.Along-end is not (>=0 and <CombinationRange))next=null;
+            var input=new ExecutionInput(state.Wording,state.Along,state.EndAlong,state.BriefingAlong,
+                canCombine?next?.Wording:null,canCombine?next?.Along:null,canCombine?next?.BriefingAlong:null);
+            if(!wordingByAction.TryGetValue(state.Id,out var cached)||cached.Input!=input)
+            {
+                var wording=Execution(state,next);
+                wordingByAction[state.Id]=cached=(input,wording);
+                rebuilt.Add(state.Id);
+            }
+            return trigger with{Text=cached.Wording.Text,Content=cached.Wording.Content};
         })).ToArray();
     }
 
     private static int ActionIndex(IReadOnlyList<NavigationActionVisit> list,int start)
     {for(int i=start;i<list.Count;i++)if(NavigationEventPlanner.IsNavigationAction(list[i].Maneuver))return i;return -1;}
-    private static SpeechUtterance Execution(IReadOnlyList<NavigationActionVisit> list,int i)
+    private static SpeechUtterance Execution(NavigationActionVisit current,NavigationActionVisit? following)
     {
-        var m = list[i].Maneuver;
+        var m=current.Maneuver;
         string? instruction = m.ExecutionInstruction ?? NavigationSpeechStages.Instruction(m, 0);
         string text = NavigationPrompts.Execute(m.Kind, instruction);
         var main = NavigationAudioWording.Bind(text, NavigationSpeechStages.Content(m, text, allowRecordedFallback: true), instruction);
         if(!CanCombineAfter(m))return main;
-        int next=ActionIndex(list,i+1);if(next<0||list[next].Maneuver.AnnouncementMode!=NavigationAnnouncementMode.Normal||list[next].Maneuver.ExecutionOnly||list[next].Maneuver.JunctionId==m.JunctionId)return main;
-        var current = list[i];
-        var following = list[next];
+        if(following is null||following.Maneuver.AnnouncementMode!=NavigationAnnouncementMode.Normal
+            ||following.Maneuver.ExecutionOnly||following.Maneuver.JunctionId==m.JunctionId)return main;
         if (current.EndAlong is not {} end || end < current.Along || following.BriefingAlong is not {} briefing) return main;
         double afterExit = following.Along - end;
         double available = following.Along - briefing;
@@ -75,24 +67,24 @@ internal static class NavigationSpeechTransitions
         double spokenDistance = following.Along - current.Along;
         if (afterExit is not (>= 0 and < CombinationRange) || available is not (>= 0 and < CombinationRange)
             || spokenDistance is not (> 0 and < 10_000)) return main;
-        string? nextInstruction=list[next].Maneuver.Kind==ManeuverKind.Destination&&list[next].Maneuver.DestinationCompanyName is {} company
-            ?"到达"+company+"货场":list[next].Maneuver.Instruction;
-        if(list[next].Maneuver.JunctionLaneInstruction is {} lanes)
+        string? nextInstruction=following.Maneuver.Kind==ManeuverKind.Destination&&following.Maneuver.DestinationCompanyName is {} company
+            ?"到达"+company+"货场":following.Maneuver.Instruction;
+        if(following.Maneuver.JunctionLaneInstruction is {} lanes)
         {
             double executionPoint=NavigationSpeechStages.ExecutionPoint(current);
             if(following.Along-executionPoint<=NavigationSpeechStages.JunctionLaneDistance)nextInstruction=lanes;
-            else if(list[next].Maneuver.Kind==ManeuverKind.ChooseLanes)return main;
+            else if(following.Maneuver.Kind==ManeuverKind.ChooseLanes)return main;
         }
-        string combined=NavigationPrompts.Then(text,list[next].Maneuver.Kind,spokenDistance,nextInstruction);
+        string combined=NavigationPrompts.Then(text,following.Maneuver.Kind,spokenDistance,nextInstruction);
         var head=NavigationSpeechStages.Content(m,combined);
-        var tail=NavigationSpeechStages.Content(list[next].Maneuver,combined);
+        var tail=NavigationSpeechStages.Content(following.Maneuver,combined);
         var content=head??tail;
         if(head?.Names is {} first&&tail?.Names is {} second)
         {
             int start=first.Prefix.Length+first.First.Length+(first.Bridge?.Length??0)+(first.Second?.Length??0);
             if(second.Prefix.Length>=start)
             {
-                string generic=NavigationSpeechStages.Content(list[next].Maneuver,first.GenericText)?.Names?.GenericText??first.GenericText;
+                string generic=NavigationSpeechStages.Content(following.Maneuver,first.GenericText)?.Names?.GenericText??first.GenericText;
                 content=new(Names:first with
                 {
                     Suffix="",GenericText=generic,

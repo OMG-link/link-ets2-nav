@@ -1,4 +1,5 @@
 using System.Numerics;
+using LinkEts2Nav.Map;
 namespace LinkEts2Nav.Core;
 
 public enum LaneMergeKind { Ramp, LaneReduction, Uncertain }
@@ -22,21 +23,50 @@ public sealed record LaneMergeObservation(string Id,ulong PrefabUid,ulong? Endin
 /// <summary>Native continuity proves a reduction; the shared source window classifies its history.</summary>
 public sealed class LaneMergeDetector
 {
-    private IReadOnlyList<RouteEdge>? indexed;
-    private IReadOnlyList<Model> models=[];
+    private IReadOnlyList<RouteEdge>? sourceEdges;
+    private NativeLaneGraph? sourceGraph;
+    private NativeLaneGraph? indexed;
+    private Func<ulong,MapQueryIssue>? sourceQuery;
+    private LaneMergeOriginClassifier? origins;
+    internal int OriginIndexBuildCount { get; private set; }
+    private readonly Dictionary<ulong,IReadOnlyList<Model>> models=[];
     private sealed record Model(PrefabLanePath Ending,PrefabLanePath Main,Vector3 Position,bool? Left,int Count,
         double? Parallel,LaneMergeKind Kind,string Reason,LaneMergeOriginDecision Origin,
         IReadOnlyList<int> SurvivingOrders,bool AllIncomingDie);
     public IReadOnlyList<LaneMergeObservation> Find(IReadOnlyList<RouteEdge> route,IReadOnlyList<RouteEdge> graph,
-        LaneNavigationPlan plan,Func<ulong,LinkEts2Nav.Map.MapQueryIssue>? missingConnection=null)
+        LaneNavigationPlan? plan,Func<ulong,LinkEts2Nav.Map.MapQueryIssue>? missingConnection=null,int startVisit=0,double startAlong=0,IReadOnlySet<int>? recheckVisits=null,int? endVisitExclusive=null,bool stopAtMissing=false,Func<int,bool>? excludeVisit=null)
     {
-        if(!ReferenceEquals(indexed,graph)){indexed=graph;models=Build(graph,missingConnection);}
-        var result=new List<LaneMergeObservation>();double offset=0;
-        for(int visit=0;visit<route.Count;visit++)
+        if(!ReferenceEquals(sourceEdges,graph)){sourceEdges=graph;sourceGraph=new(graph);}
+        return Find(route,sourceGraph!,plan,missingConnection,startVisit,startAlong,recheckVisits,endVisitExclusive,stopAtMissing,excludeVisit);
+    }
+
+    internal IReadOnlyList<LaneMergeObservation> Find(IReadOnlyList<RouteEdge> route,NativeLaneGraph graph,
+        LaneNavigationPlan? plan,Func<ulong,MapQueryIssue>? missingConnection=null,int startVisit=0,double startAlong=0,
+        IReadOnlySet<int>? recheckVisits=null,int? endVisitExclusive=null,bool stopAtMissing=false,Func<int,bool>? excludeVisit=null)
+    {
+        var through=graph.ThroughTraffic;
+        if(!ReferenceEquals(indexed,through)||sourceQuery!=missingConnection)
+        {
+            indexed=through;sourceQuery=missingConnection;models.Clear();origins=null;
+        }
+        var result=new List<LaneMergeObservation>();double offset=startAlong;
+        for(int visit=startVisit;visit<(endVisitExclusive??route.Count);visit++)
         {
             var edge=route[visit];
-            var selected=plan.Sections.SingleOrDefault(s=>s.SourceVisitIndex==visit)?.Path;
-            foreach(var m in models.Where(m=>edge.LanePaths.Any(p=>p.PrefabUid==m.Ending.PrefabUid
+            if(excludeVisit?.Invoke(visit)==true||recheckVisits is not null&&!recheckVisits.Contains(visit))
+            {
+                offset+=RouteGeometry.Length(edge);
+                continue;
+            }
+            int firstObservation=result.Count;
+            var selected=edge.ReferenceLane??plan?.Sections.SingleOrDefault(s=>s.SourceVisitIndex==visit)?.Path;
+            if(edge.LanePaths.FirstOrDefault() is {} local&&!models.ContainsKey(local.PrefabUid))
+            {
+                if(origins is null){origins=new(through,missingConnection);OriginIndexBuildCount++;}
+                models.Add(local.PrefabUid,Build(through.InPrefab(edge),local.PrefabUid,origins));
+            }
+            var localModels=edge.LanePaths.FirstOrDefault() is {} path?models[path.PrefabUid]:[];
+            foreach(var m in localModels.Where(m=>edge.LanePaths.Any(p=>p.PrefabUid==m.Ending.PrefabUid
                 &&(p.EntryNodeUid==m.Ending.EntryNodeUid||p.EntryNodeUid==m.Main.EntryNodeUid)&&p.ExitNodeUid==m.Ending.ExitNodeUid)))
             {
                 if(m.Kind==LaneMergeKind.LaneReduction&&(selected is null
@@ -55,6 +85,7 @@ public sealed class LaneMergeDetector
                     {SourceVisitIndex=visit,EndDistanceMeters=distance,ApproachLaneCount=ApproachCount(m),Origin=m.Origin,JunctionId="prefab:"+NativeLaneGraph.Prefab(edge),
                         SurvivingEntryOrders=m.SurvivingOrders,AllIncomingLanesDie=m.AllIncomingDie});
             }
+            if(stopAtMissing&&result.Skip(firstObservation).Any(merge=>merge.Origin?.MapIssue is MissingMapObjects))break;
             offset+=new LanePolyline(edge.Points, edge.SegmentStarts).Length;
         }
         return result.DistinctBy(m=>m.Id).OrderBy(m=>m.DistanceMeters).ToArray();
@@ -67,12 +98,12 @@ public sealed class LaneMergeDetector
     }
 
 
-    private static IReadOnlyList<Model> Build(IReadOnlyList<RouteEdge> graph,Func<ulong,LinkEts2Nav.Map.MapQueryIssue>? missingConnection)
+    private static IReadOnlyList<Model> Build(IReadOnlyList<RouteEdge> prefabEdges,ulong prefab,LaneMergeOriginClassifier origins)
     {
-        var lanes=graph.Where(edge=>!edge.ReturnsToEntry)
-            .SelectMany(edge=>edge.LanePaths.Select(path=>(Edge:edge,Path:path)))
+        var lanes=prefabEdges
+            .SelectMany(edge=>edge.LanePaths.Where(path=>path.PrefabUid==prefab).Select(path=>(Edge:edge,Path:path)))
             .DistinctBy(lane=>(lane.Path.PrefabUid,lane.Path.EntryNodeUid,lane.Path.EntryLane,lane.Path.ExitNodeUid,lane.Path.ExitLane)).ToArray();
-        var result=new List<Model>();var origins=new LaneMergeOriginClassifier(new NativeLaneGraph(graph),missingConnection);
+        var result=new List<Model>();
         var continuity=lanes.Select(lane=>lane.Path).Where(p=>p.NativeGeometry is not null).GroupBy(p=>p.PrefabUid)
             .ToDictionary(g=>g.Key,g=>LaneContinuity.Analyze(g.First().NativeGeometry!));
         foreach(var group in lanes.GroupBy(lane=>(lane.Path.PrefabUid,lane.Path.ExitNodeUid,lane.Path.ExitLane)))

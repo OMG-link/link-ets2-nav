@@ -55,6 +55,32 @@ public sealed class UnifiedRoutePlanningTests
     }
 
     [Fact]
+    public void LosingTheSdkVisitAnchorWaitsUntilTheOriginalAxisReturns()
+    {
+        var a=new RouteEdge("first",1,2,[P(0),P(300)]);
+        var b=new RouteEdge("bridge",2,3,[P(300),P(600)]);
+        var c=new RouteEdge("last",3,4,[P(600),P(900)]);
+        var initial=new RouteComponent([a],[(0,1)],4);
+        var disconnected=new RouteComponent([c],[(2,3)],4);
+        var joined=new RouteComponent([a,b,c],[(0,1),(1,2),(2,3)],4);
+        var progress=new NavigationRouteProgress();
+        AlignedNavigationFrame? Align(RouteComponent component,int visit,float position,long[] ids,long generation)
+        {
+            var reference=new RouteReferenceStructure(component);
+            var projection=reference.Project(visit,P(position))! with{PassageIds=ids};
+            var structure=new NavigationStructurePlan(component,[],[],[],reference.Starts[^1],false,double.PositiveInfinity);
+            return progress.TryAlign("s",generation,component,structure,projection.Along,true,false,projection,true);
+        }
+        var first=Align(initial,0,100,[301],1)!;
+        Assert.Equal(100,first.PlayerAlong,3);
+        Assert.Null(Align(disconnected,0,750,[303],2));
+        Assert.Null(Align(disconnected,0,780,[303],3));
+        var resumed=Align(joined,2,780,[301,302,303],4)!;
+        Assert.Equal(first.CoordinateFrame,resumed.CoordinateFrame);
+        Assert.Equal(780,resumed.PlayerAlong,3);
+    }
+
+    [Fact]
     public void CameraMapRetryReplansOnlyTheMissingWarningOnTheNextValidPosition()
     {
         var map = new TruckLib.ScsMap.Map();

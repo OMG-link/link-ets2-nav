@@ -15,6 +15,9 @@ public sealed class RouteProgressTracker
         =>Update(sessionId,route,localAlong,null);
 
     internal double Update(string sessionId,IReadOnlyList<RouteEdge> route,double localAlong,double? knownComponentOrigin)
+        => Update(sessionId,route,localAlong,knownComponentOrigin,false)!.Value;
+
+    internal double? Update(string sessionId,IReadOnlyList<RouteEdge> route,double localAlong,double? knownComponentOrigin,bool requireAnchor)
     {
         if(session!=sessionId){Reset();session=sessionId;}
         var sections=new List<(EdgeKey Key,double Start)>();double along=0;
@@ -28,7 +31,11 @@ public sealed class RouteProgressTracker
         double offset=0;
         if(knownComponentOrigin is {} origin)offset=origin;
         else if(common.Length>0)offset=previous[common[0].Key].Start-common[0].Start;
-        else if(previous.Count>0)frame++;
+        else if(previous.Count>0)
+        {
+            if(requireAnchor)return null;
+            frame++;
+        }
         previous=sections.GroupBy(s=>s.Key).ToDictionary(g=>g.Key,g=>(g.First().Start+offset,g.Count()));
         return localAlong+offset;
     }

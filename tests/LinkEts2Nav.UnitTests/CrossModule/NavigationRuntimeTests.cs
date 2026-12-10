@@ -96,11 +96,11 @@ public sealed partial class NavigationRuntimeTests
     [Trait("Group", "CrossModule")]
     [Trait("Interface", "RouteManeuverPlanning")]
     [Theory]
-    [InlineData(1200, true)]
-    [InlineData(800, true)]
-    [InlineData(799, true)]
-    [InlineData(100, true)]
-    public void UnresolvedManeuverLogsItsCauseAndAllowsTheConfirmedDestination(float distance, bool speaks)
+    [InlineData(1200)]
+    [InlineData(800)]
+    [InlineData(799)]
+    [InlineData(100)]
+    public void UnresolvedManeuverLogsItsCauseAndBlocksTheLaterDestination(float distance)
     {
         var map = new TruckLib.ScsMap.Map();
         var approach = Road.Add(map, new(0, 0, 0), new(0, 0, distance), default);
@@ -117,11 +117,12 @@ public sealed partial class NavigationRuntimeTests
             new(entry, 2100, 90), new(exit, 2000, 80), new(after.ForwardNode.Uid, 0, 0)], Now);
         var lines = new List<string>(); var runtime = new NavigationRuntime(log: lines.Add);
         var first = runtime.Process(Data(route, 0), nearby, Now);
-        Assert.Equal(speaks ? NavigationPrompts.ContinueUtterance(distance+2100).Text : null, first.LastSpoken);
+        Assert.Null(first.LastSpoken);
+        Assert.DoesNotContain(first.Upcoming,action=>action.Kind==ManeuverKind.Destination);
         Assert.Equal(distance, first.ConfirmedAheadMeters!.Value, 1);
         Assert.Single(lines,l=>l.StartsWith("Route connection resolution failed"));
         runtime.Process(Data(route, 1), nearby, Now);
-        Assert.Equal(speaks ? 1 : 0, lines.Count(l => l.StartsWith("Navigation instruction: ")));
+        Assert.DoesNotContain(lines,l=>l.StartsWith("Navigation instruction: "));
         Assert.Single(lines,l=>l.StartsWith("Route connection resolution failed"));
     }
 

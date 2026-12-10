@@ -14,6 +14,8 @@ if (args.FirstOrDefault() == "audit-camera-associations")
     return CameraAssociationAudit.Run(args[1..]);
 if (args.FirstOrDefault() == "audit-sign-associations")
     return SignAssociationAudit.Run(args[1..]);
+if (args.FirstOrDefault() == "audit-toll-stations")
+    return TollStationAudit.Run(args[1..]);
 if (args.FirstOrDefault() == "audit-traffic-signals")
     return TrafficSignalAudit.Run(args[1..]);
 if (args.FirstOrDefault() == "audit-local-merge-paths")

@@ -383,7 +383,8 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
                         &&action.EndDistanceMeters>=along.Value&&routeOrigin+(action.EntryDistanceMeters??action.DistanceMeters)>=retry-.0001)
                     .Select(action=>NavigationRouteProgress.Relative(action,along.Value)),..planned];
             }
-            var changes=SpeechActions(planned,reference,along.Value,playerAlong,stable.FirstNodeOrdinal,continuing,out var conflict);
+            var passageIds=projection?.PassageIds??sdkPassages.Update(route,VisitAt(reference,along.Value),stable);
+            var changes=SpeechActions(planned,reference,along.Value,playerAlong,stable.FirstNodeOrdinal,passageIds,continuing,out var conflict);
             var spans=structure.UnresolvedSpans.Select(span=>span with
                 {StartMeters=routeOrigin+span.StartMeters,EndMeters=routeOrigin+span.EndMeters}).ToList();
             if(conflict is not null)spans.Add(conflict);
@@ -589,7 +590,7 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
     }
 
     private IReadOnlyList<NavigationManeuver> SpeechActions(IReadOnlyList<NavigationManeuver> actions,
-        RouteReferenceStructure reference,double along,double playerAlong,long firstNodeOrdinal,bool continuing,
+        RouteReferenceStructure reference,double along,double playerAlong,long firstNodeOrdinal,IReadOnlyList<long> passageIds,bool continuing,
         out NavigationUnresolvedSpan? conflict)
     {
         var route=(RouteComponent)reference.Route;
@@ -600,8 +601,9 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
         foreach(var original in actions)
         {
             double entry=along+(original.EntryDistanceMeters??original.DistanceMeters);
-            long ordinal=firstNodeOrdinal+route.SourceNodeIndices[VisitAt(reference,entry)];
-            var action=original with{PlanningVisitOrdinal=ordinal};
+            int entryVisit=VisitAt(reference,entry);
+            long ordinal=firstNodeOrdinal+route.SourceNodeIndices[entryVisit];
+            var action=TollStationRoutePlanner.BindPassage(original,passageIds,entryVisit) with{PlanningVisitOrdinal=ordinal};
             double? Station(double? meters)=>meters is {} value?Math.Round(playerAlong+value,6):null;
             var evidence=action with
             {

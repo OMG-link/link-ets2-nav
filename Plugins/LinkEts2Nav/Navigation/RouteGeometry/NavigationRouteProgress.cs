@@ -105,7 +105,9 @@ internal sealed class NavigationRouteProgress
         var next=upcoming.FirstOrDefault(NavigationEventPlanner.IsNavigationAction);
         var currentRing=structure.RoundaboutRanges.SingleOrDefault(r=>
             (along>r.StartMeters||r.StartsInside&&along==r.StartMeters)&&along<r.EndMeters);
-        var currentJunction=yardApproach?null:currentRing is {} ring?"roundabout:"+ring.RingId:CurrentJunction(structure,along);
+        var currentToll=structure.TollRanges.FirstOrDefault(t=>along>=t.Range.StartMeters&&along<t.Range.EndMeters);
+        var currentJunction=yardApproach?null:currentRing is {} ring?"roundabout:"+ring.RingId:
+            currentToll?.Action?.JunctionId??CurrentJunction(structure,along);
         var lastAction=structure.Actions.LastOrDefault(NavigationEventPlanner.IsNavigationAction);
         double? lastActionEnd=lastAction?.EndDistanceMeters??(lastAction?.SdkPassageEnd is not null?lastAction.DistanceMeters:null);
         double continuationEnd=structure.ConfirmationEndAfter(lastActionEnd??along);

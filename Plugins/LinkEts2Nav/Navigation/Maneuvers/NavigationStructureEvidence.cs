@@ -17,17 +17,12 @@ internal sealed class NavigationStructureEvidence(NearbyMapSnapshot snapshot,IRe
 
     internal bool Published(MapObjectKey key)=>context.Contains(key);
     internal CompanyPlace? Company(ulong uid)=>snapshot.Companies.AtTerminal(uid);
+    private IReadOnlySet<ulong> TollStations=>snapshot.TollStations;
     internal bool SameToll(RouteEdge edge,NavigationStructureEvidence other)
-    {
-        if(ReferenceEquals(snapshot.TollGates,other.Tolls)
-            ||!ulong.TryParse(NativeLaneGraph.Prefab(edge),System.Globalization.NumberStyles.HexNumber,null,out ulong prefab))
-            return true;
-        var current=Tolls.Dependency(prefab);
-        var previous=other.Tolls.Dependency(prefab);
-        return Tolls.ForPrefab(prefab).SequenceEqual(other.Tolls.ForPrefab(prefab))
-            &&(current==previous||current is not null&&previous is not null&&current.Keys.SequenceEqual(previous.Keys));
-    }
-    private TollGateMap Tolls=>snapshot.TollGates;
+        =>ReferenceEquals(snapshot.TollStations,other.TollStations)
+            || !SpecialStructureRouteRanges.TryPrefabOwner(edge,out ulong prefab)
+            || snapshot.TollStations.Contains(prefab)==other.TollStations.Contains(prefab);
+
     internal IEnumerable<(ulong Entrance,int EntranceIndex,ulong Exit,int ExitIndex)> FerryCalls(RouteSnapshot route)
         => snapshot.Ferries?.OnRoute(route).Where(leg=>!leg.Source.Train)
             .Select(leg=>(leg.EntranceUid,leg.EntranceIndex,leg.ExitUid,leg.ExitIndex))??[];

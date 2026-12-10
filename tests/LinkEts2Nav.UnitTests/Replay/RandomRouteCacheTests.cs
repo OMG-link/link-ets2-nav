@@ -1,7 +1,10 @@
-using LinkEts2Nav.Map;
-﻿using System.Text.Json;
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using LinkEts2Nav.Map;
 using LinkEts2Nav.Runtime;
+using TruckLib.HashFs;
 
 namespace LinkEts2Nav.UnitTests;
 
@@ -9,6 +12,98 @@ namespace LinkEts2Nav.UnitTests;
 public sealed class RandomRouteCacheTests
 {
     private static readonly GameVersionHash.StrictIdentity Mount = new("1.62.3.3", GameVersionHash.DefaultMap, [new("base.scs", "A"), new("dlc.scs", "B")], []);
+
+    [Fact]
+    public void SameNamedModsWithDifferentLinkedSpeedDefinitionsRejectTheOldRouteCache()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var root = Directory.CreateTempSubdirectory("route-cache-links-");
+        string first = Path.Combine(root.FullName, "first", "limits");
+        string second = Path.Combine(root.FullName, "second", "limits");
+        string plain = Path.Combine(root.FullName, "plain", "limits");
+        string firstLink = Path.Combine(first, "def"), secondLink = Path.Combine(second, "def");
+        string nestedLink = Path.Combine(firstLink, "nested");
+        const string resource = "/def/country/sample/speed_limits.sii";
+        try
+        {
+            string archive = Path.Combine(root.FullName, "base.scs");
+            new HashFsV1Writer().Save(archive);
+            string firstTarget = WriteDefinition(Path.Combine(root.FullName, "seventy"), 70);
+            string secondTarget = WriteDefinition(Path.Combine(root.FullName, "ninety"), 90);
+            WriteDefinition(Path.Combine(plain, "def"), 70);
+            CreateDirectoryLink(firstLink, firstTarget);
+            CreateDirectoryLink(secondLink, secondTarget);
+            CreateDirectoryLink(nestedLink, secondTarget);
+
+            GameVersionHash.StrictIdentity Identify(string mod, int speed, bool linked)
+            {
+                using var mount = OfficialArchiveMount.FromGameLog(root.FullName,
+                    [$"[fs] device {archive} mounted to scs pool.", $"[fs] device {mod} mounted to mod pool."]);
+                using var data = GameDataManager.FromMountedArchives(mount);
+                Assert.Contains($"limit[]: {speed}", Encoding.UTF8.GetString(data.GetResource(resource).Span));
+                if (linked) Assert.False(data.FileExists("/def/nested/country/sample/speed_limits.sii"));
+                return data.GetStrictIdentity(token);
+            }
+
+            var seventy = Identify(first, 70, linked: true);
+            var ninety = Identify(second, 90, linked: true);
+            Assert.Equal(seventy.Sha256, Identify(plain, 70, linked: false).Sha256);
+            Assert.NotEqual(seventy.Sha256, ninety.Sha256);
+
+            string path = Path.Combine(root.FullName, "routes.json");
+            var route = new RandomRouteInput(1, 1, false, true, [new(1, 100, 10), new(2, 0, 0)],
+                [new(3, 1, 2, "road", 0, 0, 1, 1, 100, null, true, 0, 0, null)],
+                [new(0, .5, 0, 2, TimeSpan.TicksPerSecond, 0, 0, 50, .5, 12, 50)]);
+            RandomRouteCache.Write(path, seventy, 17001, [route], token);
+            Assert.Equal(route.Key, Assert.Single(RandomRouteCache.Read(path, seventy, 1, token).Routes).Key);
+            Assert.Throws<InvalidDataException>(() => RandomRouteCache.Read(path, ninety, 1, token));
+        }
+        finally
+        {
+            foreach (string link in new[] { nestedLink, firstLink, secondLink })
+                if (Directory.Exists(link)) Directory.Delete(link);
+            root.Delete(recursive: true);
+        }
+
+        static string WriteDefinition(string target, int speed)
+        {
+            string directory = Path.Combine(target, "country", "sample");
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, "speed_limits.sii"), $$"""
+                SiiNunit
+                {
+                  country_speed_limit : .sample.truck {
+                    vehicle_speed_class: truck
+                    lane_speed_class[]: local_road
+                    limit[]: {{speed}}
+                    urban_limit[]: 50
+                  }
+                }
+                """);
+            return target;
+        }
+    }
+
+    private static void CreateDirectoryLink(string link, string target)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(link)!);
+        if (!OperatingSystem.IsWindows())
+        {
+            Directory.CreateSymbolicLink(link, target);
+            return;
+        }
+
+        static string Quote(string path) => "'" + path.Replace("'", "''", StringComparison.Ordinal) + "'";
+        string command = $"$ErrorActionPreference = 'Stop'; New-Item -ItemType Junction -Path {Quote(link)} -Target {Quote(target)} | Out-Null";
+        var start = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true };
+        start.ArgumentList.Add("-NoProfile");
+        start.ArgumentList.Add("-NonInteractive");
+        start.ArgumentList.Add("-EncodedCommand");
+        start.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(command)));
+        using var process = Process.Start(start)!;
+        process.WaitForExit();
+        Assert.Equal(0, process.ExitCode);
+    }
 
     [Fact]
     public void CachePreservesDuplicateSamplesInOrderAndRejectsIncompatibleData()

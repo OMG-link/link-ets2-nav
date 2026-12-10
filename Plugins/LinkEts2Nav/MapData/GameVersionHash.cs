@@ -113,7 +113,7 @@ internal static class GameVersionHash
             path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
             string name = Path.GetFileName(path);
             if (!canBeDirectory || !Directory.Exists(path)) return new(name, Convert.ToHexString(ReadFile(path)));
-            var files = Directory.EnumerateFiles(path, "*", new EnumerationOptions
+            var ordinaryFiles = Directory.EnumerateFiles(path, "*", new EnumerationOptions
             {
                 RecurseSubdirectories = true,
                 AttributesToSkip = FileAttributes.ReparsePoint
@@ -121,7 +121,17 @@ internal static class GameVersionHash
             {
                 token.ThrowIfCancellationRequested();
                 return (Physical: file, Relative: GameResourceStore.Key(Path.GetRelativePath(path, file))[1..]);
-            }).OrderBy(file => file.Relative, StringComparer.Ordinal).ToArray();
+            });
+            // The overlay starts at def itself, which may be a junction even though nested links are skipped.
+            var files = GameDefinitionFileSystem.DefinitionFiles(path)
+                .Select(file => (Physical: file.PhysicalPath, Relative: file.VirtualPath[1..]))
+                .Concat(ordinaryFiles)
+                .DistinctBy(file =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    return file.Relative;
+                }, StringComparer.Ordinal)
+                .OrderBy(file => file.Relative, StringComparer.Ordinal).ToArray();
             return new(name, Convert.ToHexString(Digest("directory-content", writer =>
             {
                 writer.Write(files.Length);

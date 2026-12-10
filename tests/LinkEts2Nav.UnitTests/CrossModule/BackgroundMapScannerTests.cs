@@ -72,7 +72,7 @@ public sealed partial class BackgroundMapScannerTests
             Assert.True(snapshot.IsScanning);
             var engine = new CameraWarningEngine();
             var now = DateTimeOffset.UtcNow;
-            Assert.Single(engine.Update(new("session", "", false, true, now,
+            Assert.Single(engine.Update(new("session", false, true, now,
                 [new("first", CameraApproach.UnavoidableAhead, 499, 499)]), now));
             Assert.Same(first.Map, scanner.AdoptReady().Map?.Map);
         }

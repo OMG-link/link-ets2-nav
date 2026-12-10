@@ -55,7 +55,7 @@ public sealed partial class MainLoopMapPublicationTests
         var nearby=new NearbyMapSnapshot(new(),[],[],[]);int reads=0;
         await using var scanner=new BackgroundMapScanner(_=>new Backend((_,_)=>Interlocked.Increment(ref reads)==1?nearby:throw new IOException("route file unavailable")));
         var route=RouteSnapshot.Parse([new(10,100,0),new(20,0,0)],DateTimeOffset.UtcNow);
-        scanner.Request(new("r","s","",[],Vector3.Zero){Route=route},DateTimeOffset.UtcNow);
+        scanner.Request(new("r","s","",[],Vector3.Zero){Route=NavigationRouteState.Empty.Accept(route)},DateTimeOffset.UtcNow);
         await Wait(()=>scanner.Capture().Error is not null);
         var adopted=scanner.AdoptReady();Assert.Same(nearby.Map,adopted.Map!.Map);Assert.Contains("route file unavailable",adopted.Error);
     }

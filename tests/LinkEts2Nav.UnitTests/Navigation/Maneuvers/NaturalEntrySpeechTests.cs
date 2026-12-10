@@ -10,7 +10,7 @@ public sealed class NaturalEntrySpeechTests
     {
         var merge=new NavigationManeuver("natural",ManeuverKind.Merge,1000,"in","out")
             {EndDistanceMeters=1050,JunctionKind=NavigationJunctionKind.Ramp};
-        var plan=new NavigationEventPlanner().Build("s","r",DateTimeOffset.UtcNow,0,[merge],true,false,false,new());
+        var plan=new NavigationEventPlanner().Build("s",DateTimeOffset.UtcNow,0,[merge],true,false,false,new());
         Assert.Single(plan.Sequences);
         foreach(int stage in new[]{1000,500,200,100})
             Assert.Contains(plan.Triggers,t=>t.AlongMeters==1000-stage

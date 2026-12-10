@@ -38,7 +38,7 @@ public sealed class ComponentMainPassageAssistTests
     {
         var target=new NavigationManeuver("target",targetKind,150,"in","out")
             {JunctionId="target",JunctionKind=NavigationJunctionKind.Ordinary,EndDistanceMeters=180};
-        return new NavigationEventPlanner().Build("session","route",DateTimeOffset.Parse("2026-11-16T00:00:00Z"),
+        return new NavigationEventPlanner().Build("session",DateTimeOffset.Parse("2026-11-16T00:00:00Z"),
             0,[straight,target],true,false,false,new());
     }
     [Fact]

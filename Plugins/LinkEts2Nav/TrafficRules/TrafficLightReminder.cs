@@ -42,13 +42,13 @@ public sealed class TrafficSignalBinder
         throughTraffic = null;
     }
 
-    public TrafficSignalSelection? Match(GameDataSnapshot game,NearbyMapSnapshot nearby,NavigationDiagnostic navigation,out string reason)
+    public TrafficSignalSelection? Match(GameDataSnapshot game,NearbyMapSnapshot nearby,NavigationDiagnostic navigation,RouteAvailability availability,out string reason)
     {
         reason="Waiting for a unique controlled lane before the stop line";
         if(game.Vehicle is not {} vehicle)return null;
         var position=new Vector3((float)vehicle.X,(float)vehicle.Y,(float)vehicle.Z);
-        bool routed=game.RouteAvailability==RouteAvailability.Available;
-        if(!routed&&game.RouteAvailability!=RouteAvailability.None){reason="Route state is ambiguous";return null;}
+        bool routed=availability==RouteAvailability.Available;
+        if(!routed&&availability!=RouteAvailability.None){reason="Route state is ambiguous";return null;}
         if(!routed)PrepareUnroutedApproach(nearby);
         var selected=routed?navigation.ReferenceLanes?.Select(s=>s.Path).ToArray()??[]:
             throughTraffic!.Edges.SelectMany(p=>p.LanePaths).ToArray();
@@ -66,7 +66,7 @@ public sealed class TrafficSignalBinder
         {reason="The stop line has an ambiguous signal group";return null;}
         if(!routed)
         {
-            var approach=paths!.GetPath(position,vehicle.ForwardDirection,game.Route,RouteAvailability.None);
+            var approach=paths!.CurrentRoad(position,vehicle.ForwardDirection);
             if(!approach.Any(e=>e.EndNodeUid==closest.Path.EntryNodeUid))
             {reason="Without a route, the junction has not been established as unavoidable";return null;}
             var alternatives=throughTraffic!.From(closest.Path.EntryNodeUid).SelectMany(p=>p.LanePaths).ToArray();
@@ -203,14 +203,14 @@ public sealed class TrafficLightReminderRuntime
         this.guidance=guidance;enabled=options.Enabled;
         if(enabled)guidance.PrepareNotification(Source, Cue);
     }
-    public TrafficLightDiagnostic Process(GameDataSnapshot data,NearbyMapSnapshot map,NavigationDiagnostic navigation,DateTimeOffset now)
+    public TrafficLightDiagnostic Process(GameDataSnapshot data,NearbyMapSnapshot map,NavigationDiagnostic navigation,NavigationRouteState route,DateTimeOffset now)
     {
         if(!enabled)return new("Experimental reminder disabled");
         if(guidance.IsJourneyEndFrame(data))return new("The journey ended in this sample");
         string reason="Waiting for vehicle and signal group data";
         var selected=GuidanceCoordinator.IsPositionUsable(data,now)
-            &&(data.RouteAvailability!=RouteAvailability.Available||navigation.ReferenceLanes is not null)
-            ?binder.Match(data,map,navigation,out reason):null;
+            &&(route.Availability!=RouteAvailability.Available||navigation.ReferenceLanes is not null)
+            ?binder.Match(data,map,navigation,route.Availability,out reason):null;
         var decision=policy.Update(data,selected,now,reason);
         if(decision.NoticeId is {} id)guidance.Notify(Source, data.SessionId, new(id, Cue.Text) { Content = Cue.Content });
         return decision.Diagnostic;

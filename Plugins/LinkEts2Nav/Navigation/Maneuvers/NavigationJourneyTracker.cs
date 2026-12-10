@@ -24,13 +24,13 @@ public sealed class NavigationJourneyTracker
         EnsureSession(data.SessionId);
         if(!data.IsVehicleUsable||data.Vehicle is not {SdkActive:true,Paused:false,IsFinite:true,SpeedMetersPerSecond:>=-.1} vehicle
             ||now<vehicle.ReceivedAt||now-vehicle.ReceivedAt>TimeSpan.FromSeconds(2))return Empty;
-        if(data.RouteAvailability==RouteAvailability.None&&vehicle.NavigationDistanceRemainingMeters==0&&navigating)
+        if(route.Availability==RouteAvailability.None&&vehicle.NavigationDistanceRemainingMeters==0&&navigating)
         {
             navigating=false;previousContinuity=null;
             return new(Notice(NavigationJourneyNoticeKind.End),Ended:true);
         }
-        if(data.RouteAvailability!=RouteAvailability.Available||vehicle.NavigationDistanceRemainingMeters<=0||data.Route.Nodes.Count==0
-            ||now<data.Route.ReceivedAt||now-data.Route.ReceivedAt>TimeSpan.FromSeconds(3))return Empty;
+        if(route.CurrentNode is null||vehicle.NavigationDistanceRemainingMeters<=0
+            ||now<route.LatestSampleAt||now-route.LatestSampleAt>TimeSpan.FromSeconds(3))return Empty;
         if(!navigating)
         {
             navigating=true;journey++;notification=0;previousContinuity=route.ContinuityGeneration;

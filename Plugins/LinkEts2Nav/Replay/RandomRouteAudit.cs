@@ -239,9 +239,9 @@ internal static class RandomRouteAudit
                 origin = receipt.Origin.ToString(), unavailableReason = receipt.UnavailableReason?.ToString() });
         });
         var guidance = speech.Guidance;
-        guidance.JourneyEstimateProvider = data =>
+        guidance.JourneyEstimateProvider = stableRoute =>
         {
-            if (!sampleStates) return estimator.Estimate(data.Route);
+            if (!sampleStates) return estimator.Estimate(stableRoute);
             double driving = current!.Remaining / sdkScale;
             double transportTime = 0;
             foreach (var step in input.Steps.Skip(current.Visit + (current.Arrival ? 1 : 0)).Where(step => step.Transport is not null))
@@ -310,11 +310,11 @@ internal static class RandomRouteAudit
                 }
                 speech.FinishBatch();
                 var nav = runtime.ProcessFrame(data, map, now).Navigation!;
-                signals.Process(data, map, nav, now);
+                signals.Process(data, map, nav, guidance.CurrentRoute, now);
                 guidance.Tick(data, now);
                 speech.FinishBatch();
                 if (lamps.Length != 0 && frame.Signal is null && !frame.Arrival
-                    && binder.Match(data with { TrafficSignals = new(now, lamps) }, map, nav, out _) is {} stop
+                    && binder.Match(data with { TrafficSignals = new(now, lamps) }, map, nav, guidance.CurrentRoute.Availability, out _) is {} stop
                     && stoppedAt.Add(stop.Control.Id))
                 {
                     for (int tenth = 1; tenth <= 15; tenth++)
@@ -326,7 +326,7 @@ internal static class RandomRouteAudit
                             TrafficSignals = new(waiting, lamps.Select(lamp => lamp with { PhaseRemaining = 2 - tenth / 10f }).ToArray())
                         };
                         guidance.Observe(stopped, waiting);
-                        signals.Process(stopped, map, nav, waiting);
+                        signals.Process(stopped, map, nav, guidance.CurrentRoute, waiting);
                         guidance.Tick(stopped, waiting);
                         speech.FinishBatch();
                     }

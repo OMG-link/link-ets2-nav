@@ -23,7 +23,28 @@ public sealed partial class WarningPipelineTests
             verified, "/model/test_camera.pmd", "speedcam.test");
 
     private static NearbyMapSnapshot Nearby(GameMap map, params CameraObservation[] cameras) =>
-        new(map, cameras, [], []);
+        new(map,cameras,[],[]){CameraProjections=CameraProjections(map,cameras)};
+
+    private static CameraProjectionIndex CameraProjections(GameMap map,IReadOnlyList<CameraObservation> cameras)
+    {
+        var index=new CameraProjectionIndex();
+        using var paths=new RoadPathSource(map);
+        foreach(var edge in paths.GetNavigationGraph())
+        {
+            var events=new List<CameraPassageEvent>();
+            foreach(var camera in cameras.Where(camera=>camera.DirectionVerified))
+            {
+                if(RouteGeometry.ProjectOnEdge(edge,camera.MonitoredPosition) is not {} station)continue;
+                var tangent=edge.Points[station.Segment+1]-edge.Points[station.Segment];
+                var position=Vector3.Lerp(edge.Points[station.Segment],edge.Points[station.Segment+1],(float)station.Fraction);
+                if(Vector3.Distance(position,camera.MonitoredPosition)>.1f||Vector3.Dot(tangent,camera.TravelDirection)<=0)continue;
+                var hit=new CameraCrossing(position,station.Along,station.Segment,station.Fraction);
+                events.Add(new(camera,hit,CameraActionPoint.AtEntry(hit)));
+            }
+            index.Add(new(edge,events));
+        }
+        return index;
+    }
 
     private static VehicleSnapshot Vehicle(double x = 50, DateTimeOffset? received = null) =>
         new(x, 0, 0, .75, 20, 1000, true, false, 100, received ?? Now);
@@ -50,7 +71,7 @@ public sealed partial class WarningPipelineTests
         var map = new GameMap();
         var road = AddRoad(map, Point(0), Point(500));
         var planner = new PlanProbe();
-        var result = new WarningPipeline(planner).Process(Data(Route(road), vehicle), Nearby(map, Camera()), Now);
+        var result = new NavigationRuntime(warnings:new(planner)).ProcessFrame(Data(Route(road), vehicle), Nearby(map, Camera()), Now);
         Assert.True(planner.Cleared);
         Assert.False(planner.Updated);
         Assert.Null(result.LastWarning);

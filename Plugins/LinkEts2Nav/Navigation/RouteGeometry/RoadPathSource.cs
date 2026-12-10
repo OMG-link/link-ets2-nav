@@ -150,14 +150,6 @@ public sealed class RoadPathSource:IDisposable
         if (!links.TryAdd(key, road)) ambiguous.Add(key);
     }
 
-    public IReadOnlyList<RouteEdge> GetPath(Vector3 position, Vector3 heading, RouteSnapshot route,
-        RouteAvailability availability,int currentNodeIndex=0)
-    {
-        if (availability == RouteAvailability.None) return CurrentRoad(position, heading);
-        if (availability != RouteAvailability.Available) return [];
-        return MatchRoutePosition(position, heading, route, currentNodeIndex).Path;
-    }
-
     /// <summary>Finds one live SDK route component and the player's coordinate on its published geometry.</summary>
     public (RouteComponent Path, double? AlongMeters) MatchRoutePosition(
         Vector3 position, Vector3 heading, RouteSnapshot route, int currentNodeIndex = 0)
@@ -227,56 +219,6 @@ public sealed class RoadPathSource:IDisposable
             .SelectMany(r => (CanUse(r,true)?new[]{Orient(r,r.Node.Uid)}:Array.Empty<RouteEdge>())
                 .Concat(CanUse(r,false)?new[]{Orient(r,r.ForwardNode.Uid)}:Array.Empty<RouteEdge>()))
             .Concat(junctionLinks.Values).ToArray();
-    /// <summary>
-    /// Road distance is available only within one continuous route chunk. Across an unknown
-    /// prefab, fallback is allowed only when both positions independently match a unique
-    /// directed road on the ordered game route and the camera chunk is strictly later.
-    /// </summary>
-    public CameraCandidate MatchCamera(Vector3 position, Vector3 heading, MonitoredCamera camera,
-        RouteSnapshot route, RouteAvailability availability)
-    {
-        var direct = Vector3.Distance(position, camera.MonitoringPosition);
-        CameraCandidate Unknown(string reason = "Position or heading projection is ambiguous") => new(camera.Id, CameraApproach.Unknown, direct) { MatchFailure = reason };
-        if (availability == RouteAvailability.None)
-        {
-            var path = CurrentRoad(position, heading);
-            return IsPositionOnPath(camera.MonitoringPosition, path)
-                ? matcher.Match(position, heading, camera, path, false)
-                : Unknown("No active route: the monitoring point is outside the unique unavoidable connection chain, which may branch");
-        }
-        if (availability != RouteAvailability.Available) return Unknown();
-        var chunks = GetRouteComponents(route);
-        var playerMatch = MatchRouteVisit(position, heading, route);
-        if (playerMatch.AlongMeters is not { } playerAlong)
-            return Unknown("The vehicle did not match a unique route road or junction");
-        var playerIndex = Enumerable.Range(0, chunks.Count).Single(i => ReferenceEquals(chunks[i], playerMatch.Path));
-        var cameraChunks = chunks.Select((path, index) => (Path: path, Index: index))
-            .Where(p => IsPositionOnPath(camera.MonitoringPosition, p.Path))
-            .Select(p => (p.Index, Along: matcher.LocateVisit(camera.MonitoringPosition, camera.TravelDirection, p.Path) is { } visit
-                ? RouteGeometry.ProjectStation(p.Path, visit, camera.MonitoringPosition) : null))
-            .Where(p => p.Along.HasValue).ToArray();
-        if (cameraChunks.Length != 1) return Unknown($"The monitoring point did not match a unique route direction ({cameraChunks.Length} matches)");
-        var monitor = cameraChunks[0];
-        if (playerIndex == monitor.Index)
-        {
-            double distance = monitor.Along!.Value - playerAlong;
-            return new(camera.Id, distance > 0 ? CameraApproach.RouteAhead : CameraApproach.Behind, direct, distance);
-        }
-        if (monitor.Index < playerIndex) return new(camera.Id, CameraApproach.Behind, direct);
-        // The route can visit a physically nearby camera only after a long detour.
-        // Unknown gaps do not erase the length of all the already known road pieces.
-        double lowerBound = Math.Max(0, playerMatch.Path.Sum(RouteGeometry.Length) - playerAlong);
-        for (int i = playerIndex + 1; i <= monitor.Index; i++)
-        {
-            lowerBound += Vector3.Distance(chunks[i - 1][^1].Points[^1], chunks[i][0].Points[0]);
-            lowerBound += i == monitor.Index
-                ? monitor.Along!.Value
-                : chunks[i].Sum(RouteGeometry.Length);
-        }
-        return new(camera.Id, CameraApproach.RouteAhead, direct)
-        { RouteDistanceLowerBoundMeters = lowerBound };
-    }
-
     /// <summary>Build topology once per directed UID sequence. Position only selects a cached component.</summary>
     public IReadOnlyList<RouteComponent> GetRouteComponents(RouteSnapshot route) => GetRouteComponents(route,0);
 
@@ -669,7 +611,7 @@ public sealed class RoadPathSource:IDisposable
             || matcher.ProjectDistance(position, -tangent, [sampled]).HasValue;
     }
 
-    private IReadOnlyList<RouteEdge> CurrentRoad(Vector3 position, Vector3 heading)
+    internal IReadOnlyList<RouteEdge> CurrentRoad(Vector3 position, Vector3 heading)
     {
         if(routeOperationKey is not null)
         {

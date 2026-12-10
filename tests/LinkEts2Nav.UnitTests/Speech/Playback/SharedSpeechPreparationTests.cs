@@ -120,7 +120,7 @@ public sealed partial class SharedSpeechPreparationTests : IDisposable
                 RouteAvailability=RouteAvailability.Available};
             guidance.BeginFrame();
             guidance.Observe(frame,SampleTime,processJourney:false);
-            guidance.Publish(TurnPlan(trigger,10) with {RouteRevision=frame.Route.Revision});
+            guidance.Publish(TurnPlan(trigger,10));
             guidance.Tick(frame,SampleTime);
         }
 
@@ -200,12 +200,12 @@ public sealed partial class SharedSpeechPreparationTests : IDisposable
             {JunctionId="turn",EndDistanceMeters=108}];
         if(combined)actions=[..actions,new("destination",ManeuverKind.Destination,116,"b","c")
             {JunctionId="destination",EndDistanceMeters=146}];
-        var plan=new NavigationEventPlanner().Build("session","route",SampleTime,0,actions,true,false,false,new());
+        var plan=new NavigationEventPlanner().Build("session",SampleTime,0,actions,true,false,false,new());
         var cue=Assert.Single(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Execution&&t.Id.StartsWith("turn@",StringComparison.Ordinal));
         Assert.Equal(combined?TurnThenDestination:Turn,cue.Text);
         return cue with{Id="execute",EventId="turn",AlongMeters=10,Window=null,Priority=0};
     }
-    private static GuidanceSourcePlan TurnPlan(SpeechTrigger trigger,double along) => new("navigation","session","route",along,true,SampleTime,
+    private static GuidanceSourcePlan TurnPlan(SpeechTrigger trigger,double along) => new("navigation","session",along,true,SampleTime,
         [new("turn",new RouteSpeechEnd(30),[new("turn",15,"turn")],[trigger])]);
 
     [Trait("Group", "GuidancePlayback")]

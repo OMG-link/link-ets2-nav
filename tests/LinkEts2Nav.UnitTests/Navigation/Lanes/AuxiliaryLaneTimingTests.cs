@@ -38,7 +38,7 @@ public sealed class AuxiliaryLaneTimingTests
         const double end=1200;var interval=new LaneActionInterval(700,end);
         var action=new NavigationManeuver("ramp",ManeuverKind.MergeLeft,AuxiliaryLaneTiming.ActionPoint(interval),"in","out")
             {EndDistanceMeters=end,ApproachInterval=interval};
-        var plan=new NavigationEventPlanner().Build("s","r",DateTimeOffset.UtcNow,0,[action],true,false,false,new SpeechTriggerScheduler(),"f");
+        var plan=new NavigationEventPlanner().Build("s",DateTimeOffset.UtcNow,0,[action],true,false,false,new SpeechTriggerScheduler(),"f");
         Assert.Equal(1000,Assert.Single(plan.Events).AlongMeters);
         Assert.Equal(end,Assert.Single(plan.Sequences).EndAlongMeters);
         Assert.Contains(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Advance&&t.AlongMeters==500);

@@ -112,13 +112,13 @@ public sealed class JunctionExitSideMapDependencyTests
         var timeline=new GuidanceTimeline();
         var planner=new NavigationEventPlanner();
         var now=DateTimeOffset.UnixEpoch;
-        timeline.Publish(planner.Build("s","r",now,0,[merge,destination],true,false,false,scheduler,"road",
+        timeline.Publish(planner.Build("s",now,0,[merge,destination],true,false,false,scheduler,"road",
             unresolvedSpans:pending.Unresolved,confirmedRouteEndAlong:400,routeEndKnown:true));
         Assert.Empty(timeline.Sources.Single().Triggers);
         var silentSeries=Assert.Single(timeline.Sources.Single().Sequences);
         Assert.Equal(100,silentSeries.EndAlongMeters!.Value,5);
 
-        var published=planner.Build("s","r",now,0,[..ready.Actions,destination],true,false,false,scheduler,"road",
+        var published=planner.Build("s",now,0,[..ready.Actions,destination],true,false,false,scheduler,"road",
             confirmedRouteEndAlong:400,routeEndKnown:true);
         timeline.Publish(published);
         Assert.Same(silentSeries,Assert.Single(published.Sequences,sequence=>sequence.Id==silentSeries.Id));

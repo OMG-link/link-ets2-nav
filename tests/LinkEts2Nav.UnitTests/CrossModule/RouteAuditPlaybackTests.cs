@@ -100,7 +100,7 @@ public sealed class RouteAuditPlaybackTests
         var first = Sequence("first", "turn then straight", 0, helperFirst ? 10 : 0);
         var helper = Sequence("helper", "straight", 0, helperFirst ? 0 : 10);
         var future = Sequence("future", "later", 800, 5);
-        audit.Guidance.Publish(new("route","session","revision",0,true,Now,[first,helper,future]));
+        audit.Guidance.Publish(new("route","session",0,true,Now,[first,helper,future]));
         audit.Guidance.Tick(Frame, Now);
         audit.FinishBatch();
 

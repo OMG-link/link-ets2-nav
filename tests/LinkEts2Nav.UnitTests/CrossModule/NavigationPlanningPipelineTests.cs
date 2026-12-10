@@ -20,7 +20,7 @@ public sealed partial class NavigationPlanningPipelineTests
         var vehicle = new VehicleSnapshot(0, 0, 0, 0, 10, 1, true, false, 1, Now);
         var frame = new GameDataSnapshot(vehicle, RouteSnapshot.Parse([], Now), RouteAvailability.None, "session", true);
         GuidanceSourcePlan Plan(params NavigationManeuver[] actions) =>
-            planner.Build(frame.SessionId, frame.Route.Revision, Now, 0, actions, true, false, false,
+            planner.Build(frame.SessionId, Now, 0, actions, true, false, false,
                 guidance.Scheduler, coordinateFrame: "frame");
 
         guidance.Publish(Plan(target));
@@ -66,7 +66,7 @@ public sealed partial class NavigationPlanningPipelineTests
         var vehicle = new VehicleSnapshot(0, 0, 0, 0, 10, 1, true, false, 1, Now);
         var frame = new GameDataSnapshot(vehicle, RouteSnapshot.Parse([], Now), RouteAvailability.None, "session", true);
         GuidanceSourcePlan Plan(double along, params NavigationManeuver[] barriers) =>
-            planner.Build(frame.SessionId, frame.Route.Revision, Now, along,
+            planner.Build(frame.SessionId, Now, along,
                 [target with { DistanceMeters = 500 - along, EndDistanceMeters = 540 - along }],
                 true, false, false, guidance.Scheduler, coordinateFrame: "frame", passageConstraints: barriers);
 

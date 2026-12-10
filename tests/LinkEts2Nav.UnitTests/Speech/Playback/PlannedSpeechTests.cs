@@ -12,7 +12,7 @@ public sealed class PlannedSpeechTests : IDisposable
     public PlannedSpeechTests() => Directory.CreateDirectory(directory);
     public void Dispose() => Directory.Delete(directory, recursive: true);
     private string File(string name) { string path = Path.Combine(directory, name + ".wav"); System.IO.File.WriteAllBytes(path, [1]); return path; }
-    private static WarningSnapshot Snapshot(bool active = true) => new("session", "route", true, active, Now, []);
+    private static WarningSnapshot Snapshot(bool active = true) => new("session", true, active, Now, []);
     private static PlannedCameraWarning Plan(double stage, double distance, string camera = "camera") =>
         new(camera, stage, distance, WarningDistanceKind.Road, Math.Max(0, distance - stage));
 

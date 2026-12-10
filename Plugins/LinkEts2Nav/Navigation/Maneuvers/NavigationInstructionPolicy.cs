@@ -53,7 +53,7 @@ public sealed class NavigationInstructionPolicy
         var shared=maneuvers.FirstOrDefault(m=>positions.ContainsKey(m.Id));
         if(shared is not null)playerAlong=positions[shared.Id]-shared.DistanceMeters;
         foreach(var m in maneuvers)positions.TryAdd(m.Id,playerAlong+m.DistanceMeters);
-        var plan=planner.Build(sessionId,"standalone",observedAt,playerAlong,maneuvers,true,false,continuation,scheduler,
+        var plan=planner.Build(sessionId,observedAt,playerAlong,maneuvers,true,false,continuation,scheduler,
             initialBoundaryAlong:playerAlong+initialBoundaryDistanceMeters,
             confirmedContinuationEndAlong:playerAlong+confirmedContinuationDistanceMeters);
         // Read supersession from the common ledger instead of maintaining a

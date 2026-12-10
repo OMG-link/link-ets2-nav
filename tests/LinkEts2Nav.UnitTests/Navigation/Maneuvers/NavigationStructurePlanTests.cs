@@ -34,10 +34,10 @@ public sealed partial class NavigationStructurePlanTests
     {
         var planner=new NavigationEventPlanner();var scheduler=new SpeechTriggerScheduler();
         NavigationManeuver M(double distance)=>new("same-junction",ManeuverKind.TurnLeft,distance,"in","out"){EndDistanceMeters=distance+30};
-        var initial=planner.Build("session","route",Now,0,[M(100),M(500)],true,false,false,scheduler,"frame");
+        var initial=planner.Build("session",Now,0,[M(100),M(500)],true,false,false,scheduler,"frame");
         Assert.Equal(2,initial.Sequences.Count);
         var second=initial.Events.MaxBy(e=>e.AlongMeters)!;
-        var trimmed=planner.Build("session","trimmed",Now,200,[M(300)],true,false,false,scheduler,"frame");
+        var trimmed=planner.Build("session",Now,200,[M(300)],true,false,false,scheduler,"frame");
         Assert.Contains(trimmed.Events,e=>e.Id==second.Id&&e.AlongMeters==500);
     }
 
@@ -47,8 +47,8 @@ public sealed partial class NavigationStructurePlanTests
     {
         var planner=new NavigationEventPlanner();var scheduler=new SpeechTriggerScheduler();
         NavigationManeuver M(string id,double along)=>new(id,ManeuverKind.TurnLeft,along,"in","out"){EndDistanceMeters=along+40};
-        planner.Build("session","route",Now,0,[M("first",1000),M("second",2000)],true,false,false,scheduler,"frame");
-        var refined=planner.Build("session","route",Now,900,[M("first",40),M("second",1040)],true,false,false,scheduler,"frame");
+        planner.Build("session",Now,0,[M("first",1000),M("second",2000)],true,false,false,scheduler,"frame");
+        var refined=planner.Build("session",Now,900,[M("first",40),M("second",1040)],true,false,false,scheduler,"frame");
         var second=Assert.Single(refined.Triggers,t=>t.Id.StartsWith("second")&&t.Kind==SpeechTriggerKind.Overview);
         Assert.Equal(980,second.AlongMeters);
     }

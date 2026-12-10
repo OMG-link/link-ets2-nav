@@ -33,7 +33,7 @@ public sealed class LateWarningTests : IDisposable
         await using var announcer = new PlannedSpeechAnnouncer(synth, played.Add, preGenerated: preloaded);
         var engine = new CameraWarningEngine();
         var now = DateTimeOffset.UtcNow;
-        WarningSnapshot Snapshot(CameraApproach approach) => new("session", "", false, true, now,
+        WarningSnapshot Snapshot(CameraApproach approach) => new("session", false, true, now,
             [new CameraCandidate("camera", approach, 145, 150)]);
         Assert.Empty(engine.Update(Snapshot(CameraApproach.Unknown), now));
         var warning = Assert.Single(engine.Update(Snapshot(CameraApproach.UnavoidableAhead), now));
@@ -68,7 +68,7 @@ public sealed class LateWarningTests : IDisposable
         var camera = new MonitoredCamera("camera", new(0,0,700), Vector3.UnitZ);
         foreach (float z in new[] { 229f, 234f, 238f, 239f, 240f, 241f, 246f })
         {
-            var match = source.MatchCamera(new(3.5f,0,z), Vector3.UnitZ, camera, none, RouteAvailability.None);
+            var match = new DirectedPathMatcher().Match(new(3.5f,0,z), Vector3.UnitZ, camera, source.CurrentRoad(new(3.5f,0,z), Vector3.UnitZ), false);
             Assert.Equal(CameraApproach.UnavoidableAhead, match.Approach);
             Assert.Equal(700-z, match.RoadDistanceMeters!.Value, 2);
         }

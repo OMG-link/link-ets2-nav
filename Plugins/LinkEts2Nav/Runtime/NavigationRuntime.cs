@@ -95,7 +95,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
                 Coordinator.Observe(data,now);
                 Coordinator.Tick(data,now);
             }
-            return cameraWarnings.Collect(data, nearby, now, null, null, 0, null, NavigationRouteState.Empty) with
+            return cameraWarnings.Collect(data, nearby, now, null, null, 0, null, data.NavigationRoute) with
             { Navigation = new("等待有效的行驶数据。") {DiagnosticState = "Waiting for valid driving data."} };
         }
         if (guidance is null) Coordinator.Observe(data, now);
@@ -149,16 +149,16 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             unavoidableReference=null;
         }
         var position = new Vector3((float)vehicle.X, (float)vehicle.Y, (float)vehicle.Z);
-        if (data.RouteAvailability != RouteAvailability.Available)
+        if (stable.Availability != RouteAvailability.Available)
         {
-            if (data.RouteAvailability == RouteAvailability.None)
+            if (stable.Availability == RouteAvailability.None)
             {
                 sdkPassages.Reset();
                 LocateUnavoidable(nearby, data, position, vehicle.ForwardDirection);
             }
-            return Suspend(data.RouteAvailability == RouteAvailability.None
+            return Suspend(stable.Availability == RouteAvailability.None
                 ? "未设置游戏导航路线，转向提示暂挂。" : "等待有效的游戏导航路线。", now,
-                data.RouteAvailability == RouteAvailability.None ? "No game route set; turn prompts suspended." : "Waiting for a valid game route.");
+                stable.Availability == RouteAvailability.None ? "No game route set; turn prompts suspended." : "Waiting for a valid game route.");
         }
         if (unavoidableVisits.Count > 0)
         {
@@ -184,7 +184,6 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             throw new NavigationContractException("Available navigation requires the atomically captured stable route.");
 #endif
         int currentNode=stable.CurrentNodeIndex;
-        string routeRevision=stable.CurrentSnapshot.Revision;
         paths!.SetSdkOrigin(stable.FirstNodeOrdinal);
         var components=paths.GetRouteComponents(sdkRoute,currentNode);
         // Plan known components of the stable navigation route in full before position matching.
@@ -312,12 +311,9 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         if(along is null)
         {
             var areas=nearby.FreeNavigationAreas.Where(a=>a.Contains(position)).ToArray();
-            var remaining=stable.CurrentSnapshot.Nodes;
-            int firstIndex=Enumerable.Range(0,remaining.Count).MaxBy(i=>remaining[i].DistanceToEndMeters);
-            var first=remaining[firstIndex];
-            if(areas.Length==1 && areas[0].ExitNodes.Contains(first.Uid))
+            if(areas.Length==1&&stable.CurrentNode is {} first&&areas[0].ExitNodes.Contains(first.Uid))
             {
-                var entry=paths.GetRouteEntry(sdkRoute,stable.CurrentNodeIndex+firstIndex,currentNode);
+                var entry=paths.GetRouteEntry(sdkRoute,currentNode,currentNode);
                 if(entry is not null && entry.Route[entry.VisitIndex].Id.StartsWith("prefab:",StringComparison.Ordinal))
                 {
                     var exit=entry.Route[entry.VisitIndex].EntryInterface;var delta=exit-position;
@@ -396,9 +392,9 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             bool endKnown=structure.Actions.Any(action=>action.Kind is ManeuverKind.Destination or ManeuverKind.BoardFerry);
             var plan=continuing
                 ?eventPlanner.Continue(eventPlanner.ConfirmIncrement(data.SessionId,playerAlong,changes,Coordinator.Scheduler,
-                    coordinates,initialEnd,generation,[],spans,routeEnd,endKnown),data.SessionId,routeRevision,vehicle.ReceivedAt,
+                    coordinates,initialEnd,generation,[],spans,routeEnd,endKnown),data.SessionId,vehicle.ReceivedAt,
                     playerAlong,true,tail,Coordinator.Scheduler,coordinates,initialEnd,continuationEnd,spans,routeEnd)
-                :eventPlanner.Build(data.SessionId,routeRevision,vehicle.ReceivedAt,playerAlong,changes,true,false,tail,
+                :eventPlanner.Build(data.SessionId,vehicle.ReceivedAt,playerAlong,changes,true,false,tail,
                     Coordinator.Scheduler,coordinates,initialEnd,false,continuationEnd,generation,[],spans,routeEnd,endKnown);
             speechResumeAlong=plan.NavigationResumeAlong;
             var confirmedChanges=changes.Where(action=>eventPlanner.IsFinalized(action)).ToArray();
@@ -455,7 +451,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             var withdrawn=removedEntries.Select(id=>id+"#"+progressFrame.CoordinateFrame).ToArray();
             foreach(string id in withdrawn)cityPlanner.Withdraw(id);
             var city=cityPlanner.Build(CityEntryEventBuilder.Kind,cityAlong.Value,entries,Coordinator.Scheduler,true);
-            Coordinator.Publish(new(CityEntryEventBuilder.Kind,data.SessionId,routeRevision,cityAlong.Value,true,vehicle.ReceivedAt,city.Sequences)
+            Coordinator.Publish(new(CityEntryEventBuilder.Kind,data.SessionId,cityAlong.Value,true,vehicle.ReceivedAt,city.Sequences)
                 {CoordinateFrame=progressFrame.CoordinateFrame,ReplacedSequenceIds=withdrawn});
         }
         if (cityAlong is null)
@@ -469,7 +465,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             var narrow=NarrowRoadEventBuilder.Build(route,nearby.SpeedLimits,routeOrigin)
                 .Select(e=>e with{Id=e.Id+"#"+progressFrame.CoordinateFrame}).ToArray();
             var narrowPlan=narrowPlanner.Build(NarrowRoadEventBuilder.Kind,playerAlong,narrow,Coordinator.Scheduler,true);
-            Coordinator.Publish(new(NarrowRoadEventBuilder.Kind,data.SessionId,routeRevision,playerAlong,true,vehicle.ReceivedAt,narrowPlan.Sequences){CoordinateFrame=progressFrame.CoordinateFrame});
+            Coordinator.Publish(new(NarrowRoadEventBuilder.Kind,data.SessionId,playerAlong,true,vehicle.ReceivedAt,narrowPlan.Sequences){CoordinateFrame=progressFrame.CoordinateFrame});
         }
         if(progressFrame.SdkPosition is {} sdkPosition)
             Coordinator.Timeline.ObservePassage("navigation",sdkPosition,vehicle.ReceivedAt);

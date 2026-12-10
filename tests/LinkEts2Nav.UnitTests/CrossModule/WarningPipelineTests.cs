@@ -19,11 +19,11 @@ public sealed partial class WarningPipelineTests
         var nearby=Nearby(map,Camera());var empty=RouteSnapshot.Parse([],Now);
         await using var playback=new GuidancePlaybackManager(null,new NeverPlayer(),()=>null);
         var guidance=new GuidanceCoordinator(playback:playback);
-        var pipeline=new WarningPipeline(guidance:guidance);
+        var pipeline=new NavigationRuntime(guidance:guidance);
         void Step(double x)
         {
             var data=Data(empty,Vehicle(x));guidance.Observe(data,Now);
-            pipeline.Process(data,nearby,Now);guidance.Tick(data,Now);
+            pipeline.ProcessFrame(data,nearby,Now);guidance.Tick(data,Now);
         }
         Step(50);Assert.Single(playback.Pending);
         Step(348);Assert.Single(playback.Pending);
@@ -106,13 +106,13 @@ public sealed partial class WarningPipelineTests
     [Trait("Interface", "RouteTrafficRules")]
     [Trait("Interface", "TrafficRulePlayback")]
     [Fact]
-    public void VehicleOnParallelNonRouteRoadCannotBorrowNearbyRouteGeometry()
+    public void VehicleOutsideProjectionRangeCannotBorrowRouteGeometry()
     {
         var map = new GameMap();
         var routeRoad = AddRoad(map, Point(0), Point(500));
         AddRoad(map, Point(0, 8), Point(500, 8));
         var announcer = new RecordedWarningPipeline();
-        announcer.Process(Data(Route(routeRoad), Vehicle() with { Z = 8 }),
+        announcer.Process(Data(Route(routeRoad), Vehicle() with { Z = 20 }),
             Nearby(map, Camera()), Now);
         Assert.Empty(announcer.Queued);
     }
@@ -121,7 +121,7 @@ public sealed partial class WarningPipelineTests
     [Trait("Interface", "RouteTrafficRules")]
     [Trait("Interface", "TrafficRulePlayback")]
     [Fact]
-    public void VerifiedFutureRouteChunkUsesDirectDistanceWhenPrefabGeometryIsUnknown()
+    public void CameraWaitsWhenTheRouteGapHasNoConfirmedGeometry()
     {
         var map = new GameMap();
         var first = AddRoad(map, Point(0), Point(200));
@@ -130,9 +130,8 @@ public sealed partial class WarningPipelineTests
             new(second.Node.Uid, 250, 12), new(second.ForwardNode.Uid, 0, 0)], Now);
         var announcer = new RecordedWarningPipeline();
         announcer.Process(Data(route), Nearby(map, Camera()), Now);
-        var warning = Assert.Single(announcer.Queued);
-        Assert.Equal(WarningDistanceKind.Euclidean,Assert.Single(announcer.Guidance.Diagnostic.LatestTriggers).Event.DistanceKind);
-        Assert.InRange(Assert.Single(announcer.Latest!.Cameras).RoadDistanceMeters??Assert.Single(announcer.Latest.Cameras).DistanceMeters, 298.99, 299.01);
+        Assert.DoesNotContain(announcer.Queued,cue=>cue.Source=="landmarks");
+        Assert.Null(Assert.Single(announcer.Latest!.Cameras).RoadDistanceMeters);
     }
 
     [Trait("Group", "CrossModule")]

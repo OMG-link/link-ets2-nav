@@ -43,7 +43,7 @@ public sealed class NavigationSequenceWordingTests
     {
         string Execute(ManeuverKind next)
         {
-            var plan=new LinkEts2Nav.Core.Guidance.NavigationEventPlanner().Build("s","r",Now,0,
+            var plan=new LinkEts2Nav.Core.Guidance.NavigationEventPlanner().Build("s",Now,0,
                 [M("first",ManeuverKind.TurnLeft,100) with{EndDistanceMeters=100+gap/2},M("second",next,100+gap)],true,false,false,new());
             return Assert.Single(plan.Triggers,t=>t.Id.StartsWith("first@")&&t.Kind==LinkEts2Nav.Core.Guidance.SpeechTriggerKind.Execution).Text;
         }

@@ -39,7 +39,7 @@ public sealed class WideRoadProjectionTests
         var cached=new RoadPathSource(map,native:new NativeLaneGraph(graph));
         var route=RouteSnapshot.Parse([new(road.Node.Uid,100,0),new(road.ForwardNode.Uid,0,0)],DateTimeOffset.UtcNow);
         foreach(float x in new[]{30,50,70})
-            Assert.Single(cached.GetPath(new(x,0,13.38f),Vector3.UnitX,route,RouteAvailability.Available));
+            Assert.Single(cached.MatchRoutePosition(new(x,0,13.38f), Vector3.UnitX, route).Path);
         Assert.Equal(1,reads);
     }
 
@@ -50,6 +50,6 @@ public sealed class WideRoadProjectionTests
         Road.Add(map,new(0,0,20),new(100,0,20),default);
         var source=new RoadPathSource(map,roadHalfWidth:r=>r.Uid==target.Uid?30:5);
         var route=RouteSnapshot.Parse([new(target.Node.Uid,100,0),new(target.ForwardNode.Uid,0,0)],DateTimeOffset.UtcNow);
-        Assert.Empty(source.GetPath(new(50,0,20),Vector3.UnitX,route,RouteAvailability.Available));
+        Assert.Empty(source.MatchRoutePosition(new(50,0,20), Vector3.UnitX, route).Path);
     }
 }

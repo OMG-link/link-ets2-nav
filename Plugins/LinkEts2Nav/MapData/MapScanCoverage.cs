@@ -39,29 +39,30 @@ public sealed class MapScanCoverage
         => new(Vector3.Zero, 0, [], sectors, entireMap: true);
 
     public static MapScanCoverage Create(Vector3 position, float radius, TruckLib.ScsMap.Map? host,
-        RouteSnapshot? route, double remaining)
+        NavigationRouteState? route, double remaining)
         =>CreateCore(position,radius,host is null?null:new System.Collections.ObjectModel.ReadOnlyDictionary<ulong,INode>(host.Nodes),route,remaining);
-    public static MapScanCoverage CreateFromData(Vector3 position,float radius,GameMapData? map,RouteSnapshot? route,double remaining)
+    public static MapScanCoverage CreateFromData(Vector3 position,float radius,GameMapData? map,NavigationRouteState? route,double remaining)
         =>CreateCore(position,radius,map?.Nodes,route,remaining);
-    private static MapScanCoverage CreateCore(Vector3 position,float radius,IReadOnlyDictionary<ulong,INode>? mapNodes,RouteSnapshot? route,double remaining)
+    private static MapScanCoverage CreateCore(Vector3 position,float radius,IReadOnlyDictionary<ulong,INode>? mapNodes,NavigationRouteState? route,double remaining)
     {
         var segments = new List<(Vector3, Vector3)>();
-        if (mapNodes is null || route?.Availability != RouteAvailability.Available || !double.IsFinite(remaining) || remaining <= 0)
+        if (mapNodes is null || route?.CurrentNode is null || !double.IsFinite(remaining) || remaining <= 0)
             return new(position, radius, segments);
-        var nodes = route.Nodes;
-        (INode Node, double Remaining)? previous = null;
+        var nodes = route.FullRoute.Nodes;
+        INode? previous = null;
         double covered = 0;
         bool started = false;
-        foreach (var node in nodes)
+        for(int nodeIndex=route.CurrentNodeIndex;nodeIndex<nodes.Count;nodeIndex++)
         {
-            if (!mapNodes.TryGetValue(node.Uid, out var resolved)) continue;
+            if(route.LatestDistanceToEnd(nodeIndex) is not {} nodeRemaining
+                ||!mapNodes.TryGetValue(nodes[nodeIndex].Uid,out var resolved)||resolved is not Node)continue;
             var point = resolved.Position;
             if (!float.IsFinite(point.X) || !float.IsFinite(point.Y) || !float.IsFinite(point.Z)) continue;
-            if (node.DistanceToEndMeters > remaining)
-            { previous = (resolved, node.DistanceToEndMeters); continue; }
+            if(nodeRemaining>remaining)
+            { previous=resolved;continue; }
             // Official distances locate the current edge, but contain map scale. Never
             // subtract the horizon from them to select a world-space distance.
-            var points = previous is { } prior ? Connection(prior.Node, resolved) : [position, point];
+            var points = previous is { } prior ? Connection(prior,resolved) : [position, point];
             if (!started)
             {
                 // Project the actual position onto the first edge, retaining only its forward suffix.
@@ -85,7 +86,7 @@ public sealed class MapScanCoverage
                 covered+=take;
                 if(covered>=LookaheadMeters) return new(position,radius,segments);
             }
-            previous=(resolved,node.DistanceToEndMeters);
+            previous=resolved;
         }
         return new(position, radius, segments);
     }

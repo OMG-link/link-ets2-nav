@@ -14,7 +14,7 @@ public sealed partial class GuidanceCoordinatorTests
         var c=new GuidanceCoordinator();var engine=new CameraWarningEngine();var queued=new List<QueuedGuidanceSpeech>();c.Queued+=queued.Add;
         void Step(double distance,CameraApproach approach)
         {
-            var snapshot=new WarningSnapshot("s","r",true,true,Now,[new("camera",approach,Math.Abs(distance),distance)]);
+            var snapshot=new WarningSnapshot("s",true,true,Now,[new("camera",approach,Math.Abs(distance),distance)]);
             var plans=engine.GetPlans(snapshot,Now);
             c.PublishLandmarks(snapshot,plans,engine.PassedEncounters,observations:Cameras);c.Tick(Data(),Now);
         }
@@ -38,7 +38,7 @@ public sealed partial class GuidanceCoordinatorTests
         await using var playback=new GuidancePlaybackManager(null,player,()=>ready?"cue.wav":null,clock:clock);
         var guidance=new GuidanceCoordinator(playback:playback)
         {
-            JourneyEstimateProvider=frame=>new(frame.Route.Nodes[^1].Uid*1000,60,null)
+            JourneyEstimateProvider=frame=>new(frame.FullRoute.Nodes[^1].Uid*1000,60,null)
         };
         GameDataSnapshot Frame(int seconds,ulong goal)
         {

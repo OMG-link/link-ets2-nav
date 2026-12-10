@@ -26,9 +26,9 @@ public sealed partial class WarningPlanningPipelineTests
         var road=Road.Add(map,Vector3.Zero,new(1200,0,0),default);
         var route=RouteSnapshot.Parse([new(road.Node.Uid,1200,60),new(road.ForwardNode.Uid,0,0)],now);
         var camera=new CameraObservation("camera",new(1000,0,0),new(1000,0,0),Vector3.UnitX,true,"test","test");
-        var recorder=new Recording();var pipeline=new WarningPipeline(recorder);
+        var recorder=new Recording();var pipeline=new NavigationRuntime(warnings:new(recorder));
         var data=new GameDataSnapshot(new(600,0,0,.75,20,600,true,false,1,now),route,RouteAvailability.Available,"s",true);
-        var result=pipeline.Process(data,new(map,[camera],[],[]),now);
+        var result=pipeline.ProcessFrame(data,new(map,[camera],[],[]),now);
         Assert.NotEmpty(recorder.Plans);Assert.Equal(new[]{"plan"},recorder.Events);
         Assert.NotNull(result.LastWarning);
     }

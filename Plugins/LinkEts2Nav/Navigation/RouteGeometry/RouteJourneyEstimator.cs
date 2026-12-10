@@ -11,7 +11,7 @@ public sealed record RouteJourneyEstimate(double? WorldMeters,double? RealSecond
 }
 
 /// <summary>
-/// Estimates the supplied route from its first interface, independently of vehicle pose.
+/// Estimates the stable route from its current interface, independently of vehicle pose.
 /// Ordinary prefab chords need no PPD geometry; same-interface returns query cached native chains on demand.
 /// Per-call spans are released afterwards; no route-sector scan or full-map geometry copy is performed.
 /// </summary>
@@ -26,16 +26,16 @@ public sealed class RouteJourneyEstimator(GameMapData map,Func<Road,bool,SpeedLi
     private sealed record Span(MapItem? Item,double Length,bool Forward,bool IsTransfer=false);
     private static RouteJourneyEstimate Missing(string reason)=>new(null,null,reason);
 
-    public RouteJourneyEstimate Estimate(RouteSnapshot route)
+    public RouteJourneyEstimate Estimate(NavigationRouteState route)
     {
         if(!double.IsFinite(prefabDistanceFactor)||prefabDistanceFactor<=0)return Missing("The prefab distance factor is invalid");
-        if(route.Availability!=RouteAvailability.Available||route.MayBeTruncated||route.Nodes.Count<2)
-            return Missing("The full route is unavailable or truncated");
-        var nodes=route.Nodes;
-        if(route.ConfirmedGoalUid is null)
+        var nodes=route.FullRoute.Nodes;
+        if(route.CurrentNode is null||route.FullRoute.MayBeTruncated||nodes.Count-route.CurrentNodeIndex<2)
+            return Missing("The remaining route is unavailable or truncated");
+        if(route.FullRoute.ConfirmedGoalUid is null)
             return Missing("The route endpoint is unverified");
         var spans=new List<Span>();
-        for(int i=0;i<nodes.Count-1;i++)
+        for(int i=route.CurrentNodeIndex;i<nodes.Count-1;i++)
         {
             bool transfer=ferries?.Connects(nodes[i].Uid,nodes[i+1].Uid)==true;
             // The SDK also emits ferry activation nodes between a port interface
@@ -65,7 +65,7 @@ public sealed class RouteJourneyEstimator(GameMapData map,Func<Road,bool,SpeedLi
             if(span is null&&transfer)span=new(null,0,true,true);
             if(span is null&&nodes[i].Uid==nodes[stop].Uid)
             {
-                double sdkMeters=nodes[i].DistanceToEndMeters-nodes[stop].DistanceToEndMeters;
+                double sdkMeters=(route.LatestDistanceToEnd(i)-route.LatestDistanceToEnd(stop))??double.NaN;
                 if(!double.IsFinite(sdkMeters)||sdkMeters<=0)return Missing($"Same-interface route span has no valid positive distance: {start.Uid:X16}");
                 if(prefabLengths is null)return Missing($"Same-interface prefab span lacks a native path query: {start.Uid:X16}");
                 var loops=owners.OfType<Prefab>().Where(p=>p.Nodes.Any(n=>n.Uid==start.Uid))

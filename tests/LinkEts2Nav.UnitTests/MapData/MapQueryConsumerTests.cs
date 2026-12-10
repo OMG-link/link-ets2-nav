@@ -84,7 +84,7 @@ public sealed class MapQueryConsumerTests
         var road=Road.Add(map,Vector3.Zero,new(50,0,0),default);
         var source=new RoadPathSource(map,missingConnection:_=>Missing());
         var none=RouteSnapshot.Parse([],DateTimeOffset.UtcNow);
-        var path=source.GetPath(new(10,0,0),Vector3.UnitX,none,RouteAvailability.None);
+        var path=source.CurrentRoad(new(10,0,0), Vector3.UnitX);
         Assert.Single(path);
         var dependency=Assert.Single(source.MapIssues.OfType<MissingMapObjects>());
         Assert.Equal([Required],dependency.Keys);

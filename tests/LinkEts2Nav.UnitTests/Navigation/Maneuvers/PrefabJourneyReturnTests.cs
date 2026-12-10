@@ -28,19 +28,36 @@ public sealed class PrefabJourneyReturnTests
         int calls=0;
         var result=new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),1.028,
             prefabLengths:(prefab,entry,exit)=>{calls++;Assert.Same(s.Prefab,prefab);Assert.Equal(entry,exit);return [outer,inner];})
-            .Estimate(s.Route);
+            .Estimate(NavigationRouteState.Empty.Accept(s.Route));
         Assert.True(result.Ready,result.Failure);Assert.Equal(1,calls);
         Assert.Equal(200+inner,result.WorldMeters!.Value,6);
         Assert.Equal((200+inner)/(80*.8/3.6),result.RealSeconds!.Value,6);
     }
 
     [Fact]
+    public void EstimateUsesLatestReturnDistanceAndStartsAtTheCurrentInterface()
+    {
+        var s=Return(100*19);
+        var original=NavigationRouteState.Empty.Accept(s.Route);
+        ulong port=s.Road.ForwardNode.Uid,goal=s.Road.Node.Uid;
+        var refreshed=original.Accept(RouteSnapshot.Parse([new(port,400+200*19,40),new(port,400,20),new(goal,0,0)],Now.AddSeconds(1)));
+        var estimator=new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),prefabLengths:(_,_,_)=>[100,200]);
+        Assert.Same(original.FullRoute,refreshed.FullRoute);
+        Assert.Equal(1,refreshed.CurrentNodeIndex);
+        Assert.Equal(300,estimator.Estimate(original).WorldMeters!.Value,4);
+        Assert.Equal(300,estimator.Estimate(refreshed).WorldMeters!.Value,4);
+        var secondVisit=refreshed.Accept(RouteSnapshot.Parse([new(port,350,15),new(goal,0,0)],Now.AddSeconds(2)));
+        Assert.Equal(2,secondVisit.CurrentNodeIndex);
+        Assert.Equal(100,estimator.Estimate(secondVisit).WorldMeters!.Value,4);
+    }
+
+    [Fact]
     public void RepeatedInterfaceCannotBeDroppedOrEstimatedAsZeroWithoutNativeReturnGeometry()
     {
         var s=Return(439.6382);
-        Assert.Contains("lacks a native path query",new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category")).Estimate(s.Route).Failure);
+        Assert.Contains("lacks a native path query",new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category")).Estimate(NavigationRouteState.Empty.Accept(s.Route)).Failure);
         Assert.Contains("has no valid loop",new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),
-            prefabLengths:(_,_,_)=>[]).Estimate(s.Route).Failure);
+            prefabLengths:(_,_,_)=>[]).Estimate(NavigationRouteState.Empty.Accept(s.Route)).Failure);
     }
 
     [Fact]
@@ -48,7 +65,7 @@ public sealed class PrefabJourneyReturnTests
     {
         var s=Return(439.6382);
         var result=new RouteJourneyEstimator(s.Map,(_,_)=>new(80,"category"),2,
-            prefabLengths:(_,_,_)=>[146.54605102539062]).Estimate(s.Route);
+            prefabLengths:(_,_,_)=>[146.54605102539062]).Estimate(NavigationRouteState.Empty.Accept(s.Route));
         Assert.True(result.Ready,result.Failure);Assert.Equal(346.5460510253906,result.WorldMeters!.Value,6);
     }
 

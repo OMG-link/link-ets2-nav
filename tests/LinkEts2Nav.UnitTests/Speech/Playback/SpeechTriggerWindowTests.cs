@@ -5,7 +5,7 @@ namespace LinkEts2Nav.UnitTests;
 public sealed class SpeechTriggerWindowTests
 {
     private static readonly DateTimeOffset Now=DateTimeOffset.Parse("2026-11-14T00:00:00Z");
-    private static GuidanceSourcePlan Plan(double position,Func<SpeechTriggerContext,bool> callback,bool strict=false)=>new("nav","s","r",position,true,Now,
+    private static GuidanceSourcePlan Plan(double position,Func<SpeechTriggerContext,bool> callback,bool strict=false)=>new("nav","s",position,true,Now,
         [new SpeechSequence("turn",new RouteSpeechEnd(130),[new("turn",100,"turn")],
             [new("final","turn",SpeechTriggerKind.Execution,80,"left"){Window=new(0,callback,strict),Priority=0}])]);
     [Fact]

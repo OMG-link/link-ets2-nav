@@ -33,7 +33,7 @@ public sealed class GuidanceCoordinator
     private DateTimeOffset nextJourneyEstimate;
     private string? journeyEstimateFailure;
     /// <summary>Host-owned metadata can become ready before nearby map sectors. Null means not prepared yet.</summary>
-    public Func<GameDataSnapshot,RouteJourneyEstimate?>? JourneyEstimateProvider {get;set;}
+    public Func<NavigationRouteState,RouteJourneyEstimate?>? JourneyEstimateProvider {get;set;}
 
     private string? environmentFrame;
     private long? activeRouteContinuity;
@@ -88,7 +88,7 @@ public sealed class GuidanceCoordinator
     {
         EnsureSession(data.SessionId);
         var route = routes.Observe(data);
-        if (route.Availability == RouteAvailability.Available && route.CurrentSnapshot.Nodes.Count > 0)
+        if (route.CurrentNode is not null)
         {
             if (activeRouteContinuity is { } previous && previous != route.ContinuityGeneration)
             {
@@ -186,7 +186,7 @@ public sealed class GuidanceCoordinator
             .Select(e=>e.Id).ToArray() ?? [];
         if(fixedReference || environmentFrame!=frame){environment.Rebase(input);environmentFrame=frame;}
         var plan=environment.Build("landmarks",playerAlong,input,Scheduler,snapshot.IsActive);
-        Publish(new("landmarks",snapshot.SessionId,snapshot.RouteRevision,playerAlong,snapshot.IsActive,snapshot.ObservedAt,
+        Publish(new("landmarks",snapshot.SessionId,playerAlong,snapshot.IsActive,snapshot.ObservedAt,
             plan.Sequences.Select(s=>new SpeechSequence(s.Id,s.End,
                 s.Events.Select(e=>e with{DistanceKind=kinds.GetValueOrDefault(e.Id)}).ToArray(),s.Triggers,s.Ended)).ToArray())
             {CoordinateFrame=frame,DeferredEventIds=deferred});
@@ -284,9 +284,9 @@ public sealed class GuidanceCoordinator
             journeyEstimateFailure = null;
         }
         if(pendingJourney is not null&&data.IsVehicleUsable&&data.Vehicle is {SdkActive:true,Paused:false,IsFinite:true,SpeedMetersPerSecond:>=-.1} pose
-            &&now>=pose.ReceivedAt&&now-pose.ReceivedAt<=TimeSpan.FromSeconds(2)&&data.RouteAvailability==RouteAvailability.Available&&now>=nextJourneyEstimate)
+            &&now>=pose.ReceivedAt&&now-pose.ReceivedAt<=TimeSpan.FromSeconds(2)&&route.Availability==RouteAvailability.Available&&now>=nextJourneyEstimate)
         {
-            var estimate=JourneyEstimateProvider?.Invoke(data);
+            var estimate=JourneyEstimateProvider?.Invoke(route);
             if(estimate is not null)
             {
                 if(estimate.Ready)

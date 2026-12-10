@@ -168,8 +168,8 @@ public sealed partial class NavigationRouteStateTests
         Assert.Equal(1, advanced.FirstNodeOrdinal + advanced.CurrentNodeIndex);
         Assert.Equal(replacement.ContinuityGeneration, advanced.ContinuityGeneration);
         Assert.Equal(replacement.GeometryGeneration, advanced.GeometryGeneration);
-        Assert.False(LinkEts2Nav.Map.LoadedNavigationRoute.Covers(original.FullRoute, next));
-        Assert.True(LinkEts2Nav.Map.LoadedNavigationRoute.Covers(next, advanced.CurrentSnapshot));
+        Assert.False(LinkEts2Nav.Map.LoadedNavigationRoute.Covers(original, replacement));
+        Assert.True(LinkEts2Nav.Map.LoadedNavigationRoute.Covers(replacement, advanced));
     }
 
     [Trait("Group", "RouteGeometry")]

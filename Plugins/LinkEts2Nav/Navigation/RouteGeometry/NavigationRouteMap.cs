@@ -11,12 +11,12 @@ internal static class NavigationRouteMap
     private const int SectorsPerBatch = 4;
 
     internal static NativeMap ReadRoute(IFileSystem files, string mapPath, NavigationSectorIndex index,
-        RouteSnapshot route, CancellationToken token)
+        IReadOnlyList<RouteNode> nodes, CancellationToken token)
     {
         using var reader = new NavigationSectorReader(files, mapPath, token);
         var selection = new Selection(reader, index, token);
         HashSet<ulong>? ports = null;
-        foreach (ulong uid in route.Nodes.Select(n => n.Uid).Distinct())
+        foreach (ulong uid in nodes.Select(n => n.Uid).Distinct())
         {
             token.ThrowIfCancellationRequested();
             // The SDK may use a ferry activation item UID in place of its physical node.

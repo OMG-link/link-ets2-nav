@@ -26,7 +26,7 @@ public sealed class EntranceActionPointIntegrationTests
   Assert.Equal(priorEnd,final.DistanceMeters);Assert.Equal(raw.ApproachInterval,final.ApproachInterval);
   Assert.Equal(raw.EndDistanceMeters,final.EndDistanceMeters);Assert.True(final.EndDistanceMeters>final.ApproachInterval!.EndMeters);
   var now=DateTimeOffset.UtcNow;var scheduler=new SpeechTriggerScheduler();var timeline=new GuidanceTimeline();
-  var speech=new NavigationEventPlanner().Build("s","r",now,0,selected.Actions,true,false,false,scheduler,"f");
+  var speech=new NavigationEventPlanner().Build("s",now,0,selected.Actions,true,false,false,scheduler,"f");
   foreach(var along in new[]{raw.DistanceMeters,priorEnd}){
    timeline.Publish(speech with{PlayerAlongMeters=along});
    Assert.DoesNotContain(scheduler.Update(timeline,now,15),t=>t.Disposition==TriggerDisposition.Queued&&t.Event.Id.StartsWith(raw.Id));

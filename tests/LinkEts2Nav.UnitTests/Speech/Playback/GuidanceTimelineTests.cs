@@ -8,9 +8,9 @@ public sealed class GuidanceTimelineTests
     public void ExplicitReplacementRemovesOldSeriesInsteadOfRetainingItToItsEnd()
     {
         var timeline=new GuidanceTimeline();var scheduler=new SpeechTriggerScheduler();
-        timeline.Publish(new("navigation","s","r",0,true,Now,[GuidanceTestSeries.Route("unknown",10000,
+        timeline.Publish(new("navigation","s",0,true,Now,[GuidanceTestSeries.Route("unknown",10000,
             [new("unknown",0,"unknown")],[new("unknown:first","unknown",SpeechTriggerKind.Overview,100,"unknown")])]){CoordinateFrame="f"});
-        var replacement=new GuidanceSourcePlan("navigation","s","r",100,true,Now,[GuidanceTestSeries.Route("known",9400,
+        var replacement=new GuidanceSourcePlan("navigation","s",100,true,Now,[GuidanceTestSeries.Route("known",9400,
             [new("known",9400,"known")],[new("known:first","known",SpeechTriggerKind.Overview,100,"9.4km")])])
             {CoordinateFrame="f",ReplacedSequenceIds=["unknown"]};
         timeline.Publish(replacement);
@@ -26,19 +26,19 @@ public sealed class GuidanceTimelineTests
     public void ADisappearingEventRetainsItsEndUntilTheCrossingUpdate(double end)
     {
         var timeline=new GuidanceTimeline();var scheduler=new SpeechTriggerScheduler();
-        timeline.Publish(new("e","s","r",0,true,Now,[GuidanceTestSeries.Route("gone",end,[new("gone",100,"camera")],
+        timeline.Publish(new("e","s",0,true,Now,[GuidanceTestSeries.Route("gone",end,[new("gone",100,"camera")],
             [new("first","gone",SpeechTriggerKind.Advance,0,"first")])]){CoordinateFrame="f"});
         scheduler.Update(timeline,Now,0);
         int ended=0;
         foreach(double player in new[]{110d,160d})
         {
-            timeline.Publish(new("e","s","r",player,true,Now,[]){CoordinateFrame="f"});
+            timeline.Publish(new("e","s",player,true,Now,[]){CoordinateFrame="f"});
             var results=scheduler.Update(timeline,Now,0);
             ended+=results.Count(r=>r.Disposition==TriggerDisposition.Ended);
             if(player<=end)Assert.DoesNotContain(results,r=>r.Disposition==TriggerDisposition.Ended);
         }
         Assert.Equal(1,ended);
-        timeline.Publish(new("e","s","r",170,true,Now,[]){CoordinateFrame="f"});
+        timeline.Publish(new("e","s",170,true,Now,[]){CoordinateFrame="f"});
         Assert.Empty(timeline.Sources[0].Events);
     }
     [Fact]
@@ -46,13 +46,13 @@ public sealed class GuidanceTimelineTests
     {
         var timeline=new GuidanceTimeline();var scheduler=new SpeechTriggerScheduler();
         var now=DateTimeOffset.UtcNow;
-        timeline.Publish(new("navigation","s","r",11,true,now,[GuidanceTestSeries.Route("event",10,[new("event",5,"turn")],[])]));
+        timeline.Publish(new("navigation","s",11,true,now,[GuidanceTestSeries.Route("event",10,[new("event",5,"turn")],[])]));
         var ended=Assert.Single(scheduler.Update(timeline,now,0));
         Assert.Equal(TriggerDisposition.Ended,ended.Disposition);
         Assert.Contains("sequence-end:",System.Text.Json.JsonSerializer.Serialize(ended));
     }
     private static readonly DateTimeOffset Now=DateTimeOffset.Parse("2026-11-11T00:00:00Z");
-    private static GuidanceSourcePlan Plan(double player,string text="500",string revision="a")=>new("route","session",revision,player,true,Now,
+    private static GuidanceSourcePlan Plan(double player,string text="500")=>new("route","session",player,true,Now,
         [GuidanceTestSeries.Route("landmark",1000,[new("landmark",1000,"landmark")],
         [new("500","landmark",SpeechTriggerKind.Advance,500,text){SequenceOrder=-500},
         new("200","landmark",SpeechTriggerKind.Advance,800,"200"){SequenceOrder=-200,Supersedes=["500"]}])]);
@@ -64,27 +64,27 @@ public sealed class GuidanceTimelineTests
         var a=Road("a",1,2,0);var b=Road("b",2,3,100);var c=Road("c",3,4,200);
         double first=progress.Update("s",[a,b],70);string frame=progress.Frame;
         var timeline=new GuidanceTimeline();var scheduler=new SpeechTriggerScheduler();
-        timeline.Publish(new("navigation","s","old",first,true,Now,[GuidanceTestSeries.Route("turn",150,[new("turn",100,"turn")],
+        timeline.Publish(new("navigation","s",first,true,Now,[GuidanceTestSeries.Route("turn",150,[new("turn",100,"turn")],
             [new("execute","turn",SpeechTriggerKind.Execution,80,"左转。"){Priority=0}])]){CoordinateFrame=frame});
         Assert.Empty(scheduler.Update(timeline,Now,0));
         // The new geometry starts at road b and extends to road c. Road b anchors the same coordinate frame.
         double second=progress.Update("s",[b,c],10);Assert.Equal(110,second);Assert.Equal(frame,progress.Frame);
-        timeline.Publish(new("navigation","s","trimmed",second,true,Now,[GuidanceTestSeries.Route("later",250,[new("later",220,"later")],[])]){CoordinateFrame=frame});
+        timeline.Publish(new("navigation","s",second,true,Now,[GuidanceTestSeries.Route("later",250,[new("later",220,"later")],[])]){CoordinateFrame=frame});
         Assert.Equal("左转。",Assert.Single(scheduler.Update(timeline,Now,0)).Trigger.Text);
         progress.Update("s",[Road("unrelated",10,11,300)],0);Assert.NotEqual(frame,progress.Frame);
     }
 
     [Fact]
-    public void AppendAndRouteRevisionKeepConsumedPrefixButReplaceFutureContent()
+    public void AppendingEventsKeepsConsumedPrefixButReplacesFutureContent()
     {
         var timeline=new GuidanceTimeline();var scheduler=new SpeechTriggerScheduler();
         timeline.Publish(Plan(500));Assert.Single(scheduler.Update(timeline,Now,0));
-        var next=Plan(500,"changed","b");
+        var next=Plan(500,"changed");
         timeline.Publish(next with{Sequences=[..next.Sequences,GuidanceTestSeries.Route("later",2000,[new("later",2000,"later")],
             [new("later-500","later",SpeechTriggerKind.Advance,1500,"later")])]});
         Assert.Empty(scheduler.Update(timeline,Now,0));
         Assert.Equal(new[]{"200","later"},scheduler.Prepare(timeline,Now));
-        timeline.Publish(Plan(800,revision:"c"));Assert.Equal("200",Assert.Single(scheduler.Update(timeline,Now,0)).Trigger.Text);
+        timeline.Publish(Plan(800));Assert.Equal("200",Assert.Single(scheduler.Update(timeline,Now,0)).Trigger.Text);
     }
     [Fact]
     public void WithdrawingAnEventForgetsStagesNoLongerPresentInTheLatestPlan()
@@ -110,7 +110,7 @@ public sealed class GuidanceTimelineTests
     public void SpeedIsCheckedOnlyOnTriggerAndDoesNotRemovePreparation(double speed,TriggerDisposition expected)
     {
         var timeline=new GuidanceTimeline();var scheduler=new SpeechTriggerScheduler();
-        timeline.Publish(new("route","s","a",0,true,Now,[GuidanceTestSeries.Route("turn",150,[new("turn",100,"turn")],
+        timeline.Publish(new("route","s",0,true,Now,[GuidanceTestSeries.Route("turn",150,[new("turn",100,"turn")],
             [new("100","turn",SpeechTriggerKind.Advance,0,"100"){SkipAtSpeedKph=60}])]));
         Assert.Equal(new[]{"100"},scheduler.Prepare(timeline,Now));
         Assert.Equal(expected,Assert.Single(scheduler.Update(timeline,Now,speed/3.6)).Disposition);

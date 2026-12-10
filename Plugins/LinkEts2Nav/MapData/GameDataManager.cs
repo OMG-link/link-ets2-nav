@@ -299,11 +299,11 @@ public sealed class GameDataManager:IDisposable
     }
 
     internal RouteJourneyEstimator CreateRouteEstimator(NativeMap native,FerryJourneyIndex ferryIndex,
-        RouteSnapshot snapshot,CancellationToken token)
+        IReadOnlyList<RouteNode> nodes,CancellationToken token)
     {
         var route=new GameMapData(native);
         var returns=new Dictionary<(ulong Prefab,ulong Interface),IReadOnlyList<double>>();
-        var returnNodes=snapshot.Nodes.Zip(snapshot.Nodes.Skip(1))
+        var returnNodes=nodes.Zip(nodes.Skip(1))
             .Where(pair=>pair.First.Uid==pair.Second.Uid).Select(pair=>pair.First.Uid).Distinct();
         foreach(ulong uid in returnNodes)
         {

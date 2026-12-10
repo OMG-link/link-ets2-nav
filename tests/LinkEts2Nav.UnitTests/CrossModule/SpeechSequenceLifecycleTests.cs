@@ -26,7 +26,7 @@ public sealed partial class SpeechSequenceLifecycleTests
             guidance.UpdateProgress("navigation","s",along,Now,true);
             guidance.Tick(frame,Now);
         }
-        guidance.Publish(planner.Build("s","r",Now,0,[straight,turn],true,false,false,guidance.Scheduler,"frame",
+        guidance.Publish(planner.Build("s",Now,0,[straight,turn],true,false,false,guidance.Scheduler,"frame",
             sdkRouteGeneration:1,confirmedRouteEndAlong:400));
         Tick(0);
         Tick(112);
@@ -40,7 +40,7 @@ public sealed partial class SpeechSequenceLifecycleTests
 
         void Update(NavigationManeuver[] delta,double end)
             =>guidance.Publish(planner.Continue(planner.ConfirmIncrement("s",112,delta,guidance.Scheduler,"frame",null,1,[],[],end,false),
-                "s","r",Now,112,true,false,guidance.Scheduler,"frame",null,null,[],end));
+                "s",Now,112,true,false,guidance.Scheduler,"frame",null,null,[],end));
         Update([],115);
         var newStraight=straight with{Id="other",JunctionId="other",DistanceMeters=180,EndDistanceMeters=200};
         Update([newStraight],340);
@@ -70,7 +70,7 @@ public sealed partial class SpeechSequenceLifecycleTests
     public void TimelineRejectsChangesToPublishedNavigation(string change)
     {
         var timeline=new GuidanceTimeline();
-        var plan=new NavigationEventPlanner().Build("s","r",Now,0,[Turn("turn",100,140)],true,false,false,
+        var plan=new NavigationEventPlanner().Build("s",Now,0,[Turn("turn",100,140)],true,false,false,
             new(),"frame",sdkRouteGeneration:1,confirmedRouteEndAlong:250);
         timeline.Publish(plan);
         var sequence=Assert.Single(plan.Sequences);
@@ -109,9 +109,9 @@ public sealed partial class SpeechSequenceLifecycleTests
     public void UnknownEndRemainsUnpublishedUntilThePhysicalBoundaryIsKnown()
     {
         var t=new GuidanceTimeline();var s=new SpeechTriggerScheduler();var p=new NavigationEventPlanner();
-        t.Publish(p.Build("s","r",Now,0,[Turn("turn",100,null)],true,false,false,s));
+        t.Publish(p.Build("s",Now,0,[Turn("turn",100,null)],true,false,false,s));
         Assert.Empty(t.Sources[0].Sequences);Assert.Empty(s.Prepare(t,Now));Assert.Empty(s.Update(t,Now,0));
-        t.Publish(p.Build("s","r",Now,10,[Turn("turn",90,140)],true,false,false,s));
+        t.Publish(p.Build("s",Now,10,[Turn("turn",90,140)],true,false,false,s));
         Assert.Single(t.Sources[0].Sequences);Assert.Single(s.Update(t,Now,0));
     }
 
@@ -127,12 +127,12 @@ public sealed partial class SpeechSequenceLifecycleTests
             [Turn("first",100,150),new("narrow",ManeuverKind.MergeLeft,350,"lane","lane")
                 {EndDistanceMeters=350,AnnouncementMode=NavigationAnnouncementMode.DistancePreview},Turn("next",600,650)]:
             [Turn("first",100,150),Turn("next",600,650)];
-        var first=p.Build("s","r",Now,0,input,true,false,false,s);
+        var first=p.Build("s",Now,0,input,true,false,false,s);
         var cue=Assert.Single(first.Triggers,x=>x.Id.StartsWith("next@")&&x.Kind==SpeechTriggerKind.Overview);
         Assert.Equal(150,cue.AlongMeters);Assert.Equal("四百五十米后，左转。",cue.Text);Assert.True(cue.Enabled);
         Assert.Contains(first.Triggers,x=>x.Id.StartsWith("next@")&&x.Id.EndsWith(":200"));
         t.Publish(first);s.Update(t,Now,0);
-        var later=p.Build("s","r",Now,175,[Turn("next",425,475)],true,false,false,s);
+        var later=p.Build("s",Now,175,[Turn("next",425,475)],true,false,false,s);
         var stable=Assert.Single(later.Triggers,x=>x.Id==cue.Id);
         Assert.Equal(cue,stable);
         t.Publish(later);Assert.Contains(s.Update(t,Now,0),r=>r.Disposition==TriggerDisposition.Queued&&r.Trigger.Text==cue.Text);
@@ -148,12 +148,12 @@ public sealed partial class SpeechSequenceLifecycleTests
             {JunctionId="ring",EndDistanceMeters=300,ExecutionOnly=true,SpeechSequenceId="ring-exits",SpeechSequenceOrder=n,
                 Instruction=n==3?"驶出环岛":"经过第"+n+"出口"};
         NavigationManeuver[] input=[new("enter",ManeuverKind.EnterRoundabout,100,"r","r"){JunctionId="ring",EndDistanceMeters=300},Exit("one",1),Exit("two",2),Exit("out",3)];
-        t.Publish(p.Build("s","r",Now,0,input,true,false,false,s));s.Update(t,Now,10);
+        t.Publish(p.Build("s",Now,0,input,true,false,false,s));s.Update(t,Now,10);
         var prepared=s.Prepare(t,Now);Assert.Contains("驶出环岛。",prepared);
-        t.Publish(p.Build("s","r",Now,140,[],true,false,false,s));
+        t.Publish(p.Build("s",Now,140,[],true,false,false,s));
         var result=s.Update(t,Now,10);
         Assert.Equal("驶出环岛。",Assert.Single(result,r=>r.Disposition==TriggerDisposition.Queued&&r.Event.SequenceId.StartsWith("ring-exits")).Trigger.Text);
-        t.Publish(p.Build("s","r",Now,301,[],true,false,false,s));
+        t.Publish(p.Build("s",Now,301,[],true,false,false,s));
         Assert.Equal(2,s.Update(t,Now,10).Count(r=>r.Disposition==TriggerDisposition.Ended));
     }
 }

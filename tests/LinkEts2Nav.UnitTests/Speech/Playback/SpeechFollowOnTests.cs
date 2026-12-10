@@ -28,7 +28,7 @@ public sealed class SpeechFollowOnTests
                 {JunctionId="b",EndDistanceMeters=232.665,StraightExitSides=NavigationSide.Right},
             new("last",ManeuverKind.KeepRight,495.277,"c","d") {JunctionId="c",EndDistanceMeters=538.628}];
         var scheduler=new SpeechTriggerScheduler();
-        var plan=new NavigationEventPlanner().Build("s","r",now,0,actions,true,false,false,scheduler);
+        var plan=new NavigationEventPlanner().Build("s",now,0,actions,true,false,false,scheduler);
         var first=Assert.Single(plan.Triggers,t=>t.EventId.StartsWith("first@")&&t.Kind==SpeechTriggerKind.Execution);
         Assert.Equal("向右前方行驶。",first.Text);
         var passage=Assert.Single(plan.Sequences,s=>s.Triggers.Any(t=>t.Kind==SpeechTriggerKind.ActionAssist));
@@ -47,7 +47,7 @@ public sealed class SpeechFollowOnTests
     private static IReadOnlyList<GuidanceTriggerResult> Due(params SpeechSequence[] sequences)
     {
         var now=DateTimeOffset.UtcNow;var timeline=new GuidanceTimeline();
-        timeline.Publish(new("route","s","r",0,true,now,sequences));
+        timeline.Publish(new("route","s",0,true,now,sequences));
         return new SpeechTriggerScheduler().Update(timeline,now,0);
     }
     private static IReadOnlyList<GuidanceTriggerResult> End(string id)

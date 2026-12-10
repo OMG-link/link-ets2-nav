@@ -42,7 +42,7 @@ public sealed partial class SpeechSeriesContractTests
         Assert.Throws<ArgumentException>(()=>new SpeechSequence("turn",new RouteSpeechEnd(150),[Event],[first,later with{SequenceOrder=-200}]));
         Assert.Throws<ArgumentException>(()=>new SpeechSequence("turn",new RouteSpeechEnd(150),[Event],[first,later with{SequenceOrder=-500}]));
         var timeline=new GuidanceTimeline();var scheduler=new SpeechTriggerScheduler();
-        timeline.Publish(new("navigation","s","r",90,true,Now,[new("turn",new RouteSpeechEnd(150),[Event],[first,later])]));
+        timeline.Publish(new("navigation","s",90,true,Now,[new("turn",new RouteSpeechEnd(150),[Event],[first,later])]));
         Assert.Equal("late",Assert.Single(scheduler.Update(timeline,Now,0),r=>r.Disposition==TriggerDisposition.Queued).Trigger.Id);
     }
     [Trait("Group", "GuidancePlayback")]
@@ -50,7 +50,7 @@ public sealed partial class SpeechSeriesContractTests
     public void EndedSeriesCannotResurrectAPreviouslyDisabledPoint()
     {
         var timeline=new GuidanceTimeline();var scheduler=new SpeechTriggerScheduler();
-        GuidanceSourcePlan Plan(double player,bool enabled)=>new("navigation","s","r",player,true,Now,
+        GuidanceSourcePlan Plan(double player,bool enabled)=>new("navigation","s",player,true,Now,
             [new("turn",new RouteSpeechEnd(200),[Event],[Point(100) with{Enabled=enabled}])]);
         timeline.Publish(Plan(201,false));
         Assert.Equal(TriggerDisposition.Ended,Assert.Single(scheduler.Update(timeline,Now,0)).Disposition);
@@ -64,7 +64,7 @@ public sealed partial class SpeechSeriesContractTests
         var events=new List<GuidanceEvent>{Event};var points=new List<SpeechTrigger>{Point(80)};
         var series=new SpeechSequence("turn",new RouteSpeechEnd(150),events,points);
         events.Clear();points.Clear();Assert.Single(series.Events);Assert.Single(series.Triggers);
-        var input=new List<SpeechSequence>{series};var plan=new GuidanceSourcePlan("navigation","s","r",0,true,Now,input);
+        var input=new List<SpeechSequence>{series};var plan=new GuidanceSourcePlan("navigation","s",0,true,Now,input);
         input.Clear();Assert.Single(plan.Sequences);
         var next=new List<SpeechSequence>{series};plan=plan with{Sequences=next};next.Clear();Assert.Single(plan.Sequences);
     }
@@ -75,7 +75,7 @@ public sealed partial class SpeechSeriesContractTests
     {
         await using var manager=new GuidancePlaybackManager(null,new NoPlayer(),()=>null);
         var c=new GuidanceCoordinator(playback:manager);
-        var snapshot=new WarningSnapshot("s","r",false,true,Now,[]);
+        var snapshot=new WarningSnapshot("s",false,true,Now,[]);
         PlannedCameraWarning[] points=[new("camera",500,450,WarningDistanceKind.Euclidean,0)];
         var camera=new CameraObservation("camera",new(450,0,0),new(450,0,0),Vector3.UnitX,true,"test","test");
         var data=new GameDataSnapshot(new(0,0,0,0,10,1000,true,false,1,Now),RouteSnapshot.Parse([],Now),RouteAvailability.None,"s",true);
@@ -92,7 +92,7 @@ public sealed partial class SpeechSeriesContractTests
     {
         await using var manager = new GuidancePlaybackManager(null, new NoPlayer(), () => null);
         var coordinator = new GuidanceCoordinator(playback: manager);
-        var session = new WarningSnapshot("s", "r", true, true, Now, []);
+        var session = new WarningSnapshot("s", true, true, Now, []);
         var data = new GameDataSnapshot(new(0, 0, 0, 0, 10, 1000, true, false, 1, Now),
             RouteSnapshot.Parse([], Now), RouteAvailability.None, "s", true);
         const string visit = "camera:visit:1:200.000";
@@ -121,7 +121,7 @@ public sealed partial class SpeechSeriesContractTests
     public void TimelineRejectsDuplicatePublishedSeries()
     {
         var series=new SpeechSequence("turn",new RouteSpeechEnd(150),[Event],[Point(0)]);
-        var plan=new GuidanceSourcePlan("navigation","s","r",0,true,Now,[series,series]);
+        var plan=new GuidanceSourcePlan("navigation","s",0,true,Now,[series,series]);
         Assert.Throws<ArgumentException>(()=>new GuidanceTimeline().Publish(plan));
     }
 
@@ -136,7 +136,7 @@ public sealed partial class SpeechSeriesContractTests
         manager.Played+=speech=>(speech.IsNotification?notificationPlayed:routePlayed).TrySetResult();
         var c=new GuidanceCoordinator(playback:manager);
         var series=new SpeechSequence("turn",new RouteSpeechEnd(150),[Event],[Point(0)]);
-        var valid=new GuidanceSourcePlan("navigation","s","r",0,true,Now,[series]);
+        var valid=new GuidanceSourcePlan("navigation","s",0,true,Now,[series]);
         var data=new GameDataSnapshot(new(0,0,0,0,10,1000,true,false,1,Now),RouteSnapshot.Parse([],Now),RouteAvailability.None,"s",true);
         c.Publish(valid);c.Tick(data,Now);Assert.Single(manager.Pending);
         c.Publish(valid);

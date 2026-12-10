@@ -21,18 +21,18 @@ public sealed class ContinuationReplacementTests
     public void AResolvedFarActionReplacesTheUnknownTailBeforeBothBecomeDue()
     {
         var p=new NavigationEventPlanner();var s=new SpeechTriggerScheduler();var t=new GuidanceTimeline();
-        var unknown=p.Build("s","r",Now,0,Ring(),true,false,true,s,"frame",confirmedContinuationEndAlong:6400);
+        var unknown=p.Build("s",Now,0,Ring(),true,false,true,s,"frame",confirmedContinuationEndAlong:6400);
         string old=Assert.Single(unknown.Sequences,x=>x.Id.StartsWith("continuation:")).Id;
         Assert.Contains("ring:physical",old);Assert.DoesNotContain("ring:exit",old);
         t.Publish(unknown);s.Update(t,Now,10);
-        var known=p.Build("s","r",Now,0,[..Ring(),Turn(9800)],true,false,false,s,"frame");
+        var known=p.Build("s",Now,0,[..Ring(),Turn(9800)],true,false,false,s,"frame");
         Assert.Contains(old,known.ReplacedSequenceIds);t.Publish(known);
         t.UpdateProgress("navigation","s",401,Now,true);
         var due=s.Update(t,Now,10).Where(r=>r.Disposition==TriggerDisposition.Queued).ToArray();
         Assert.Equal("沿当前道路，继续行驶九点四公里。",Assert.Single(due).Trigger.Text);
         Assert.DoesNotContain(t.Sources[0].Sequences,x=>x.Id==old);
         // A later smaller map window must not resurrect the earlier wording.
-        var regressed=p.Build("s","r",Now,500,[],true,false,true,s,"frame",confirmedContinuationEndAlong:1000);
+        var regressed=p.Build("s",Now,500,[],true,false,true,s,"frame",confirmedContinuationEndAlong:1000);
         t.Publish(regressed);Assert.DoesNotContain(t.Sources[0].Sequences,x=>x.Id==old);
         Assert.DoesNotContain(s.Update(t,Now,10),r=>r.Trigger.Text==NavigationPrompts.Continue());
     }
@@ -44,9 +44,9 @@ public sealed class ContinuationReplacementTests
     {
         await using var playback=new GuidancePlaybackManager(null,new ImmediatePlayer(),()=>null,cancellationToken:TestContext.Current.CancellationToken);
         var coordinator=new GuidanceCoordinator(playback:playback);var p=new NavigationEventPlanner();
-        coordinator.Publish(p.Build("s","r",Now,0,[],true,false,true,coordinator.Scheduler,"f",confirmedContinuationEndAlong:1000));
+        coordinator.Publish(p.Build("s",Now,0,[],true,false,true,coordinator.Scheduler,"f",confirmedContinuationEndAlong:1000));
         coordinator.Tick(Data(),Now);Assert.Equal(NavigationPrompts.Continue(),Assert.Single(playback.Pending).Text);
-        coordinator.Publish(p.Build("s","r",Now,0,[Turn(distance)],true,false,false,coordinator.Scheduler,"f"));
+        coordinator.Publish(p.Build("s",Now,0,[Turn(distance)],true,false,false,coordinator.Scheduler,"f"));
         Assert.Empty(playback.Pending);coordinator.Tick(Data(),Now);
         Assert.Equal(text,Assert.Single(playback.Pending).Text);
         Assert.DoesNotContain(coordinator.Timeline.Sources[0].Triggers,t=>t.Text==NavigationPrompts.Continue());
@@ -58,12 +58,12 @@ public sealed class ContinuationReplacementTests
         await using var playback=new GuidancePlaybackManager(null,new ImmediatePlayer(),()=>null);
         var guidance=new GuidanceCoordinator(playback:playback);
         var planner=new NavigationEventPlanner();
-        guidance.Publish(planner.Build("s","r",Now,0,[],true,false,true,guidance.Scheduler,"f",
+        guidance.Publish(planner.Build("s",Now,0,[],true,false,true,guidance.Scheduler,"f",
             confirmedContinuationEndAlong:1000));
         guidance.Tick(Data(),Now);
         Assert.Equal(NavigationPrompts.Continue(),Assert.Single(playback.Pending).Text);
 
-        guidance.Publish(planner.Build("s","r",Now,0,[Turn(500)],true,false,false,guidance.Scheduler,"f",
+        guidance.Publish(planner.Build("s",Now,0,[Turn(500)],true,false,false,guidance.Scheduler,"f",
             initialBoundaryAlong:100));
         guidance.Tick(Data(),Now);
         Assert.Empty(playback.Pending);
@@ -82,11 +82,11 @@ public sealed class ContinuationReplacementTests
         await using var playback=new GuidancePlaybackManager(null,new ImmediatePlayer(),()=>"mock.wav",cancellationToken:TestContext.Current.CancellationToken);
         playback.Played+=item=>played.Writer.TryWrite(item);
         var coordinator=new GuidanceCoordinator(playback:playback);var p=new NavigationEventPlanner();
-        coordinator.Publish(p.Build("s","r",Now,0,[],true,false,true,coordinator.Scheduler,"f",confirmedContinuationEndAlong:1000));
+        coordinator.Publish(p.Build("s",Now,0,[],true,false,true,coordinator.Scheduler,"f",confirmedContinuationEndAlong:1000));
         coordinator.Tick(Data(),Now);
         var unknown=await played.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(3),TestContext.Current.CancellationToken);
         Assert.Equal(NavigationPrompts.Continue(),unknown.Text);
-        var known=p.Build("s","r",Now,0,[Turn(9400)],true,false,false,coordinator.Scheduler,"f");
+        var known=p.Build("s",Now,0,[Turn(9400)],true,false,false,coordinator.Scheduler,"f");
         coordinator.Publish(known);coordinator.Tick(Data(),Now);
         var distance=await played.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(3),TestContext.Current.CancellationToken);
         Assert.Equal("沿当前道路，继续行驶九点四公里。",distance.Text);

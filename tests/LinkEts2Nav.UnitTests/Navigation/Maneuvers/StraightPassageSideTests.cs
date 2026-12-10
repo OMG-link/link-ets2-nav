@@ -13,7 +13,7 @@ public sealed class StraightPassageSideTests
     private static NavigationManeuver Target(ManeuverKind kind)=>new("target",kind,1000,"in","out")
         {JunctionId="target",EndDistanceMeters=1030};
     private static GuidanceSourcePlan Plan(params NavigationManeuver[] maneuvers)
-        =>new NavigationEventPlanner().Build("s","r",Now,0,maneuvers,true,false,false,new());
+        =>new NavigationEventPlanner().Build("s",Now,0,maneuvers,true,false,false,new());
     private static SpeechTrigger[] Passages(GuidanceSourcePlan plan)=>plan.Triggers.Where(t=>t.Id.Contains(":through:")).ToArray();
 
     [Theory]

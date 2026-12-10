@@ -43,7 +43,7 @@ public sealed partial class ComponentContinuityTests
         Assert.Equal(200,destination.DistanceMeters,5);
         var scheduler=new SpeechTriggerScheduler();
         var timeline=new GuidanceTimeline();
-        var plan=new NavigationEventPlanner().Build("s","r",now,0,structure.Actions,true,false,false,scheduler);
+        var plan=new NavigationEventPlanner().Build("s",now,0,structure.Actions,true,false,false,scheduler);
         timeline.Publish(plan);
         timeline.UpdateProgress("navigation","s",180,now,true);
         var due=Assert.Single(scheduler.Update(timeline,now,0),r=>r.Disposition==TriggerDisposition.Queued);

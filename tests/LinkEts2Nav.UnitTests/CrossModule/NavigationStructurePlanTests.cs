@@ -353,7 +353,7 @@ public sealed partial class NavigationStructurePlanTests
     {
         var planner=new NavigationEventPlanner();var scheduler=new SpeechTriggerScheduler();var timeline=new GuidanceTimeline();
         NavigationManeuver action=new("turn",ManeuverKind.TurnLeft,300,"in","out"){EndDistanceMeters=340};
-        var plan=planner.Build("session","route",Now,0,[action],true,false,true,scheduler,"frame",confirmedContinuationEndAlong:2000);
+        var plan=planner.Build("session",Now,0,[action],true,false,true,scheduler,"frame",confirmedContinuationEndAlong:2000);
         var tail=Assert.Single(plan.Sequences,s=>s.Id.StartsWith("continuation:"));
         Assert.Equal(340,Assert.Single(tail.Triggers).AlongMeters);
         timeline.Publish(plan);scheduler.Update(timeline,Now,10);
@@ -368,11 +368,11 @@ public sealed partial class NavigationStructurePlanTests
     {
         var planner=new NavigationEventPlanner();var scheduler=new SpeechTriggerScheduler();var timeline=new GuidanceTimeline();
         NavigationManeuver M(double distance)=>new("turn",ManeuverKind.TurnLeft,distance,"in","out"){EndDistanceMeters=distance+38.879315};
-        timeline.Publish(planner.Build("session","route",Now,0,[M(1000)],true,false,false,scheduler,"frame"));
+        timeline.Publish(planner.Build("session",Now,0,[M(1000)],true,false,false,scheduler,"frame"));
         scheduler.Update(timeline,Now,10); // The initial overview is already consumed.
         const double distance=26.026826753338355,drift=60.58180618286133;
         double player=1000-drift-distance;
-        var refined=planner.Build("session","route",Now,player,[M(distance)],true,false,false,scheduler,"frame");
+        var refined=planner.Build("session",Now,player,[M(distance)],true,false,false,scheduler,"frame");
         timeline.Publish(refined);
         Assert.Equal(player+distance,Assert.Single(refined.Events).AlongMeters,6);
         Assert.Equal(player+distance+38.879315,Assert.Single(refined.Sequences).EndAlongMeters!.Value,6);

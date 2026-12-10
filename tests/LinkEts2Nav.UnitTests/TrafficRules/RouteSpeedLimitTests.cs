@@ -308,7 +308,7 @@ public sealed class RouteSpeedLimitTests
         TruckLib.ScsMap.Road.Add(map,P(0),P(1000),default);
         var pose=new VehicleSnapshot(10,0,0,.75,20,1000,true,false,1,now){CurrentSpeedLimitKph=50};
         var game=new GameDataSnapshot(pose,RouteSnapshot.Parse([],now),RouteAvailability.None,"s",true);
-        var snapshot=new WarningPipeline().Process(game,new(map,[],[],[]),now);
+        var snapshot=new NavigationRuntime().ProcessFrame(game,new(map,[],[],[]),now);
         Assert.Null(snapshot.CurrentSpeedLimit);
     }
     [Fact]

@@ -22,7 +22,7 @@ public sealed class ActionPointConstraintsTests
         Assert.Same(b.ApproachInterval,actions.Single(m=>m.Id=="B").ApproachInterval);
         Assert.Equal(exitB,actions.Single(m=>m.Id=="B").EndDistanceMeters);
         var scheduler=new SpeechTriggerScheduler();var timeline=new GuidanceTimeline();
-        var plan=new NavigationEventPlanner().Build("s","r",DateTimeOffset.UtcNow,0,actions,true,false,false,scheduler);
+        var plan=new NavigationEventPlanner().Build("s",DateTimeOffset.UtcNow,0,actions,true,false,false,scheduler);
         Assert.Contains(plan.Triggers,t=>t.EventId.StartsWith("A@")&&t.Text.Contains("然后四十米"));
         Assert.DoesNotContain(plan.Triggers,t=>t.EventId.StartsWith("B@")&&t.AlongMeters<exitA);
         IReadOnlyList<GuidanceTriggerResult> Step(double along)

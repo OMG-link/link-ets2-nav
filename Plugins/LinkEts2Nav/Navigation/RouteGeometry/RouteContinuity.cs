@@ -1,6 +1,6 @@
 namespace LinkEts2Nav.Runtime;
 
-internal enum RouteChangeKind { Same, PrefixTrimmed, TailExtended, TailShortened, Replaced }
+internal enum RouteChangeKind { Same, PrefixTrimmed, TailShortened, Replaced }
 internal readonly record struct RouteChange(RouteChangeKind Kind, int PreviousOffset = 0);
 
 /// <summary>Compares the ordered SDK visits. Repeated physical nodes are not interchangeable visits.</summary>
@@ -39,8 +39,9 @@ public static class RouteContinuity
             if (offset >= 0) return new(RouteChangeKind.Replaced);
             offset = i - start;
         }
-        return offset < 0 ? new(RouteChangeKind.Replaced)
-            : new(newCount > oldCount - offset ? RouteChangeKind.TailExtended : RouteChangeKind.TailShortened, offset);
+        return offset < 0 || newCount > oldCount - offset
+            ? new(RouteChangeKind.Replaced)
+            : new(RouteChangeKind.TailShortened, offset);
     }
 
     public static bool IsForwardExtension(RouteSnapshot oldRoute, RouteSnapshot newRoute) =>

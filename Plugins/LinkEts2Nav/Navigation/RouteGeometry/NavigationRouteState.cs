@@ -10,7 +10,7 @@ public sealed record NavigationRouteState(
 
     /// <summary>Changes when physical geometry or its local visit indices must be rebuilt.</summary>
     public long GeometryGeneration => Generation;
-    /// <summary>Changes on a fresh route, proven replacement, or confirmed clear. Position advances and same-route extensions retain it.</summary>
+    /// <summary>Changes on a fresh route, replacement, or confirmed clear.</summary>
     public long ContinuityGeneration { get; private init; }
     /// <summary>Visit ordinal of FullRoute.Nodes[0] in the current continuous route.</summary>
     internal long FirstNodeOrdinal { get; private init; }

@@ -5,21 +5,33 @@ public sealed class NavigationJourneyTrackerTests
 {
     private static readonly DateTimeOffset Now=DateTimeOffset.Parse("2026-11-13T00:00:00Z");
     private static GameDataSnapshot Data(double seconds,double remaining,ulong[]? nodes=null,
-        RouteAvailability availability=RouteAvailability.Available,bool paused=false,string session="s",bool truncated=false)
+        RouteAvailability availability=RouteAvailability.Available,bool paused=false,string session="s",bool truncated=false,
+        int endRemainingMeters=0)
     {
         var time=Now.AddSeconds(seconds);nodes??=[1,2,3];
-        var route=RouteSnapshot.Parse(nodes.Select((uid,i)=>new RouteNode(uid,(nodes.Length-i-1)*1000,10)),time) with{MayBeTruncated=truncated};
+        var route=RouteSnapshot.Parse(nodes.Select((uid,i)=>new RouteNode(uid,(nodes.Length-i-1)*1000+endRemainingMeters,10)),time) with{MayBeTruncated=truncated};
         return new(new(0,0,0,0,10,remaining,true,paused,(ulong)(seconds*10+1),time),route,availability,session,!paused);
     }
     [Fact]
-    public void StartsOnceAndNormalTrimmingAndExtensionAreSilent()
+    public void AdvancingThePointerIsSilentAndAppendingANodeReplans()
     {
         var tracker=new NavigationJourneyTracker();
         Assert.Equal(NavigationJourneyNoticeKind.Start,tracker.Update(Data(0,1000,truncated:true),Now).Notice!.Kind);
         Assert.Null(tracker.Update(Data(.2,990,truncated:true),Now.AddSeconds(.2)).Notice);
-        // Receive an SDK route snapshot starting at the next node, then one extending the same route.
         Assert.Null(tracker.Update(Data(1,900,[2,3],truncated:true),Now.AddSeconds(1)).Notice);
-        Assert.Null(tracker.Update(Data(2,800,[2,3,4]),Now.AddSeconds(2)).Notice);
+        var replanned=tracker.Update(Data(2,800,[2,3,4]),Now.AddSeconds(2));
+        Assert.Equal(NavigationJourneyNoticeKind.Replanned,replanned.Notice?.Kind);
+    }
+    [Fact]
+    public void RollingSnapshotWithADifferentLastNodeProducesAReplanningNotice()
+    {
+        var tracker=new NavigationJourneyTracker();
+        var first=tracker.Update(Data(0,1000,[1,2,3],endRemainingMeters:100),Now);
+        Assert.Equal(NavigationJourneyNoticeKind.Start,first.Notice!.Kind);
+
+        var next=tracker.Update(Data(1,900,[2,3,4],endRemainingMeters:100),Now.AddSeconds(1));
+        Assert.Equal(NavigationJourneyNoticeKind.Replanned,next.Notice?.Kind);
+        Assert.Null(tracker.Update(Data(2,800,[3,4],endRemainingMeters:100),Now.AddSeconds(2)).Notice);
     }
     [Theory]
     [InlineData(false)] [InlineData(true)]

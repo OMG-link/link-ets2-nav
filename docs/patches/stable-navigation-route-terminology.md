@@ -10,7 +10,7 @@
 | 稳定导航路线 | `NavigationRouteState.FullRoute`，供导航动作、标牌和测速预警共用。正常行驶时用「当前位置指针推进」说明变化，对应 `CurrentNodeIndex`。 |
 | 地图窗口 | 当前加载的地图几何范围。道路和预制件资料发布、退出覆盖范围等情况用「地图窗口变化」。 |
 
-修改每处表述前，沿调用链核对该处实际读取的路线，按实际输入选词。沿用 `NavigationRouteState.Accept` 和 `RouteContinuity.Compare` 处理 SDK 路线快照，`RouteChangeKind.PrefixTrimmed` 属于原始输入的比较结果。描述稳定导航路线上的正常行驶时，用「推进当前位置指针」。路线重算、同一路线延伸和地图窗口变化仍按各自的含义描述。`RoadPathSource.GetRouteComponents` 跳过当前位置指针之前缺少地图资料的通路时，描述为「跳过已驶过的通路」，稳定导航路线仍保留相关节点。 [术语表](../glossary.md) · [路线包装](../../Plugins/LinkEts2Nav/Navigation/RouteGeometry/NavigationRouteState.cs)
+修改每处表述前，沿调用链核对该处实际读取的路线，按实际输入选词。沿用 `NavigationRouteState.Accept` 和 `RouteContinuity.Compare` 处理 SDK 路线快照，`RouteChangeKind.PrefixTrimmed` 属于原始输入的比较结果。描述稳定导航路线上的正常行驶时，用「推进当前位置指针」。SDK 路线快照出现超出已知路线末尾的新节点时，按路线重算描述。地图窗口变化仍指加载的地图几何范围变化。`RoadPathSource.GetRouteComponents` 跳过当前位置指针之前缺少地图资料的通路时，描述为「跳过已驶过的通路」，稳定导航路线仍保留相关节点。 [术语表](../glossary.md) · [路线包装](../../Plugins/LinkEts2Nav/Navigation/RouteGeometry/NavigationRouteState.cs)
 
 ## 更新范围
 

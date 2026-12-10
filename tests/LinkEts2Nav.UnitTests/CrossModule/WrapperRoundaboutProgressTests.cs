@@ -87,7 +87,7 @@ public sealed partial class WrapperRoundaboutProgressTests
     [InlineData(1, false)]
     [InlineData(2, false)]
     [InlineData(1, true)]
-    public void TrimmingAndRollingTheSdkWindowNeverReplayTheRingSeries(int hostCut, bool appendTail)
+    public void ExactSuffixKeepsTheRingSeriesAndAnAppendedTailReplansIt(int hostCut, bool appendTail)
     {
         var now=DateTimeOffset.UtcNow;var map=new TruckLib.ScsMap.Map();
         var before=Road.Add(map,Vector3.Zero,new(100,0,0),default);
@@ -103,6 +103,7 @@ public sealed partial class WrapperRoundaboutProgressTests
         var stable=NavigationRouteState.Empty.Accept(full);var logs=new List<string>();var runtime=new NavigationRuntime(log:logs.Add);
         GameDataSnapshot Data(double x)=>new(new(x,0,0,.75,10,400,true,false,1,now),stable.CurrentSnapshot,RouteAvailability.Available,"same-session",true){NavigationRoute=stable};
         var first=runtime.Process(Data(90),nearby,now);int structures=runtime.StructureBuildCount,plans=runtime.EventPlanBuildCount;
+        long firstContinuity=stable.ContinuityGeneration;
         stable=stable.Accept(RouteSnapshot.Parse(host.Skip(hostCut),now));
         // At the shared endpoint both the approach road and the ring lane fit the vehicle.
         var publishedMap=new TruckLib.ScsMap.Map();
@@ -110,22 +111,26 @@ public sealed partial class WrapperRoundaboutProgressTests
         foreach(var item in map.MapItems)publishedMap.MapItems.Add(item.Key,item.Value);
         Road.Add(publishedMap,new(1000,0,1000),new(1100,0,1000),default);
         var published=nearby with{Map=publishedMap,PrefabPaths=[passage with{Points=passage.Points.ToArray()}]};
-        var same=runtime.Process(Data(appendTail ? 110 : 90),published,now);
-        if(!appendTail)Assert.Empty(runtime.CheckedSdkPassages);
-        Assert.Equal(1,stable.FirstNodeOrdinal + stable.CurrentNodeIndex);
+        var next=runtime.Process(Data(appendTail ? 110 : 90),published,now);
         if (appendTail)
         {
+            Assert.Equal(firstContinuity+1,stable.ContinuityGeneration);
+            Assert.Equal(0,stable.FirstNodeOrdinal+stable.CurrentNodeIndex);
             Assert.True(runtime.StructureBuildCount > structures);
-            Assert.Equal([1],runtime.CheckedSdkPassages);
-            Assert.NotNull(same.ReferenceLanes);
+            Assert.Equal([0,1],runtime.CheckedSdkPassages);
+            Assert.NotNull(next.ReferenceLanes);
             var originalExit = Assert.Single(first.Upcoming, a => a.Kind == ManeuverKind.ExitRoundabout);
-            Assert.Equal(originalExit.Id, Assert.Single(same.Upcoming, a => a.HasSdkVisitIdentity).Id);
+            var replannedExit = Assert.Single(next.Upcoming, a => a.Kind == ManeuverKind.ExitRoundabout);
+            Assert.NotEqual(originalExit.Id,replannedExit.Id);
         }
         else
         {
+            Assert.Equal(firstContinuity,stable.ContinuityGeneration);
+            Assert.Equal(1,stable.FirstNodeOrdinal+stable.CurrentNodeIndex);
+            Assert.Empty(runtime.CheckedSdkPassages);
             Assert.Same(full,stable.FullRoute);
             Assert.Equal(structures,runtime.StructureBuildCount);Assert.Equal(plans,runtime.EventPlanBuildCount);
-            Assert.Equal(first.Upcoming.Select(a=>a.Id),same.Upcoming.Select(a=>a.Id));
+            Assert.Equal(first.Upcoming.Select(a=>a.Id),next.Upcoming.Select(a=>a.Id));
         }
         runtime.Process(Data(160),nearby,now);
         Assert.Single(logs.Where(l=>l.StartsWith("Navigation instruction")&&l.Contains("\u8fdb\u5165\u73af\u5c9b")));

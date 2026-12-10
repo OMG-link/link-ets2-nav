@@ -126,7 +126,7 @@ public sealed class NavPlugin : Plugin
         return RunAsync(currentGame, standalone: true, token);
     }
 
-    private static async Task RunAsync(Func<Installation?> currentGame, bool standalone, CancellationToken token)
+    internal static async Task RunAsync(Func<Installation?> currentGame, bool standalone, CancellationToken token)
     {
         using var source = new Ets2LaGameDataSource(Events.Current);
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
@@ -174,6 +174,8 @@ public sealed class NavPlugin : Plugin
         bool mapWasLoaded = false;
         Installation? installation = null;
         Installation? checkedInstallation = null;
+        TruckLib.ScsMap.Map? checkedHostMap = null;
+        var mountSignature = new GameVersionHash.SessionSignature();
         TruckLib.ScsMap.Map? installationMap = null;
         string signature = "";
         var hostSession = new NavigationHostSession(guidance, navigation, trafficLightReminder, source.Store);
@@ -225,6 +227,8 @@ public sealed class NavPlugin : Plugin
                 if (currentInstallation is null || currentInstallation.Type != GameType.EuroTruckSimulator2 || (!standalone && !currentInstallation.IsParsed))
                 {
                     checkedInstallation = null;
+                    checkedHostMap = null;
+                    mountSignature.Reset();
                     if (await ReleaseMapAsync(now))
                     {
                         data = source.Capture();
@@ -238,14 +242,16 @@ public sealed class NavPlugin : Plugin
                 {
                     var hostMap = standalone ? null : currentInstallation.GetMapData();
                     if (!ReferenceEquals(checkedInstallation, currentInstallation) || now >= mountCheck
-                        || (mapScanner is not null && !ReferenceEquals(installationMap, hostMap)))
+                        || !ReferenceEquals(checkedHostMap, hostMap))
                     {
                         checkedInstallation = currentInstallation;
+                        checkedHostMap = hostMap;
                         mountCheck = now.AddSeconds(5);
                         var log = currentInstallation.GetLogFileContents().ToArray();
                         var mount = OfficialArchiveMount.ResolveGameLog(currentInstallation.Path, log);
                         if (mount.ArchivePaths.Count == 0)
                         {
+                            mountSignature.Reset();
                             // The host can still report the installation while ETS2 unloads its archives.
                             if (await ReleaseMapAsync(now))
                             {
@@ -255,7 +261,7 @@ public sealed class NavPlugin : Plugin
                         }
                         else
                         {
-                            string nextSignature = mount.Signature;
+                            string nextSignature = mountSignature.Get(mount);
                             if (!ReferenceEquals(installation, currentInstallation) || nextSignature != signature || !ReferenceEquals(installationMap, hostMap))
                             {
                                 if (await ReleaseMapAsync(now))

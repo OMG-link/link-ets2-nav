@@ -117,7 +117,7 @@ public sealed class RandomRouteTransportTests
         try
         {
             string path = Path.Combine(directory.FullName, "routes.json");
-            var mount = new RouteCacheMount("1.62.3.3", [new("base.scs", "A"), new("dlc.scs", "B")], []);
+            var mount = new GameVersionHash.StrictIdentity("1.62.3.3", GameVersionHash.DefaultMap, [new("base.scs", "A"), new("dlc.scs", "B")], []);
             RandomRouteCache.Write(path, mount, 17001, batch, Token);
             var (seed, read) = RandomRouteCache.Read(path, mount, batch.Length, Token);
             Assert.Equal(17001, seed);

@@ -143,19 +143,19 @@ try
         mounted = new OfficialArchiveMount(archives);
     }
     var fs = mounted.FileSystem;
-    GameDataManager CreateScanData() => GameDataManager.FromMountedArchives(mounted, forceSignCacheRebuild: noSignCache);
+    GameDataManager CreateScanData() => GameDataManager.FromMountedArchives(mounted, forceSignCacheRebuild: noSignCache, gamePath: root);
     if (routeMode)
     {
         int seed = readCache is null ? int.Parse(Required("--seed"), CultureInfo.InvariantCulture) : 0;
-        string version = GameDataManager.ReadGameVersion(root) ?? "unversioned dataset";
         using var data = CreateScanData();
+        string version = data.MapVersion;
         var mount = new RandomRouteAudit.Mount(version, mounted.ArchivePaths.Select(Path.GetFileName).ToArray()!,
             mounted.ActiveModPaths.Select(Path.GetFileName).ToArray()!);
         if (speechV1) return SpeechV1Audit.Run(new NearbyCameraScanner(data), mount, seed, Required("--output"), options, speechV2);
         int count = int.Parse(routeCount!, CultureInfo.InvariantCulture);
         if (count <= 0) throw new ArgumentException("--check-routes must be positive.");
         var cache = cachePath is null ? null : new RouteCacheRequest(cachePath,
-            RouteCacheMount.Identify(version, mounted.ArchivePaths, mounted.ActiveModPaths), readCache is not null);
+            data.GetStrictIdentity(), readCache is not null);
         return RandomRouteAudit.Run(new NearbyCameraScanner(data), mount, count, seed, Required("--output"), cache: cache,
             verifyStationStart: verifyStationStart);
     }

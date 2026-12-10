@@ -37,9 +37,10 @@ internal static class ReplaySpeedExport
             throw new MissingReplayInput("Installed ETS2 build differs from the replay.", new { expectedVersion = version, expectedRevision = revision, installed.ProductVersion, installed.FileVersion });
 
         var plan = OfficialArchiveMount.ResolveGameLog(first.GamePath, log);
-        if (plan.ArchivePaths.Count == 0 || plan.Signature != first.ResourceId)
+        string mountedSignature = plan.Signature;
+        if (plan.ArchivePaths.Count == 0 || mountedSignature != first.ResourceId)
             throw new MissingReplayInput("The game log does not reproduce the recorded map resource signature.",
-                new { expected = first.ResourceId, actual = plan.Signature, gameLog });
+                new { expected = first.ResourceId, actual = mountedSignature, gameLog });
         string installedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(gamePath));
         string recordingRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(first.GamePath));
         string[] archives = plan.ArchivePaths.Select(path => Path.Combine(installedRoot, Path.GetFileName(path))).ToArray();

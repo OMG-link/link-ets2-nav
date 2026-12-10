@@ -10,9 +10,7 @@ public sealed record OfficialArchivePlan(IReadOnlyList<string> ArchivePaths, boo
 {
     public int? ExpectedModCount { get; init; }
     public string ProfileMarker { get; init; } = "";
-    public string Signature => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-        System.Text.Encoding.UTF8.GetBytes(string.Join("\n", ArchivePaths.Concat(ModPaths)
-            .Append(ProfileMarker).Append(ExpectedModCount?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown")))));
+    public string Signature => GameVersionHash.MountSignature(this);
 }
 
 /// <summary>Owns independent archive readers; never shares mutable host filesystem streams.</summary>
@@ -23,6 +21,7 @@ public sealed class OfficialArchiveMount : IDisposable
     private readonly List<IFileSystem> readers = [];
     public IFileSystem FileSystem { get; }
     public IReadOnlyList<string> ArchivePaths { get; }
+    internal GameVersionHash.FileState[] ArchiveStates { get; }
     public bool ProfileResolved { get; private set; }
     public IReadOnlyList<string> ActiveModPaths { get; private init; } = [];
 
@@ -30,6 +29,7 @@ public sealed class OfficialArchiveMount : IDisposable
     {
         var selected = paths.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (selected.Length == 0) throw new ArgumentException("No official game archives were selected.", nameof(paths));
+        ArchiveStates = GameVersionHash.LocalArchives(selected);
         bool complete=false;
         try
         {
@@ -39,6 +39,8 @@ public sealed class OfficialArchiveMount : IDisposable
                 try { readers.Add((IFileSystem)HashFsReader.Open(stream));registered=true; }
                 finally { if(!registered)stream.Dispose(); }
             }
+            if (!ArchiveStates.SequenceEqual(GameVersionHash.LocalArchives(selected)))
+                throw new InvalidDataException("Official archive inputs changed while opening the mount.");
             FileSystem = new AssetLoader(readers.ToArray());
             ArchivePaths = Array.AsReadOnly(selected);
             complete=true;

@@ -166,6 +166,94 @@ public sealed class OfficialArchiveMountTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AChangedArchiveLogResetsTheRouteWithTheSameInstallation(bool standalone)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var directory = Directory.CreateTempSubdirectory("nav-live-mount-");
+        string root = directory.FullName;
+        string log = Path.Combine(root, "game.log.txt");
+        string first = $"[fs] device {Path.Combine(root, "base.scs")} mounted to scs pool.";
+        string replacement = $"[fs] device {Path.Combine(root, "dlc_east.scs")} mounted to scs pool.";
+        File.WriteAllLines(log, [first]);
+        var game = new Installation
+        {
+            Type = GameType.EuroTruckSimulator2, Path = root, DocumentsPath = root,
+            ExecutablePath = Path.Combine(root, "eurotrucks2.exe"), IsParsed = true
+        };
+        // Model the ETS2LA map publication without starting the host parser.
+        var mapField = typeof(Installation).GetField("map",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        void PublishHostMap() => mapField.SetValue(game, new ETS2LA.Game.Data.MapData());
+        if (!standalone) PublishHostMap();
+
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int ticks = 0;
+        var elapsed = new System.Diagnostics.Stopwatch();
+        int hostReplacementTick = 0;
+        bool hadRoute = false;
+        bool remounted = false;
+        void PublishRoute() => Events.Current.Publish(Ets2LaGameDataSource.NavigationTopic, new NavigationData
+        {
+            entries = [new() { nodeUid = 1, distanceToEnd = 500, timeToEnd = 50 }, new() { nodeUid = 2 }]
+        });
+
+        Installation Current()
+        {
+            ticks++;
+            if (ticks == 1) elapsed.Start();
+            if (ticks == 2) PublishRoute();
+            if (ticks == 4)
+            {
+                hadRoute = NavDiagnostics.Current.RouteState == "Available";
+                File.WriteAllLines(log, [first, "[hashfs] base.scs: Unmounted.", replacement]);
+            }
+
+            if (!remounted && elapsed.Elapsed >= TimeSpan.FromSeconds(4.5)
+                && NavDiagnostics.Current.RouteState == "Unknown")
+            {
+                remounted = true;
+                if (standalone) completed.TrySetResult();
+                else PublishRoute();
+            }
+            else if (remounted && !standalone)
+            {
+                if (hostReplacementTick == 0 && NavDiagnostics.Current.RouteState == "Available")
+                {
+                    hostReplacementTick = ticks;
+                    PublishHostMap();
+                }
+                else if (hostReplacementTick > 0 && ticks == hostReplacementTick + 1)
+                {
+                    if (NavDiagnostics.Current.RouteState == "Unknown") completed.TrySetResult();
+                    else completed.TrySetException(new InvalidDataException("The replacement host map did not reset the route immediately."));
+                }
+            }
+            if (!remounted && ticks % 5 == 0 && elapsed.Elapsed < TimeSpan.FromSeconds(4.5))
+                PublishRoute();
+            return game;
+        }
+
+        Task run = standalone ? NavPlugin.RunStandaloneAsync(Current, stop.Token)
+            : NavPlugin.RunAsync(Current, standalone: false, stop.Token);
+        try
+        {
+            Task finished = await Task.WhenAny(run, completed.Task).WaitAsync(TimeSpan.FromSeconds(12), stop.Token);
+            await finished;
+            Assert.Same(completed.Task, finished);
+            Assert.True(hadRoute);
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await run.WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            finally { directory.Delete(recursive: true); }
+        }
+    }
+
+    [Theory]
     [InlineData("map/europe/sec+0000+0000.base", true)]
     [InlineData("model/speedcamera/camera.pmg", true)]
     [InlineData("prefab/road.ppd", true)]

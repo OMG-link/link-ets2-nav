@@ -31,6 +31,8 @@ public sealed class GameDataManager:IDisposable
     private readonly ConditionalWeakTable<Road, Lazy<RoadNavigationData>> roadNavigation = new();
     private readonly IDisposable? owner;
     private readonly string mapPath;
+    private readonly GameVersionHash.FileState[]? archiveStates;
+    private readonly Lazy<(GameDefinitionFileSystem FileSystem, byte[]? SourceState, byte[]? Identity)> definitions;
     private bool prepared;
     private readonly OfficialArchiveMount? mount;
     private readonly string? signCacheDirectory;
@@ -60,15 +62,27 @@ public sealed class GameDataManager:IDisposable
     public FerryJourneyIndex? Ferries=>ferries;
     public RouteJourneyEstimator? JourneyEstimator=>estimator;
 
-    public GameDataManager(IFileSystem source,IReadOnlyList<string>? activeMods=null,NativeMap? map=null,string mapPath="/map/europe.mbd")
+    public GameDataManager(IFileSystem source,IReadOnlyList<string>? activeMods=null,NativeMap? map=null,string mapPath=GameVersionHash.DefaultMap)
         :this(source,activeMods,map,mapPath,null) { }
     private GameDataManager(IFileSystem source,IReadOnlyList<string>? activeMods,NativeMap? map,string mapPath,IDisposable? owner,
-        string? navigationIndexFile = null, OfficialArchiveMount? mount = null, string? signCacheDirectory = null)
+        bool useNavigationIndex = false, OfficialArchiveMount? mount = null, string? signCacheDirectory = null)
     {
-        mods=activeMods?.ToArray()??[];this.mapPath=mapPath;this.owner=owner;
-        resources=new(this,()=>GameDefinitionFileSystem.Create(source,mods),mapPath);
-        NavigationIndexFile=navigationIndexFile;
+        mods = activeMods?.ToArray() ?? [];
+        this.mapPath = GameResourceStore.Key(mapPath);
+        this.owner = owner;
         this.mount = mount;
+        archiveStates = mount?.ArchiveStates;
+        definitions = new(() =>
+        {
+            byte[]? state = archiveStates is null ? null : GameVersionHash.DefinitionSourceState(mods, default);
+            var overlay = GameDefinitionFileSystem.Create(source, mods);
+            if (state is not null && !state.AsSpan().SequenceEqual(GameVersionHash.DefinitionSourceState(mods, default)))
+                throw new InvalidDataException("Mod definition inputs changed while loading the overlay.");
+            return (overlay, state, archiveStates is null ? null :
+                GameVersionHash.Associations(this.mapPath, archiveStates, overlay));
+        });
+        resources = new(this, () => definitions.Value.FileSystem, this.mapPath);
+        NavigationIndexFile = useNavigationIndex ? NavigationIndexPath() : null;
         this.signCacheDirectory = signCacheDirectory;
         Map=new(map);
         world=new(()=>new WorldDefinitionIndex(this),LazyThreadSafetyMode.ExecutionAndPublication);
@@ -86,10 +100,8 @@ public sealed class GameDataManager:IDisposable
         bool transferred=false;
         try
         {
-            const string mapPath="/map/europe.mbd";
-            string? indexFile=onDemand?NavigationIndexPath(mount.ArchivePaths):null;
-            var manager=new GameDataManager(mount.FileSystem,mount.ActiveModPaths,map,mapPath,mount,indexFile,mount,
-                DefaultSignCacheDirectory)
+            var manager = new GameDataManager(mount.FileSystem, mount.ActiveModPaths, map,
+                GameVersionHash.DefaultMap, mount, onDemand, mount, DefaultSignCacheDirectory)
                 {MapVersion=ReadGameVersion(gamePath)??"unversioned dataset"};
             transferred=true;
             return manager;
@@ -101,9 +113,30 @@ public sealed class GameDataManager:IDisposable
         Path.Combine(AppContext.BaseDirectory, "Cache", "LinkEts2Nav", "SignAssociations");
 
     internal static GameDataManager FromMountedArchives(OfficialArchiveMount mount, string? signCacheDirectory = null,
-        bool forceSignCacheRebuild = false)
-        => new(mount.FileSystem, mount.ActiveModPaths, null, "/map/europe.mbd", null, null, mount,
-            signCacheDirectory ?? DefaultSignCacheDirectory) { ForceSignCacheRebuild = forceSignCacheRebuild };
+        bool forceSignCacheRebuild = false, string? gamePath = null)
+        => new(mount.FileSystem, mount.ActiveModPaths, null, GameVersionHash.DefaultMap, null,
+            mount: mount, signCacheDirectory: signCacheDirectory ?? DefaultSignCacheDirectory)
+        {
+            ForceSignCacheRebuild = forceSignCacheRebuild,
+            MapVersion = gamePath is null ? "unversioned dataset" : ReadGameVersion(gamePath) ?? "unversioned dataset"
+        };
+
+    internal GameVersionHash.StrictIdentity GetStrictIdentity(CancellationToken token = default)
+    {
+        if (mount is null) throw new InvalidOperationException("Strict identity requires a dataset with a known archive mount.");
+        return GameVersionHash.Strict(MapVersion, mapPath, mount.ArchivePaths, mods, token);
+    }
+
+    internal byte[]? GetAssociationIdentity(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (mount is null) return null;
+        var loaded = definitions.Value;
+        if (!archiveStates!.SequenceEqual(GameVersionHash.LocalArchives(mount.ArchivePaths, token)) ||
+            !loaded.SourceState.AsSpan().SequenceEqual(GameVersionHash.DefinitionSourceState(mods, token)))
+            throw new InvalidDataException("Map inputs changed while preparing component associations.");
+        return loaded.Identity?.ToArray();
+    }
 
     internal SignComponentAssociations PrepareSignAssociations(CancellationToken token, Action<string>? report = null)
         => PrepareAssociations(token, report);
@@ -123,8 +156,7 @@ public sealed class GameDataManager:IDisposable
                 return signAssociations;
             Prepare(token);
             report ??= message => System.Diagnostics.Trace.WriteLine(message);
-            byte[] Fingerprint() => SignAssociationInputs.Fingerprint(mapPath, mount!.ArchivePaths, mods, token);
-            Func<byte[]>? fingerprint = mount is null ? null : Fingerprint;
+            Func<byte[]>? fingerprint = mount is null ? null : () => GetAssociationIdentity(token)!;
             var existingSigns = rebuildSigns ? null : signAssociations ?? (ForceSignCacheRebuild ? null :
                 SignComponentAssociations.TryOpen(signCacheDirectory, fingerprint, token, report));
             var existingCameras = rebuildCameras ? null : cameraAssociations;
@@ -170,17 +202,10 @@ public sealed class GameDataManager:IDisposable
         return File.Exists(executable) ? System.Diagnostics.FileVersionInfo.GetVersionInfo(executable).FileVersion : null;
     }
 
-    private static string NavigationIndexPath(IReadOnlyList<string> archives)
-    {
-        // Preserve archive priority. A game or DLC update invalidates the old index.
-        var parts=archives.Select(path=>
-        {
-            var file=new FileInfo(path);
-            return FormattableString.Invariant($"{file.FullName}\0{file.Length}\0{file.LastWriteTimeUtc.Ticks}");
-        });
-        string key=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n',parts))));
-        return Path.Combine(AppContext.BaseDirectory,"Cache","LinkEts2Nav","NavigationIndex",key+".bin");
-    }
+    private string NavigationIndexPath()
+        => Path.Combine(AppContext.BaseDirectory, "Cache", "LinkEts2Nav", "NavigationIndex",
+            GameVersionHash.NavigationIndex(mapPath, archiveStates!) + ".bin");
+
     // Also makes standalone readers and tools using the same filesystem share one dataset.
     public static GameDataManager From(IFileSystem source,IReadOnlyList<string>? mods=null)
     {
@@ -332,7 +357,7 @@ public sealed class GameDataManager:IDisposable
     {
         if(Map.NativeBase is not null||mount is null)return FerryJourneyIndex.Load(this,token);
         var files=SequentialMapReads();
-        using var index=NavigationSectorIndex.OpenOrBuild(files,mapPath,NavigationIndexFile??NavigationIndexPath(mount.ArchivePaths),token);
+        using var index=NavigationSectorIndex.OpenOrBuild(files,mapPath,NavigationIndexFile??NavigationIndexPath(),token);
         return FerryJourneyIndex.Read(this,new GameMapData(NavigationRouteMap.ReadFerries(files,mapPath,index,token)),token);
     }
     public PrefabDescriptor GetPrefabDescription(string path)

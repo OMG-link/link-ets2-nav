@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using LinkEts2Nav.Map;
 
 namespace LinkEts2Nav.Runtime;
 
@@ -32,35 +33,18 @@ internal sealed record RandomRouteInput(int Number, long Attempt, bool StartComp
     internal string Key => string.Join('-', Nodes.Select(node => node.Uid.ToString("X16")));
 }
 
-internal sealed record RouteCacheResource(string Name, string Sha256);
-internal sealed record RouteCacheMount(string Version, RouteCacheResource[] Archives, RouteCacheResource[] Mods)
-{
-    internal static RouteCacheMount Identify(string version, IEnumerable<string> archives, IEnumerable<string> mods,
-        CancellationToken token = default)
-    {
-        RouteCacheResource Read(string path)
-        {
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
-            var buffer = new byte[1 << 20];
-            int length;
-            while ((length = stream.Read(buffer)) > 0)
-            {
-                token.ThrowIfCancellationRequested();
-                hash.AppendData(buffer, 0, length);
-            }
-            return new(Path.GetFileName(path), Convert.ToHexString(hash.GetHashAndReset()));
-        }
-        return new(version, archives.Select(Read).ToArray(), mods.Select(Read).ToArray());
-    }
-}
-
-internal sealed record RouteCacheRequest(string Path, RouteCacheMount Mount, bool Read);
+internal sealed record RouteCacheRequest(string Path, GameVersionHash.StrictIdentity Mount, bool Read);
 
 internal static class RandomRouteCache
 {
-    private const int Format = 1;
-    private sealed record Document(int Format, int Seed, RouteCacheMount Mount, string Sha256, RandomRouteInput[] Routes);
+    private const int Format = 2;
+    private sealed record Document(int Format, int Seed, string Sha256, RandomRouteInput[] Routes,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MapPath = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MountSha256 = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LegacyMount? Mount = null);
+    private sealed record LegacyResource(string Name, string Sha256);
+    private sealed record LegacyMount(string Version, LegacyResource[] Archives, LegacyResource[] Mods);
+
     internal static JsonSerializerOptions Json { get; } = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -69,10 +53,10 @@ internal static class RandomRouteCache
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };
 
-    internal static void Write(string path, RouteCacheMount mount, int seed, RandomRouteInput[] routes, CancellationToken token = default)
+    internal static void Write(string path, GameVersionHash.StrictIdentity mount, int seed, RandomRouteInput[] routes, CancellationToken token = default)
     {
         ValidateRoutes(routes);
-        var document = new Document(Format, seed, mount, Fingerprint(seed, routes, token), routes);
+        var document = new Document(Format, seed, Fingerprint(seed, routes, token), routes, mount.MapPath, mount.Sha256);
         path = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -89,24 +73,34 @@ internal static class RandomRouteCache
         finally { File.Delete(temporary); }
     }
 
-    internal static (int Seed, RandomRouteInput[] Routes) Read(string path, RouteCacheMount mount, int count, CancellationToken token = default)
+    internal static (int Seed, RandomRouteInput[] Routes) Read(string path, GameVersionHash.StrictIdentity mount, int count, CancellationToken token = default)
     {
         Document document;
         try
         {
             using var stream = File.OpenRead(path);
             document = JsonSerializer.Deserialize<Document>(stream, Json)
-                ?? throw new InvalidDataException("路线缓存为空。");
+                ?? throw new JsonException("Empty route cache.");
         }
         catch (JsonException error)
         {
             throw new InvalidDataException($"路线缓存格式损坏：{path}，{error.Message}", error);
         }
-        if (document.Format != Format) throw new InvalidDataException($"无法读取路线缓存格式 {document.Format}。");
-        if (document.Mount is not {} saved || saved.Version != mount.Version ||
-            saved.Archives is null || !saved.Archives.SequenceEqual(mount.Archives) ||
-            saved.Mods is null || !saved.Mods.SequenceEqual(mount.Mods))
-            throw new InvalidDataException("路线缓存的地图版本、归档或模组内容及挂载顺序与当前地图不一致。");
+
+        switch (document.Format)
+        {
+            case Format:
+                CheckMount(document.Mount is null && document.MapPath == mount.MapPath && document.MountSha256 == mount.Sha256);
+                break;
+            case 1:
+                CheckMount(document.MapPath is null && document.MountSha256 is null && document.Mount is { } saved
+                    && mount.MapPath == GameVersionHash.DefaultMap && saved.Version == mount.GameBuild
+                    && LegacyMatches(saved.Archives, mount.Archives) && LegacyMatches(saved.Mods, mount.Mods));
+                break;
+            default:
+                throw new InvalidDataException($"无法读取路线缓存格式 {document.Format}。");
+        }
+
         ValidateRoutes(document.Routes);
         if (document.Sha256 != Fingerprint(document.Seed, document.Routes, token))
             throw new InvalidDataException("路线缓存输入的校验和不匹配。");
@@ -114,6 +108,17 @@ internal static class RandomRouteCache
             throw new InvalidDataException($"路线缓存只有 {document.Routes.Length} 条，请求了 {count} 条。");
         return (document.Seed, document.Routes[..count]);
     }
+
+    private static void CheckMount(bool matches)
+    {
+        if (!matches)
+            throw new InvalidDataException("路线缓存的地图版本、归档或模组内容及挂载顺序与当前地图不一致。");
+    }
+
+    private static bool LegacyMatches(LegacyResource[]? saved, IReadOnlyList<GameVersionHash.ContentResource> mounted)
+        => saved is not null && saved.Length == mounted.Count && saved.Zip(mounted).All(pair =>
+            !pair.Second.IsDirectory && pair.First is { } resource && resource.Name == pair.Second.Name
+            && resource.Sha256 == pair.Second.Sha256);
 
     private static string Fingerprint(int seed, RandomRouteInput[] routes, CancellationToken token)
     {

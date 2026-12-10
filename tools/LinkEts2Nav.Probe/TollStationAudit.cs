@@ -1,7 +1,8 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Text.Json;
 using LinkEts2Nav.Map;
-using TruckLib.ScsMap;
+using TruckLib;
+using TruckLib.HashFs;
 
 namespace LinkEts2Nav.Probe;
 
@@ -27,66 +28,59 @@ internal static class TollStationAudit
         string root = Path.GetFullPath(args[0]);
         var version = FileVersionInfo.GetVersionInfo(Path.Combine(root,"bin","win_x64","eurotrucks2.exe"));
         var archives = args.Length==3?TrafficSignalAudit.MountedArchives(root,args[2],version):OfficialArchiveMount.FindInstalledArchives(root);
-        using var mount = new OfficialArchiveMount(archives);
-        using var data = new GameDataManager(mount.FileSystem);
-        using var evidence = new SectorReadEvidence();
-        var sectors = mount.FileSystem.GetFiles("/map/europe").Where(path=>Path.GetExtension(path)==".base")
-            .Select(Sector.SectorCoordsFromSectorFilePath).Distinct().ToArray();
-        if (sectors.Length==0) throw new InvalidDataException("The mounted archives do not contain the European map.");
-        var map = new InventoryMap(evidence);
-        map.Read("/map/europe.mbd",mount.FileSystem,sectors);
-        evidence.End();
-        var prefabs = LoadedMapItems.Enumerate(map.MapItems.Values).OfType<Prefab>().DistinctBy(prefab=>prefab.Uid).OrderBy(prefab=>prefab.Uid).ToArray();
-        var missing = new List<string>();
-        var named = new List<Placement>();
-        var directoryOnly = new List<Placement>();
-        foreach(var prefab in prefabs)
+        var prefabs = ReadPrefabPaths(archives);
+        if (prefabs.Length == 0)
+            throw new InvalidDataException("The selected archives contain no PPD files.");
+
+        var named = new List<string>();
+        var directoryOnly = new List<string>();
+        foreach (string resource in prefabs)
         {
-            string uid=prefab.Uid.ToString("X16");
-            string model=prefab.Model.ToString();
-            var resource=data.World.Prefabs.GetValueOrDefault(model)?.Descriptor;
-            if(string.IsNullOrWhiteSpace(resource)){missing.Add($"{uid} ({model})");continue;}
-            var record=new Placement(uid,model,resource);
-            if(TollStationRoutePlanner.IsTollStation(resource))named.Add(record);
-            else if(resource.Split('/').SkipLast(1).Any(part=>part.Equals("tollgate",StringComparison.OrdinalIgnoreCase)))
-                directoryOnly.Add(record);
+            if (TollStationRoutePlanner.IsTollStation(resource))
+                named.Add(resource);
+            else if (resource.Split('/').SkipLast(1).Any(part => part.Equals("tollgate",StringComparison.OrdinalIgnoreCase)))
+                directoryOnly.Add(resource);
         }
 
-        var failures=evidence.Failures.Select(pair=>$"{pair.Key}: {pair.Value}")
-            .Concat(sectors.Except(map.Sectors.Keys).Select(sector=>$"Unread sector {sector}")).ToList();
+        var failures = new List<string>();
         foreach(string resource in new[]{"tollgate_storebaeltsbroen_poc.ppd","weigh_station_small_tr_blke.ppd","weigh_station_tr_blke.ppd"})
         {
             bool toll=resource=="tollgate_storebaeltsbroen_poc.ppd";
             var expected=toll?named:directoryOnly;
-            if(!expected.Any(item=>Path.GetFileName(item.Resource)==resource))
+            if(!expected.Any(item=>Path.GetFileName(item)==resource))
                 failures.Add($"Expected {resource} in {(toll?"toll station":"directory-only")} findings.");
         }
         var report=new
         {
-            GameVersion=version.FileVersion, Archives=archives.Select(Path.GetFileName), SectorCount=sectors.Length,
-            PrefabCount=prefabs.Length, NamedPlacements=named, DirectoryOnlyPlacements=directoryOnly, MissingDefinitions=missing, Failures=failures
+            GameVersion=version.FileVersion, Archives=archives.Select(Path.GetFileName), PrefabResourceCount=prefabs.Length,
+            NamedResources=named, DirectoryOnlyResources=directoryOnly, Failures=failures
         };
         string output=Path.GetFullPath(args[1]);
         Directory.CreateDirectory(Path.GetDirectoryName(output)!);
         File.WriteAllText(output,JsonSerializer.Serialize(report,new JsonSerializerOptions{WriteIndented=true}));
-        Console.WriteLine($"检查 {prefabs.Length} 个预制件，名称命中 {named.Count} 个，仅目录命中 {directoryOnly.Count} 个，缺定义或失败 {missing.Count+failures.Count} 个。");
-        return missing.Count==0&&failures.Count==0?0:1;
+        Console.WriteLine($"检查 {prefabs.Length} 份 PPD，名称命中 {named.Count} 份，仅目录命中 {directoryOnly.Count} 份，验收失败 {failures.Count} 项。");
+        return failures.Count==0?0:1;
     }
 
-    private sealed record Placement(string Uid,string Model,string Resource);
-
-    private sealed class InventoryMap(SectorReadEvidence evidence) : TruckLib.ScsMap.Map
+    private static string[] ReadPrefabPaths(IReadOnlyList<string> archives)
     {
-        protected override void OnSectorLoading(Sector sector,int index,int total)=>evidence.Begin(sector.Coordinate);
-
-        protected override bool PostProcessItem(MapItem item)
+        var paths = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string archive in archives)
         {
-            if(item is Prefab prefab)
+            using var reader = HashFsReader.Open(archive);
+            if (!((IFileSystem)reader).DirectoryExists("/")) continue;
+            var pending = new Stack<string>();
+            var visited = new HashSet<string>(StringComparer.Ordinal);
+            pending.Push("/");
+            while (pending.TryPop(out string? directory))
             {
-                foreach(var node in prefab.PrefabNodes)node.Terrain=null;
-                return true;
+                if (!visited.Add(directory)) continue;
+                var listing = reader.GetDirectoryListing(directory);
+                foreach (string file in listing.Files)
+                    if (file.EndsWith(".ppd",StringComparison.OrdinalIgnoreCase)) paths.Add(file);
+                foreach (string child in listing.Subdirectories) pending.Push(child);
             }
-            return item is Compound;
         }
+        return paths.Order(StringComparer.Ordinal).ToArray();
     }
 }

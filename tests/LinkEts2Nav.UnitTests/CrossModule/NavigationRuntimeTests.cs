@@ -48,7 +48,7 @@ public sealed partial class NavigationRuntimeTests
     {
         var scene=Scene();var right=scene.Map.Map.MapItems.Values.OfType<Road>().Single(r=>r.Node.Position.X==-30);
         var geometry=new RouteEdge(right.Uid.ToString("X16"),right.Node.Uid,right.ForwardNode.Uid,[right.Node.Position,right.ForwardNode.Position]);
-        var nearby=scene.Map with{SpeedLimits=new(new Dictionary<ulong,RoadSpeedContext>{{right.Uid,new(geometry,"local_road"){SingleTrack=true}}},[],[],new Dictionary<string,TruckSpeedLimit>(),null)};
+        var nearby=scene.Map with{RoadTrafficRules=new(new Dictionary<ulong,RoadSpeedContext>{{right.Uid,new(geometry,"local_road"){SingleTrack=true}}},[],[],new Dictionary<string,TruckSpeedLimit>(),null)};
         var guidance=new GuidanceCoordinator();var queued=new List<QueuedGuidanceSpeech>();guidance.Queued+=queued.Add;
         var runtime=new NavigationRuntime(guidance:guidance);
         foreach(float z in new[]{0f,300f,600f})
@@ -68,9 +68,9 @@ public sealed partial class NavigationRuntimeTests
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,new(0,0,0),new(0,0,1000),default);
         var route=RouteSnapshot.Parse([new(road.Node.Uid,1000,50),new(road.ForwardNode.Uid,100,5)],Now);
         var geometry=new RouteEdge(road.Uid.ToString("X16"),road.Node.Uid,road.ForwardNode.Uid,[new(0,0,0),new(0,0,1000)]);
-        var limits=new SpeedLimitData(new Dictionary<ulong,RoadSpeedContext>{{road.Uid,new(geometry,"local_road")}},
+        var limits=new RoadTrafficRuleData(new Dictionary<ulong,RoadSpeedContext>{{road.Uid,new(geometry,"local_road")}},
             [new("city-start",new(2,0,600),Vector3.UnitZ,false,new(Urban:true))],[],new Dictionary<string,TruckSpeedLimit>(),null);
-        var scene=new NearbyMapSnapshot(map,[],[],[]){SpeedLimits=ProjectedSignBuilder.Build(limits,[],TestContext.Current.CancellationToken)};
+        var scene=new NearbyMapSnapshot(map,[],[],[]){RoadTrafficRules=ProjectedSignBuilder.Build(limits,[],TestContext.Current.CancellationToken)};
         await using var playback=new GuidancePlaybackManager(null,new CallbackPlayer(_=>{}),()=>null);
         var coordinator=new GuidanceCoordinator(playback:playback);var queued=new List<QueuedGuidanceSpeech>();coordinator.Queued+=queued.Add;
         var runtime=new NavigationRuntime(guidance:coordinator);
@@ -301,7 +301,7 @@ public sealed partial class NavigationRuntimeTests
     {
         var scene = Scene();
         var synth=new FailedSynth();
-        var queue = new SpeechAnnouncementQueue(synth, _ => {});
+        var queue = new SpeechPreparationCache(synth, _ => {});
         int beeps = 0;
         var playback=new GuidancePlaybackManager(queue,new CallbackPlayer(_=>beeps++),()=>"beep.wav");
         var guidance=new GuidanceCoordinator(queue,playback);
@@ -345,7 +345,7 @@ public sealed partial class NavigationRuntimeTests
         string startFile = Path.GetTempFileName();
         try
         {
-            await using var queue = new SpeechAnnouncementQueue(synth, played.Add,
+            await using var queue = new SpeechPreparationCache(synth, played.Add,
                 preGenerated:new Dictionary<string,string>
                 {
                     {NavigationJourneyPrompts.Format(NavigationJourneyNoticeKind.Start,1000,60),startFile},
@@ -387,7 +387,7 @@ public sealed partial class NavigationRuntimeTests
         {
             const string text="五十米后，右转。";
             var synth = new DelayedSynth();
-            await using var queue=new SpeechAnnouncementQueue(synth,_=>directPlayback++,
+            await using var queue=new SpeechPreparationCache(synth,_=>directPlayback++,
                 preGenerated:initiallyReady ? new Dictionary<string,string>{{text,file}} : null);
             var runtime=new NavigationRuntime(queue);
             var data = Data(scene.Route,621,speed:10);

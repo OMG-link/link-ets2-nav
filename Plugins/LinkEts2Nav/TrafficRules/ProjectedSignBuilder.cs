@@ -5,14 +5,14 @@ namespace LinkEts2Nav.Map;
 /// <summary>Background sign projection only. No traversal, merge, or road-wide temporary speed state.</summary>
 public static class ProjectedSignBuilder
 {
-    public static SpeedLimitData Build(SpeedLimitData data,IReadOnlyList<RouteEdge> prefabPaths,CancellationToken token=default)
+    public static RoadTrafficRuleData Build(RoadTrafficRuleData data,IReadOnlyList<RouteEdge> prefabPaths,CancellationToken token=default)
         => BuildCore(data, prefabPaths, token, null);
 
-    internal static SpeedLimitData BuildOwned(SpeedLimitData data, IReadOnlyList<RouteEdge> prefabPaths,
+    internal static RoadTrafficRuleData BuildOwned(RoadTrafficRuleData data, IReadOnlyList<RouteEdge> prefabPaths,
         ILookup<ulong, (LimitSign Sign, SignReference Reference)> owned, IReadOnlySet<ulong> ready, CancellationToken token)
         => BuildCore(data, prefabPaths, token, ready, owned);
 
-    private static SpeedLimitData BuildCore(SpeedLimitData data, IEnumerable<RouteEdge> prefabPaths,
+    private static RoadTrafficRuleData BuildCore(RoadTrafficRuleData data, IEnumerable<RouteEdge> prefabPaths,
         CancellationToken token, IReadOnlySet<ulong>? current,
         ILookup<ulong, (LimitSign Sign, SignReference Reference)>? owned = null)
     {

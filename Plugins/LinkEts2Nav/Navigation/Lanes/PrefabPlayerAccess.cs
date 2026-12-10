@@ -11,7 +11,7 @@ public sealed record PrefabPlayerProjection(PrefabDescriptor Descriptor,string C
 /// <summary>A player-drivable view of native curves. Unknown permissions retain native connectivity.</summary>
 public static class PrefabPlayerAccess
 {
-    public static PrefabPlayerProjection Build(Prefab prefab,PrefabDescriptor source,SpeedLimitDefinitionReader definitions,GameMapData? map=null)
+    public static PrefabPlayerProjection Build(Prefab prefab,PrefabDescriptor source,TrafficRuleDefinitionReader definitions,GameMapData? map=null)
     {
         PrefabPlacement.ValidateTopology(prefab,source);
         int count=source.Nodes.Count;

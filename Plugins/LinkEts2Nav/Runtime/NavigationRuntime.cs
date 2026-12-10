@@ -17,7 +17,7 @@ public sealed record NavigationDiagnostic(string State, NavigationManeuver? Next
 }
 
 /// <summary>Collects route events for the shared coordinator. Standalone callers only prepare and inspect due text; they never play audio.</summary>
-public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
+public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
     Action<string>? log = null,GuidanceCoordinator? guidance=null, WarningPipeline? warnings=null) : IDisposable
 {
     private readonly WarningPipeline cameraWarnings = warnings ?? new(guidance: guidance);
@@ -34,7 +34,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
     private double unavoidableOrigin;
     private long nextUnavoidableVisit;
     private RouteReferenceProjection? projection;
-    private double cameraOrigin;
+    private double referenceOriginAlongMeters;
     private string? cameraCoordinateFrame;
     internal int RouteLocationCount { get; private set; }
     internal int ReferenceProjectionCount { get; private set; }
@@ -69,7 +69,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
     private readonly EnvironmentPreviewPlanner cityPlanner=new();
     private readonly EnvironmentPreviewPlanner narrowPlanner=new();
     private readonly CityEntryEventBuilder cityEntries=new(log);
-    private SpeedLimitData? citySignData;
+    private RoadTrafficRuleData? citySignData;
     private IReadOnlyList<RouteEdge>? cityRoute;
     private string? citySession;
     private string? cityFrame;
@@ -117,7 +117,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         int locations = RouteLocationCount, projections = ReferenceProjectionCount, assemblies = CameraStructureBuildCount;
         if (Coordinator.LastQueued("navigation") is null) lastSpoken = null;
         var diagnostic = Collect(data, nearby, now, stable);
-        var cameras = cameraWarnings.Collect(data, nearby, now, paths, projection, cameraOrigin, cameraCoordinateFrame,
+        var cameras = cameraWarnings.Collect(data, nearby, now, paths, projection, referenceOriginAlongMeters, cameraCoordinateFrame,
             stable);
         cameras = cameras with { PlanningWork = new(RouteLocationCount - locations,
             ReferenceProjectionCount - projections, CameraStructureBuildCount - assemblies) };
@@ -244,7 +244,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             }
             if(previous is not null&&ReferenceEquals(previous,publishedStructure)&&speechResumeAlong is {} resume)
             {
-                double local=resume-cameraOrigin;
+                double local=resume-referenceOriginAlongMeters;
                 int visit=VisitAt(routeReference,local);
                 changed=Math.Min(changed,visit);
                 changedActions?.UnionWith(Enumerable.Range(visit,component.Count-visit));
@@ -352,7 +352,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         }
         double routeOrigin = progressFrame.RouteOrigin, playerAlong = progressFrame.PlayerAlong;
         along=playerAlong-routeOrigin;
-        cameraOrigin = routeOrigin;
+        referenceOriginAlongMeters = routeOrigin;
         cameraCoordinateFrame = progressFrame.CoordinateFrame;
         var upcoming = progressFrame.Upcoming;
         var next = progressFrame.Next;
@@ -427,7 +427,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             RebuiltSpeechActionIds=eventPlanner.RebuiltSpeechActionIds;
             EventPlanBuildCount++;
         }
-        var signData = nearby.Data is null ? nearby.SpeedLimits : nearby.SpeedLimits.RequireProjection();
+        var signData = nearby.Data is null ? nearby.RoadTrafficRules : nearby.RoadTrafficRules.RequireProjection();
         var signIndex = signData.SignProjections;
         bool signUpdate = structuralUpdate || !ReferenceEquals(citySignData, signData) || !ReferenceEquals(cityRoute, route)
             || projection is { } locatedSignVisit && locatedSignVisit.Visit != cityPlanVisit && locatedSignVisit.Visit >= cityConfirmedUntilVisit;
@@ -463,7 +463,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         else Coordinator.UpdateProgress(CityEntryEventBuilder.Kind,data.SessionId,cityAlong.Value,vehicle.ReceivedAt,true);
         if (signUpdate)
         {
-            var narrow=NarrowRoadEventBuilder.Build(route,nearby.SpeedLimits,routeOrigin)
+            var narrow=NarrowRoadEventBuilder.Build(route,nearby.RoadTrafficRules,routeOrigin)
                 .Select(e=>e with{Id=e.Id+"#"+progressFrame.CoordinateFrame}).ToArray();
             var narrowPlan=narrowPlanner.Build(NarrowRoadEventBuilder.Kind,playerAlong,narrow,Coordinator.Scheduler,true);
             Coordinator.Publish(new(NarrowRoadEventBuilder.Kind,data.SessionId,playerAlong,true,vehicle.ReceivedAt,narrowPlan.Sequences){CoordinateFrame=progressFrame.CoordinateFrame});
@@ -511,7 +511,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
             unavoidableOrigin = unavoidableProgress.Update(data.SessionId, unavoidableReference.Route, 0);
         }
         projection = Project(unavoidableReference, visit, position);
-        cameraOrigin = unavoidableOrigin;
+        referenceOriginAlongMeters = unavoidableOrigin;
         cameraCoordinateFrame = "unavoidable:" + unavoidableProgress.Frame;
     }
 
@@ -675,7 +675,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         transportPassages.Clear();transportRoute=null;transportIndex=null;
         sdkPassages.Reset();cameraSession=null;
         references.Clear();referenceEdges.Clear();windowEvidence=null;unavoidableProgress.Reset();unavoidableVisits.Clear();unavoidableReference=null;projection=null;
-        cameraCoordinateFrame=null;cameraOrigin=0;unavoidableOrigin=0;
+        cameraCoordinateFrame=null;referenceOriginAlongMeters=0;unavoidableOrigin=0;
         citySignData=null;cityRoute=null;cityPlanVisit=-1;cityConfirmedUntilVisit=0;
         planningSession=null;speechResumeAlong=null;handedOffActions.Clear();eventPlanner.Reset();progress.Reset();narrowPlanner.Reset();cityPlanner.Reset();cityEntries.Reset();citySession=null;cityFrame=null;
         structures.Clear();publishedStructure=null;publishedGeneration=-1;mapIdentity=null;structureFirstNodeOrdinal=0;

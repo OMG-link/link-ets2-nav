@@ -11,12 +11,12 @@ public sealed class RouteSpeedLimitTests
     private static RouteEdge R(ulong id,ulong start,ulong end,params Vector3[] ps)=>new(id.ToString("X16"),start,end,ps);
     private static readonly RouteEdge Road=R(1,10,11,P(0),P(1000));
     private static LimitSign Sign(string id,float x,LimitAction action)=>new(id,P(x,5),Vector3.UnitX,false,action);
-    private static SpeedLimitData Source(RouteEdge[] roads,params LimitSign[] signs)=>new(
+    private static RoadTrafficRuleData Source(RouteEdge[] roads,params LimitSign[] signs)=>new(
         roads.ToDictionary(r=>Convert.ToUInt64(r.Id,16),r=>new RoadSpeedContext(r,"local_road"){Country="test"}),signs,[],
         new Dictionary<string,TruckSpeedLimit>{{"test/local_road",new(80,50,120)}},"test");
-    private static SpeedLimitData Build(SpeedLimitData data,params RouteEdge[] prefabs)
+    private static RoadTrafficRuleData Build(RoadTrafficRuleData data,params RouteEdge[] prefabs)
         =>ProjectedSignBuilder.Build(data,prefabs,TestContext.Current.CancellationToken);
-    private static SpeedLimitResult Sim(SpeedLimitData data,RouteEdge[] path,Vector3? start=null,
+    private static SpeedLimitResult Sim(RoadTrafficRuleData data,RouteEdge[] path,Vector3? start=null,
         Vector3? target=null,double? seed=80,Vector3? heading=null)
         =>new SpeedLimitResolver(data,new RoadPathSource(new TruckLib.ScsMap.Map())).ResolveOnPath(start??P(0),
             heading??Vector3.UnitX,seed,new("camera",target??P(900),Vector3.UnitX),path);
@@ -319,7 +319,7 @@ public sealed class RouteSpeedLimitTests
         var geometry=R(road.Uid,road.Node.Uid,road.ForwardNode.Uid,P(0),P(1000));
         var limits=Build(Source([geometry],Sign("60",200,new(SetKph:60))));
         CameraObservation camera=new("camera",P(350),P(350),Vector3.UnitX,true,"test.pmd","speedcam.test");
-        var nearby=new NearbyMapSnapshot(map,[camera],[],[]){SpeedLimits=limits};
+        var nearby=new NearbyMapSnapshot(map,[camera],[],[]){RoadTrafficRules=limits};
         var pose=new VehicleSnapshot(50,0,0,.75,20,1000,true,false,1,now){CurrentSpeedLimitKph=50};
         var game=new GameDataSnapshot(pose,RouteSnapshot.Parse([],now),RouteAvailability.None,"s",true);
         var recorder=new RecordedWarningPipeline();var snapshot=recorder.Process(game,nearby,now);

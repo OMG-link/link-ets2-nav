@@ -11,7 +11,7 @@ namespace LinkEts2Nav.UnitTests;
 [Trait("Group", "Replay")]
 public sealed class RandomRouteCacheTests
 {
-    private static readonly GameVersionHash.StrictIdentity Mount = new("1.62.3.3", GameVersionHash.DefaultMap, [new("base.scs", "A"), new("dlc.scs", "B")], []);
+    private static readonly GameDatasetIdentity.StrictIdentity Mount = new("1.62.3.3", GameDatasetIdentity.DefaultMap, [new("base.scs", "A"), new("dlc.scs", "B")], []);
 
     [Fact]
     public void SameNamedModsWithDifferentLinkedSpeedDefinitionsRejectTheOldRouteCache()
@@ -35,7 +35,7 @@ public sealed class RandomRouteCacheTests
             CreateDirectoryLink(secondLink, secondTarget);
             CreateDirectoryLink(nestedLink, secondTarget);
 
-            GameVersionHash.StrictIdentity Identify(string mod, int speed, bool linked)
+            GameDatasetIdentity.StrictIdentity Identify(string mod, int speed, bool linked)
             {
                 using var mount = OfficialArchiveMount.FromGameLog(root.FullName,
                     [$"[fs] device {archive} mounted to scs pool.", $"[fs] device {mod} mounted to mod pool."]);

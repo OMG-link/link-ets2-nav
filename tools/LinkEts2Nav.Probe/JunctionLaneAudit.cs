@@ -51,8 +51,8 @@ internal static class JunctionLaneAudit
             ?? throw new InvalidDataException("The game executable has no file version.");
         var archives = OfficialArchiveMount.FindInstalledArchives(root);
         using var mount = new OfficialArchiveMount(archives);
-        using var data = new GameDataManager(mount.FileSystem) { MapVersion = version };
-        var definitions = new SpeedLimitDefinitionReader(data);
+        using var data = new GameDataManager(mount.FileSystem) { GameBuild = version };
+        var definitions = new TrafficRuleDefinitionReader(data);
         using var evidence = new SectorReadEvidence();
         var map = new AuditMap(evidence);
         var sectors = mount.FileSystem.GetFiles("/map/europe").Where(path => Path.GetExtension(path) == ".base")

@@ -24,10 +24,10 @@ internal sealed class SignOwnershipGeometry
             if (direction.LaneCount == 0 || direction.Range is not { } range) return [];
             double sign = forward ? 1 : -1;
             var points = SampledGeometry.Expand(direction.Points);
-            var left = Offset(points, sign * range.Minimum);
-            var right = Offset(points, sign * range.Maximum);
+            var left = LaneGeometry.Offset(points, sign * range.Minimum);
+            var right = LaneGeometry.Offset(points, sign * range.Maximum);
             return direction.LaneCenterOffsets.Select(offset =>
-                new Line(Offset(points, sign * offset), forward, Left: left, Right: right));
+                new Line(LaneGeometry.Offset(points, sign * offset), forward, Left: left, Right: right));
         }));
     }
 
@@ -46,7 +46,7 @@ internal sealed class SignOwnershipGeometry
 
     internal SignReference? Reference(SignPosition sign)
     {
-        var direction = Horizontal(sign.Direction);
+        var direction = LaneGeometry.Horizontal(sign.Direction);
         if (!float.IsFinite(direction.X) || direction.LengthSquared() < .0001f) return null;
         direction = Vector3.Normalize(direction);
         SignReference? best = null;
@@ -55,11 +55,11 @@ internal sealed class SignOwnershipGeometry
         {
             var a = line.Points[i - 1];
             var b = line.Points[i];
-            var step = Horizontal(b - a);
+            var step = LaneGeometry.Horizontal(b - a);
             double lengthSquared = step.LengthSquared();
             if (lengthSquared <= 0) continue;
             var heading = Vector3.Normalize(step);
-            var relative = Horizontal(sign.Position - a);
+            var relative = LaneGeometry.Horizontal(sign.Position - a);
             double dot = Math.Clamp(Vector3.Dot(direction, heading), -1, 1);
             if (dot <= 0) continue;
 
@@ -68,7 +68,7 @@ internal sealed class SignOwnershipGeometry
             double scaledAngle = 0;
             if (!inside)
             {
-                var lateral = RightOf(heading);
+                var lateral = LaneGeometry.RightOf(heading);
                 bool toward = Vector3.Dot(relative, lateral) * Vector3.Dot(direction, lateral) < 0;
                 double threshold = toward ? 50 : 20;
                 scaledAngle = Math.Acos(dot) * 180 / Math.PI / threshold;
@@ -113,25 +113,6 @@ internal sealed class SignOwnershipGeometry
         return false;
     }
 
-    internal static Vector3 Horizontal(Vector3 vector) => new(vector.X, 0, vector.Z);
-    internal static Vector3 RightOf(Vector3 heading) => new(-heading.Z, 0, heading.X);
-
-    internal static Vector3[] Offset(IReadOnlyList<Vector3> points, double offset)
-    {
-        var source = SampledGeometry.Expand(points);
-        var result = new Vector3[source.Count];
-        for (int i = 0; i < source.Count; i++)
-            result[i] = OffsetAt(source, offset, i);
-        return result;
-    }
-
-    internal static Vector3 OffsetAt(IReadOnlyList<Vector3> points, double offset, int index)
-    {
-        var tangent = Horizontal(points[Math.Min(index + 1, points.Count - 1)] - points[Math.Max(0, index - 1)]);
-        var right = tangent.LengthSquared() > 0 ? RightOf(Vector3.Normalize(tangent)) : Vector3.Zero;
-        return points[index] + right * (float)offset;
-    }
-
     private static bool WithinStrip(Vector3 point, Vector3 a, Vector3 b, Vector3 c, Vector3 d, double radius)
         => InTriangle(point, a, b, c) || InTriangle(point, b, d, c)
             || NearSegment(point, a, b, radius) || NearSegment(point, b, d, radius)
@@ -146,8 +127,8 @@ internal sealed class SignOwnershipGeometry
 
     private static bool NearSegment(Vector3 p, Vector3 a, Vector3 b, double radius)
     {
-        var step = Horizontal(b - a);
-        var delta = Horizontal(p - a);
+        var step = LaneGeometry.Horizontal(b - a);
+        var delta = LaneGeometry.Horizontal(p - a);
         double length = step.LengthSquared();
         double fraction = length == 0 ? 0 : Math.Clamp(Vector3.Dot(delta, step) / length, 0, 1);
         return (delta - step * (float)fraction).LengthSquared() <= radius * radius;

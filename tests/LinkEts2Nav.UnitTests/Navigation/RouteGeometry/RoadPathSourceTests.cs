@@ -75,7 +75,7 @@ public sealed class RoadPathSourceTests
             .Where(e=>e.StartNodeUid==road.Node.Uid).ToArray();
         Assert.Equal(near,source.IsPositionOnPath(Point(x),path));
         var noRoute=Route();
-        Assert.Equal(near,source.CurrentRoad(Point(x), Vector3.UnitX).Count==1);
+        Assert.Equal(near,source.FindLocalPassages(Point(x), Vector3.UnitX).Count==1);
     }
 
     [Theory]
@@ -182,7 +182,7 @@ public sealed class RoadPathSourceTests
         var road = AddRoad(map, Point(0), Point(500));
         road.Append(Point(1000));
         var route = Route();
-        var selected = Assert.Single(new RoadPathSource(map).CurrentRoad(Point(400), -Vector3.UnitX));
+        var selected = Assert.Single(new RoadPathSource(map).FindLocalPassages(Point(400), -Vector3.UnitX));
         Assert.Equal(road.Uid.ToString("X16"), selected.Id);
         Assert.Equal(road.ForwardNode.Uid, selected.StartNodeUid);
     }
@@ -194,7 +194,7 @@ public sealed class RoadPathSourceTests
         var road = AddRoad(map, Point(0), Point(250));
         road.Append(Point(500));
         var route = Route();
-        Assert.Equal(2, new RoadPathSource(map).CurrentRoad(Point(250), Vector3.UnitX).Count);
+        Assert.Equal(2, new RoadPathSource(map).FindLocalPassages(Point(250), Vector3.UnitX).Count);
     }
 
     [Fact]
@@ -204,7 +204,7 @@ public sealed class RoadPathSourceTests
         AddRoad(map, Point(0), Point(500));
         AddRoad(map, Point(0, 4), Point(500, 4));
         var route = Route();
-        Assert.Empty(new RoadPathSource(map).CurrentRoad(Point(100, 2), Vector3.UnitX));
+        Assert.Empty(new RoadPathSource(map).FindLocalPassages(Point(100, 2), Vector3.UnitX));
     }
 
     [Fact]
@@ -478,10 +478,10 @@ public sealed class RoadPathSourceTests
         var second = first.Append(Point(500));
         var route = Route();
         var source = new RoadPathSource(map);
-        var path = source.CurrentRoad(Point(50), Vector3.UnitX);
+        var path = source.FindLocalPassages(Point(50), Vector3.UnitX);
         Assert.Equal(2, path.Count);
         Assert.Equal(second.Uid.ToString("X16"), path[1].Id);
-        var match = new DirectedPathMatcher().Match(Point(50), Vector3.UnitX, new("camera", Point(349), Vector3.UnitX), source.CurrentRoad(Point(50), Vector3.UnitX), false);
+        var match = new DirectedPathMatcher().Match(Point(50), Vector3.UnitX, new("camera", Point(349), Vector3.UnitX), source.FindLocalPassages(Point(50), Vector3.UnitX), false);
         Assert.Equal(LinkEts2Nav.Core.CameraApproach.UnavoidableAhead, match.Approach);
         Assert.InRange(match.RoadDistanceMeters!.Value, 298.99, 299.01);
     }
@@ -494,8 +494,8 @@ public sealed class RoadPathSourceTests
         AddRoad(map, Point(250), Point(500));
         var route = Route();
         var source = new RoadPathSource(map);
-        Assert.Single(source.CurrentRoad(Point(50), Vector3.UnitX));
-        var match = new DirectedPathMatcher().Match(Point(50), Vector3.UnitX, new("camera", Point(349), Vector3.UnitX), source.CurrentRoad(Point(50), Vector3.UnitX), false);
+        Assert.Single(source.FindLocalPassages(Point(50), Vector3.UnitX));
+        var match = new DirectedPathMatcher().Match(Point(50), Vector3.UnitX, new("camera", Point(349), Vector3.UnitX), source.FindLocalPassages(Point(50), Vector3.UnitX), false);
         Assert.Equal(LinkEts2Nav.Core.CameraApproach.Unknown, match.Approach);
     }
 
@@ -508,7 +508,7 @@ public sealed class RoadPathSourceTests
         var branch = AddRoad(map, Point(200), Point(200, 300));
         branch.Node = first.ForwardNode;
         var route = Route();
-        Assert.Single(new RoadPathSource(map).CurrentRoad(Point(50), Vector3.UnitX));
+        Assert.Single(new RoadPathSource(map).FindLocalPassages(Point(50), Vector3.UnitX));
     }
 
     [Fact]
@@ -518,7 +518,7 @@ public sealed class RoadPathSourceTests
         var road = AddRoad(map, Point(0), Point(100));
         for (int i = 2; i <= 20; i++) road = road.Append(Point(i * 100));
         var route = Route();
-        var path = new RoadPathSource(map).CurrentRoad(Point(50), Vector3.UnitX);
+        var path = new RoadPathSource(map).FindLocalPassages(Point(50), Vector3.UnitX);
         Assert.InRange(path.Count, 10, 11);
         Assert.True(path[^1].Points[^1].X <= 1100.1f);
     }
@@ -580,10 +580,10 @@ public sealed class RoadPathSourceTests
         first.Append(Point(500));
         var route = Route();
         var source = new RoadPathSource(map);
-        var match = new DirectedPathMatcher().Match(Point(x, 3), Vector3.UnitX, new("camera", Point(400, 3), Vector3.UnitX), source.CurrentRoad(Point(x, 3), Vector3.UnitX), false);
+        var match = new DirectedPathMatcher().Match(Point(x, 3), Vector3.UnitX, new("camera", Point(400, 3), Vector3.UnitX), source.FindLocalPassages(Point(x, 3), Vector3.UnitX), false);
         Assert.Equal(LinkEts2Nav.Core.CameraApproach.UnavoidableAhead, match.Approach);
         Assert.Equal(400 - x, match.RoadDistanceMeters!.Value, 2);
-        var reverse = new DirectedPathMatcher().Match(Point(x, 3), -Vector3.UnitX, new("camera", Point(50, 3), -Vector3.UnitX), source.CurrentRoad(Point(x, 3), -Vector3.UnitX), false);
+        var reverse = new DirectedPathMatcher().Match(Point(x, 3), -Vector3.UnitX, new("camera", Point(50, 3), -Vector3.UnitX), source.FindLocalPassages(Point(x, 3), -Vector3.UnitX), false);
         Assert.Equal(LinkEts2Nav.Core.CameraApproach.UnavoidableAhead, reverse.Approach);
         Assert.Equal(x - 50, reverse.RoadDistanceMeters!.Value, 2);
     }
@@ -599,7 +599,7 @@ public sealed class RoadPathSourceTests
         var route = Route((first.Node.Uid, 500), (first.ForwardNode.Uid, 250), (second.ForwardNode.Uid, 0));
         var source = new RoadPathSource(map);
         Assert.Empty(source.MatchRoutePosition(Point(250), Vector3.UnitX, route).Path);
-        Assert.Empty(source.CurrentRoad(Point(250), Vector3.UnitX));
+        Assert.Empty(source.FindLocalPassages(Point(250), Vector3.UnitX));
     }
 
     [Fact]
@@ -612,7 +612,7 @@ public sealed class RoadPathSourceTests
         var route = Route((first.Node.Uid, 500), (first.ForwardNode.Uid, 250), (second.ForwardNode.Uid, 0));
         var source = new RoadPathSource(map);
         Assert.Empty(source.MatchRoutePosition(Point(250, 3), Vector3.UnitX, route).Path);
-        Assert.Empty(source.CurrentRoad(Point(250, 3), Vector3.UnitX));
+        Assert.Empty(source.FindLocalPassages(Point(250, 3), Vector3.UnitX));
     }
 
     [Fact]
@@ -632,7 +632,7 @@ public sealed class RoadPathSourceTests
         var map = new GameMap();
         var first = AddRoad(map, Point(0), Point(250));
         first.Append(Point(250, 250));
-        Assert.Empty(new RoadPathSource(map).CurrentRoad(Point(250), Vector3.Normalize(new Vector3(1, 0, -1))));
+        Assert.Empty(new RoadPathSource(map).FindLocalPassages(Point(250), Vector3.Normalize(new Vector3(1, 0, -1))));
     }
     [Fact]
     public void SingleNodeRetainsTheExistingNoGeometrySemantics()

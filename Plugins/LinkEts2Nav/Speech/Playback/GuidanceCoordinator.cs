@@ -22,7 +22,7 @@ public sealed record GuidanceDiagnostic(int EventCount,int TriggerCount,
 /// <summary>Single bridge between the event table, trigger scheduler, synthesis cache and playback owner.</summary>
 public sealed class GuidanceCoordinator
 {
-    private readonly SpeechAnnouncementQueue? cache;
+    private readonly SpeechPreparationCache? cache;
     private readonly GuidancePlaybackManager? playback;
     private readonly Action<string> log;
     private Func<SpeechTrigger,bool>? AnalysisAudioReady { get; init; }
@@ -54,10 +54,10 @@ public sealed class GuidanceCoordinator
     public SpeechTriggerScheduler Scheduler { get; }=new();
     public event Action<QueuedGuidanceSpeech>? Queued;
     internal IReadOnlyList<GuidanceTriggerResult> LatestTriggers => latest;
-    internal static GuidanceCoordinator ForAnalysis(SpeechAnnouncementQueue? cache) =>
+    internal static GuidanceCoordinator ForAnalysis(SpeechPreparationCache? cache) =>
         new(cache) { AnalysisAudioReady = cache is null ? null : trigger =>
             cache.GetResult(new(trigger.Text,trigger.Content)).Audio is not null };
-    public GuidanceCoordinator(SpeechAnnouncementQueue? cache=null,GuidancePlaybackManager? playback=null,Action<string>? log=null)
+    public GuidanceCoordinator(SpeechPreparationCache? cache=null,GuidancePlaybackManager? playback=null,Action<string>? log=null)
     {
         this.cache=cache;this.playback=playback;this.log=log??(_=>{});
         if(playback is not null)playback.PlaybackCompleted+= (speech, receipt) =>

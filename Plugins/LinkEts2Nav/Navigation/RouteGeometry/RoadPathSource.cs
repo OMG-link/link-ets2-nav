@@ -100,13 +100,13 @@ public sealed class RoadPathSource:IDisposable
 
     internal RoadPathSource(NearbyMapSnapshot window,Action<string>? log=null,bool retry=true,bool confirmInOrder=false)
         :this(window.Map,window.PrefabPaths,log,window.NativeGraph,
-            playerAccess:window.Data is {} data?data.SpeedLimits.RoadPlayerAccess:null,
+            playerAccess:window.Data is {} data?data.TrafficDefinitions.RoadPlayerAccess:null,
             missingConnection:window.MissingConnection,retries:retry?window.Retries:null,ferries:window.Ferries,confirmInOrder:confirmInOrder)
     {
         windowContext=new(window,0);
         if(window.Data is {} dataset)
         {
-            RoadLaneAccess = dataset.SpeedLimits.RoadLanePlayerAccess;
+            RoadLaneAccess = dataset.TrafficDefinitions.RoadLanePlayerAccess;
             RoadNavigation = dataset.RoadNavigationForWindow;
             validateMissingPrefabPassage=(entry,exit)=>dataset.ValidateMissingPrefabPassage(window.Map,window.Companies,entry,exit);
         }
@@ -193,7 +193,7 @@ public sealed class RoadPathSource:IDisposable
 
     internal (IReadOnlyList<RouteEdge> Path, int? Visit) LocateUnavoidableVisit(Vector3 position, Vector3 heading)
     {
-        var path = CurrentRoad(position, heading);
+        var path = FindLocalPassages(position, heading);
         return (path, matcher.LocateVisit(position, heading, path));
     }
 
@@ -616,7 +616,7 @@ public sealed class RoadPathSource:IDisposable
             || matcher.ProjectDistance(position, -tangent, [sampled]).HasValue;
     }
 
-    internal IReadOnlyList<RouteEdge> CurrentRoad(Vector3 position, Vector3 heading)
+    internal IReadOnlyList<RouteEdge> FindLocalPassages(Vector3 position, Vector3 heading)
     {
         if(routeOperationKey is not null)
         {

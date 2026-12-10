@@ -52,7 +52,7 @@ internal static class ReplaySpeedExport
                 .Replace(recordingRoot.Replace('\\', '/') + "/", installedRoot.Replace('\\', '/') + "/", StringComparison.OrdinalIgnoreCase)).ToArray();
 
         using var data = GameDataManager.OpenNavigationOnly(installedRoot, log, default);
-        var scanner = new NearbyCameraScanner(data);
+        var scanner = new MapWindowScanner(data);
         var paths = new List<SpeedReplayPath>();
         var pathIndices = new Dictionary<string, int>(StringComparer.Ordinal);
         var samples = new List<SpeedReplaySample>();
@@ -83,7 +83,7 @@ internal static class ReplaySpeedExport
             navigation.ProcessFrame(game, map, row.UpdatedAt);
             CameraSpeedStations? stations = null;
             IReadOnlyList<RouteEdge> localPath;
-            if (observation.TriggerDistanceMeters > 0 && map.CameraProjections is not null && map.SpeedLimits.SignProjections is { } signs)
+            if (observation.TriggerDistanceMeters > 0 && map.CameraProjections is not null && map.RoadTrafficRules.SignProjections is { } signs)
             {
                 var query = navigation.CameraQuery;
                 var target = query?.Events.FirstOrDefault(candidate =>
@@ -106,7 +106,7 @@ internal static class ReplaySpeedExport
                     throw Missing(frame, "The recorded camera did not match the confirmed forward path.", new { cameraId });
                 stations = new(placed.Visit, placed.Along, action.Visit, action.Along);
             }
-            var speedPath = Capture(frame, map.SpeedLimits, localPath, position, camera, stations.Value);
+            var speedPath = Capture(frame, map.RoadTrafficRules, localPath, position, camera, stations.Value);
             string signature = JsonSerializer.Serialize(speedPath, ReplayFixture.Json);
             if (pathIndices.TryAdd(signature, paths.Count)) paths.Add(speedPath);
             samples.Add(new(row.Sequence, position, vehicle.ForwardDirection, vehicle.CurrentSpeedLimitKph, camera, pathIndices[signature], stations));
@@ -114,7 +114,7 @@ internal static class ReplaySpeedExport
         return new(ReplayFixture.Schema, ReplayFixture.Speed, first.ResourceId, version + "+" + revision, paths.ToArray(), samples.ToArray());
     }
 
-    private static SpeedReplayPath Capture(ReplayFrame frame, SpeedLimitData limits, IReadOnlyList<RouteEdge> path,
+    private static SpeedReplayPath Capture(ReplayFrame frame, RoadTrafficRuleData limits, IReadOnlyList<RouteEdge> path,
         Vector3 position, MonitoredCamera camera, CameraSpeedStations stations)
     {
         if (limits.SignProjections is not { } signs || limits.RegionIndex is null || limits.Error is not null)

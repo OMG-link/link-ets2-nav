@@ -11,9 +11,9 @@ public sealed class CityEntryEventBuilderTests
     private static readonly RouteEdge Road=new("000000000000000A",1,2,[new(0,0,0),new(1500,0,0)]);
     private static LimitSign Sign(string id,float x,bool urban=true,bool reverse=false)
         =>new(id,new(x,0,-2),reverse?-Vector3.UnitX:Vector3.UnitX,false,new(Urban:urban));
-    private static SpeedLimitData Data(params LimitSign[] signs)=>new(new Dictionary<ulong,RoadSpeedContext>{{10,new(Road,"local_road")}},
+    private static RoadTrafficRuleData Data(params LimitSign[] signs)=>new(new Dictionary<ulong,RoadSpeedContext>{{10,new(Road,"local_road")}},
         signs,[],new Dictionary<string,TruckSpeedLimit>(),null);
-    private static IReadOnlyList<EnvironmentPreviewEvent> Events(SpeedLimitData data,double player=0)
+    private static IReadOnlyList<EnvironmentPreviewEvent> Events(RoadTrafficRuleData data,double player=0)
         =>new CityEntryEventBuilder().Build([Road],player,ProjectedSignBuilder.Build(data,[],TestContext.Current.CancellationToken));
 
     [Theory]
@@ -34,7 +34,7 @@ public sealed class CityEntryEventBuilderTests
         var sign=new LimitSign("outer-city",new(34,0,announceBeforeFork?-300:-720),-Vector3.UnitZ,false,new(Urban:true));
         var inner=new LimitSign("inner-city",new(0,0,-720),-Vector3.UnitZ,false,new(Urban:true)){CityName="内城"};
         var scene=new NearbyMapSnapshot(new TruckLib.ScsMap.Map(),[],[],[]){PrefabPaths=edges,
-            SpeedLimits=ProjectedSignBuilder.Build(innerCity?Data(sign,inner):Data(sign),edges,TestContext.Current.CancellationToken)};
+            RoadTrafficRules=ProjectedSignBuilder.Build(innerCity?Data(sign,inner):Data(sign),edges,TestContext.Current.CancellationToken)};
         var guidance=new GuidanceCoordinator();var runtime=new NavigationRuntime(guidance:guidance);
         var queued=new List<QueuedGuidanceSpeech>();guidance.Queued+=queued.Add;
         void Step(float px,float z)
@@ -55,7 +55,7 @@ public sealed class CityEntryEventBuilderTests
             Step(2,150);
             Assert.Equal("五百米后，进入城区，请注意减速慢行。",Assert.Single(queued,q=>q.Source==CityEntryEventBuilder.Kind).Text);
         }
-        if(unloadSign)scene=scene with{SpeedLimits=ProjectedSignBuilder.Build(Data(),edges,TestContext.Current.CancellationToken)};
+        if(unloadSign)scene=scene with{RoadTrafficRules=ProjectedSignBuilder.Build(Data(),edges,TestContext.Current.CancellationToken)};
         Step(x,-20);Step(x,announceBeforeFork?-115:-280);
         Assert.Equal(expected,queued.Count(q=>q.Source==CityEntryEventBuilder.Kind));
         if(innerCity)Assert.Contains("内城",Assert.Single(queued,q=>q.Source==CityEntryEventBuilder.Kind).Text);
@@ -164,7 +164,7 @@ public sealed class CityEntryEventBuilderTests
     [Fact] public void CachedWorldPointIsReprojectedForDifferentRouteSampling()
     {
         var coarse=Road with{Points=[new(0,0,0),new(500,0,100),new(1500,0,100)]};
-        var data=new SpeedLimitData(new Dictionary<ulong,RoadSpeedContext>{{10,new(coarse,"local_road")}},
+        var data=new RoadTrafficRuleData(new Dictionary<ulong,RoadSpeedContext>{{10,new(coarse,"local_road")}},
             [new("entry",new(500,0,102),Vector3.UnitX,false,new(Urban:true))],[],new Dictionary<string,TruckSpeedLimit>(),null);
         data=ProjectedSignBuilder.Build(data,[],TestContext.Current.CancellationToken);
         var dense=coarse with{Points=[new(0,0,0),new(250,0,90),new(500,0,100),new(1500,0,100)]};
@@ -180,7 +180,7 @@ public sealed class CityEntryEventBuilderTests
     {
         var first=new RouteEdge("000000000000000B",1,2,[new(0,0,0),new(500,0,0)]);
         var second=new RouteEdge("000000000000000C",2,3,[new(500,0,0),new(1500,0,0)]);
-        var data=new SpeedLimitData(new Dictionary<ulong,RoadSpeedContext>{{11,new(first,"local_road")},{12,new(second,"local_road")}},
+        var data=new RoadTrafficRuleData(new Dictionary<ulong,RoadSpeedContext>{{11,new(first,"local_road")},{12,new(second,"local_road")}},
             [Sign("entry",600)],[],new Dictionary<string,TruckSpeedLimit>(),null);
         data=ProjectedSignBuilder.Build(data,[],TestContext.Current.CancellationToken);var builder=new CityEntryEventBuilder();
         var full=Assert.Single(builder.Build([first,second],350,data));

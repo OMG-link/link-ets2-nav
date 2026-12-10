@@ -15,7 +15,7 @@ public sealed class UndeterminedCountryLimitTests
   var metadata=new RoadSpeedContext(geometry,speedClass){CountryQuery=countryQuery??(()=>index.QueryCountry(road.Uid))};
   LimitRegion[] regions=urban||area.HasValue?[new("area",[new(600,0,-10),new(800,0,-10),new(800,0,10),new(600,0,10)],0,urban,area)]:[];
   LimitSign[] signs=posted.HasValue?[new("posted",new(200,0,1),Vector3.UnitX,false,new(SetKph:posted))]:[];
-  var data=new SpeedLimitData(new Dictionary<ulong,RoadSpeedContext>{{road.Uid,metadata}},signs,regions,
+  var data=new RoadTrafficRuleData(new Dictionary<ulong,RoadSpeedContext>{{road.Uid,metadata}},signs,regions,
       new Dictionary<string,TruckSpeedLimit>(),null);
   var resolver=new SpeedLimitResolver(ProjectedSignBuilder.Build(data,[]),new RoadPathSource(map));
   return resolver.ResolveOnPath(Vector3.Zero,Vector3.UnitX,100,new("camera",new(700,0,0),Vector3.UnitX),[geometry]);

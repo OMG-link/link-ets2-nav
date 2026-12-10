@@ -10,11 +10,11 @@ public sealed class SpeedLimitResolver
 {
     private const double StationPrecision = 0.000001;
     private readonly record struct RoutePoint(int Visit,double Along,Vector3 Position);
-    private readonly SpeedLimitData data;
+    private readonly RoadTrafficRuleData data;
     private readonly RoadPathSource paths;
     private readonly DirectedPathMatcher matcher=new();
     private readonly Func<RouteEdge,MapQueryIssue>? missingProjection;
-    public SpeedLimitResolver(SpeedLimitData data,RoadPathSource paths,Func<RouteEdge,MapQueryIssue>? missingProjection=null)
+    public SpeedLimitResolver(RoadTrafficRuleData data,RoadPathSource paths,Func<RouteEdge,MapQueryIssue>? missingProjection=null)
     {
         this.paths=paths;
         this.missingProjection=missingProjection;

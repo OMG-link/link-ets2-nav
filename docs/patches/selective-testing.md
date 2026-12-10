@@ -13,7 +13,7 @@
 | `Navigation/Lanes/` | `Navigation/Lanes/` | `NativeLaneSeamIndex.cs` ↔ `NativeLaneSeamTests.cs` |
 | `Navigation/Maneuvers/` | `Navigation/Maneuvers/` | `NavigationManeuvers.cs` ↔ `NavigationManeuverTests.cs` |
 | `TrafficRules/` | `TrafficRules/` | `CameraWarningEngine.cs` ↔ `CameraWarningEngineTests.cs` |
-| `Speech/Playback/` | `Speech/Playback/` | `SpeechAnnouncementQueue.cs` ↔ `SpeechAnnouncementQueueTests.cs` |
+| `Speech/Playback/` | `Speech/Playback/` | `SpeechPreparationCache.cs` ↔ `SpeechPreparationCacheTests.cs` |
 | `Speech/Assets/` | `Speech/Assets/` | `SpeechPackFormat.cs` ↔ `SpeechPackFormatTests.cs` |
 | `Runtime/` | `Runtime/` | `NavigationRuntime.cs` ↔ `NavigationRuntimeTests.cs` |
 | `Ui/` | `Ui/` | 插件的设置和诊断页面 ↔ 界面行为测试 |
@@ -36,7 +36,7 @@ Group each test by the failure it is intended to catch. Fixed inputs, test doubl
 | `Lanes` | 预制件接口及车道通路、车道接续、分流和汇入判定 | `NativeLaneSeamTests`、`LaneMergeDetectorTests` |
 | `Maneuvers` | 导航动作、环岛、到达、沿途事件及导航提示规划 | `NavigationManeuverTests`、`RoundaboutNavigationTests` |
 | `TrafficRules` | 限速、国家规则、标牌、测速探头、红绿灯和预警判定 | `RouteSpeedLimitTests`、`CameraWarningEngineTests` |
-| `GuidancePlayback` | 提示时间、语音触发、入队、取消和播放 | `GuidanceTimelineTests`、`SpeechAnnouncementQueueTests` |
+| `GuidancePlayback` | 提示时间、语音触发、入队、取消和播放 | `GuidanceTimelineTests`、`SpeechPreparationCacheTests` |
 | `SpeechAssets` | 文案模板、语音合成、语音包生成与格式 | `SpeechTemplateTests`、`SpeechPackFormatTests` |
 | `Runtime` | 导航会话、遥测订阅、地图发布与重试、运行时状态 | `RuntimeSubscriptionTests`、`MainLoopMapPublicationTests` |
 | `Host` | 开发宿主、插件加载、诊断和设置页面 | `LocalHostTests`、`DiagnosticsInteractionTests` |

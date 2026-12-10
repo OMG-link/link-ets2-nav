@@ -74,13 +74,13 @@ internal static class OwnedSignProjector
 
     private static double? Intersect(Vector3 a, Vector3 b, SignReference reference)
     {
-        var direction = SignOwnershipGeometry.Horizontal(b - a);
+        var direction = LaneGeometry.Horizontal(b - a);
         if (direction.LengthSquared() == 0 ||
             Vector3.Dot(Vector3.Normalize(direction), reference.Heading) < HeadingAlignment) return null;
-        var relative = SignOwnershipGeometry.Horizontal(a - reference.Position);
+        var relative = LaneGeometry.Horizontal(a - reference.Position);
         double fraction = -Vector3.Dot(relative, reference.Heading) / Vector3.Dot(direction, reference.Heading);
         if (fraction is < 0 or > 1) return null;
-        var lateral = SignOwnershipGeometry.RightOf(reference.Heading);
+        var lateral = LaneGeometry.RightOf(reference.Heading);
         return Math.Abs(Vector3.Dot(relative + direction * (float)fraction, lateral)) <= 20 ? fraction : null;
     }
 

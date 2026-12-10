@@ -59,7 +59,7 @@ internal sealed class RouteReferenceStructure
         if (nearby.Data is { } data && ulong.TryParse(edge.Id, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ulong uid)
             && nearby.Map.MapItems.GetValueOrDefault(uid) is Road road)
         {
-            var lane = CameraCoverage.RoadLanes(data, road, materialize: false)
+            var lane = LaneGeometry.RoadLanes(data, road, materialize: false)
                 .FirstOrDefault(lane => lane.PlayerAllowed && lane.Passage.StartNodeUid == edge.StartNodeUid);
             if (lane is not null) return edge with { Points = lane.ReferencePoints, ControlPositions = (edge.EntryInterface, edge.ExitInterface) };
         }

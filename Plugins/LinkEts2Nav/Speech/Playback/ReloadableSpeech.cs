@@ -104,7 +104,7 @@ public sealed class ReloadableSpeech:ISpeechPreparationSynthesizer,ISpeechSynthe
         }
     }
 
-    public async Task<bool> ApplyPendingAsync(SpeechAnnouncementQueue queue, CancellationToken token = default)
+    public async Task<bool> ApplyPendingAsync(SpeechPreparationCache queue, CancellationToken token = default)
     {
         Task<bool> operation;
         TaskCompletionSource? start = null;
@@ -124,7 +124,7 @@ public sealed class ReloadableSpeech:ISpeechPreparationSynthesizer,ISpeechSynthe
         finally { lock (gate) if (ReferenceEquals(transition, operation)) transition = null; }
     }
 
-    private async Task<bool> SwitchAsync(Generation previous, SpeechPackSelection selection, SpeechAnnouncementQueue queue,
+    private async Task<bool> SwitchAsync(Generation previous, SpeechPackSelection selection, SpeechPreparationCache queue,
         CancellationToken token, Task start)
     {
         await start.ConfigureAwait(false);

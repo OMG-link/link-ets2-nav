@@ -154,7 +154,7 @@
     {"path": "Plugins/LinkEts2Nav/MapData/GameDataManager.cs", "groups": ["MapData"], "interfaces": ["MapPublicationRouteQuery"]},
     {"path": "Plugins/LinkEts2Nav/TrafficRules/WarningPipeline.cs", "groups": ["TrafficRules"], "interfaces": ["RouteTrafficRules", "TrafficRulePlayback", "ManeuverWarningPlayback"]},
     {"path": "Plugins/LinkEts2Nav/Speech/Playback/GuidanceCoordinator.cs", "groups": ["GuidancePlayback"], "interfaces": ["ManeuverWarningPlayback", "ManeuverPlayback", "TrafficRulePlayback", "TrafficSignalPlayback", "RuntimeSpeechPlayback"]},
-    {"path": "Plugins/LinkEts2Nav/Speech/Playback/SpeechAnnouncementQueue.cs", "groups": ["GuidancePlayback"], "interfaces": ["ManeuverWarningPlayback", "ManeuverPlayback", "TrafficRulePlayback", "TrafficSignalPlayback", "RuntimeSpeechPlayback"]},
+    {"path": "Plugins/LinkEts2Nav/Speech/Playback/SpeechPreparationCache.cs", "groups": ["GuidancePlayback"], "interfaces": ["ManeuverWarningPlayback", "ManeuverPlayback", "TrafficRulePlayback", "TrafficSignalPlayback", "RuntimeSpeechPlayback"]},
     {"path": "Plugins/LinkEts2Nav/Speech/Assets/SpeechGenerationProtocol.cs", "groups": ["SpeechAssets"], "interfaces": ["SpeechToolProtocol"]},
     {"path": "Plugins/LinkEts2Nav/Runtime/NavigationRuntime.cs", "groups": ["Runtime"], "interfaces": ["ManeuverWarningPlayback", "ManeuverPlayback", "TrafficSignalPlayback", "RuntimeSpeechPlayback", "RouteManeuverPlanning", "MapPublicationRouteQuery", "HostReplaySession"]},
     {"path": "Plugins/LinkEts2Nav/Runtime/BackgroundMapScanner.cs", "groups": ["Runtime"], "interfaces": ["MapPublicationRouteQuery", "RuntimeSpeechPlayback"]},

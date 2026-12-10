@@ -52,7 +52,7 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
     private readonly Dictionary<(string,string),QueuedGuidanceSpeech> latest=[];
     private readonly Channel<bool> changed=Channel.CreateBounded<bool>(new BoundedChannelOptions(1){FullMode=BoundedChannelFullMode.DropWrite,SingleReader=true});
     private readonly CancellationTokenSource stop;
-    private readonly SpeechAnnouncementQueue? cache;
+    private readonly SpeechPreparationCache? cache;
     private readonly IGuidanceAudioPlayer player;
     private readonly Func<string?> fallback;
     private readonly Action<string> log;
@@ -72,7 +72,7 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
     public IReadOnlyList<QueuedGuidanceSpeech> Pending
     {get{lock(gate)return pending.Values.OrderBy(p=>p.Speech.Priority).ThenBy(p=>p.Order).Select(p=>p.Speech).ToArray();}}
 
-    public GuidancePlaybackManager(SpeechAnnouncementQueue? cache,IGuidanceAudioPlayer player,
+    public GuidancePlaybackManager(SpeechPreparationCache? cache,IGuidanceAudioPlayer player,
         Func<string?> fallback,Action<string>? log=null,CancellationToken cancellationToken=default,SpeechUsageCollector? usage=null, TimeProvider? clock=null)
     {
         this.usage=usage;

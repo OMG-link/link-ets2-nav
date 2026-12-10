@@ -39,7 +39,7 @@ internal static class MapNameExporter
                 }
             }catch(Exception e){diagnostics.Add(new{resource=path,reason=e.GetType().Name,message=e.Message});}
         }
-        var reader=new SignTextReader(fs);var rules=new SpeedLimitDefinitionReader(fs);var rawLabels=new List<Name>();int signs=0,legacyRoads=0,unreadable=0;var seen=new HashSet<ulong>();
+        var reader=new SignTextReader(fs);var rules=new TrafficRuleDefinitionReader(fs);var rawLabels=new List<Name>();int signs=0,legacyRoads=0,unreadable=0;var seen=new HashSet<ulong>();
         var sectors=fs.GetFiles("/map/europe/").Where(p=>p.EndsWith(".base",StringComparison.Ordinal)).Order().ToArray();
         foreach(var file in sectors)
         {

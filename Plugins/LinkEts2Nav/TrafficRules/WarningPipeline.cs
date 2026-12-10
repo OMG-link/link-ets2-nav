@@ -13,7 +13,7 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
     private readonly CameraWarningEngine uncalibrated = new(kind: CameraWarningKind.UncalibratedProximity);
     private SpeedLimitResolver? speedLimits;
     private RoadPathSource? limitPaths;
-    private SpeedLimitData? projectedLimits;
+    private RoadTrafficRuleData? projectedLimits;
     private string? lastWarning;
     private string? cameraFrame;
     private string? routeScope;
@@ -41,10 +41,10 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
                 { DiagnosticState = "Waiting for valid vehicle data; warnings are suspended while paused or disconnected." };
         }
         var position = new Vector3((float)vehicle.X, (float)vehicle.Y, (float)vehicle.Z);
-        if (!ReferenceEquals(limitPaths, source) || !ReferenceEquals(projectedLimits, nearby.SpeedLimits))
+        if (!ReferenceEquals(limitPaths, source) || !ReferenceEquals(projectedLimits, nearby.RoadTrafficRules))
         {
             limitPaths = source;
-            projectedLimits = nearby.SpeedLimits;
+            projectedLimits = nearby.RoadTrafficRules;
             speedLimits = source is null ? null : new SpeedLimitResolver(
                 nearby.Data is null ? projectedLimits : projectedLimits.RequireProjection(), source);
         }

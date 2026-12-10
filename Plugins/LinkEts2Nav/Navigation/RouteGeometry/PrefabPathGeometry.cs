@@ -14,7 +14,7 @@ public static class PrefabPathGeometry
     public static IReadOnlyList<RouteEdge> Build(Prefab prefab,PrefabDescriptor descriptor)
         => BuildNavigation(prefab, descriptor, []).Paths;
 
-    internal static IEnumerable<RouteEdge> BuildSignPaths(Prefab prefab, PrefabDescriptor descriptor)
+    internal static IEnumerable<RouteEdge> BuildPrefabPassages(Prefab prefab, PrefabDescriptor descriptor)
     {
         if (descriptor.NavCurves.Count == 0 || !PrefabPlacement.TryCreate(prefab, descriptor, out var placement)) yield break;
         var nodes = placement.ControlNodes;

@@ -100,7 +100,7 @@ public sealed class SpeechPackSettingsTests:IDisposable
         var service=new SpeechPackSettings(root);var workers=new List<ControlledSynth>();
         var resources=new ReloadableSpeech(new(){Enabled=true,PackDirectory=old,CacheDirectory=root},service,
             create:_=>{var synth=new ControlledSynth();workers.Add(synth);return synth;});
-        await using var queue=new SpeechAnnouncementQueue(resources,_=>{},preGenerated:resources.Fixed);
+        await using var queue=new SpeechPreparationCache(resources,_=>{},preGenerated:resources.Fixed);
         queue.UpdatePlan("navigation",["等待合成"]);
         await workers[0].Started.Task.WaitAsync(TimeSpan.FromSeconds(3),TestContext.Current.CancellationToken);
         var nameReference=resources.Names;

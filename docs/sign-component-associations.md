@@ -6,7 +6,7 @@ The 128 m XZ grid finds components within 12.5 m of the GDM road half-widths or 
 
 Roads share one set of sign events per direction. Prefabs keep events for each reachable pair of entry and exit lane slots. A route passage takes the intersection by sign identity and uses the shortest sampled lane as the reference for both geometry and stations. The speed-limit and city-entry consumers use that common reference independently of the observed lane.
 
-The archive paths, file stamps, mount order, map path and build version determine which persisted associations can be loaded. Update `SignComponentAssociations.BuildVersion` in the same commit as any change that can alter the pair set for identical inputs. Changes limited to applying traffic rules and projecting onto runtime lanes can reuse the existing associations. The SDK route index keeps its own file format version.
+The archive paths, file stamps, mount order, map path and build version determine which persisted associations can be loaded. Update `ComponentAssociationIndex.BuildVersion` in the same commit as any change that can alter the pair set for identical inputs. Changes limited to applying traffic rules and projecting onto runtime lanes can reuse the existing associations. The SDK route index keeps its own file format version.
 
 ## Probe scans
 

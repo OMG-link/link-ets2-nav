@@ -31,13 +31,13 @@ public sealed partial class MainLoopMapRetryTests
         waits.BeforeAdopt(source);
         coordinator.Adopt(source, 1);
         waits.AfterAdopt(source);
-        using var prior = coordinator.Query<SpeedLimitData>(key,
+        using var prior = coordinator.Query<RoadTrafficRuleData>(key,
             _ => throw new InvalidOperationException("Expected a registered sign wait."), token).Retry!;
 
         coordinator.Reset(clearWindow: false);
         Assert.False(prior.Capture().Active);
         waits.AfterAdopt(source);
-        using (var renewed = coordinator.Query<SpeedLimitData>(key,
+        using (var renewed = coordinator.Query<RoadTrafficRuleData>(key,
             _ => throw new InvalidOperationException("Expected a replacement sign wait."), token).Retry!)
             Assert.True(renewed.Capture().Active);
 
@@ -45,9 +45,9 @@ public sealed partial class MainLoopMapRetryTests
         waits.BeforeAdopt(departed);
         coordinator.Adopt(departed, 2);
         waits.AfterAdopt(departed);
-        var fresh = coordinator.Query(key, _ => MapQueryResult<SpeedLimitData>.Ready(departed.SpeedLimits), token);
+        var fresh = coordinator.Query(key, _ => MapQueryResult<RoadTrafficRuleData>.Ready(departed.RoadTrafficRules), token);
         Assert.Null(fresh.Retry);
-        Assert.Same(departed.SpeedLimits, fresh.Result.Value);
+        Assert.Same(departed.RoadTrafficRules, fresh.Result.Value);
     }
 
     [Trait("Group", "CrossModule")]

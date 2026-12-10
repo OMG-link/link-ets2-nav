@@ -79,9 +79,9 @@ public sealed class OfficialMultiPrefabTransportTests
         var token=TestContext.Current.CancellationToken;
         var index=data.ReadTransportStations(token);
         var link=Assert.Single(index.DirectedLinks,item=>item.Source.Id=="gdansk"&&item.Target.Id=="nynashamn");
-        var sectors=NearbyCameraScanner.SectorsNear(link.Source.Position,1800)
-            .Concat(NearbyCameraScanner.SectorsNear(link.Target.Position,1800)).Distinct().ToArray();
-        var window=new NearbyCameraScanner(data).ReadNearby(link.Source.Position,cancellationToken:token,
+        var sectors=MapWindowScanner.SectorsNear(link.Source.Position,1800)
+            .Concat(MapWindowScanner.SectorsNear(link.Target.Position,1800)).Distinct().ToArray();
+        var window=new MapWindowScanner(data).ReadNearby(link.Source.Position,cancellationToken:token,
             coverage:MapScanCoverage.EntireMap(sectors)) with{Ferries=index};
         // Native directed passages on both sides of the official connection.
         ulong[] nodes=[0x02D28E3E496A0000,0x04BA07765AFB0002,0x04BA0776D40B0000,

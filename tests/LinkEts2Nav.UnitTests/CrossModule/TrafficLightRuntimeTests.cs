@@ -17,7 +17,7 @@ public sealed class TrafficLightRuntimeTests
         var player=new RecordingPlayer();
         try
         {
-            await using var cache=new SpeechAnnouncementQueue(worker,_=>{});
+            await using var cache=new SpeechPreparationCache(worker,_=>{});
             await using var playback=new GuidancePlaybackManager(cache,player,()=>null);
             var coordinator=new GuidanceCoordinator(cache,playback);
             var runtime=new TrafficLightReminderRuntime(coordinator,new());

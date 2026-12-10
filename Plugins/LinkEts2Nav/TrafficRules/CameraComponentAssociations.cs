@@ -3,7 +3,7 @@ using TruckLib.ScsMap;
 
 namespace LinkEts2Nav.Map;
 
-internal sealed class CameraComponentAssociations(SignComponentAssociations pairs)
+internal sealed class CameraComponentAssociations(ComponentAssociationIndex pairs)
 {
     // Update with any change that affects the persisted camera/component pairs.
     internal const int BuildVersion = 2;
@@ -48,15 +48,15 @@ internal sealed class CameraComponentAssociations(SignComponentAssociations pair
 internal sealed class CameraLaneCatalog(GameDataManager data, Func<ulong, MapItem?> component, Func<ulong, Node?> node,
     IReadOnlyDictionary<ulong, RouteEdge[]>? permittedPrefabs = null, Action<ulong>? missing = null, bool includeAll = true, bool materialize = true)
 {
-    private readonly Dictionary<ulong, CameraLane[]> cache = [];
+    private readonly Dictionary<ulong, LaneGeometrySample[]> cache = [];
 
-    internal IReadOnlyList<CameraLane> Lanes(ulong uid)
+    internal IReadOnlyList<LaneGeometrySample> Lanes(ulong uid)
     {
         if (cache.TryGetValue(uid, out var lanes)) return lanes;
         lanes = component(uid) switch
         {
-            Road road => CameraCoverage.RoadLanes(data, road, materialize).Where(lane => includeAll || lane.PlayerAllowed).ToArray(),
-            Prefab prefab => CameraCoverage.PrefabLanes(PrefabPaths(prefab)).ToArray(),
+            Road road => LaneGeometry.RoadLanes(data, road, materialize).Where(lane => includeAll || lane.PlayerAllowed).ToArray(),
+            Prefab prefab => LaneGeometry.PrefabLanes(PrefabPaths(prefab)).ToArray(),
             _ => []
         };
         cache.Add(uid, lanes);
@@ -69,10 +69,10 @@ internal sealed class CameraLaneCatalog(GameDataManager data, Func<ulong, MapIte
         if (!includeAll) return [];
         var source = SignAssociationMap.Resource(data, prefab);
         var ppd = data.GetPrefabNavigationDescription(prefab, source);
-        return ppd is null ? [] : PrefabPathGeometry.BuildSignPaths(prefab, ppd);
+        return ppd is null ? [] : PrefabPathGeometry.BuildPrefabPassages(prefab, ppd);
     }
 
-    internal IEnumerable<CameraLane> Incoming(CameraLane outgoing)
+    internal IEnumerable<LaneGeometrySample> Incoming(LaneGeometrySample outgoing)
     {
         ulong start = outgoing.Passage.StartNodeUid;
         var endpoint = node(start);

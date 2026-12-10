@@ -16,7 +16,7 @@ internal static class AssociatedSignProjection
         private readonly NativeMap currentMap;
         private readonly PublishedMapObjects objects;
         private readonly HashSet<ulong> current;
-        private readonly SignComponentAssociations associations;
+        private readonly ComponentAssociationIndex associations;
         private readonly ResolvedSign[] placed;
         private readonly Dictionary<ulong, MapItem> geometryItems = [];
         private readonly IReadOnlyDictionary<ulong, PrefabPlayerProjection> access;
@@ -30,7 +30,7 @@ internal static class AssociatedSignProjection
             this.data = data;
             this.currentMap = currentMap;
             this.objects = objects;
-            associations = data.PrepareSignAssociations(token);
+            associations = data.GetSignAssociations(token);
             current = currentMap.MapItems.Values.Where(item => item is Road or Prefab).Select(item => item.Uid).ToHashSet();
 
             var pending = new Dictionary<ulong, HashSet<MapObjectKey>>();
@@ -74,7 +74,7 @@ internal static class AssociatedSignProjection
 
         internal PrefabPlayerProjection? AccessFor(ulong uid) => access.GetValueOrDefault(uid);
 
-        internal SpeedLimitData Build(IReadOnlyList<RouteEdge> localPaths, IReadOnlyList<LimitRegion> regions, CancellationToken token)
+        internal RoadTrafficRuleData Build(IReadOnlyList<RouteEdge> localPaths, IReadOnlyList<LimitRegion> regions, CancellationToken token)
         {
             var geometries = new Dictionary<ulong, (SignOwnershipGeometry Geometry, Func<Vector3, bool> WithinRadius)>();
             var references = new Dictionary<SignIdentity, SignReference>();
@@ -108,10 +108,10 @@ internal static class AssociatedSignProjection
                     objects.Component(reference.Uid, []) is Road adjacent)
                     roadMap.MapItems.TryAdd(adjacent.Uid, adjacent);
 
-            var limits = data.SpeedLimits.Build(roadMap, active.Select(s => s.Sign), token, data.Map.NativeBase, regions, data);
+            var limits = data.TrafficDefinitions.Build(roadMap, active.Select(s => s.Sign), token, data.Map.NativeBase, regions, data);
             var owned = active.Select(sign => (Sign: sign.Sign, Owner: associations.Components(sign.Id).Single(), Reference: references[sign.Id]))
                 .Where(binding => geometryItems[binding.Owner] is not Road road ||
-                    data.SpeedLimits.RoadPlayerAccess(road, binding.Reference.Forward) != false)
+                    data.TrafficDefinitions.RoadPlayerAccess(road, binding.Reference.Forward) != false)
                 .ToLookup(binding => binding.Owner, binding => (binding.Sign, binding.Reference));
             var ready = current.Where(uid => !Pending.ContainsKey(uid)).ToHashSet();
             return ProjectedSignBuilder.BuildOwned(limits, localPaths, owned, ready, token);
@@ -147,7 +147,7 @@ internal static class AssociatedSignProjection
             {
                 var node = objects.ResolveNode(native.Node, missing);
                 if (node is null) return null;
-                var sign = data.SpeedLimits.ReadSign(native, node) ?? new(id.ToString(), node.Position,
+                var sign = data.TrafficDefinitions.ReadSign(native, node) ?? new(id.ToString(), node.Position,
                     Vector3.Transform(-Vector3.UnitZ, node.Rotation), native.FollowRoadDir, new());
                 return new(id, native.Model.ToString(), sign);
             }
@@ -156,7 +156,7 @@ internal static class AssociatedSignProjection
                 if (objects.Component(id.Uid, missing) is not Prefab prefab) return null;
                 var locator = data.FindPrefabSignLocator(prefab, id.Locator) ?? throw new AssociationGeometryMismatch(false,
                     $"Cached sign locator {id} is absent from its native PPD.");
-                var sign = data.SpeedLimits.ReadSign(locator) ??
+                var sign = data.TrafficDefinitions.ReadSign(locator) ??
                     new(id.ToString(), locator.Position, locator.Direction, false, new());
                 return new(id, locator.Model, sign);
             }
@@ -230,8 +230,8 @@ internal static class AssociatedSignProjection
             .ToDictionary(node => node.Uid, node => new[] { node.BackwardItem, node.ForwardItem }
                 .Where(item => item is not null).Select(item => inputs.GetValueOrDefault(item.Uid))
                 .OfType<MapItem>().DistinctBy(item => item.Uid).ToArray());
-        return PrefabPlayerAccessWindow.Build(sources, data.SpeedLimits.RoadLanePlayerAccess,
-            data.SpeedLimits.RoadPlayerAccess, data.SpeedLimits.RulePlayerAccess,
+        return PrefabPlayerAccessWindow.Build(sources, data.TrafficDefinitions.RoadLanePlayerAccess,
+            data.TrafficDefinitions.RoadPlayerAccess, data.TrafficDefinitions.RulePlayerAccess,
             uid => connections.GetValueOrDefault(uid) ?? [], token: token);
     }
 }

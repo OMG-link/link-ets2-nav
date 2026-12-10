@@ -21,8 +21,8 @@ internal readonly record struct SignIdentity(ulong Uid, int Locator = -1) : ICom
 internal readonly record struct SignComponentPair(SignIdentity Sign, ulong Component);
 internal readonly record struct SignPosition(SignIdentity Id, Vector3 Position, Vector3 Direction = default);
 
-/// <summary>The persistent payload contains only sign/component pairs. The indexes are derived on open.</summary>
-internal sealed class SignComponentAssociations
+/// <summary>The persistent payload contains source/component pairs. The indexes are derived on open.</summary>
+internal sealed class ComponentAssociationIndex
 {
     // Bump in the same commit as any change to the set of pairs produced from identical inputs.
     internal const int BuildVersion = 3;
@@ -34,7 +34,7 @@ internal sealed class SignComponentAssociations
     private readonly ILookup<SignIdentity, ulong> bySign;
     private readonly ILookup<ulong, SignIdentity> byComponent;
 
-    internal SignComponentAssociations(SignComponentPair[] pairs)
+    internal ComponentAssociationIndex(SignComponentPair[] pairs)
     {
         Pairs = pairs;
         bySign = pairs.ToLookup(pair => pair.Sign, pair => pair.Component);
@@ -45,14 +45,14 @@ internal sealed class SignComponentAssociations
     internal IEnumerable<ulong> Components(SignIdentity sign) => bySign[sign];
     internal IEnumerable<SignIdentity> Signs(ulong component) => byComponent[component];
 
-    internal static SignComponentAssociations? TryOpen(string? directory, Func<byte[]>? fingerprint,
+    internal static ComponentAssociationIndex? TryOpen(string? directory, Func<byte[]>? fingerprint,
         CancellationToken token, Action<string>? report, int version = BuildVersion, bool camera = false)
     {
         token.ThrowIfCancellationRequested();
         if (directory is null || fingerprint is null) return null;
         var clock = Stopwatch.StartNew();
         byte[] identity = fingerprint();
-        SignComponentAssociations cached;
+        ComponentAssociationIndex cached;
         try { cached = new(Read(CacheFile(directory, identity, version, camera), identity, version, token, camera)); }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or InvalidDataException or EndOfStreamException)
         { return null; }
@@ -66,15 +66,15 @@ internal sealed class SignComponentAssociations
     private static string CacheFile(string directory, byte[] identity, int version, bool camera)
         => Path.Combine(directory, $"{Convert.ToHexString(identity)}{(camera ? ".camera" : "")}.v{version}.bin");
 
-    internal static SignComponentAssociations OpenOrBuild(string? directory, Func<byte[]>? fingerprint,
+    internal static ComponentAssociationIndex OpenOrBuild(string? directory, Func<byte[]>? fingerprint,
         Func<SignComponentPair[]> build, CancellationToken token, Action<string>? report = null,
-        int version = BuildVersion, Action<SignComponentAssociations>? validate = null, bool forceRebuild = false,
+        int version = BuildVersion, Action<ComponentAssociationIndex>? validate = null, bool forceRebuild = false,
         bool camera = false)
     {
         token.ThrowIfCancellationRequested();
         if (directory is null || fingerprint is null)
         {
-            var associations = new SignComponentAssociations(build());
+            var associations = new ComponentAssociationIndex(build());
             token.ThrowIfCancellationRequested();
             validate?.Invoke(associations);
             return associations;
@@ -91,7 +91,7 @@ internal sealed class SignComponentAssociations
                 throw new InvalidDataException("Map inputs changed while preparing sign-component associations.");
         }
 
-        SignComponentAssociations? cached = null;
+        ComponentAssociationIndex? cached = null;
         if (!forceRebuild)
         {
             try { cached = new(Read(file, identity, version, token, camera)); }
@@ -131,7 +131,7 @@ internal sealed class SignComponentAssociations
                 writer.Flush();
                 stream.Flush(flushToDisk: true);
             }
-            var validated = new SignComponentAssociations(Read(temporary, identity, version, token, camera));
+            var validated = new ComponentAssociationIndex(Read(temporary, identity, version, token, camera));
             TimeSpan writeElapsed = clock.Elapsed;
             validate?.Invoke(validated);
             CheckInputs();

@@ -20,7 +20,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         string source = await Pack("source", 1);
         var settings = new SpeechPackSettings(root);
         var speech = Start(settings, source);
-        var queue = new SpeechAnnouncementQueue(speech, _ => { }, preGenerated: speech.Fixed);
+        var queue = new SpeechPreparationCache(speech, _ => { }, preGenerated: speech.Fixed);
         string original = speech.Fixed[Cue];
         var oldDirectory = Path.GetDirectoryName(original)!;
         string saved = File.ReadAllText(Config);
@@ -100,7 +100,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
             cancel.Cancel();
             return candidate;
         });
-        await using (var queue = new SpeechAnnouncementQueue(speech, _ => { }, preGenerated: speech.Fixed))
+        await using (var queue = new SpeechPreparationCache(speech, _ => { }, preGenerated: speech.Fixed))
         {
             string applied = File.ReadAllText(Config);
             await Pack("source", 2);
@@ -185,7 +185,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         var settings = new SpeechPackSettings(root);
         var speech = StartFromConfiguration(settings);
         string oldConfig = File.ReadAllText(Config);
-        await using (var queue = new SpeechAnnouncementQueue(speech, _ => { }, preGenerated: speech.Fixed))
+        await using (var queue = new SpeechPreparationCache(speech, _ => { }, preGenerated: speech.Fixed))
         {
             var selection = settings.SelectAsync(updated, Token);
             await WaitForPending(settings, selection);
@@ -225,7 +225,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         string updated = await Pack("updated", 2);
         var settings = new SpeechPackSettings(root);
         var speech = Start(settings, original);
-        await using (var queue = new SpeechAnnouncementQueue(speech, _ => { }, preGenerated: speech.Fixed))
+        await using (var queue = new SpeechPreparationCache(speech, _ => { }, preGenerated: speech.Fixed))
         {
             var selection = settings.SelectAsync(updated, Token);
             await WaitForPending(settings, selection);
@@ -253,7 +253,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         int workers = 0;
         var speech = new ReloadableSpeech(new() { PackDirectory = source }, settings, create: _ =>
             ++workers == 1 ? originalWorker : throw new IOException("candidate could not be opened"));
-        await using var queue = new SpeechAnnouncementQueue(speech, _ => { }, preGenerated: speech.Fixed);
+        await using var queue = new SpeechPreparationCache(speech, _ => { }, preGenerated: speech.Fixed);
         string applied = File.ReadAllText(Config);
         var selection = settings.SelectAsync(updated, Token);
         await WaitForPending(settings, selection);
@@ -284,7 +284,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         {
             PackDirectory = source, PreparedSpeechOnly = true, WorkerPath = typeof(SpeechPack).Assembly.Location
         }, new(root));
-        await using var queue = new SpeechAnnouncementQueue(preparedOnly, _ => { }, cancellationToken: Token, preGenerated: preparedOnly.Fixed);
+        await using var queue = new SpeechPreparationCache(preparedOnly, _ => { }, cancellationToken: Token, preGenerated: preparedOnly.Fixed);
         var player = new Player();
         await using var playback = new GuidancePlaybackManager(queue, player, () => "tone.wav", cancellationToken: Token);
         playback.Notify("recovery", new("cue", Cue));

@@ -42,7 +42,7 @@ internal static class SignAssociationAudit
             var clock = Stopwatch.StartNew();
             if (useCache)
             {
-                var index = data.PrepareSignAssociations(CancellationToken.None, Console.WriteLine);
+                var index = data.GetSignAssociations(CancellationToken.None, Console.WriteLine);
                 Console.WriteLine($"Initialization: {clock.Elapsed.TotalSeconds:F3}s, " +
                     $"{Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0:F1} MiB peak, {index.Pairs.Count} pairs.");
                 if (mode == "--projection")
@@ -126,7 +126,7 @@ internal static class SignAssociationAudit
             int identity = 1, builds = 0;
             byte[] Fingerprint() { var bytes = new byte[32]; bytes[0] = (byte)identity; return bytes; }
             SignComponentPair[] Build() { builds++; return [new(new(1), (ulong)builds + 1)]; }
-            SignComponentAssociations Open(int version = 1, bool forceRebuild = false) => SignComponentAssociations.OpenOrBuild(
+            ComponentAssociationIndex Open(int version = 1, bool forceRebuild = false) => ComponentAssociationIndex.OpenOrBuild(
                 root, Fingerprint, Build, CancellationToken.None, version: version, forceRebuild: forceRebuild);
             var index = Open();
             Require(index.Components(new(1)).SequenceEqual([2UL]) && index.Signs(2).SequenceEqual([new SignIdentity(1)])
@@ -155,14 +155,14 @@ internal static class SignAssociationAudit
             }
 
             identity++;
-            Fails<IOException>(() => SignComponentAssociations.OpenOrBuild(root, Fingerprint,
+            Fails<IOException>(() => ComponentAssociationIndex.OpenOrBuild(root, Fingerprint,
                 () => throw new IOException("Fixture read error."), CancellationToken.None));
-            Fails<InvalidDataException>(() => SignComponentAssociations.OpenOrBuild(root, Fingerprint,
+            Fails<InvalidDataException>(() => ComponentAssociationIndex.OpenOrBuild(root, Fingerprint,
                 Build, CancellationToken.None, validate: _ => throw new InvalidDataException("Fixture lookup validation error.")));
-            Fails<InvalidDataException>(() => SignComponentAssociations.OpenOrBuild(root, Fingerprint,
+            Fails<InvalidDataException>(() => ComponentAssociationIndex.OpenOrBuild(root, Fingerprint,
                 () => { identity++; return Build(); }, CancellationToken.None));
             using var stop = new CancellationTokenSource();
-            Fails<OperationCanceledException>(() => SignComponentAssociations.OpenOrBuild(root, Fingerprint,
+            Fails<OperationCanceledException>(() => ComponentAssociationIndex.OpenOrBuild(root, Fingerprint,
                 Build, stop.Token, validate: _ => stop.Cancel()));
         }
         finally { Directory.Delete(root, recursive: true); }
@@ -222,7 +222,7 @@ internal static class SignAssociationAudit
     private static void VerifyNativeProjection(GameDataManager data)
     {
         var token = CancellationToken.None;
-        var associations = data.PrepareSignAssociations(token);
+        var associations = data.GetSignAssociations(token);
         int mapEvents = 0, locatorEvents = 0, comparedEdges = 0, awaited = 0, stillPending = 0;
         var signCameras = new HashSet<string>(StringComparer.Ordinal);
         using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
@@ -234,19 +234,19 @@ internal static class SignAssociationAudit
         foreach (var center in new Vector3[] { new(-69435, 22, 42306), new(-39890, 0, -11755),
             new(23090, 0, -9245), new(0, 0, 0), new(-102, 0, 6537), new(29196, 42, -97257) })
         {
-            var sectors = NearbyCameraScanner.SectorsNear(center, 1300);
+            var sectors = MapWindowScanner.SectorsNear(center, 1300);
             var coverage = MapScanCoverage.FromRecordedSectors(center, sectors);
             var rawWindow = data.ReadWindow(sectors);
             long publishedReads = data.Statistics.ResourceReads;
             _ = new AssociatedSignProjection.Window(data, rawWindow, data.Map.CaptureObjects(), token);
             Require(publishedReads == data.Statistics.ResourceReads, "Resolving owner dependencies after normal publication opened a resource.");
-            var initial = new NearbyCameraScanner(data).ReadNearby(center, 1200, token, coverage);
+            var initial = new MapWindowScanner(data).ReadNearby(center, 1200, token, coverage);
             awaited += initial.PendingSignProjections.Count;
             var middle = NativeMap.GetSectorOfCoordinate(center);
             var neighbors = Enumerable.Range(-2, 5).SelectMany(x => Enumerable.Range(-2, 5)
                 .Select(z => new SectorCoordinate(middle.X + x, middle.Z + z))).Except(sectors);
             data.ReadWindow(neighbors);
-            var snapshot = new NearbyCameraScanner(data).ReadNearby(center, 1200, token, coverage);
+            var snapshot = new MapWindowScanner(data).ReadNearby(center, 1200, token, coverage);
             stillPending += snapshot.PendingSignProjections.Count;
             var published = snapshot.PublishedObjects!;
             foreach (var camera in snapshot.Cameras.Where(camera => camera.ActivePartVerified))
@@ -262,10 +262,10 @@ internal static class SignAssociationAudit
             var reordered = new AssociatedSignProjection.Window(data, reversed, published, token)
                 .Build(snapshot.PrefabPaths.Reverse().ToArray(), [], token);
             Require(data.Statistics.ResourceReads == reads, "Projection over published data opened a resource.");
-            Require(snapshot.SpeedLimits.Diagnostics.SequenceEqual(reordered.Diagnostics), "Window order changed sign diagnostics.");
+            Require(snapshot.RoadTrafficRules.Diagnostics.SequenceEqual(reordered.Diagnostics), "Window order changed sign diagnostics.");
 
             using var navigation = new RoadPathSource(snapshot);
-            var index = snapshot.SpeedLimits.SignProjections!;
+            var index = snapshot.RoadTrafficRules.SignProjections!;
             foreach (var edge in navigation.GetNavigationGraph().Where(index.Contains)
                 .OrderBy(edge => edge.Id, StringComparer.Ordinal).ThenBy(edge => edge.StartNodeUid).ThenBy(edge => edge.EndNodeUid))
             {
@@ -308,9 +308,9 @@ internal static class SignAssociationAudit
         const string signId = "ppd:241CADB809850001:0";
         var center = new Vector3(43041.51f, 3.73f, -48405.28f);
         var coverage = MapScanCoverage.Create(center, 1100, null, null, 0);
-        var snapshot = new NearbyCameraScanner(data).ReadNearby(center, 1100, coverage: coverage);
+        var snapshot = new MapWindowScanner(data).ReadNearby(center, 1100, coverage: coverage);
         var passage = snapshot.PrefabPaths.Single(edge => edge.Id == passageId);
-        var signs = snapshot.SpeedLimits.SignProjections!;
+        var signs = snapshot.RoadTrafficRules.SignProjections!;
         Require(signs.Contains(passage) && !snapshot.PendingSignProjections.ContainsKey(component),
             $"Sign projection is not ready for {passageId}.");
         var sign = signs.On(passage).SingleOrDefault(board => board.SignId == signId);

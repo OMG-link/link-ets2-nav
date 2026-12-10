@@ -26,7 +26,7 @@ public interface ISpeechPreparationSynthesizer : ISpeechSynthesizer
 internal sealed class SpeechResourcesChangedException : Exception;
 
 /// <summary>Shared text/audio cache with independent plans. Synthesis completion never plays audio.</summary>
-public sealed class SpeechAnnouncementQueue : IAsyncDisposable
+public sealed class SpeechPreparationCache : IAsyncDisposable
 {
     private readonly ISpeechSynthesizer synthesizer;
     private readonly Action<string> play;
@@ -46,7 +46,7 @@ public sealed class SpeechAnnouncementQueue : IAsyncDisposable
     public event Action? CacheChanged;
     public bool IsStopped => stop.IsCancellationRequested;
 
-    public SpeechAnnouncementQueue(ISpeechSynthesizer synthesizer, Action<string> play,
+    public SpeechPreparationCache(ISpeechSynthesizer synthesizer, Action<string> play,
         Action<string>? log = null, CancellationToken cancellationToken = default,
         IReadOnlyDictionary<string, string>? preGenerated = null,SpeechUsageCollector? usage=null)
     {

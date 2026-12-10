@@ -164,7 +164,7 @@ public sealed class SpeechFollowOnTests
     private sealed class Harness:IAsyncDisposable
     {
         private readonly string directory=Path.Combine(Path.GetTempPath(),"follow-on-"+Guid.NewGuid());
-        private readonly SpeechAnnouncementQueue? cache;
+        private readonly SpeechPreparationCache? cache;
         private readonly Channel<string> completed=Channel.CreateUnbounded<string>();
         public readonly Player Player=new();
         public readonly GuidancePlaybackManager Manager;

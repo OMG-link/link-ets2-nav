@@ -557,7 +557,7 @@ public sealed class GameDataManagerTests
         using var stop=new CancellationTokenSource();stop.Cancel();
         Assert.Throws<OperationCanceledException>(()=>data.Prepare(stop.Token));
         Assert.Equal(0,data.Statistics.ResourceReads);
-        data.Prepare(TestContext.Current.CancellationToken);Assert.NotNull(data.SpeedLimits);
+        data.Prepare(TestContext.Current.CancellationToken);Assert.NotNull(data.TrafficDefinitions);
     }
 
     private sealed class Files:IFileSystem

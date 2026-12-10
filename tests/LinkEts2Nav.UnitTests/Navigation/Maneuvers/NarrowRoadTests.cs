@@ -8,7 +8,7 @@ public sealed class NarrowRoadTests
 {
     private static RouteEdge Edge(ulong id,ulong from,ulong to,float a,float b)=>new(id.ToString("X16"),from,to,[new(a,0,0),new(b,0,0)]);
     private static readonly RouteEdge Approach=Edge(1,1,2,0,600),First=Edge(2,2,3,600,625),Second=Edge(3,3,4,625,650),After=Edge(4,4,5,650,1000);
-    private static SpeedLimitData Data()=>new(new Dictionary<ulong,RoadSpeedContext>{{2,new(First,"local_road"){SingleTrack=true}},{3,new(Second,"local_road"){SingleTrack=true}}},[],[],new Dictionary<string,TruckSpeedLimit>(),null);
+    private static RoadTrafficRuleData Data()=>new(new Dictionary<ulong,RoadSpeedContext>{{2,new(First,"local_road"){SingleTrack=true}},{3,new(Second,"local_road"){SingleTrack=true}}},[],[],new Dictionary<string,TruckSpeedLimit>(),null);
     [Fact]
     public void AdjacentRoadItemsAreOneSeriesWith500And200PreviewsAndExitEnd()
     {

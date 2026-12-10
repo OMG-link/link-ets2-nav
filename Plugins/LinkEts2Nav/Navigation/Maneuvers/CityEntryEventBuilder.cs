@@ -18,7 +18,7 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null)
         public string? EventId {get;set;}
     }
     private string? diagnosticSignature;
-    private SpeedLimitData? projectionSource,cachedProjection;
+    private RoadTrafficRuleData? projectionSource,cachedProjection;
     private IReadOnlyList<RouteEdge>? projectionGeometry;
     private Landmark[] currentLandmarks=[];
 
@@ -33,12 +33,12 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null)
     /// <param name="projectionPrefabPaths">Full cached snapshot PPD paths, used only if
     /// the data has no existing sign index. Production scanner output already has one.</param>
     public IReadOnlyList<EnvironmentPreviewEvent> Build(IReadOnlyList<RouteEdge> route,
-        double playerAlongMeters,SpeedLimitData data,double routeOriginAlongMeters=0,
+        double playerAlongMeters,RoadTrafficRuleData data,double routeOriginAlongMeters=0,
         IReadOnlyList<RouteEdge>? projectionPrefabPaths=null)
         =>Build(route,playerAlongMeters,data,routeOriginAlongMeters,projectionPrefabPaths,null,out _);
 
     internal IReadOnlyList<EnvironmentPreviewEvent> Build(IReadOnlyList<RouteEdge> route,
-        double playerAlongMeters,SpeedLimitData data,double routeOriginAlongMeters,
+        double playerAlongMeters,RoadTrafficRuleData data,double routeOriginAlongMeters,
         IReadOnlyList<RouteEdge>? projectionPrefabPaths,IReadOnlyList<RouteEdge>? previousVisits,out IReadOnlyList<string> removed,
         int firstVisit = 0, bool sharedReference = false)
     {
@@ -159,7 +159,7 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null)
         return removed;
     }
 
-    private SpeedLimitData Projection(SpeedLimitData data,IReadOnlyList<RouteEdge> geometry)
+    private RoadTrafficRuleData Projection(RoadTrafficRuleData data,IReadOnlyList<RouteEdge> geometry)
     {
         if(data.SignProjections is not null)return data;
         if(!ReferenceEquals(data,projectionSource)||!ReferenceEquals(geometry,projectionGeometry))

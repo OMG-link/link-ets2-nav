@@ -177,7 +177,7 @@ public sealed partial class NativeReturnPassageTests
         Assert.Equal(15,Vector3.Distance(passage.Points[^1],passage.ExitInterface));
         using var paths=new RoadPathSource(map,[passage]);
         var noRoute=RouteSnapshot.Parse([],DateTimeOffset.UnixEpoch);
-        var route=paths.CurrentRoad(new(0,0,25), -Vector3.UnitZ);
+        var route=paths.FindLocalPassages(new(0,0,25), -Vector3.UnitZ);
         Assert.Equal(new[]{approach.Uid.ToString("X16"),passage.Id,onward.Uid.ToString("X16")},route.Select(e=>e.Id));
         var match=new DirectedPathMatcher().Match(new(0,0,25),-Vector3.UnitZ,new("exit",new(0,0,-50),-Vector3.UnitZ),route,false);
         Assert.Equal(75,match.RoadDistanceMeters!.Value,3);
@@ -207,7 +207,7 @@ public sealed partial class NativeReturnPassageTests
         var source=new RoadPathSource(new TruckLib.ScsMap.Map(),[approach,returning,onward]);
         var sdk=RouteSnapshot.Parse([new(9,100,10),new(10,80,8),new(10,40,4),new(11,0,0)],DateTimeOffset.UtcNow);
         Assert.Equal(new[]{approach,returning,onward},Assert.Single(source.GetRouteComponents(sdk)));
-        var unplanned=source.CurrentRoad(new(0,0,5), -Vector3.UnitZ);
+        var unplanned=source.FindLocalPassages(new(0,0,5), -Vector3.UnitZ);
         Assert.Equal(new[]{approach,onward},unplanned);
     }
 

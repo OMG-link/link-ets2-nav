@@ -1,6 +1,5 @@
 using System.Numerics;
 using LinkEts2Nav.Core;
-using TruckLib.ScsMap;
 
 namespace LinkEts2Nav.Map;
 
@@ -11,57 +10,10 @@ internal readonly record struct CameraIdentity(ulong Source, int Locator)
 
 internal readonly record struct CameraCrossing(Vector3 Position, double Along, int Segment, double Fraction);
 
-internal sealed record CameraLane(RouteEdge Passage, int EntrySlot, int ExitSlot, IReadOnlyList<Vector3> Points,
-    bool PlayerAllowed, IReadOnlyList<int> Breaks)
-{
-    internal IReadOnlyList<Vector3> ReferencePoints { get; init; } = Points;
-    internal string Slot => $"{EntrySlot}->{ExitSlot}";
-    internal double Length => RouteGeometry.Length(Passage with { Points = ReferencePoints, SegmentStarts = Breaks });
-}
-
 internal static class CameraCoverage
 {
-    internal static IEnumerable<CameraLane> RoadLanes(GameDataManager data, Road road, bool materialize = true)
-    {
-        var navigation = data.RoadNavigationForWindow(road);
-        if (navigation is null) yield break;
-        foreach (bool forward in new[] { true, false })
-        {
-            var direction = navigation.Direction(forward);
-            var permission = data.SpeedLimits.RoadLanePlayerAccess(road, forward);
-            bool allowed = data.SpeedLimits.RoadPlayerAccess(road, forward) != false;
-            var reference = materialize ? SampledGeometry.Expand(direction.Points) : direction.Points;
-            for (int i = 0; i < direction.LaneCount; i++)
-            {
-                int order = road.LeftHandTraffic ? direction.LaneCount - 1 - i : i;
-                bool permitted = allowed && (permission?.Count != direction.LaneCount || permission[order] != false);
-                double offset = direction.LaneCenterOffsets[i] * (forward ? 1 : -1);
-                var source = direction.Geometry;
-                var geometry = new UniformCurveGeometry(source.Count - 1,
-                    index => SignOwnershipGeometry.OffsetAt(source, offset, index),
-                    () => SignOwnershipGeometry.Offset(source, offset));
-                IReadOnlyList<Vector3> points = geometry;
-                if (materialize)
-                {
-                    points = SignOwnershipGeometry.Offset(reference, offset);
-                    geometry.Measure(points);
-                }
-                yield return new CameraLane(navigation.Edge(forward), i, i, points, permitted, [])
-                    { ReferencePoints = geometry };
-            }
-        }
-    }
-
-    internal static IEnumerable<CameraLane> PrefabLanes(IEnumerable<RouteEdge> paths)
-    {
-        foreach (var path in paths)
-        foreach (var lane in path.LanePaths)
-            yield return new(path, lane.EntryLane, lane.ExitLane, lane.Points, true,
-                lane.SegmentStarts);
-    }
-
-    internal static CameraCrossing? FirstEntry(CameraObservation camera, CameraLane lane,
-        Func<CameraLane, IEnumerable<CameraLane>>? predecessors = null)
+    internal static CameraCrossing? FirstEntry(CameraObservation camera, LaneGeometrySample lane,
+        Func<LaneGeometrySample, IEnumerable<LaneGeometrySample>>? predecessors = null)
     {
         if (camera.TriggerDistanceMeters <= 0) return null;
         var points = SampledGeometry.Expand(lane.Points);

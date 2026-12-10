@@ -5,7 +5,7 @@ using TruckLib;
 using TruckLib.ScsMap;
 namespace LinkEts2Nav.UnitTests;
 [Trait("Group", "TrafficRules")]
-public sealed class SpeedLimitDefinitionTests
+public sealed class TrafficRuleDefinitionTests
 {
     private static void SetRoadCountry(Road road,byte country=35)
     {
@@ -47,7 +47,7 @@ public sealed class SpeedLimitDefinitionTests
         fs.Files["/def/world/traffic_lane.sii"]="""SiiNunit { traffic_lane_data : traffic_lane.closed { speed_class: local_road traffic_rules[]: traffic_rule.closed } traffic_lane_data : traffic_lane.open { speed_class: local_road traffic_rules[]: traffic_rule.open } }""";
         fs.Files["/def/world/road_look.sii"]="""SiiNunit { road_look : road.un11 { lanes_left[]: traffic_lane.closed lanes_left[]: traffic_lane.open lanes_right[]: traffic_lane.open lanes_right[]: traffic_lane.closed } }""";
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,new(0,0,0),new(100,0,0),"un11");road.LeftHandTraffic=leftHand;
-        Assert.Equal(new bool?[]{firstAllowed,!firstAllowed},new SpeedLimitDefinitionReader(fs).RoadLanePlayerAccess(road,forward));
+        Assert.Equal(new bool?[]{firstAllowed,!firstAllowed},new TrafficRuleDefinitionReader(fs).RoadLanePlayerAccess(road,forward));
     }
     [Fact]
     public void VariantDisagreementRetainsUnknownPerLaneInsteadOfBanningIt()
@@ -57,7 +57,7 @@ public sealed class SpeedLimitDefinitionTests
         fs.Files["/def/world/traffic_lane.sii"]="""SiiNunit { traffic_lane_data : traffic_lane.closed { speed_class: local_road traffic_rules[]: traffic_rule.closed } traffic_lane_data : traffic_lane.open { speed_class: local_road } }""";
         fs.Files["/def/world/road_look.sii"]="""SiiNunit { road_look : road.un11 { lane_variant_default: local_road lane_variants[]: .a lane_variants[]: .b } road_template_variant : .a { lane_variant: local_road lanes_right[]: traffic_lane.closed lanes_right[]: traffic_lane.open } road_template_variant : .b { lane_variant: local_road lanes_right[]: traffic_lane.open lanes_right[]: traffic_lane.closed } }""";
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,new(0,0,0),new(100,0,0),"un11");
-        Assert.Equal(new bool?[]{null,null},new SpeedLimitDefinitionReader(fs).RoadLanePlayerAccess(road,true));
+        Assert.Equal(new bool?[]{null,null},new TrafficRuleDefinitionReader(fs).RoadLanePlayerAccess(road,true));
     }
 
     private static Fs VariantDefinitions()
@@ -84,7 +84,7 @@ public sealed class SpeedLimitDefinitionTests
         sign.SignOverrides=[new SignOverride{Id=4284350462,AreaName=area,Attributes=[
             new SignOverrideAttribute<string>{Index=0,Value="Patreksfjörður"},
             new SignOverrideAttribute<float>{Index=8,Value=.005f}]}];
-        var data=new SpeedLimitDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken);
+        var data=new TrafficRuleDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken);
         Assert.Equal(expected,Assert.Single(data.Signs).CityName);
     }
 
@@ -99,7 +99,7 @@ public sealed class SpeedLimitDefinitionTests
         var map=new TruckLib.ScsMap.Map();
         var sign=TruckLib.ScsMap.Sign.Add(map,new(50,0,-2),"test");
         sign.SignTemplate="sign_templ.editable_city_name";
-        var data=new SpeedLimitDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken);
+        var data=new TrafficRuleDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken);
         var parsed=Assert.Single(data.Signs);
         Assert.Equal(uncertain,parsed.TemplateOverride);Assert.Equal(urban,parsed.Action.Urban);
         Assert.False(parsed.Action.Unsupported);
@@ -113,7 +113,7 @@ public sealed class SpeedLimitDefinitionTests
         if(nested)owner=Compound.Add(Compound.Add(map,new(10,0,20)),new(50,0,60));
         var sign=Sign.Add(owner,new(200,5,300),"test");var parent=sign.Node.Parent;
         if(nested)map.MapItems[sign.Uid]=sign; // A second host view must not duplicate the same child.
-        var parsed=Assert.Single(new SpeedLimitDefinitionReader(fs).Build(map).Signs);
+        var parsed=Assert.Single(new TrafficRuleDefinitionReader(fs).Build(map).Signs);
         Assert.Equal(sign.Uid.ToString("X16"),parsed.Id);Assert.Equal(sign.Node.Position,parsed.Position);
         Assert.True(parsed.Action.Urban);Assert.Same(parent,sign.Node.Parent);
     }
@@ -132,7 +132,7 @@ public sealed class SpeedLimitDefinitionTests
         fs.Files["/def/sign/template/city.sii"]="SiiNunit { sign_template : .template { traffic_rule: "+(templateRule.Length>0?templateRule:"null")+" dynamic_attributes: "+dynamicAttributes+" } }";
         var map=new TruckLib.ScsMap.Map();var compound=Compound.Add(map,new(50,0,0));
         var sign=Sign.Add(compound,new(50,0,-2),"test");sign.SignTemplate="sign_templ.city";
-        var parsed=Assert.Single(new SpeedLimitDefinitionReader(fs).Build(map).Signs);
+        var parsed=Assert.Single(new TrafficRuleDefinitionReader(fs).Build(map).Signs);
         Assert.False(parsed.Action.Urban);Assert.Equal(70,parsed.Action.SetKph);Assert.True(parsed.Action.Reset);
         Assert.Equal(uncertain,parsed.TemplateOverride);Assert.False(parsed.Action.Unsupported);
     }
@@ -148,7 +148,7 @@ public sealed class SpeedLimitDefinitionTests
         fs.Files["/def/world/traffic_lane.sii"]="""SiiNunit { traffic_lane_data : traffic_lane.shared { speed_class: local_road traffic_rules[]: traffic_rule.shared } traffic_lane_data : traffic_lane.normal { speed_class: local_road } }""";
         fs.Files["/def/world/road_look.sii"]=Format("SiiNunit { road_look : road.un11 { lanes_left[]: traffic_lane."+(left?"shared":"normal")+" lanes_right[]: traffic_lane."+(right?"shared":"normal")+" } }");
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,new(0,0,0),new(50,0,0),default);road.RoadType="un11";
-        var metadata=new SpeedLimitDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken).Roads[road.Uid];
+        var metadata=new TrafficRuleDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken).Roads[road.Uid];
         Assert.Equal(expected,metadata.SingleTrack);
         Assert.Equal("local_road",metadata.SpeedClass);
     }
@@ -165,7 +165,7 @@ public sealed class SpeedLimitDefinitionTests
         var road=Road.Add(map,new(0,0,0),new(200,0,0),default);road.RoadType="un11";
         road.Right.TrafficRule=traffic;road.Right.Variant=model;
         road.Right.VariantOverrides.Add(new(overlay,0,5));
-        var data=new SpeedLimitDefinitionReader(VariantDefinitions()).Build(map,TestContext.Current.CancellationToken);
+        var data=new TrafficRuleDefinitionReader(VariantDefinitions()).Build(map,TestContext.Current.CancellationToken);
         Assert.Null(data.Error);
         var metadata=data.Roads[road.Uid];
         Assert.Equal(expected,metadata.ClassFor(metadata.Geometry));
@@ -223,8 +223,8 @@ public sealed class SpeedLimitDefinitionTests
         Assert.Equal("motorway", navigation.Forward.SpeedClass);
         Assert.Equal("local_road", navigation.Backward.SpeedClass);
         Assert.Equal(RoadLaneSource.SpeedClassCompatibility, navigation.Forward.LaneSource);
-        Assert.Null(data.SpeedLimits.RoadTrafficDirections(road).Forward);
-        Assert.Null(data.SpeedLimits.RoadLanePlayerAccess(road, forward: true));
+        Assert.Null(data.TrafficDefinitions.RoadTrafficDirections(road).Forward);
+        Assert.Null(data.TrafficDefinitions.RoadLanePlayerAccess(road, forward: true));
         Assert.Equal(new bool?[] { true }, navigation.Forward.LanePlayerAccess);
         var sampled = Assert.Single(RandomRouteSampler.RoadTraversals(navigation), step => step.From == road.Node.Uid);
         Assert.Equal((0, 0, road.ForwardNode.Uid), (sampled.Entry, sampled.Exit, sampled.To));
@@ -236,7 +236,7 @@ public sealed class SpeedLimitDefinitionTests
         Assert.Equal(new RoadLaneRange(-6.5, 0), navigation.Backward.Range);
 
         road.Right.TrafficRule = default;
-        Assert.True(data.SpeedLimits.RoadPlayerAccess(road, forward: true));
+        Assert.True(data.TrafficDefinitions.RoadPlayerAccess(road, forward: true));
     }
 
     [Fact]
@@ -331,7 +331,7 @@ public sealed class SpeedLimitDefinitionTests
         fs.Files["/def/country/norway/speed_limits.sii"]="""SiiNunit { country_speed_limit : .speed_limit.truck { vehicle_speed_class: truck lane_speed_class[]: local_road limit[]: 90 urban_limit[]: 30 max_limit[]: 80 } }""";
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,new(0,0,0),new(1000,0,0),default);road.RoadType="un11";
         road.Node.IsCountryBorder=true;SetRoadCountry(road);
-        var reader=new SpeedLimitDefinitionReader(fs);
+        var reader=new TrafficRuleDefinitionReader(fs);
         Assert.Null(reader.RoadCategoryLimit(road,true).Kph);
         reader.PrepareHost(map,TestContext.Current.CancellationToken);
         Assert.Equal(80,reader.RoadCategoryLimit(road,true).Kph);
@@ -346,7 +346,7 @@ public sealed class SpeedLimitDefinitionTests
         fs.Files["/def/country/norway/speed_limits.sii"]="SiiNunit {}";
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,new(0,0,0),new(100,0,0),default);road.RoadType="un11";
         road.Node.IsCountryBorder=true;SetRoadCountry(road);
-        var reader=new SpeedLimitDefinitionReader(fs);reader.PrepareHost(map,TestContext.Current.CancellationToken);
+        var reader=new TrafficRuleDefinitionReader(fs);reader.PrepareHost(map,TestContext.Current.CancellationToken);
         var result=reader.RoadCategoryLimit(road,true);
         Assert.Equal(30,result.Kph);Assert.Contains(TruckSpeedLimitRules.DefaultReason,result.Reason);
     }
@@ -362,7 +362,7 @@ public sealed class SpeedLimitDefinitionTests
         var map=new TruckLib.ScsMap.Map();
         var road=Road.Add(map,new(0,0,0),new(1000,0,0),default);road.RoadType="un11";
         road.Right.TrafficRule=variant;road.Right.Variant=model;
-        var data=new SpeedLimitDefinitionReader(VariantDefinitions()).Build(map,TestContext.Current.CancellationToken);
+        var data=new TrafficRuleDefinitionReader(VariantDefinitions()).Build(map,TestContext.Current.CancellationToken);
         Assert.Null(data.Error);
         var metadata=data.Roads[road.Uid];
         Assert.Equal(expected,metadata.ClassFor(metadata.Geometry));
@@ -379,7 +379,7 @@ public sealed class SpeedLimitDefinitionTests
         var map=new TruckLib.ScsMap.Map();
         var road=Road.Add(map,new(0,0,0),new(1000,0,0),default);road.RoadType="un11";
         road.Right.TrafficRule="motorway";
-        var reader=new SpeedLimitDefinitionReader(fs);
+        var reader=new TrafficRuleDefinitionReader(fs);
         var data=reader.Build(map,TestContext.Current.CancellationToken);
         Assert.Null(data.Error);
         Assert.Null(data.Roads[road.Uid].ClassFor(data.Roads[road.Uid].Geometry));
@@ -397,7 +397,7 @@ public sealed class SpeedLimitDefinitionTests
         string lanes=string.Join(" ",layout.Split(' ').Select(l=>"lanes_right[]: traffic_lane."+l));
         fs.Files["/def/world/road_look.sii"]=Format("SiiNunit { road_look : road.un11 { "+lanes+" } }");
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,new(0,0,0),new(100,0,0),default);road.RoadType="un11";
-        var data=new SpeedLimitDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken);
+        var data=new TrafficRuleDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken);
         Assert.Null(data.Error);
         Assert.Equal(expected,data.Roads[road.Uid].ClassFor(data.Roads[road.Uid].Geometry));
     }
@@ -413,7 +413,7 @@ public sealed class SpeedLimitDefinitionTests
         fs.Files["/def/world/traffic_lane.sii"]=fs.Files["/def/world/traffic_lane.sii"].Replace("traffic_rules[]: traffic_rule.tram", "traffic_rules[]: "+rules);
         fs.Files["/def/world/road_look.sii"]="""SiiNunit { road_look : road.un11 { lanes_right[]: traffic_lane.tram lanes_right[]: traffic_lane.express } }""";
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,new(0,0,0),new(100,0,0),default);road.RoadType="un11";
-        var data=new SpeedLimitDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken);
+        var data=new TrafficRuleDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken);
         Assert.Null(data.Error);
         Assert.Equal(expected,data.Roads[road.Uid].ClassFor(data.Roads[road.Uid].Geometry));
     }
@@ -426,7 +426,7 @@ public sealed class SpeedLimitDefinitionTests
         var fs=PlayerAccessDefinitions();
         fs.Files["/def/world/road_look.sii"]="""SiiNunit { road_look : road.un11 { lanes_left[]: traffic_lane.tram lanes_right[]: traffic_lane.express } }""";
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,new(0,0,0),new(100,0,0),default);road.RoadType="un11";road.LeftHandTraffic=leftHand;
-        var reader=new SpeedLimitDefinitionReader(fs);
+        var reader=new TrafficRuleDefinitionReader(fs);
         Assert.False(reader.RoadPlayerAccess(road,leftHand));
         Assert.Null(reader.RoadPlayerAccess(road,!leftHand));
         road.RoadType="not_defined";
@@ -439,7 +439,7 @@ public sealed class SpeedLimitDefinitionTests
         fs.Files["/def/world/traffic_lane.sii"]="""SiiNunit { traffic_lane_data : traffic_lane.tram { speed_class: rail_tram traffic_rules[]: traffic_rule.tram } traffic_lane_data : traffic_lane.shared { speed_class: local_road traffic_rules[]: traffic_rule.player_unspecified } traffic_lane_data : traffic_lane.slow { speed_class: slow_road } }""";
         fs.Files["/def/world/road_look.sii"]="""SiiNunit { road_look : road.un11 { lanes_left[]: traffic_lane.slow lanes_right[]: traffic_lane.tram lanes_right[]: traffic_lane.shared } }""";
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,new(0,0,0),new(100,0,0),default);road.RoadType="un11";
-        var reader=new SpeedLimitDefinitionReader(fs);
+        var reader=new TrafficRuleDefinitionReader(fs);
         Assert.Null(reader.RoadPlayerAccess(road,true));Assert.Null(reader.RoadPlayerAccess(road,false));
         Assert.Null(reader.RulePlayerAccess("player_unspecified"));Assert.False(reader.RulePlayerAccess("tram"));
     }
@@ -460,7 +460,7 @@ public sealed class SpeedLimitDefinitionTests
         };
         var prefab=new Prefab{Nodes=[new Node{Uid=100},rail.Node,new Node{Uid=300}]};
         if(origin>0)prefab.ChangeOrigin((ushort)origin);
-        var projection=PrefabPlayerAccess.Build(prefab,descriptor,new SpeedLimitDefinitionReader(fs));
+        var projection=PrefabPlayerAccess.Build(prefab,descriptor,new TrafficRuleDefinitionReader(fs));
         Assert.Equal(new[]{false,true},projection.AllowedCurves);
     }
 
@@ -480,7 +480,7 @@ public sealed class SpeedLimitDefinitionTests
             NavCurves=[new(){Length=10},new(){Length=10}]
         };
         using var data=new GameDataManager(fs,map:host);data.Map.Publish(supplement);
-        var reader=new SpeedLimitDefinitionReader(data);
+        var reader=new TrafficRuleDefinitionReader(data);
         Assert.Same(descriptor,PrefabPlayerAccess.Build(prefab,descriptor,reader).Descriptor);
         var projected=PrefabPlayerAccess.Build(prefab,descriptor,reader,data.Map);
         Assert.Equal(new[]{false,true},projected.AllowedCurves);
@@ -514,7 +514,7 @@ public sealed class SpeedLimitDefinitionTests
         var map=new TruckLib.ScsMap.Map();
         var invalid=Road.Add(map,new(0,0,0),new(100,0,0),"un11");
         var valid=Road.Add(map,new(200,0,0),new(300,0,0),"un11");SetRoadCountry(valid);
-        var reader=new SpeedLimitDefinitionReader(new Fs());
+        var reader=new TrafficRuleDefinitionReader(new Fs());
         reader.PrepareHost(map,TestContext.Current.CancellationToken);
         var data=reader.Build(map,TestContext.Current.CancellationToken);
         Assert.Equal(80,reader.RoadCategoryLimit(valid,true).Kph);
@@ -536,7 +536,7 @@ public sealed class SpeedLimitDefinitionTests
         SetRoadCountry(next);
         var nearby=new TruckLib.ScsMap.Map();
         nearby.MapItems.Add(next.Uid,next);
-        var reader=new SpeedLimitDefinitionReader(new Fs());
+        var reader=new TrafficRuleDefinitionReader(new Fs());
         var data=reader.Build(nearby,TestContext.Current.CancellationToken,host);
         Assert.Equal("norway",data.Roads[next.Uid].QueryCountry().Value);
         var empty=new TruckLib.ScsMap.Map();
@@ -553,7 +553,7 @@ public sealed class SpeedLimitDefinitionTests
         var road=Road.Add(map,new(0,0,0),new(1000,0,0),default);
         road.RoadType="un11";
         CityArea.Add(map,new(500,0,0),"test",1000,1000);
-        var data=new SpeedLimitDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken);
+        var data=new TrafficRuleDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken);
         Assert.Null(data.Error);
         Assert.IsType<UndeterminedRoadCountry>(data.Roads[road.Uid].QueryCountry().Issue);
         Assert.Null(Assert.Single(data.Regions).Country);
@@ -570,7 +570,7 @@ public sealed class SpeedLimitDefinitionTests
         SetRoadCountry(first);SetRoadCountry(other,22);
         CityArea.Add(map,new(500,0,0),"test",1000,1000);
         CityArea.Add(map,new(10500,0,0),"other",1000,1000);
-        var data=new SpeedLimitDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken);
+        var data=new TrafficRuleDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken);
         Assert.Null(data.Country);
         Assert.Equal("norway",data.Roads[first.Uid].QueryCountry().Value);
         Assert.Equal("estonia",data.Roads[other.Uid].QueryCountry().Value);
@@ -585,7 +585,7 @@ public sealed class SpeedLimitDefinitionTests
         road.Node.ForwardItem=road;
         road.Node.ForwardCountry=35;
         road.ForwardNode.BackwardItem=road;road.ForwardNode.BackwardCountry=35;
-        var data=new SpeedLimitDefinitionReader(new Fs()).Build(map,TestContext.Current.CancellationToken);
+        var data=new TrafficRuleDefinitionReader(new Fs()).Build(map,TestContext.Current.CancellationToken);
         Assert.Equal("norway",data.Roads[road.Uid].QueryCountry().Value);
     }
 
@@ -597,7 +597,7 @@ public sealed class SpeedLimitDefinitionTests
         road.RoadType="un11";SetRoadCountry(road);
         CityArea.Add(map,new(500,0,0),"test",1000,1000);
         Sign.Add(map,new(400,0,5),"test");
-        var data=new SpeedLimitDefinitionReader(new Fs()).Build(map,TestContext.Current.CancellationToken);
+        var data=new TrafficRuleDefinitionReader(new Fs()).Build(map,TestContext.Current.CancellationToken);
         Assert.Null(data.Error);
         Assert.Null(data.Country);
         Assert.Equal("norway",data.Roads[road.Uid].QueryCountry().Value);
@@ -617,7 +617,7 @@ public sealed class SpeedLimitDefinitionTests
                 """SiiNunit { country_speed_limit : .speed_limit.truck { vehicle_speed_class: truck lane_speed_class[]: local_road limit[]: 70 urban_limit[]: 40 max_limit[]: 70 } }"""));
             var map=new TruckLib.ScsMap.Map();
             CityArea.Add(map,new(0,0,0),"test",1000,1000);
-            var data=new SpeedLimitDefinitionReader(new Fs(),[root]).Build(map,TestContext.Current.CancellationToken);
+            var data=new TrafficRuleDefinitionReader(new Fs(),[root]).Build(map,TestContext.Current.CancellationToken);
             Assert.Null(data.Error);
             Assert.Equal(40,data.Limits["norway/local_road"].Urban);
         }
@@ -632,7 +632,7 @@ public sealed class SpeedLimitDefinitionTests
         var city=CityArea.Add(map,new(500,0,0),"test",1000,1000);
         city.Node.Rotation=System.Numerics.Quaternion.CreateFromAxisAngle(System.Numerics.Vector3.UnitY,.4f);
         TrafficArea.Add(map,[new(400,0,-50),new(600,0,-50),new(600,0,50),new(400,0,50)],"city_area");
-        var regions=new SpeedLimitDefinitionReader(fs).ReadRegions(map);
+        var regions=new TrafficRuleDefinitionReader(fs).ReadRegions(map);
         Assert.Equal(2,regions.Count);
         Assert.False(regions.Single(r=>r.Country=="norway").Urban);
         Assert.Single(regions,r=>r.Urban);
@@ -645,7 +645,7 @@ public sealed class SpeedLimitDefinitionTests
         fs.Files["/def/world/traffic_rules.sii"]="""SiiNunit { traffic_rule_data : traffic_rule.impl_reset { rule: speed_limit num_params[]: 0 num_params[]: 1 str_params[]: implicit } }""";
         fs.Files["/def/world/sign.test.sii"]="""SiiNunit { sign_model : sign.test { traffic_rule: traffic_rule.impl_reset } }""";
         var map=new TruckLib.ScsMap.Map();Sign.Add(map,new(400,0,5),"test");
-        var data=new SpeedLimitDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken);
+        var data=new TrafficRuleDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken);
         Assert.True(Assert.Single(data.Signs).Action.Reset);
     }
 
@@ -658,13 +658,13 @@ public sealed class SpeedLimitDefinitionTests
         fs.Files["/def/world/road_look.sii"]="""SiiNunit { road_look : road.un11 { lanes_right[]: traffic_lane.road.local } }""";
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,new(0,0,0),new(1000,0,0),default);
         road.RoadType="un11";road.LeftHandTraffic=leftHand;
-        var data=new SpeedLimitDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken);
+        var data=new TrafficRuleDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken);
         Assert.Equal(!leftHand,data.Roads[road.Uid].ForwardTraffic);
         Assert.Equal(leftHand,data.Roads[road.Uid].ReverseTraffic);
-        var reader=new SpeedLimitDefinitionReader(fs);
+        var reader=new TrafficRuleDefinitionReader(fs);
         Assert.Equal((!leftHand,leftHand),(reader.RoadTrafficDirections(road).Forward!.Value,reader.RoadTrafficDirections(road).Reverse!.Value));
         road.RoadType="unresolved";
-        data=new SpeedLimitDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken);
+        data=new TrafficRuleDefinitionReader(fs).Build(map,TestContext.Current.CancellationToken);
         Assert.True(data.Roads[road.Uid].ForwardTraffic);Assert.True(data.Roads[road.Uid].ReverseTraffic);
         Assert.Null(reader.RoadTrafficDirections(road).Forward);Assert.Null(reader.RoadTrafficDirections(road).Reverse);
     }

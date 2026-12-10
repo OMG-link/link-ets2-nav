@@ -31,16 +31,16 @@ public sealed class GameDataManager:IDisposable
     private readonly ConditionalWeakTable<Road, Lazy<RoadNavigationData>> roadNavigation = new();
     private readonly IDisposable? owner;
     private readonly string mapPath;
-    private readonly GameVersionHash.FileState[]? archiveStates;
+    private readonly GameDatasetIdentity.FileState[]? archiveStates;
     private readonly Lazy<(GameDefinitionFileSystem FileSystem, byte[]? SourceState, byte[]? Identity)> definitions;
     private bool prepared;
     private readonly OfficialArchiveMount? mount;
     private readonly string? signCacheDirectory;
     private bool ForceSignCacheRebuild { get; init; }
-    private SignComponentAssociations? signAssociations;
+    private ComponentAssociationIndex? signAssociations;
     private CameraComponentAssociations? cameraAssociations;
     private long parses;
-    private SpeedLimitDefinitionReader? speedLimits;
+    private TrafficRuleDefinitionReader? trafficDefinitions;
     private CompanyPlaceReader? companies;
     private FerryJourneyIndex? ferries;
     private RouteJourneyEstimator? estimator;
@@ -52,17 +52,17 @@ public sealed class GameDataManager:IDisposable
     internal IFileSystem SequentialMapReads()=>resources.SequentialMapReads();
     internal string? NavigationIndexFile {get;}
     internal string MapPath=>mapPath;
-    internal string MapVersion {get; init;} = "unversioned dataset";
+    internal string GameBuild {get; init;} = "unversioned dataset";
     public GameMapData Map {get;}
     public WorldDefinitionIndex World=>world.Value;
     public IReadOnlyList<string> Diagnostics=>Array.Empty<string>();
     public GameDataStatistics Statistics=>new(resources.ResourceReads,resources.DirectoryScans,Interlocked.Read(ref parses),resources.ResidentBytes);
-    public SpeedLimitDefinitionReader SpeedLimits=>speedLimits??throw new InvalidOperationException("Dataset has not been prepared.");
+    public TrafficRuleDefinitionReader TrafficDefinitions=>trafficDefinitions??throw new InvalidOperationException("Dataset has not been prepared.");
     public CompanyPlaceReader Companies=>companies??throw new InvalidOperationException("Dataset has not been prepared.");
     public FerryJourneyIndex? Ferries=>ferries;
     public RouteJourneyEstimator? JourneyEstimator=>estimator;
 
-    public GameDataManager(IFileSystem source,IReadOnlyList<string>? activeMods=null,NativeMap? map=null,string mapPath=GameVersionHash.DefaultMap)
+    public GameDataManager(IFileSystem source,IReadOnlyList<string>? activeMods=null,NativeMap? map=null,string mapPath=GameDatasetIdentity.DefaultMap)
         :this(source,activeMods,map,mapPath,null) { }
     private GameDataManager(IFileSystem source,IReadOnlyList<string>? activeMods,NativeMap? map,string mapPath,IDisposable? owner,
         bool useNavigationIndex = false, OfficialArchiveMount? mount = null, string? signCacheDirectory = null)
@@ -74,12 +74,12 @@ public sealed class GameDataManager:IDisposable
         archiveStates = mount?.ArchiveStates;
         definitions = new(() =>
         {
-            byte[]? state = archiveStates is null ? null : GameVersionHash.DefinitionSourceState(mods, default);
+            byte[]? state = archiveStates is null ? null : GameDatasetIdentity.DefinitionSourceState(mods, default);
             var overlay = GameDefinitionFileSystem.Create(source, mods);
-            if (state is not null && !state.AsSpan().SequenceEqual(GameVersionHash.DefinitionSourceState(mods, default)))
+            if (state is not null && !state.AsSpan().SequenceEqual(GameDatasetIdentity.DefinitionSourceState(mods, default)))
                 throw new InvalidDataException("Mod definition inputs changed while loading the overlay.");
             return (overlay, state, archiveStates is null ? null :
-                GameVersionHash.Associations(this.mapPath, archiveStates, overlay));
+                GameDatasetIdentity.Associations(this.mapPath, archiveStates, overlay));
         });
         resources = new(this, () => definitions.Value.FileSystem, this.mapPath);
         NavigationIndexFile = useNavigationIndex ? NavigationIndexPath() : null;
@@ -101,8 +101,8 @@ public sealed class GameDataManager:IDisposable
         try
         {
             var manager = new GameDataManager(mount.FileSystem, mount.ActiveModPaths, map,
-                GameVersionHash.DefaultMap, mount, onDemand, mount, DefaultSignCacheDirectory)
-                {MapVersion=ReadGameVersion(gamePath)??"unversioned dataset"};
+                GameDatasetIdentity.DefaultMap, mount, onDemand, mount, DefaultSignCacheDirectory)
+                {GameBuild=ReadGameVersion(gamePath)??"unversioned dataset"};
             transferred=true;
             return manager;
         }
@@ -114,17 +114,17 @@ public sealed class GameDataManager:IDisposable
 
     internal static GameDataManager FromMountedArchives(OfficialArchiveMount mount, string? signCacheDirectory = null,
         bool forceSignCacheRebuild = false, string? gamePath = null)
-        => new(mount.FileSystem, mount.ActiveModPaths, null, GameVersionHash.DefaultMap, null,
+        => new(mount.FileSystem, mount.ActiveModPaths, null, GameDatasetIdentity.DefaultMap, null,
             mount: mount, signCacheDirectory: signCacheDirectory ?? DefaultSignCacheDirectory)
         {
             ForceSignCacheRebuild = forceSignCacheRebuild,
-            MapVersion = gamePath is null ? "unversioned dataset" : ReadGameVersion(gamePath) ?? "unversioned dataset"
+            GameBuild = gamePath is null ? "unversioned dataset" : ReadGameVersion(gamePath) ?? "unversioned dataset"
         };
 
-    internal GameVersionHash.StrictIdentity GetStrictIdentity(CancellationToken token = default)
+    internal GameDatasetIdentity.StrictIdentity GetStrictIdentity(CancellationToken token = default)
     {
         if (mount is null) throw new InvalidOperationException("Strict identity requires a dataset with a known archive mount.");
-        return GameVersionHash.Strict(MapVersion, mapPath, mount.ArchivePaths, mods, token);
+        return GameDatasetIdentity.Strict(GameBuild, mapPath, mount.ArchivePaths, mods, token);
     }
 
     internal byte[]? GetAssociationIdentity(CancellationToken token)
@@ -132,23 +132,26 @@ public sealed class GameDataManager:IDisposable
         token.ThrowIfCancellationRequested();
         if (mount is null) return null;
         var loaded = definitions.Value;
-        if (!archiveStates!.SequenceEqual(GameVersionHash.LocalArchives(mount.ArchivePaths, token)) ||
-            !loaded.SourceState.AsSpan().SequenceEqual(GameVersionHash.DefinitionSourceState(mods, token)))
+        if (!archiveStates!.SequenceEqual(GameDatasetIdentity.LocalArchives(mount.ArchivePaths, token)) ||
+            !loaded.SourceState.AsSpan().SequenceEqual(GameDatasetIdentity.DefinitionSourceState(mods, token)))
             throw new InvalidDataException("Map inputs changed while preparing component associations.");
         return loaded.Identity?.ToArray();
     }
 
-    internal SignComponentAssociations PrepareSignAssociations(CancellationToken token, Action<string>? report = null)
-        => PrepareAssociations(token, report);
+    internal void PrepareAssociationIndexes(CancellationToken token, Action<string>? report = null)
+        => PrepareAssociationIndexes(token, report, rebuildSigns: false, rebuildCameras: false);
+
+    internal ComponentAssociationIndex GetSignAssociations(CancellationToken token, Action<string>? report = null)
+        => PrepareAssociationIndexes(token, report, rebuildSigns: false, rebuildCameras: false);
 
     internal void RebuildAssociations(AssociationGeometryMismatch mismatch, CancellationToken token)
     {
         System.Diagnostics.Trace.WriteLine(mismatch.Message);
-        PrepareAssociations(token, null, rebuildSigns: !mismatch.Camera, rebuildCameras: mismatch.Camera);
+        PrepareAssociationIndexes(token, null, rebuildSigns: !mismatch.Camera, rebuildCameras: mismatch.Camera);
     }
 
-    private SignComponentAssociations PrepareAssociations(CancellationToken token, Action<string>? report,
-        bool rebuildSigns = false, bool rebuildCameras = false)
+    private ComponentAssociationIndex PrepareAssociationIndexes(CancellationToken token, Action<string>? report,
+        bool rebuildSigns, bool rebuildCameras)
     {
         lock (preparation)
         {
@@ -158,9 +161,9 @@ public sealed class GameDataManager:IDisposable
             report ??= message => System.Diagnostics.Trace.WriteLine(message);
             Func<byte[]>? fingerprint = mount is null ? null : () => GetAssociationIdentity(token)!;
             var existingSigns = rebuildSigns ? null : signAssociations ?? (ForceSignCacheRebuild ? null :
-                SignComponentAssociations.TryOpen(signCacheDirectory, fingerprint, token, report));
+                ComponentAssociationIndex.TryOpen(signCacheDirectory, fingerprint, token, report));
             var existingCameras = rebuildCameras ? null : cameraAssociations;
-            if (!rebuildCameras && existingCameras is null && SignComponentAssociations.TryOpen(signCacheDirectory, fingerprint, token, report,
+            if (!rebuildCameras && existingCameras is null && ComponentAssociationIndex.TryOpen(signCacheDirectory, fingerprint, token, report,
                 version: CameraComponentAssociations.BuildVersion, camera: true) is { } storedCameras)
                 existingCameras = new(storedCameras);
             var input = new Lazy<SignAssociationMap>(() =>
@@ -179,9 +182,9 @@ public sealed class GameDataManager:IDisposable
                 report($"Association geometry and grid: {clock.Elapsed.TotalSeconds:F3}s.");
                 return result;
             });
-            var signs = existingSigns ?? SignComponentAssociations.OpenOrBuild(signCacheDirectory, fingerprint,
+            var signs = existingSigns ?? ComponentAssociationIndex.OpenOrBuild(signCacheDirectory, fingerprint,
                 () => input.Value.Build(grid, token, report), token, report, forceRebuild: true);
-            var cameras = existingCameras ?? new CameraComponentAssociations(SignComponentAssociations.OpenOrBuild(
+            var cameras = existingCameras ?? new CameraComponentAssociations(ComponentAssociationIndex.OpenOrBuild(
                 signCacheDirectory, fingerprint, () => World.Cameras.Count == 0 ? [] :
                     CameraComponentAssociations.Build(this, input.Value, grid.Value, token, report),
                 token, report, version: CameraComponentAssociations.BuildVersion, camera: true, forceRebuild: true));
@@ -192,7 +195,7 @@ public sealed class GameDataManager:IDisposable
 
     internal CameraComponentAssociations PrepareCameraAssociations(CancellationToken token, Action<string>? report = null)
     {
-        _ = PrepareSignAssociations(token, report);
+        PrepareAssociationIndexes(token, report);
         return cameraAssociations!;
     }
 
@@ -204,7 +207,7 @@ public sealed class GameDataManager:IDisposable
 
     private string NavigationIndexPath()
         => Path.Combine(AppContext.BaseDirectory, "Cache", "LinkEts2Nav", "NavigationIndex",
-            GameVersionHash.NavigationIndex(mapPath, archiveStates!) + ".bin");
+            GameDatasetIdentity.NavigationIndex(mapPath, archiveStates!) + ".bin");
 
     // Also makes standalone readers and tools using the same filesystem share one dataset.
     public static GameDataManager From(IFileSystem source,IReadOnlyList<string>? mods=null)
@@ -254,9 +257,9 @@ public sealed class GameDataManager:IDisposable
         return roadNavigation.GetValue(road, native => new(() => NavigationDefinitions.ReadNavigation(native))).Value;
     }
 
-    private SpeedLimitDefinitionReader NavigationDefinitions
+    private TrafficRuleDefinitionReader NavigationDefinitions
     {
-        get { lock (preparation) return speedLimits ??= new(this); }
+        get { lock (preparation) return trafficDefinitions ??= new(this); }
     }
 
     internal RoadNavigationData? RoadNavigationForWindow(Road road)
@@ -288,7 +291,7 @@ public sealed class GameDataManager:IDisposable
             : null;
 
     internal SignOwnershipGeometry BuildSignOwnership(Prefab prefab, PrefabDescriptor descriptor)
-        => SignOwnershipGeometry.Prefab(PrefabPathGeometry.BuildSignPaths(prefab, descriptor));
+        => SignOwnershipGeometry.Prefab(PrefabPathGeometry.BuildPrefabPassages(prefab, descriptor));
 
     internal PrefabNavigationData GetPrefabNavigation(Prefab prefab, string resource, PrefabDescriptor original,
         PrefabDescriptor permitted, string accessKey)
@@ -336,7 +339,7 @@ public sealed class GameDataManager:IDisposable
             foreach(var prefab in route.ConnectedItems(uid).OfType<Prefab>())
                 returns.Add((prefab.Uid,uid),ReadPrefabPassageLengths(route,prefab,uid,uid));
         }
-        var fallback = SpeedLimits.RouteSpeedLookup(native, token);
+        var fallback = TrafficDefinitions.RouteSpeedLookup(native, token);
         return new(route, (road, forward) => RoadNavigationForWindow(road) is {} navigation
             ? NavigationDefinitions.RoadCategoryLimit(navigation, forward) : fallback(road, forward), JourneyEstimationCalibration.PrefabDistanceFactor,
             ferryIndex,(p,a,b)=>a==b?returns.GetValueOrDefault((p.Uid,a))??[]:[]);
@@ -433,10 +436,10 @@ public sealed class GameDataManager:IDisposable
             token.ThrowIfCancellationRequested();
             // Fixed catalogues are prepared before the first position-dependent scan.
             _=World;
-            speedLimits??=new SpeedLimitDefinitionReader(this);
+            trafficDefinitions??=new TrafficRuleDefinitionReader(this);
             _=SignIndex("templates");_=SignIndex("boards");
             companies??=new CompanyPlaceReader(this);_=companies.ReadNames();
-            if (mount is null) speedLimits.PrepareHost(Map.NativeBase,token);
+            if (mount is null) trafficDefinitions.PrepareHost(Map.NativeBase,token);
             if(Map.NativeBase is not null)
             {
                 ferries??=FerryJourneyIndex.Load(this,token);
@@ -461,7 +464,7 @@ public sealed class GameDataManager:IDisposable
             foreach (var road in map.MapItems.Values.OfType<Road>()) _ = GetRoadNavigation(road);
             if (signAssociations is { } associations)
                 foreach (var sign in LoadedMapItems.Enumerate(map.MapItems.Values).OfType<Sign>())
-                    if (associations.Components(new(sign.Uid)).Any()) SpeedLimits.PrepareSignText(sign);
+                    if (associations.Components(new(sign.Uid)).Any()) TrafficDefinitions.PrepareSignText(sign);
             if (cameraAssociations is { } cameras)
                 foreach (var source in LoadedMapItems.Enumerate(map.MapItems.Values).Where(CameraSource.IsSource).OfType<SingleNodeItem>())
                     if (cameras.ContainsSource(source.Uid) && source.Node is Node node)
@@ -485,7 +488,7 @@ public sealed class GameDataManager:IDisposable
         Map.MergeInto(map,sectors);
         // The region values contain their own positions and rules. The temporary map
         // has no route evidence to publish and can be released after projection.
-        return SpeedLimits.ReadRegions(map);
+        return TrafficDefinitions.ReadRegions(map);
     }
 
     private static SectorCoordinate[] OrderedSectors(IEnumerable<SectorCoordinate> requested)

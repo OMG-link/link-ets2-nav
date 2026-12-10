@@ -2,7 +2,7 @@ using System.Threading.Channels;
 using LinkEts2Nav.Runtime;
 namespace LinkEts2Nav.UnitTests;
 [Trait("Group", "GuidancePlayback")]
-public sealed class SpeechAnnouncementQueueTests : IDisposable
+public sealed class SpeechPreparationCacheTests : IDisposable
 {
     private readonly string root=Path.Combine(Path.GetTempPath(),"speech-queue-"+Guid.NewGuid().ToString("N"));
     private sealed class Synth : ISpeechSynthesizer
@@ -30,7 +30,7 @@ public sealed class SpeechAnnouncementQueueTests : IDisposable
         var synth=new Synth();
         var ready=Channel.CreateUnbounded<bool>();
         var played=new List<string>();
-        await using var queue=new SpeechAnnouncementQueue(synth,played.Add);
+        await using var queue=new SpeechPreparationCache(synth,played.Add);
         queue.CacheChanged+=()=>ready.Writer.TryWrite(true);
         queue.UpdatePlan("a",["first"]);
         var first=await synth.Requests.Reader.ReadAsync(TestContext.Current.CancellationToken);
@@ -52,7 +52,7 @@ public sealed class SpeechAnnouncementQueueTests : IDisposable
     {
         var synth=new Synth();
         var ready=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var queue=new SpeechAnnouncementQueue(synth,_=>{});
+        await using var queue=new SpeechPreparationCache(synth,_=>{});
         queue.CacheChanged+=()=>ready.TrySetResult();
         queue.UpdatePlan("a",["shared"]);
         var request=await synth.Requests.Reader.ReadAsync(TestContext.Current.CancellationToken);
@@ -66,7 +66,7 @@ public sealed class SpeechAnnouncementQueueTests : IDisposable
     public async Task AdapterDoesNotDisposeAnExternallyOwnedQueue()
     {
         var synth=new Synth();
-        await using var queue=new SpeechAnnouncementQueue(synth,_=>{});
+        await using var queue=new SpeechPreparationCache(synth,_=>{});
         var adapter=new PlannedSpeechAnnouncer(queue);
         await adapter.DisposeAsync();
         Assert.False(queue.IsStopped);

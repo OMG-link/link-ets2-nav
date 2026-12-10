@@ -30,7 +30,7 @@ internal static class TrafficSignalAudit
         if (!HasBaseMap(archives)) throw new InvalidDataException("The archive list is missing the base map.");
         using var mount = new OfficialArchiveMount(archives);
         using var data = new GameDataManager(mount.FileSystem);
-        var countries = new Lazy<IReadOnlyDictionary<byte, string>>(() => new SpeedLimitDefinitionReader(data).CountryNames);
+        var countries = new Lazy<IReadOnlyDictionary<byte, string>>(() => new TrafficRuleDefinitionReader(data).CountryNames);
         var prefabDefinitions = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (string path in data.GetFiles("/def/world/").Where(path =>
             Path.GetFileName(path).StartsWith("prefab.", StringComparison.Ordinal) && Path.GetExtension(path) == ".sii"))

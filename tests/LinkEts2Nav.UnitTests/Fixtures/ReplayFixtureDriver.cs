@@ -65,7 +65,7 @@ internal static class ReplayFixtureDriver
             events.Sort();
             projections.Add(group.Key, events);
         }
-        var data = new SpeedLimitData(new Dictionary<ulong, RoadSpeedContext>(), [], path.Regions, path.Limits, null)
+        var data = new RoadTrafficRuleData(new Dictionary<ulong, RoadSpeedContext>(), [], path.Regions, path.Limits, null)
         {
             SignProjections = new(projections, metadata),
             RegionIndex = new(path.Regions)

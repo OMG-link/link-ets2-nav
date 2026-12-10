@@ -107,18 +107,18 @@ public sealed record LimitRegion(string Id, IReadOnlyList<Vector3> Points, float
     }
 }
 public sealed record TruckSpeedLimit(int Rural, int Urban, int Maximum);
-public sealed record SpeedLimitData(
+public sealed record RoadTrafficRuleData(
     IReadOnlyDictionary<ulong,RoadSpeedContext> Roads, IReadOnlyList<LimitSign> Signs,
     IReadOnlyList<LimitRegion> Regions, IReadOnlyDictionary<string,TruckSpeedLimit> Limits,
     string? Country, string? Error = null)
 {
     public ProjectedSignIndex? SignProjections { get; init; }
     public LimitRegionIndex? RegionIndex { get; init; }
-    internal SpeedLimitData RequireProjection()
+    internal RoadTrafficRuleData RequireProjection()
         => SignProjections is not null || Error is not null ? this
             : throw new NavigationContractException("The active map window has no prepared sign projection.");
     public IReadOnlyList<string> Diagnostics { get; init; } = [];
-    public static SpeedLimitData Empty { get; } = new(new Dictionary<ulong,RoadSpeedContext>(),[],[],
+    public static RoadTrafficRuleData Empty { get; } = new(new Dictionary<ulong,RoadSpeedContext>(),[],[],
         new Dictionary<string,TruckSpeedLimit>(),null,"Speed limit resources have not loaded");
 }
 public sealed record SpeedLimitResult(int? Kph, string Reason)

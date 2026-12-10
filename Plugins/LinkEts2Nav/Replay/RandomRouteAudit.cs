@@ -29,7 +29,7 @@ internal static class RandomRouteAudit
         };
     }
 
-    public static int Run(NearbyCameraScanner scanner, Mount? mount, int count, int seed, string? output,
+    public static int Run(MapWindowScanner scanner, Mount? mount, int count, int seed, string? output,
         Func<IReadOnlyList<SpeechUtterance>, int>? sampleSpeech = null, CancellationToken token = default,
         Action<string>? log = null, RouteCacheRequest? cache = null, bool verifyStationStart = false)
     {
@@ -55,7 +55,7 @@ internal static class RandomRouteAudit
         IReadOnlyList<string> mapTransportIssues = [];
         try
         {
-            scanner.Data.PrepareSignAssociations(token, log ?? Console.Error.WriteLine);
+            scanner.Data.PrepareAssociationIndexes(token, log ?? Console.Error.WriteLine);
             var data = scanner.Data;
             var sectors = data.GetFiles(data.MapPath[..^4])
                 .Where(path => Path.GetExtension(path) == ".base")
@@ -209,7 +209,7 @@ internal static class RandomRouteAudit
         return unmatched.Count == 0 ? 0 : 2;
     }
 
-    internal static (NearbyMapSnapshot Map, RouteJourneyEstimator Estimator) ReadMap(NearbyCameraScanner scanner,
+    internal static (NearbyMapSnapshot Map, RouteJourneyEstimator Estimator) ReadMap(MapWindowScanner scanner,
         IReadOnlyList<SectorCoordinate> sectors, CancellationToken token)
     {
         var data = scanner.Data;
@@ -476,7 +476,7 @@ internal static class RandomRouteAudit
         int slot = navigation.ReferenceLaneSlot(forward) ??
             throw new NavigationContractException($"Replay road {road.Uid:X16}, from {step.From:X16} to {step.To:X16} has no player reference lane.");
         double offset = direction.LaneCenterOffsets[slot] * (forward ? 1 : -1);
-        return new LanePolyline(SignOwnershipGeometry.Offset(direction.Points, offset));
+        return new LanePolyline(LaneGeometry.Offset(direction.Points, offset));
     }
 
 }

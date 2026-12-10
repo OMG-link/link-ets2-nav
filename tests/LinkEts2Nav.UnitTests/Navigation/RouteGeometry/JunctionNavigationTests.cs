@@ -39,7 +39,7 @@ public sealed partial class JunctionNavigationTests
             var match = new DirectedPathMatcher().Match(position, Vector3.UnitZ, camera, source.MatchRoutePosition(position, Vector3.UnitZ, route).Path, true);
             Assert.Equal(CameraApproach.RouteAhead, match.Approach);
             Assert.InRange(match.RoadDistanceMeters!.Value, 700 - z - .01, 700 - z + .01);
-            var without = new DirectedPathMatcher().Match(position, Vector3.UnitZ, camera, source.CurrentRoad(position, Vector3.UnitZ), false);
+            var without = new DirectedPathMatcher().Match(position, Vector3.UnitZ, camera, source.FindLocalPassages(position, Vector3.UnitZ), false);
             Assert.Equal(CameraApproach.UnavoidableAhead, without.Approach);
         }
     }
@@ -89,10 +89,10 @@ public sealed partial class JunctionNavigationTests
         var inside = new DirectedPathMatcher().Match(new(0, 0, 220), Vector3.UnitZ, camera, source.MatchRoutePosition(new(0, 0, 220), Vector3.UnitZ, route).Path, true);
         Assert.Equal(CameraApproach.RouteAhead, inside.Approach);
         Assert.Equal(480, inside.RoadDistanceMeters!.Value, 2);
-        var insideWithoutRoute = new DirectedPathMatcher().Match(new(0,0,220), Vector3.UnitZ, camera, source.CurrentRoad(new(0,0,220), Vector3.UnitZ), false);
+        var insideWithoutRoute = new DirectedPathMatcher().Match(new(0,0,220), Vector3.UnitZ, camera, source.FindLocalPassages(new(0,0,220), Vector3.UnitZ), false);
         Assert.Equal(CameraApproach.UnavoidableAhead, insideWithoutRoute.Approach);
         Assert.Equal(480, insideWithoutRoute.RoadDistanceMeters!.Value, 2);
-        var noRoute = new DirectedPathMatcher().Match(new(0, 0, 100), Vector3.UnitZ, camera, source.CurrentRoad(new(0, 0, 100), Vector3.UnitZ), false);
+        var noRoute = new DirectedPathMatcher().Match(new(0, 0, 100), Vector3.UnitZ, camera, source.FindLocalPassages(new(0, 0, 100), Vector3.UnitZ), false);
         Assert.Equal(CameraApproach.UnavoidableAhead, noRoute.Approach);
         Assert.Equal(600, noRoute.RoadDistanceMeters!.Value, 2);
         var internalNodes = RouteSnapshot.Parse([new(incoming.Node.Uid, 800, 40), new(incoming.ForwardNode.Uid, 600, 30),
@@ -114,7 +114,7 @@ public sealed partial class JunctionNavigationTests
             new("prefab:1:0:1", incoming.ForwardNode.Uid, straight.Node.Uid, [new(0,0,200),new(0,0,240)]),
             new("prefab:1:0:2", incoming.ForwardNode.Uid, turn.Node.Uid, [new(0,0,200),new(40,0,200)])];
         var source = new RoadPathSource(map, links);
-        var match = new DirectedPathMatcher().Match(new(0,0,100), Vector3.UnitZ, new("camera",new(0,0,700),Vector3.UnitZ), source.CurrentRoad(new(0,0,100), Vector3.UnitZ), false);
+        var match = new DirectedPathMatcher().Match(new(0,0,100), Vector3.UnitZ, new("camera",new(0,0,700),Vector3.UnitZ), source.FindLocalPassages(new(0,0,100), Vector3.UnitZ), false);
         Assert.Equal(CameraApproach.Unknown, match.Approach);
     }
 

@@ -141,11 +141,11 @@ public sealed class NavPlugin : Plugin
             Path.Combine(AppContext.BaseDirectory, "Cache", "LinkEts2Nav", "Diagnostics"),
             message => logOutput.Event(message, DateTimeOffset.UtcNow));
         await using var speech = CreateSpeech(logOutput, token,out var speechResources,speechUsage.Collector);
-        await using var playback=new GuidancePlaybackManager(speech?.Queue,new Ets2LaGuidanceAudioPlayer(),
+        await using var playback=new GuidancePlaybackManager(speech?.PreparationCache,new Ets2LaGuidanceAudioPlayer(),
             ()=>Ets2LaGuidanceAudioPlayer.FallbackFile(AppContext.BaseDirectory,message=>logOutput.Event(message,DateTimeOffset.UtcNow),allowCustom:speech is null),
             message=>logOutput.Event(message,DateTimeOffset.UtcNow),token,speechUsage.Collector);
-        var guidance=new GuidanceCoordinator(speech?.Queue,playback,message=>logOutput.Event(message,DateTimeOffset.UtcNow));
-        var navigation = new NavigationRuntime(speech?.Queue,
+        var guidance=new GuidanceCoordinator(speech?.PreparationCache,playback,message=>logOutput.Event(message,DateTimeOffset.UtcNow));
+        var navigation = new NavigationRuntime(speech?.PreparationCache,
             message => logOutput.Event(message, DateTimeOffset.UtcNow),guidance);
         var signalOptions=TrafficLightReminderOptions.Load(AppContext.BaseDirectory);
         var trafficLightReminder=new TrafficLightReminderRuntime(guidance,signalOptions);
@@ -175,7 +175,7 @@ public sealed class NavPlugin : Plugin
         Installation? installation = null;
         Installation? checkedInstallation = null;
         TruckLib.ScsMap.Map? checkedHostMap = null;
-        var mountSignature = new GameVersionHash.SessionSignature();
+        var mountSignature = new GameDatasetIdentity.SessionSignature();
         TruckLib.ScsMap.Map? installationMap = null;
         string signature = "";
         var hostSession = new NavigationHostSession(guidance, navigation, trafficLightReminder, source.Store);
@@ -214,7 +214,7 @@ public sealed class NavPlugin : Plugin
                 playback.ThrowIfFaulted();
                 motionTrace?.ThrowIfFaulted();
                 speechUsage.ThrowIfFaulted();
-                if(speechResources is not null&&await speechResources.ApplyPendingAsync(speech!.Queue, token))
+                if(speechResources is not null&&await speechResources.ApplyPendingAsync(speech!.PreparationCache, token))
                 {
                     logOutput.Event("Switched prepared speech pack: "+SpeechPackSettings.Current.Read().ActiveDirectory,DateTimeOffset.UtcNow);
                 }

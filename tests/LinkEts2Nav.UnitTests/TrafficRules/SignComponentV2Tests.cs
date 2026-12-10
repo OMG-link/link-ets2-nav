@@ -82,7 +82,7 @@ public sealed class SignComponentV2Tests
             Nodes = [new TruckLib.ScsMap.Node { Uid = 21, Position = P(0) },
                 new TruckLib.ScsMap.Node { Uid = 22, Position = P(30, 20) }]
         };
-        var geometry = SignOwnershipGeometry.Prefab(PrefabPathGeometry.BuildSignPaths(prefab, descriptor));
+        var geometry = SignOwnershipGeometry.Prefab(PrefabPathGeometry.BuildPrefabPassages(prefab, descriptor));
         Assert.Null(geometry.Reference(Sign(P(15, 10))));
         var reference = Assert.IsType<SignReference>(geometry.Reference(Sign(P(15))));
         Assert.Equal(0, reference.Curve);
@@ -117,7 +117,7 @@ public sealed class SignComponentV2Tests
         var second = new RouteEdge("0000000000000002", 11, 12, [P(20), P(50)]);
         var sign = new LimitSign("board", P(30, z: 3), Vector3.UnitX, false, new(SetKph: 30, Urban: true))
             { CityName = "Test" };
-        var data = new SpeedLimitData(new Dictionary<ulong, RoadSpeedContext>
+        var data = new RoadTrafficRuleData(new Dictionary<ulong, RoadSpeedContext>
         {
             [1] = new(first, "local") { Country = "test", ReverseTraffic = false },
             [2] = new(second, "local") { Country = "test", ReverseTraffic = false }
@@ -177,7 +177,7 @@ public sealed class SignComponentV2Tests
         projection.UseRouteReference(reference);
         projection.Add(new("speed", 25, P(25), new(SetKph: 40)));
         var key = LimitEdgeKey.Of(road);
-        var limits = new SpeedLimitData(new Dictionary<ulong, RoadSpeedContext>(), [], [],
+        var limits = new RoadTrafficRuleData(new Dictionary<ulong, RoadSpeedContext>(), [], [],
             new Dictionary<string, TruckSpeedLimit> { ["test/local"] = new(80, 50, 90) }, null)
         {
             SignProjections = new(new Dictionary<LimitEdgeKey, DirectedSignEvents> { [key] = projection },

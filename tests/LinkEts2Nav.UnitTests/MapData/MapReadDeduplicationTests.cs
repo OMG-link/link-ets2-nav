@@ -61,7 +61,7 @@ public sealed class MapReadDeduplicationTests
 
             var expanded=data.ReadWindow([new(1,0)]);
             Assert.Contains(neighboringRoad.Uid,expanded.MapItems.Keys);
-            var publishedRegion=Assert.Single(data.SpeedLimits.ReadRegions(expanded));
+            var publishedRegion=Assert.Single(data.TrafficDefinitions.ReadRegions(expanded));
             Assert.Equal(publishedRegion.Points,region.Points);
         }
         finally{Directory.Delete(root,true);}
@@ -113,13 +113,13 @@ public sealed class MapReadDeduplicationTests
             using var data = new GameDataManager(files);
             var coordinator = new MapRetryCoordinator();
             var waits = new SignProjectionWaits(coordinator);
-            var associations = data.PrepareSignAssociations(token);
+            var associations = data.GetSignAssociations(token);
             Assert.Equal(currentRoad.Uid, Assert.Single(associations.Components(new(sign.Uid))));
             Assert.Null(data.Map.GetItem(sign.Uid));
             var active = data.ReadWindow([new(0, 0)]);
             var source = Assert.IsType<Road>(data.Map.GetItem(currentRoad.Uid));
             var edge = new LinkEts2Nav.Core.RouteEdge(source.Uid.ToString("X16"),
-                source.Node.Uid, source.ForwardNode.Uid, SpeedLimitDefinitionReader.SampleRoadReference(source));
+                source.Node.Uid, source.ForwardNode.Uid, TrafficRuleDefinitionReader.SampleRoadReference(source));
 
             NearbyMapSnapshot Publish(TruckLib.ScsMap.Map window, long revision)
             {
@@ -130,7 +130,7 @@ public sealed class MapReadDeduplicationTests
                 {
                     PublishedObjects = published,
                     PendingSignProjections = projection.Pending,
-                    SpeedLimits = projection.Build([], [], token)
+                    RoadTrafficRules = projection.Build([], [], token)
                 };
                 waits.BeforeAdopt(snapshot);
                 coordinator.Adopt(snapshot, revision);
@@ -143,20 +143,20 @@ public sealed class MapReadDeduplicationTests
             var missing = initial.PendingSignProjections[currentRoad.Uid];
             Assert.Contains(new(MapObjectKind.PublishedItem, sign.Uid), missing.Keys);
             Assert.Single(missing.Keys);
-            Assert.False(initial.SpeedLimits.SignProjections!.Contains(edge));
+            Assert.False(initial.RoadTrafficRules.SignProjections!.Contains(edge));
             string key = $"sign-projection:{currentRoad.Uid:X16}";
-            using var original = coordinator.Query<SpeedLimitData>(key,
+            using var original = coordinator.Query<RoadTrafficRuleData>(key,
                 _ => throw new InvalidOperationException("Expected an existing sign wait."), token).Retry!;
 
             SectorCoordinate signSector = new(0, 1), roadSector = new(1, 0);
             data.ReadWindow([signFirst ? signSector : roadSector]);
             var partial = Publish(active, 2);
             Assert.Equal(!signFirst, partial.PendingSignProjections.ContainsKey(currentRoad.Uid));
-            Assert.Equal(signFirst, partial.SpeedLimits.SignProjections!.Contains(edge));
+            Assert.Equal(signFirst, partial.RoadTrafficRules.SignProjections!.Contains(edge));
             if (signFirst)
             {
                 Assert.True(original.Capture().Result.IsSuccess);
-                Assert.Same(partial.SpeedLimits, original.Capture().Result.Value);
+                Assert.Same(partial.RoadTrafficRules, original.Capture().Result.Value);
             }
             else
             {
@@ -170,13 +170,13 @@ public sealed class MapReadDeduplicationTests
             if (!signFirst)
             {
                 Assert.True(original.Capture().Result.IsSuccess);
-                Assert.Same(ready.SpeedLimits, original.Capture().Result.Value);
+                Assert.Same(ready.RoadTrafficRules, original.Capture().Result.Value);
             }
-            Assert.True(ready.SpeedLimits.SignProjections!.Contains(edge));
+            Assert.True(ready.RoadTrafficRules.SignProjections!.Contains(edge));
             var raw = Assert.IsType<Sign>(data.Map.GetItem(sign.Uid));
             Assert.Equal(sign.Node.Position, raw.Node.Position);
             Assert.Null(initial.PublishedObjects!.Item(sign.Uid));
-            Assert.Contains(ready.SpeedLimits.SignProjections.On(edge), projected => projected.SignId == sign.Uid.ToString("X16"));
+            Assert.Contains(ready.RoadTrafficRules.SignProjections.On(edge), projected => projected.SignId == sign.Uid.ToString("X16"));
         }
         finally { Directory.Delete(root, recursive: true); }
     }

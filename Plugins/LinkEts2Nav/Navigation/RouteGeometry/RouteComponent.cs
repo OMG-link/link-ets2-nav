@@ -7,18 +7,18 @@ namespace LinkEts2Nav.Map;
 /// <summary>Read-only geometry and its visit ranges in one full SDK route.</summary>
 public sealed class RouteComponent : IReadOnlyList<RouteEdge>
 {
-    private readonly RouteEdge[] roads;
+    private readonly RouteEdge[] edges;
     private readonly int sourceNodeCount;
     public IReadOnlyList<(int Start, int End)> SourceNodeRanges { get; }
     public IReadOnlyList<int> SourceNodeIndices { get; }
-    public int Count => roads.Length;
-    public RouteEdge this[int index] => roads[index];
+    public int Count => edges.Length;
+    public RouteEdge this[int index] => edges[index];
 
     internal static RouteComponent Empty { get; } = new([], [], 0);
 
-    internal RouteComponent(List<RouteEdge> roads, List<(int Start, int End)> ranges, int sourceNodeCount)
+    internal RouteComponent(List<RouteEdge> edges, List<(int Start, int End)> ranges, int sourceNodeCount)
     {
-        this.roads = roads.ToArray();
+        this.edges = edges.ToArray();
         this.sourceNodeCount = sourceNodeCount;
         SourceNodeRanges = Array.AsReadOnly(ranges.ToArray());
         SourceNodeIndices = Array.AsReadOnly(ranges.Select(range => range.Start).ToArray());
@@ -26,17 +26,17 @@ public sealed class RouteComponent : IReadOnlyList<RouteEdge>
 
     private RouteComponent(RouteComponent source, RouteEdge[] references)
     {
-        roads = references;
+        edges = references;
         sourceNodeCount = source.sourceNodeCount;
         SourceNodeRanges = source.SourceNodeRanges;
         SourceNodeIndices = source.SourceNodeIndices;
     }
 
     internal RouteComponent WithReferences(Func<RouteEdge,RouteEdge> reference)
-        => new(this,roads.Select(reference).ToArray());
+        => new(this,edges.Select(reference).ToArray());
 
     internal RouteComponent WithReferences(Func<RouteEdge,int,RouteEdge> reference)
-        => new(this,roads.Select(reference).ToArray());
+        => new(this,edges.Select(reference).ToArray());
 
     /// <summary>Excludes consumed visits while retaining their geometry and mileage.</summary>
     public int FirstLiveVisit(int currentNodeIndex)
@@ -56,6 +56,6 @@ public sealed class RouteComponent : IReadOnlyList<RouteEdge>
         return Count;
     }
 
-    public IEnumerator<RouteEdge> GetEnumerator() => ((IEnumerable<RouteEdge>)roads).GetEnumerator();
+    public IEnumerator<RouteEdge> GetEnumerator() => ((IEnumerable<RouteEdge>)edges).GetEnumerator();
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }

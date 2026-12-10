@@ -10,7 +10,7 @@ internal sealed class SpeedLimitAreaCache(GameDataManager data)
     public IReadOnlyList<LimitRegion> Update(ScsMap loaded, IEnumerable<SectorCoordinate> loadedSectors,
         IEnumerable<Vector3> queryGeometry, CancellationToken token)
     {
-        var regions = data.SpeedLimits.ReadRegions(loaded);
+        var regions = data.TrafficDefinitions.ReadRegions(loaded);
         foreach (var s in loadedSectors)
             cache[s] = regions.Where(r => r.OwnerSector == s).ToArray();
         var required = queryGeometry.SelectMany(LimitRegionIndex.NearestFour).Distinct().ToArray();

@@ -44,7 +44,7 @@ internal static class JunctionV3Audit
         string version = GameDataManager.ReadGameVersion(root) ?? throw new InvalidDataException("Missing game version.");
         var archives = OfficialArchiveMount.FindInstalledArchives(root);
         using var mount = new OfficialArchiveMount(archives);
-        using var data = new GameDataManager(mount.FileSystem) { MapVersion = version };
+        using var data = new GameDataManager(mount.FileSystem) { GameBuild = version };
         using var evidence = new SectorReadEvidence();
         var map = new JunctionLaneAudit.AuditMap(evidence);
         var sectors = mount.FileSystem.GetFiles("/map/europe").Where(file => Path.GetExtension(file) == ".base")
@@ -52,7 +52,7 @@ internal static class JunctionV3Audit
         if (sectors.Length == 0) throw new InvalidDataException("No Europe map sectors.");
         map.Read("/map/europe.mbd", mount.FileSystem, sectors);
         evidence.End();
-        var definitions = new SpeedLimitDefinitionReader(data);
+        var definitions = new TrafficRuleDefinitionReader(data);
         var sources = new List<PrefabPermissionSource>();
         var resource = new Dictionary<ulong, string>();
         var readFailures = new List<ReadFailure>();

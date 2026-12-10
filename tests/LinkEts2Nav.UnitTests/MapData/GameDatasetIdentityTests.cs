@@ -7,7 +7,7 @@ using TruckLib.HashFs;
 namespace LinkEts2Nav.UnitTests;
 
 [Trait("Group", "MapData")]
-public sealed class GameVersionHashTests
+public sealed class GameDatasetIdentityTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
@@ -29,38 +29,38 @@ public sealed class GameVersionHashTests
             string[] archives = [first, second];
             string[] mods = [earlier, later];
 
-            var states = GameVersionHash.LocalArchives(archives, Token);
-            string Index() => GameVersionHash.NavigationIndex(GameVersionHash.DefaultMap, states);
-            byte[] Associations(params string[] order) => GameVersionHash.Associations(GameVersionHash.DefaultMap, states,
+            var states = GameDatasetIdentity.LocalArchives(archives, Token);
+            string Index() => GameDatasetIdentity.NavigationIndex(GameDatasetIdentity.DefaultMap, states);
+            byte[] Associations(params string[] order) => GameDatasetIdentity.Associations(GameDatasetIdentity.DefaultMap, states,
                 GameDefinitionFileSystem.Create(mount.FileSystem, order));
-            string Strict(string version = "1.62.3.3 revision", string map = GameVersionHash.DefaultMap)
-                => GameVersionHash.Strict(version, map, archives, mods, Token).Sha256;
+            string Strict(string version = "1.62.3.3 revision", string map = GameDatasetIdentity.DefaultMap)
+                => GameDatasetIdentity.Strict(version, map, archives, mods, Token).Sha256;
 
             string navigation = Index();
             byte[] associations = Associations(mods);
             string strict = Strict();
-            Assert.Equal(navigation, GameVersionHash.NavigationIndex(@"map\europe.mbd", states));
+            Assert.Equal(navigation, GameDatasetIdentity.NavigationIndex(@"map\europe.mbd", states));
             Assert.NotEqual(strict, Strict(version: "1.62.3.3 another revision"));
             Assert.NotEqual(strict, Strict(map: "/map/custom.mbd"));
-            Assert.NotEqual(navigation, GameVersionHash.NavigationIndex("/map/custom.mbd", states));
-            Assert.NotEqual(associations, GameVersionHash.Associations("/map/custom.mbd", states,
+            Assert.NotEqual(navigation, GameDatasetIdentity.NavigationIndex("/map/custom.mbd", states));
+            Assert.NotEqual(associations, GameDatasetIdentity.Associations("/map/custom.mbd", states,
                 GameDefinitionFileSystem.Create(mount.FileSystem, mods)));
-            Assert.NotEqual(navigation, GameVersionHash.NavigationIndex(GameVersionHash.DefaultMap, states.Reverse().ToArray()));
-            Assert.NotEqual(associations, GameVersionHash.Associations(GameVersionHash.DefaultMap, states.Reverse().ToArray(),
+            Assert.NotEqual(navigation, GameDatasetIdentity.NavigationIndex(GameDatasetIdentity.DefaultMap, states.Reverse().ToArray()));
+            Assert.NotEqual(associations, GameDatasetIdentity.Associations(GameDatasetIdentity.DefaultMap, states.Reverse().ToArray(),
                 GameDefinitionFileSystem.Create(mount.FileSystem, mods)));
-            Assert.NotEqual(strict, GameVersionHash.Strict("1.62.3.3 revision", GameVersionHash.DefaultMap,
+            Assert.NotEqual(strict, GameDatasetIdentity.Strict("1.62.3.3 revision", GameDatasetIdentity.DefaultMap,
                 archives.Reverse().ToArray(), mods, Token).Sha256);
             Assert.NotEqual(associations, Associations(later, earlier));
-            Assert.NotEqual(strict, GameVersionHash.Strict("1.62.3.3 revision", GameVersionHash.DefaultMap,
+            Assert.NotEqual(strict, GameDatasetIdentity.Strict("1.62.3.3 revision", GameDatasetIdentity.DefaultMap,
                 archives, [later, earlier], Token).Sha256);
 
-            var sourceState = GameVersionHash.DefinitionSourceState(mods, Token);
+            var sourceState = GameDatasetIdentity.DefinitionSourceState(mods, Token);
             File.AppendAllText(unrelated, "!");
-            Assert.Equal(sourceState, GameVersionHash.DefinitionSourceState(mods, Token));
+            Assert.Equal(sourceState, GameDatasetIdentity.DefinitionSourceState(mods, Token));
             Assert.Equal(associations, Associations(mods));
             Assert.NotEqual(strict, Strict());
             File.AppendAllText(hidden, "!");
-            Assert.NotEqual(sourceState, GameVersionHash.DefinitionSourceState(mods, Token));
+            Assert.NotEqual(sourceState, GameDatasetIdentity.DefinitionSourceState(mods, Token));
             Assert.Equal(associations, Associations(mods));
             File.AppendAllText(effective, "!");
             Assert.NotEqual(associations, Associations(mods));
@@ -68,8 +68,8 @@ public sealed class GameVersionHashTests
 
             var touched = states.ToArray();
             touched[0] = touched[0] with { LastWriteUtcTicks = touched[0].LastWriteUtcTicks + 1 };
-            Assert.NotEqual(navigation, GameVersionHash.NavigationIndex(GameVersionHash.DefaultMap, touched));
-            Assert.NotEqual(Associations(mods), GameVersionHash.Associations(GameVersionHash.DefaultMap, touched,
+            Assert.NotEqual(navigation, GameDatasetIdentity.NavigationIndex(GameDatasetIdentity.DefaultMap, touched));
+            Assert.NotEqual(Associations(mods), GameDatasetIdentity.Associations(GameDatasetIdentity.DefaultMap, touched,
                 GameDefinitionFileSystem.Create(mount.FileSystem, mods)));
         });
     }
@@ -93,12 +93,12 @@ public sealed class GameVersionHashTests
             var original = Fingerprint();
             SignComponentPair[] pairs = [new(new SignIdentity(1, 0), 2)];
 
-            SignComponentAssociations.OpenOrBuild(cache, Fingerprint, () => pairs, Token);
-            SignComponentAssociations.OpenOrBuild(cache, Fingerprint, () => pairs, Token,
+            ComponentAssociationIndex.OpenOrBuild(cache, Fingerprint, () => pairs, Token);
+            ComponentAssociationIndex.OpenOrBuild(cache, Fingerprint, () => pairs, Token,
                 version: CameraComponentAssociations.BuildVersion, camera: true);
             var files = Directory.GetFiles(cache).Order(StringComparer.Ordinal).ToArray();
             var saved = files.Select(File.ReadAllBytes).ToArray();
-            Assert.Throws<InvalidDataException>(() => SignComponentAssociations.OpenOrBuild(cache, Fingerprint,
+            Assert.Throws<InvalidDataException>(() => ComponentAssociationIndex.OpenOrBuild(cache, Fingerprint,
                 () =>
                 {
                     ChangeMod("replacement");
@@ -110,8 +110,8 @@ public sealed class GameVersionHashTests
             using var refreshed = GameDataManager.FromMountedArchives(mount, cache);
             var next = refreshed.GetAssociationIdentity(Token)!;
             Assert.NotEqual(original, next);
-            Assert.Null(SignComponentAssociations.TryOpen(cache, () => next, Token, null));
-            Assert.Null(SignComponentAssociations.TryOpen(cache, () => next, Token, null,
+            Assert.Null(ComponentAssociationIndex.TryOpen(cache, () => next, Token, null));
+            Assert.Null(ComponentAssociationIndex.TryOpen(cache, () => next, Token, null,
                 version: CameraComponentAssociations.BuildVersion, camera: true));
 
             void ChangeMod(string contents)
@@ -149,8 +149,8 @@ public sealed class GameVersionHashTests
             File.SetLastWriteTimeUtc(a, time);
             File.SetLastWriteTimeUtc(b, time);
 
-            GameVersionHash.StrictIdentity Identify(string archive, string zip, string installation)
-                => GameVersionHash.Strict("game", GameVersionHash.DefaultMap,
+            GameDatasetIdentity.StrictIdentity Identify(string archive, string zip, string installation)
+                => GameDatasetIdentity.Strict("game", GameDatasetIdentity.DefaultMap,
                     [archive], [zip, Path.Combine(installation, "directory")], Token);
 
             var original = Identify(a, zipA, first);
@@ -159,15 +159,15 @@ public sealed class GameVersionHashTests
             File.WriteAllText(definition, "change");
             Assert.NotEqual(original.Sha256, Identify(b, zipB, second).Sha256);
             File.WriteAllText(definition, "second");
-            var fileState = GameVersionHash.LocalFile(b);
+            var fileState = GameDatasetIdentity.LocalFile(b);
             File.WriteAllText(b, "edit");
             File.SetLastWriteTimeUtc(b, time);
-            Assert.Equal(fileState, GameVersionHash.LocalFile(b));
+            Assert.Equal(fileState, GameDatasetIdentity.LocalFile(b));
             Assert.NotEqual(original.Sha256, Identify(b, zipB, second).Sha256);
             using var cancelled = new CancellationTokenSource();
             cancelled.Cancel();
             Assert.Throws<OperationCanceledException>(() =>
-                GameVersionHash.Strict("game", GameVersionHash.DefaultMap, [b], [], cancelled.Token));
+                GameDatasetIdentity.Strict("game", GameDatasetIdentity.DefaultMap, [b], [], cancelled.Token));
         });
     }
 
@@ -176,7 +176,7 @@ public sealed class GameVersionHashTests
     {
         var plan = new OfficialArchivePlan(["base.scs", "dlc.scs"], true, ["profile.zip"]) { ProfileMarker = "7:active" };
         string legacy = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("base.scs\ndlc.scs\nprofile.zip\n7:active\nunknown")));
-        var cache = new GameVersionHash.SessionSignature();
+        var cache = new GameDatasetIdentity.SessionSignature();
         string first = cache.Get(plan);
         Assert.Equal(legacy, plan.Signature);
         Assert.Equal(legacy, first);

@@ -35,7 +35,7 @@ public sealed class SpeechPackBuilderTests : IDisposable
         var played = new List<string>();
         await using var speech = new PlannedSpeechAnnouncer(new NoSynthesis(),played.Add,
             cancellationToken:token,preGenerated:preloaded);
-        Assert.True(speech.Queue.TryAnnounce(PlannedSpeechAnnouncer.Text(500,425.1)));
+        Assert.True(speech.PreparationCache.TryAnnounce(PlannedSpeechAnnouncer.Text(500,425.1)));
         Assert.Equal(preloaded[generic],Assert.Single(played));
         // A completely cached rerun must retain the complete manifest without an API call.
         await SpeechPackBuilder.BuildAsync(directory,"model","voice",[far,generic,near],

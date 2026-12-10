@@ -15,7 +15,7 @@ public sealed class CameraComponentTests
         => new("1:0", P(0), P(0), direction, true, "/test.pmd", "speedcam.test")
         { TriggerDistanceMeters = radius, ActivePartVerified = true };
 
-    private static CameraLane Lane(int slot, ulong from, ulong to, params Vector3[] points)
+    private static LaneGeometrySample Lane(int slot, ulong from, ulong to, params Vector3[] points)
         => new(new RouteEdge("prefab:0000000000000001:0:1", from, to, points), slot, slot, points, true, []);
 
     [Fact]
@@ -104,7 +104,7 @@ public sealed class CameraComponentTests
         signs.Add(new ProjectedLimitSign("limit", 25, P(25), new(SetKph: 40)) { RoadSample = (1, .25) });
         var index = new ProjectedSignIndex(new Dictionary<LimitEdgeKey, DirectedSignEvents> { [key] = signs },
             new Dictionary<LimitEdgeKey, RoadSpeedContext?> { [key] = new(center, "local") { Country = "test" } }, true);
-        var data = new SpeedLimitData(new Dictionary<ulong, RoadSpeedContext>(), [], [],
+        var data = new RoadTrafficRuleData(new Dictionary<ulong, RoadSpeedContext>(), [], [],
             new Dictionary<string, TruckSpeedLimit> { ["test/local"] = new(80, 50, 90) }, null)
             { SignProjections = index, RegionIndex = new([]) };
         using var source = new RoadPathSource(new TruckLib.ScsMap.Map());

@@ -69,10 +69,10 @@ internal sealed class CameraProjectionIndex
                 {
                     if (!objects.KnowsItem(uid)) missing.Add(new(MapObjectKind.PublishedItem, uid));
                 }, materialize: cameras.Count != 0);
-            CameraLane[] lanes = item switch
+            LaneGeometrySample[] lanes = item switch
             {
                 Road road => raw.Lanes(road.Uid).Where(lane => lane.PlayerAllowed).ToArray(),
-                Prefab prefab => CameraCoverage.PrefabLanes(permitted.GetValueOrDefault(prefab.Uid) ?? []).ToArray(),
+                Prefab prefab => LaneGeometry.PrefabLanes(permitted.GetValueOrDefault(prefab.Uid) ?? []).ToArray(),
                 _ => []
             };
             foreach (var camera in cameras)
@@ -92,8 +92,8 @@ internal sealed class CameraProjectionIndex
         return index;
     }
 
-    internal static CameraPassageProjection BuildPassage(CameraLane[] lanes, IReadOnlyList<CameraObservation> cameras,
-        Func<CameraLane, IEnumerable<CameraLane>>? predecessors = null)
+    internal static CameraPassageProjection BuildPassage(LaneGeometrySample[] lanes, IReadOnlyList<CameraObservation> cameras,
+        Func<LaneGeometrySample, IEnumerable<LaneGeometrySample>>? predecessors = null)
     {
         bool prefab = lanes[0].Passage.Id.StartsWith("prefab:", StringComparison.Ordinal);
         var reference = prefab ? lanes.MinBy(lane => lane.Length)! : lanes[0];
@@ -103,7 +103,7 @@ internal sealed class CameraProjectionIndex
             ? passage : passage with { Points = reference.ReferencePoints, SegmentStarts = reference.Breaks, ObservedLane = null };
         if (cameras.Count == 0) return new(geometry, []);
         var samples = lanes.ToDictionary(lane => lane, lane => lane with { Points = SampledGeometry.Expand(lane.Points) },
-            (IEqualityComparer<CameraLane>)ReferenceEqualityComparer.Instance);
+            (IEqualityComparer<LaneGeometrySample>)ReferenceEqualityComparer.Instance);
         var sampledReference = geometry with { Points = samples[reference].Points };
         var events = new List<CameraPassageEvent>();
         foreach (var camera in cameras.DistinctBy(camera => camera.Id))

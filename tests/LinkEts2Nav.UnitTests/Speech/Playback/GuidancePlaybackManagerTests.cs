@@ -58,7 +58,7 @@ public sealed class GuidancePlaybackManagerTests
         {
             var files=new Dictionary<string,string>();foreach(var word in new[]{"50","80"})
             {string file=Path.Combine(directory,word+".wav");File.WriteAllText(file,word);files[word]=file;}
-            await using var cache=new SpeechAnnouncementQueue(new Synth(),_=>{},preGenerated:files);
+            await using var cache=new SpeechPreparationCache(new Synth(),_=>{},preGenerated:files);
             var player=new Player();await using var manager=new GuidancePlaybackManager(cache,player,()=>null);
             manager.SetActive(false);manager.ApplyBatch(GuidanceTestSeries.Due(new("route","event","500",-500,10,"50")),false);
             manager.Refresh("route",[new("500","event",LinkEts2Nav.Core.Guidance.SpeechTriggerKind.Advance,0,"80")]);
@@ -97,7 +97,7 @@ public sealed class GuidancePlaybackManagerTests
         {
             var files=new Dictionary<string,string>();foreach(var word in new[]{"playing","500","200","execute","other"})
             {string file=Path.Combine(directory,word+".wav");File.WriteAllText(file,word);files[word]=file;}
-            await using var cache=new SpeechAnnouncementQueue(new Synth(),_=>throw new InvalidOperationException("Preparation cannot play."),preGenerated:files);
+            await using var cache=new SpeechPreparationCache(new Synth(),_=>throw new InvalidOperationException("Preparation cannot play."),preGenerated:files);
             var player=new Player();await using var manager=new GuidancePlaybackManager(cache,player,()=>null);
             manager.ApplyBatch(GuidanceTestSeries.Due(new("route","first","first",0,10,"playing")),true);
             var first=await player.Started.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(3),TestContext.Current.CancellationToken);

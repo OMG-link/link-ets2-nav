@@ -28,7 +28,7 @@ public sealed record NearbyMapSnapshot(ScsMap Map, IReadOnlyList<CameraObservati
     public IReadOnlyDictionary<ulong, RoundaboutStructure> RoadStructures { get; init; } = ReadOnlyDictionary<ulong, RoundaboutStructure>.Empty;
     public RoadNameIndex? RoadNames {get;init;}
     public CompanyPlaceIndex Companies {get;init;}=CompanyPlaceIndex.Empty;
-    public SpeedLimitData SpeedLimits { get; init; } = SpeedLimitData.Empty;
+    public RoadTrafficRuleData RoadTrafficRules { get; init; } = RoadTrafficRuleData.Empty;
     internal PublishedMapObjects? PublishedObjects { get; init; }
     internal IReadOnlyDictionary<ulong, MissingMapObjects> PendingSignProjections { get; init; } =
         ReadOnlyDictionary<ulong, MissingMapObjects>.Empty;
@@ -43,7 +43,7 @@ public sealed record NearbyMapSnapshot(ScsMap Map, IReadOnlyList<CameraObservati
 /// Own one instance per mounted map. Call on a background worker; instances are not thread-safe.
 /// Derived geometry follows the active window; shared map resources and metadata belong to the dataset.
 /// </summary>
-public sealed class NearbyCameraScanner
+public sealed class MapWindowScanner
 {
     private readonly RoundaboutMapIndex roundaboutIndex = new();
     private readonly GameDataManager data;
@@ -60,10 +60,10 @@ public sealed class NearbyCameraScanner
     private IReadOnlyList<SectorCoordinate> emptySectors=[];
     private IReadOnlyList<MapQueryIssue> mapIssues=[];
     private Func<ulong,MapQueryIssue>? missingConnection;
-    private SpeedLimitDefinitionReader speedReader=>data.SpeedLimits;
+    private TrafficRuleDefinitionReader speedReader=>data.TrafficDefinitions;
     private SpeedLimitAreaCache? areaCache;
     private CompanyPlaceIndex companies=CompanyPlaceIndex.Empty;
-    private SpeedLimitData speedLimits = SpeedLimitData.Empty;
+    private RoadTrafficRuleData speedLimits = RoadTrafficRuleData.Empty;
     private PublishedMapObjects? publishedObjects;
     private CameraProjectionIndex? cameraProjections;
     private IReadOnlyDictionary<ulong, MissingMapObjects> pendingSignProjections = ReadOnlyDictionary<ulong, MissingMapObjects>.Empty;
@@ -72,12 +72,12 @@ public sealed class NearbyCameraScanner
     private IReadOnlyDictionary<ulong, RoundaboutStructure> roadStructures = ReadOnlyDictionary<ulong, RoundaboutStructure>.Empty;
     private List<SingleNodeItem>? cameraCandidates;
 
-    public NearbyCameraScanner(IFileSystem fileSystem,string mapPath="/map/europe.mbd",IReadOnlyList<string>? activeModPaths=null,ScsMap? hostMap=null)
+    public MapWindowScanner(IFileSystem fileSystem,string mapPath="/map/europe.mbd",IReadOnlyList<string>? activeModPaths=null,ScsMap? hostMap=null)
         :this(new GameDataManager(fileSystem,activeModPaths,hostMap,mapPath)) { }
-    public NearbyCameraScanner(GameDataManager data)=>this.data=data;
+    public MapWindowScanner(GameDataManager data)=>this.data=data;
     public RouteJourneyEstimator? JourneyEstimator=>data.JourneyEstimator;
     public FerryJourneyIndex? Ferries=>data.Ferries;
-    public void Prepare(CancellationToken cancellationToken=default)=>data.PrepareSignAssociations(cancellationToken);
+    public void Prepare(CancellationToken cancellationToken=default)=>data.PrepareAssociationIndexes(cancellationToken);
 
     public NearbyMapSnapshot ReadNearby(Vector3 playerPosition, float radiusMeters = 1000,
         CancellationToken cancellationToken = default, MapScanCoverage? coverage = null)
@@ -191,7 +191,7 @@ public sealed class NearbyCameraScanner
             var roundaboutMembers = builtRoundabouts.SelectMany(ring => ring.PrefabUids).ToHashSet();
             var v3=new JunctionV3Planner(prefabSources.Select(source=>source with{Descriptor=AccessFor(source.Prefab.Uid).Descriptor}),
                 data.Map.ConnectedItems,node=>GameDataManager.DescribeMissingNativeObjects(nextMap,node),
-                roundaboutMembers,uid=>prefabResources[uid],data.MapVersion);
+                roundaboutMembers,uid=>prefabResources[uid],data.GameBuild);
 
             IEnumerable<RouteEdge> WithJunctionLanes(Prefab prefab, TruckLib.Models.Ppd.PrefabDescriptor descriptor,
                 string resource, IReadOnlyList<RouteEdge> paths)
@@ -216,7 +216,7 @@ public sealed class NearbyCameraScanner
                     int index = Enumerable.Range(0, prefab.Nodes.Count).Single(index => prefab.Nodes[index].Uid == approach.Key);
                     analysis ??= paths[0].Junction is { CrossingCount: 0 } native
                         ? (native, null)
-                        : JunctionLanePlanning.Analyze(prefab, descriptor, $"map {data.MapVersion}, {resource}");
+                        : JunctionLanePlanning.Analyze(prefab, descriptor, $"map {data.GameBuild}, {resource}");
                     bool crossing=analysis.Value.Analyzer?.ApproachCrosses(index)==true;
                     var decision=analysis.Value.Junction with
                     {
@@ -314,7 +314,7 @@ public sealed class NearbyCameraScanner
             var seen = cameras.Select(camera => camera.Id).ToHashSet(StringComparer.Ordinal);
             cameras.AddRange(cameraProjections.Observations.Values.Where(camera => seen.Add(camera.Id)));
         }
-        return new NearbyMapSnapshot(currentMap, cameras, diagnostics.Distinct().ToArray(), loadedSectors) { ReadySectors=loadedSectors,EmptySectors=emptySectors,Coverage=coverage,MissingConnection=missingConnection,MapIssues=mapIssues,Data=data, RoadNames=roadNames, Companies=companies, NativeGraph=nativeGraph,Components=components,RoadStructures=roadStructures,Roundabouts=roundabouts, PrefabPaths = junctionGeometry, SpeedLimits = speedLimits, PublishedObjects = publishedObjects, PendingSignProjections = pendingSignProjections, CameraProjections = cameraProjections, Ferries=Ferries, FreeNavigationAreas = freeNavigationAreas,TrafficSignals=trafficSignals,TollGates=tollGates };
+        return new NearbyMapSnapshot(currentMap, cameras, diagnostics.Distinct().ToArray(), loadedSectors) { ReadySectors=loadedSectors,EmptySectors=emptySectors,Coverage=coverage,MissingConnection=missingConnection,MapIssues=mapIssues,Data=data, RoadNames=roadNames, Companies=companies, NativeGraph=nativeGraph,Components=components,RoadStructures=roadStructures,Roundabouts=roundabouts, PrefabPaths = junctionGeometry, RoadTrafficRules = speedLimits, PublishedObjects = publishedObjects, PendingSignProjections = pendingSignProjections, CameraProjections = cameraProjections, Ferries=Ferries, FreeNavigationAreas = freeNavigationAreas,TrafficSignals=trafficSignals,TollGates=tollGates };
     }
 
     private static List<SingleNodeItem> FindCameraCandidates(ScsMap map, CancellationToken cancellationToken)

@@ -25,7 +25,7 @@ internal static class CameraAssociationAudit
             var grid = new SignComponentGrid(map.ReadComponentShapes(token), token);
             var issues = new List<object>();
             var permissions = new Dictionary<ulong, PrefabPlayerProjection>();
-            var playerLanes = new Dictionary<ulong, CameraLane[]>();
+            var playerLanes = new Dictionary<ulong, LaneGeometrySample[]>();
             int groups = 0;
             var pairs = CameraComponentAssociations.Build(data, map, grid, token, Console.WriteLine, Inspect);
             var report = new { Map = GameDataManager.ReadGameVersion(args[0]), Sectors = map.Native.Sectors.Count,
@@ -45,8 +45,8 @@ internal static class CameraAssociationAudit
                         if (!permissions.ContainsKey(prefab.Uid))
                             foreach (var pair in AssociatedSignProjection.BuildPrefabAccess(data, map.Native.MapItems, [prefab.Uid], token))
                                 permissions.TryAdd(pair.Key, pair.Value);
-                        candidates = CameraCoverage.PrefabLanes(
-                            PrefabPathGeometry.BuildSignPaths(prefab, permissions[prefab.Uid].Descriptor)).ToArray();
+                        candidates = LaneGeometry.PrefabLanes(
+                            PrefabPathGeometry.BuildPrefabPassages(prefab, permissions[prefab.Uid].Descriptor)).ToArray();
                     }
                     else candidates = raw.Lanes(item.Uid).Where(lane => lane.PlayerAllowed).ToArray();
                     playerLanes.Add(item.Uid, candidates);

@@ -191,20 +191,20 @@ public sealed class UnifiedRoutePlanningTests
         var sign = new LimitSign("urban-40", P(30), Vector3.UnitZ, true, new(SetKph: 40, Urban: true));
         var owned = OwnedSignProjector.Build(center, true, [(sign, new(true, -1, 0, .75, P(30), Vector3.UnitZ, 0))]);
         var context = new RoadSpeedContext(center, "motorway") { Country = "test" };
-        var limits = new SpeedLimitData(new Dictionary<ulong, RoadSpeedContext> { [road.Uid] = context }, [sign], [],
+        var limits = new RoadTrafficRuleData(new Dictionary<ulong, RoadSpeedContext> { [road.Uid] = context }, [sign], [],
             new Dictionary<string, TruckSpeedLimit> { ["test/motorway"] = new(90, 60, 90) }, "test")
         {
             SignProjections = new(new Dictionary<LimitEdgeKey, DirectedSignEvents> { [LimitEdgeKey.Of(center)] = owned },
                 new Dictionary<LimitEdgeKey, RoadSpeedContext?> { [LimitEdgeKey.Of(center)] = context }, fixedStations: true),
             RegionIndex = new([])
         };
-        var snapshot = new NearbyMapSnapshot(map, [camera], [], []) { CameraProjections = cameraIndex, SpeedLimits = limits };
+        var snapshot = new NearbyMapSnapshot(map, [camera], [], []) { CameraProjections = cameraIndex, RoadTrafficRules = limits };
         var route = RouteSnapshot.Parse([new(road.Node.Uid, 100, 10), new(road.ForwardNode.Uid, 0, 0)], Now);
         var guidance = new GuidanceCoordinator();
         var runtime = new NavigationRuntime(guidance: guidance);
         var data = Pose(route, 20, Now);
         guidance.Observe(data, Now, processJourney: false);
-        var unknown = runtime.ProcessFrame(data, snapshot with { SpeedLimits = SpeedLimitData.Empty }, Now);
+        var unknown = runtime.ProcessFrame(data, snapshot with { RoadTrafficRules = RoadTrafficRuleData.Empty }, Now);
         var unknownCamera = Assert.Single(unknown.Cameras);
         Assert.Null(unknownCamera.SpeedLimitKph);
         var unknownPlan = Assert.Single(guidance.Timeline.Sources, source => source.Source == "landmarks");
@@ -245,7 +245,7 @@ public sealed class UnifiedRoutePlanningTests
         Assert.Equal(70, route.Starts[1]);
         var camera = Camera("prefab", 65) with { MonitoredPosition = new(10, 0, 65) };
         var projections = new CameraProjectionIndex();
-        projections.Add(CameraProjectionIndex.BuildPassage(CameraCoverage.PrefabLanes([original]).ToArray(), [camera]));
+        projections.Add(CameraProjectionIndex.BuildPassage(LaneGeometry.PrefabLanes([original]).ToArray(), [camera]));
         var placement = route.Project(0, new(-10, 0, 50))!;
         var query = new CameraRouteStructure(projections, route).From(placement)!;
         var target = Assert.Single(query.Events);

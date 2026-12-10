@@ -24,7 +24,7 @@ public sealed class NearbyScannerExceptionTests
         // Model an already decoded native window, so this checks the descriptor
         // operation itself without depending on the sector binary decoder.
         Set(data,"loadedWindow",map);Set(data,"loadedSectors",coverage.Sectors.ToArray());
-        var scanner=new NearbyCameraScanner(data);
+        var scanner=new MapWindowScanner(data);
         Assert.Same(error,Assert.Throws<IOException>(()=>scanner.ReadNearby(Vector3.Zero,100,coverage:coverage)));
         Assert.Contains(nameof(Files.ReadAllBytes),error.StackTrace);
     }
@@ -60,11 +60,11 @@ public sealed class NearbyScannerExceptionTests
         using(data)Assert.Empty(scanner.ReadNearby(Vector3.Zero,100).Cameras);
     }
 
-    private static (NearbyCameraScanner,GameDataManager) ModelScanner(Files fs)
+    private static (MapWindowScanner,GameDataManager) ModelScanner(Files fs)
     {
         fs.Content["/def/world/sign.test.sii"]=Encoding.UTF8.GetBytes("SiiNunit { sign_model : sign.test { model_desc: \"/model/test.pmd\" } }");
         var map=new TruckLib.ScsMap.Map();var sign=Sign.Add(map,Vector3.Zero,new Token("test"));
-        var data=new GameDataManager(fs,map:map);var scanner=new NearbyCameraScanner(data);
+        var data=new GameDataManager(fs,map:map);var scanner=new MapWindowScanner(data);
         // Exercise a repeated scan against a previously published window. Only
         // the model read can fail here; no unrelated topology is fabricated.
         Set(scanner,"map",map);Set(scanner,"loadedSectors",MapScanCoverage.Create(Vector3.Zero,100,null,null,0).Sectors.ToArray());

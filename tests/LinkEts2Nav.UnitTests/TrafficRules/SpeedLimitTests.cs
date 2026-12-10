@@ -9,7 +9,7 @@ namespace LinkEts2Nav.UnitTests;
 public sealed class SpeedLimitTests
 {
     private static readonly DateTimeOffset Now=DateTimeOffset.UtcNow;
-    private static (TruckLib.ScsMap.Map Map,Road Road,SpeedLimitData Data) Scene(params LimitSign[] signs)
+    private static (TruckLib.ScsMap.Map Map,Road Road,RoadTrafficRuleData Data) Scene(params LimitSign[] signs)
     {
         var map=new TruckLib.ScsMap.Map();
         var road=Road.Add(map,new(0,0,0),new(1000,0,0),default);
@@ -20,7 +20,7 @@ public sealed class SpeedLimitTests
     }
     private static LimitSign Sign(string id,float x,LimitAction action,bool reverse=false)
         =>new(id,new(x,0,5),reverse?-Vector3.UnitX:Vector3.UnitX,false,action);
-    private static SpeedLimitResult Resolve((TruckLib.ScsMap.Map Map,Road Road,SpeedLimitData Data) scene)
+    private static SpeedLimitResult Resolve((TruckLib.ScsMap.Map Map,Road Road,RoadTrafficRuleData Data) scene)
         =>new SpeedLimitResolver(scene.Data,new RoadPathSource(scene.Map)).ResolveOnPath(new(0,0,0),Vector3.UnitX,80,
             new("camera",new(700,0,0),Vector3.UnitX),[scene.Data.Roads[scene.Road.Uid].Geometry]);
 
@@ -158,7 +158,7 @@ public sealed class SpeedLimitTests
             await using var speech=new PlannedSpeechAnnouncer(new NoSynthesis(),played.Add,
                 cancellationToken:TestContext.Current.CancellationToken,
                 preGenerated:new Dictionary<string,string>{{"五百米处，有测速照相。",path}});
-            Assert.False(speech.Queue.TryAnnounce(PlannedSpeechAnnouncer.Text(500,499,speedLimitKph:50)));
+            Assert.False(speech.PreparationCache.TryAnnounce(PlannedSpeechAnnouncer.Text(500,499,speedLimitKph:50)));
             Assert.Empty(played);
         }
         finally{File.Delete(path);}

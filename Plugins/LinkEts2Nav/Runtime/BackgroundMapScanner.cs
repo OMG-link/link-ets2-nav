@@ -331,7 +331,7 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
     private sealed class OfficialBackend : IMapScanBackend
     {
         private readonly GameDataManager data;
-        private readonly NearbyCameraScanner scanner;
+        private readonly MapWindowScanner scanner;
         private readonly NavigationRouteCache? routes;
         internal LoadedNavigationRoute? LoadedRoute {get;private set;}
         public OfficialBackend(MapScanRequest request,CancellationToken token,Action<long> refresh)
@@ -342,7 +342,7 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
             bool prepared=false;
             try
             {
-                scanner=new NearbyCameraScanner(data);
+                scanner=new MapWindowScanner(data);
                 scanner.Prepare(token);
                 if(data.NavigationIndexFile is {} indexFile)
                 {

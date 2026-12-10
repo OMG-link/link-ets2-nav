@@ -5,7 +5,7 @@ namespace LinkEts2Nav.Runtime;
 /// <summary>Owns the current window's sign projection subscriptions on the main loop.</summary>
 internal sealed class SignProjectionWaits(MapRetryCoordinator retries)
 {
-    private readonly Dictionary<ulong, MapRetryHandle<SpeedLimitData>> pending = [];
+    private readonly Dictionary<ulong, MapRetryHandle<RoadTrafficRuleData>> pending = [];
     private long scope = -1;
     private NearbyMapSnapshot? reconciled;
 
@@ -21,7 +21,7 @@ internal sealed class SignProjectionWaits(MapRetryCoordinator retries)
         ObserveScope();
         if (ReferenceEquals(reconciled, snapshot)) return snapshot;
 
-        var limits = snapshot.SpeedLimits;
+        var limits = snapshot.RoadTrafficRules;
         foreach (ulong uid in pending.Keys.Where(uid => !snapshot.PendingSignProjections.ContainsKey(uid)).ToArray())
         {
             var result = pending[uid].Capture();
@@ -44,12 +44,12 @@ internal sealed class SignProjectionWaits(MapRetryCoordinator retries)
                 // Use that publication's complete dependency result.
                 var current = context.Snapshot;
                 return current.PendingSignProjections.TryGetValue(uid, out var remaining)
-                    ? new MapQueryResult<SpeedLimitData>(current.SpeedLimits, remaining)
-                    : MapQueryResult<SpeedLimitData>.Ready(current.SpeedLimits);
+                    ? new MapQueryResult<RoadTrafficRuleData>(current.RoadTrafficRules, remaining)
+                    : MapQueryResult<RoadTrafficRuleData>.Ready(current.RoadTrafficRules);
             }));
         }
 
-        reconciled = ReferenceEquals(snapshot.SpeedLimits, limits) ? snapshot : snapshot with { SpeedLimits = limits };
+        reconciled = ReferenceEquals(snapshot.RoadTrafficRules, limits) ? snapshot : snapshot with { RoadTrafficRules = limits };
         return reconciled;
     }
 

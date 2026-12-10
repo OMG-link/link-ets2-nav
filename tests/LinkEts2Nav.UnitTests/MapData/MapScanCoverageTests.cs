@@ -79,7 +79,7 @@ public sealed class MapScanCoverageTests
         {
             var coverage=MapScanCoverage.Create(default,1100,host,r is null?null:NavigationRouteState.Empty.Accept(r),10000);
             Assert.Empty(coverage.RouteSegments);
-            Assert.Equal(NearbyCameraScanner.SectorsNear(default,1200),coverage.Sectors);
+            Assert.Equal(MapWindowScanner.SectorsNear(default,1200),coverage.Sectors);
         }
     }
     [Fact]

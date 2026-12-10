@@ -9,7 +9,7 @@ using TruckLib.ScsMap;
 using TruckLib.Sii;
 namespace LinkEts2Nav.Map;
 
-public sealed class SpeedLimitDefinitionReader
+public sealed class TrafficRuleDefinitionReader
 {
     private readonly Dictionary<string,LimitAction> signs=new(StringComparer.Ordinal);
     private readonly Dictionary<string,string> signRules=new(StringComparer.Ordinal);
@@ -30,9 +30,9 @@ public sealed class SpeedLimitDefinitionReader
     private TruckLib.ScsMap.Map? indexedHost;
     private RoadCountryIndex? hostCountries;
 
-    public SpeedLimitDefinitionReader(IFileSystem original,IReadOnlyList<string>? mods=null)
+    public TrafficRuleDefinitionReader(IFileSystem original,IReadOnlyList<string>? mods=null)
         :this(GameDataManager.From(original,mods)) { }
-    public SpeedLimitDefinitionReader(GameDataManager fs)
+    public TrafficRuleDefinitionReader(GameDataManager fs)
     {
         playerAccess=new(rules);
         citySignNames=new(fs);
@@ -129,14 +129,14 @@ public sealed class SpeedLimitDefinitionReader
             +(usedDefault?"; "+TruckSpeedLimitRules.DefaultReasonFor(country,speedClass):""));
     }
 
-    public SpeedLimitData Build(TruckLib.ScsMap.Map map) => Build(map,CancellationToken.None);
+    public RoadTrafficRuleData Build(TruckLib.ScsMap.Map map) => Build(map,CancellationToken.None);
 
-    public SpeedLimitData Build(TruckLib.ScsMap.Map map,CancellationToken cancellationToken, TruckLib.ScsMap.Map? hostMap = null, IReadOnlyList<LimitRegion>? regionsOverride = null)
+    public RoadTrafficRuleData Build(TruckLib.ScsMap.Map map,CancellationToken cancellationToken, TruckLib.ScsMap.Map? hostMap = null, IReadOnlyList<LimitRegion>? regionsOverride = null)
         => Build(map, LoadedMapItems.Enumerate(map.MapItems.Values).OfType<Sign>()
             .Where(sign => sign.Node is Node).Select(ReadSign).OfType<LimitSign>(),
             cancellationToken, hostMap, regionsOverride);
 
-    internal SpeedLimitData Build(TruckLib.ScsMap.Map map, IEnumerable<LimitSign> placedSigns,
+    internal RoadTrafficRuleData Build(TruckLib.ScsMap.Map map, IEnumerable<LimitSign> placedSigns,
         CancellationToken cancellationToken, TruckLib.ScsMap.Map? hostMap, IReadOnlyList<LimitRegion>? regionsOverride,
         GameDataManager? dataset = null)
     {

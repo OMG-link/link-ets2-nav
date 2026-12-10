@@ -5,7 +5,7 @@ using System.Text;
 
 namespace LinkEts2Nav.Map;
 
-internal static class GameVersionHash
+internal static class GameDatasetIdentity
 {
     internal const string DefaultMap = "/map/europe.mbd";
     private const int IdentityEncodingVersion = 1;

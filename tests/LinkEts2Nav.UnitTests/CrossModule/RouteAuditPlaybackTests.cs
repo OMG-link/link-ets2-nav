@@ -42,7 +42,7 @@ public sealed class RouteAuditPlaybackTests
             };
             var resources = new ReloadableSpeech(options, new SpeechPackSettings(root));
             var stats = new SpeechUsageCollector();
-            await using var queue = new SpeechAnnouncementQueue(resources, _ => {}, preGenerated: resources.Fixed, usage: stats);
+            await using var queue = new SpeechPreparationCache(resources, _ => {}, preGenerated: resources.Fixed, usage: stats);
             await using var playback = new GuidancePlaybackManager(queue, new SilentPlayer(), () => null, usage: stats);
             var results = System.Threading.Channels.Channel.CreateUnbounded<GuidancePlaybackReceipt>();
             playback.PlaybackCompleted += (_, receipt) => results.Writer.TryWrite(receipt);

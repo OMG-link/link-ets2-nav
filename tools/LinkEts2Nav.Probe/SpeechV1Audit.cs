@@ -19,7 +19,7 @@ internal static class SpeechV1Audit
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
-    internal static int Run(NearbyCameraScanner scanner, RandomRouteAudit.Mount mount, int seed,
+    internal static int Run(MapWindowScanner scanner, RandomRouteAudit.Mount mount, int seed,
         string output, IReadOnlyDictionary<string, string> options, bool templateMode = false)
     {
         string Display(string option) => templateMode

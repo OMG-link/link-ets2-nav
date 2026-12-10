@@ -17,7 +17,7 @@ public sealed class SpeechUsageTests:IDisposable
     public async Task RepeatedNotificationRefreshCountsOneEnqueueAndOnlyCompletionCountsPlayed()
     {
         var usage=new SpeechUsageCollector();var player=new Player();
-        await using var cache=new SpeechAnnouncementQueue(new ThrowSynth(),_=>{},preGenerated:new Dictionary<string,string>{{"准备出发",Audio("start")}},usage:usage);
+        await using var cache=new SpeechPreparationCache(new ThrowSynth(),_=>{},preGenerated:new Dictionary<string,string>{{"准备出发",Audio("start")}},usage:usage);
         await using var manager=new GuidancePlaybackManager(cache,player,()=>null,usage:usage);
         manager.SetActive(false);
         for(int i=0;i<30;i++)manager.Notify("journey",new("start","准备出发"));
@@ -31,7 +31,7 @@ public sealed class SpeechUsageTests:IDisposable
     public async Task SupersededAndWithdrawnSpeechDoesNotCountAsPlayed()
     {
         var usage=new SpeechUsageCollector();var player=new Player();
-        await using var cache=new SpeechAnnouncementQueue(new ThrowSynth(),_=>{},preGenerated:new Dictionary<string,string>{{"500",Audio("far")},{"200",Audio("near")}},usage:usage);
+        await using var cache=new SpeechPreparationCache(new ThrowSynth(),_=>{},preGenerated:new Dictionary<string,string>{{"500",Audio("far")},{"200",Audio("near")}},usage:usage);
         await using var manager=new GuidancePlaybackManager(cache,player,()=>null,usage:usage);
         manager.SetActive(false);
         for(int i=0;i<10;i++)manager.ApplyBatch(GuidanceTestSeries.Due(new("navigation","camera","500",-500,10,"500")),false);
@@ -55,7 +55,7 @@ public sealed class SpeechUsageTests:IDisposable
     public async Task PreparationReportsActualWorkerCacheMetadataAndElapsedTimeWithoutCountingPlans()
     {
         var usage=new SpeechUsageCollector();var synth=new SuccessfulSynth(Audio("generated"));
-        await using var queue=new SpeechAnnouncementQueue(synth,_=>{},usage:usage);
+        await using var queue=new SpeechPreparationCache(synth,_=>{},usage:usage);
         for(int i=0;i<30;i++)queue.UpdatePlan("navigation",["两百米后，左转。"]);
         await Until(()=>usage.Capture().Entries.Count>0);
         var row=Row(usage,"两百米后，左转。");Assert.Equal(1,row.PreparationCount);Assert.Equal(1,row.WorkerCacheHitCount);
@@ -66,7 +66,7 @@ public sealed class SpeechUsageTests:IDisposable
     public async Task SupersededInFlightPreparationIsCostedButNotAcceptedAsReadyAudio()
     {
         var usage=new SpeechUsageCollector();var synth=new WaitingSynth();
-        await using var queue=new SpeechAnnouncementQueue(synth,_=>{},usage:usage);
+        await using var queue=new SpeechPreparationCache(synth,_=>{},usage:usage);
         queue.UpdatePlan("navigation",["左转。"]);await synth.Started.Task.WaitAsync(TimeSpan.FromSeconds(3),Token);
         string current=Audio("current"),old=Audio("old");
         queue.ReplacePreparedAudio(new Dictionary<string,string>{{"左转。",current}},()=>{});

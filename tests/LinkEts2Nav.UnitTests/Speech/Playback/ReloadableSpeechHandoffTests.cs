@@ -56,7 +56,7 @@ public sealed class ReloadableSpeechHandoffTests:IDisposable
         var order=new ConcurrentQueue<string>();var first=new Worker("old",order);first.AllowDispose.SetResult();var second=IdleWorker("new",order);
         var settings=new SpeechPackSettings(directory);int creates=0;
         var resources=new ReloadableSpeech(new(){Enabled=true,PackDirectory=old},settings,create:_=>Interlocked.Increment(ref creates)==1?first:second);
-        await using var queue=new SpeechAnnouncementQueue(resources,_=>{},preGenerated:resources.Fixed);
+        await using var queue=new SpeechPreparationCache(resources,_=>{},preGenerated:resources.Fixed);
         queue.UpdatePlan("navigation",["dynamic"]);await Await(first.Started.Task);var names=resources.Names;
         await settings.SaveAsync(next,TestContext.Current.CancellationToken);var switching=resources.ApplyPendingAsync(queue);
         await Await(first.CancellationSeen.Task);Assert.False(first.DisposeEntered.Task.IsCompleted);Assert.False(switching.IsCompleted);
@@ -77,7 +77,7 @@ public sealed class ReloadableSpeechHandoffTests:IDisposable
         var second=IdleWorker("new",order);
         var settings=new SpeechPackSettings(directory);
         var resources=new ReloadableSpeech(new(){Enabled=true,PackDirectory=old},settings,create:_=>++creates==1?first:second);
-        var queue=new SpeechAnnouncementQueue(resources,_=>{});await settings.SaveAsync(next,TestContext.Current.CancellationToken);
+        var queue=new SpeechPreparationCache(resources,_=>{});await settings.SaveAsync(next,TestContext.Current.CancellationToken);
         Assert.Same(failure,await Assert.ThrowsAsync<IOException>(()=>resources.ApplyPendingAsync(queue)));
         Assert.False(await resources.ApplyPendingAsync(queue));
         Assert.Equal(next,settings.Read().ActiveDirectory);
@@ -96,7 +96,7 @@ public sealed class ReloadableSpeechHandoffTests:IDisposable
         var first=new Worker("old",order){IgnoreCancellation=true};var second=IdleWorker("new",order);int creates=0;
         var settings=new SpeechPackSettings(directory);var resources=new ReloadableSpeech(new(){Enabled=true,PackDirectory=old},settings,
             create:_=>++creates==1?first:second);
-        var queue=new SpeechAnnouncementQueue(resources,_=>{});queue.UpdatePlan("navigation",["dynamic"]);await Await(first.Started.Task);
+        var queue=new SpeechPreparationCache(resources,_=>{});queue.UpdatePlan("navigation",["dynamic"]);await Await(first.Started.Task);
         await settings.SaveAsync(next,TestContext.Current.CancellationToken);var switching=resources.ApplyPendingAsync(queue);
         await Await(first.CancellationSeen.Task);var failure=new IOException("old request is broken, not canceled");first.Finish.SetException(failure);
         await Await(first.DisposeEntered.Task);
@@ -113,7 +113,7 @@ public sealed class ReloadableSpeechHandoffTests:IDisposable
         var first=new Worker("old",order);first.AllowDispose.SetResult();var second=IdleWorker("new",order);int creates=0;
         var settings=new SpeechPackSettings(directory);var resources=new ReloadableSpeech(new(){Enabled=true,PackDirectory=old},settings,
             create:_=>++creates==1?first:second);
-        var queue=new SpeechAnnouncementQueue(resources,_=>{});queue.UpdatePlan("navigation",["dynamic"]);await Await(first.Started.Task);
+        var queue=new SpeechPreparationCache(resources,_=>{});queue.UpdatePlan("navigation",["dynamic"]);await Await(first.Started.Task);
         await settings.SaveAsync(next,TestContext.Current.CancellationToken);var switching=resources.ApplyPendingAsync(queue);
         await Await(first.CancellationSeen.Task);var stopping=queue.DisposeAsync().AsTask();first.AllowExit.SetResult();
         await Await(switching);await Await(stopping);queue.ThrowIfFaulted();
@@ -126,7 +126,7 @@ public sealed class ReloadableSpeechHandoffTests:IDisposable
         string old=await Pack("old");var order=new ConcurrentQueue<string>();var first=IdleWorker("old",order);
         var settings=new SpeechPackSettings(directory);int creates=0;
         var resources=new ReloadableSpeech(new(){Enabled=true,PackDirectory=old},settings,create:_=>{creates++;return first;});
-        await using var queue=new SpeechAnnouncementQueue(resources,_=>{});
+        await using var queue=new SpeechPreparationCache(resources,_=>{});
         Assert.False(await resources.ApplyPendingAsync(queue));Assert.Equal(1,creates);Assert.Equal(0,first.DisposeCalls);
     }
     public void Dispose(){if(Directory.Exists(directory))Directory.Delete(directory,true);}

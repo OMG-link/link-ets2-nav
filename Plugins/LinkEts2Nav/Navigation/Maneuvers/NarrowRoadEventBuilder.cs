@@ -8,7 +8,7 @@ namespace LinkEts2Nav.Map;
 public static class NarrowRoadEventBuilder
 {
     public const string Kind="narrow-road";
-    public static IReadOnlyList<EnvironmentPreviewEvent> Build(IReadOnlyList<RouteEdge> route,SpeedLimitData data,double originAlong=0)
+    public static IReadOnlyList<EnvironmentPreviewEvent> Build(IReadOnlyList<RouteEdge> route,RoadTrafficRuleData data,double originAlong=0)
     {
         if(data.Error is not null)return [];
         var result=new List<EnvironmentPreviewEvent>();double along=originAlong,start=0;

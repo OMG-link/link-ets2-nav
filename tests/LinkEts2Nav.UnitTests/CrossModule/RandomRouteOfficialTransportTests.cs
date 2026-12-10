@@ -21,11 +21,11 @@ public sealed class RandomRouteOfficialTransportTests(ITestOutputHelper output)
         var token = TestContext.Current.CancellationToken;
         using var mount = new OfficialArchiveMount(OfficialArchiveMount.FindInstalledArchives(root!));
         using var data = GameDataManager.FromMountedArchives(mount, Environment.GetEnvironmentVariable("LINK_ETS2_ROUTE_TEST_SIGN_CACHE"));
-        data.PrepareSignAssociations(token, Console.WriteLine);
+        data.PrepareAssociationIndexes(token, Console.WriteLine);
         var sectors = data.GetFiles(data.MapPath[..^4]).Where(path => Path.GetExtension(path) == ".base")
             .Select(Sector.SectorCoordsFromSectorFilePath).Distinct().ToArray();
         var transportSectors = TransportSectors(sectors);
-        var scanner = new NearbyCameraScanner(data);
+        var scanner = new MapWindowScanner(data);
         var (map, estimator) = RandomRouteAudit.ReadMap(scanner, transportSectors, token);
         Assert.NotNull(map.Ferries);
         var sampler = new RandomRouteSampler(map, data, token);
@@ -117,7 +117,7 @@ public sealed class RandomRouteOfficialTransportTests(ITestOutputHelper output)
         // Native station locations in the pinned ETS2 1.62.3.3 fixture.
         Vector3[] stations = [new(-30888, 0, -5464), new(-32502, 0, -7178), new(-30794, 0, -3108), new(-36082, 0, -7001),
             new(3497, 0, -19532), new(11085, 0, 39348), new(21758, 0, 41206)];
-        var transportSectors = stations.SelectMany(position => NearbyCameraScanner.SectorsNear(position, 2600)).ToHashSet();
+        var transportSectors = stations.SelectMany(position => MapWindowScanner.SectorsNear(position, 2600)).ToHashSet();
         return sectors.Where(transportSectors.Contains).ToArray();
     }
 }

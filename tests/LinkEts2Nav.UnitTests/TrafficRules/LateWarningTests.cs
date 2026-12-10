@@ -38,7 +38,7 @@ public sealed class LateWarningTests : IDisposable
         Assert.Empty(engine.Update(Snapshot(CameraApproach.Unknown), now));
         var warning = Assert.Single(engine.Update(Snapshot(CameraApproach.UnavoidableAhead), now));
         Assert.Equal(200, warning.StageDistanceMeters);
-        Assert.True(announcer.Queue.TryAnnounce(PlannedSpeechAnnouncer.Text(warning.StageDistanceMeters,warning.DistanceMeters,warning.FirstConfirmedInside200Meters,warning.SpeedLimitKph,warning.Kind)));
+        Assert.True(announcer.PreparationCache.TryAnnounce(PlannedSpeechAnnouncer.Text(warning.StageDistanceMeters,warning.DistanceMeters,warning.FirstConfirmedInside200Meters,warning.SpeedLimitKph,warning.Kind)));
         Assert.Equal(path, Assert.Single(played));
         Assert.Equal(0, synth.Calls);
         Assert.Empty(engine.Update(Snapshot(CameraApproach.UnavoidableAhead), now));
@@ -68,7 +68,7 @@ public sealed class LateWarningTests : IDisposable
         var camera = new MonitoredCamera("camera", new(0,0,700), Vector3.UnitZ);
         foreach (float z in new[] { 229f, 234f, 238f, 239f, 240f, 241f, 246f })
         {
-            var match = new DirectedPathMatcher().Match(new(3.5f,0,z), Vector3.UnitZ, camera, source.CurrentRoad(new(3.5f,0,z), Vector3.UnitZ), false);
+            var match = new DirectedPathMatcher().Match(new(3.5f,0,z), Vector3.UnitZ, camera, source.FindLocalPassages(new(3.5f,0,z), Vector3.UnitZ), false);
             Assert.Equal(CameraApproach.UnavoidableAhead, match.Approach);
             Assert.Equal(700-z, match.RoadDistanceMeters!.Value, 2);
         }

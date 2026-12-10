@@ -11,16 +11,16 @@ public interface IWarningPlanner
 /// <summary>Camera-specific preparation and wording over a shared speech queue.</summary>
 public sealed class PlannedSpeechAnnouncer : IWarningPlanner, IAsyncDisposable
 {
-    private readonly bool ownsQueue;
-    public SpeechAnnouncementQueue Queue { get; }
+    private readonly bool ownsPreparationCache;
+    public SpeechPreparationCache PreparationCache { get; }
 
     public PlannedSpeechAnnouncer(ISpeechSynthesizer synthesizer,
         Action<string> play, Action<string>? log = null, CancellationToken cancellationToken = default,
         IReadOnlyDictionary<string, string>? preGenerated = null,SpeechUsageCollector? usage=null)
-        : this(new SpeechAnnouncementQueue(synthesizer, play, log, cancellationToken, preGenerated,usage))
-    { ownsQueue = true; }
+        : this(new SpeechPreparationCache(synthesizer, play, log, cancellationToken, preGenerated,usage))
+    { ownsPreparationCache = true; }
 
-    public PlannedSpeechAnnouncer(SpeechAnnouncementQueue queue)=>Queue=queue;
+    public PlannedSpeechAnnouncer(SpeechPreparationCache queue)=>PreparationCache=queue;
 
     public const string UncalibratedText = "正靠近未校准的探头，无法获取其监测方向，请减速慢行。";
 
@@ -69,19 +69,19 @@ public sealed class PlannedSpeechAnnouncer : IWarningPlanner, IAsyncDisposable
     public void UpdatePlan(WarningSnapshot? snapshot, IReadOnlyList<PlannedCameraWarning> plans, DateTimeOffset now)
     {
         var age = snapshot is null ? TimeSpan.MaxValue : now - snapshot.ObservedAt;
-        if (Queue.IsStopped || snapshot is not { IsActive: true } || age < TimeSpan.Zero || age > TimeSpan.FromSeconds(2))
+        if (PreparationCache.IsStopped || snapshot is not { IsActive: true } || age < TimeSpan.Zero || age > TimeSpan.FromSeconds(2))
         { ClearPlan(); return; }
         var ordered = plans.OrderBy(p => p.DistanceUntilTriggerMeters)
             .Select(p => Text(p.StageDistanceMeters, Math.Min(p.DistanceMeters, p.StageDistanceMeters),
                 p.FirstConfirmedInside200Meters, p.SpeedLimitKph, p.Kind)).ToArray();
-        Queue.UpdatePlan("camera", ordered);
+        PreparationCache.UpdatePlan("camera", ordered);
     }
 
-    public void ClearPlan() => Queue.ClearPlan("camera");
+    public void ClearPlan() => PreparationCache.ClearPlan("camera");
 
     public async ValueTask DisposeAsync()
     {
         ClearPlan();
-        if (ownsQueue) await Queue.DisposeAsync();
+        if (ownsPreparationCache) await PreparationCache.DisposeAsync();
     }
 }

@@ -148,15 +148,15 @@ try
     {
         int seed = readCache is null ? int.Parse(Required("--seed"), CultureInfo.InvariantCulture) : 0;
         using var data = CreateScanData();
-        string version = data.MapVersion;
+        string version = data.GameBuild;
         var mount = new RandomRouteAudit.Mount(version, mounted.ArchivePaths.Select(Path.GetFileName).ToArray()!,
             mounted.ActiveModPaths.Select(Path.GetFileName).ToArray()!);
-        if (speechV1) return SpeechV1Audit.Run(new NearbyCameraScanner(data), mount, seed, Required("--output"), options, speechV2);
+        if (speechV1) return SpeechV1Audit.Run(new MapWindowScanner(data), mount, seed, Required("--output"), options, speechV2);
         int count = int.Parse(routeCount!, CultureInfo.InvariantCulture);
         if (count <= 0) throw new ArgumentException("--check-routes must be positive.");
         var cache = cachePath is null ? null : new RouteCacheRequest(cachePath,
             data.GetStrictIdentity(), readCache is not null);
-        return RandomRouteAudit.Run(new NearbyCameraScanner(data), mount, count, seed, Required("--output"), cache: cache,
+        return RandomRouteAudit.Run(new MapWindowScanner(data), mount, count, seed, Required("--output"), cache: cache,
             verifyStationStart: verifyStationStart);
     }
     if(options.TryGetValue("--export-mileage-targets",out var mileageOutput)){MapNameExporter.ExportMileageTargets(fs,mileageOutput);return 0;}
@@ -208,14 +208,14 @@ try
         return 0;
     }
     using var scanData = CreateScanData();
-    var scanner = new NearbyCameraScanner(scanData);
+    var scanner = new MapWindowScanner(scanData);
     // TruckLib emits sector diagnostics to stdout. Keep machine-readable results clean.
     var output = Console.Out;
     NearbyMapSnapshot snapshot;
     try
     {
         Console.SetOut(Console.Error);
-        scanData.PrepareSignAssociations(CancellationToken.None, Console.Error.WriteLine);
+        scanData.PrepareAssociationIndexes(CancellationToken.None, Console.Error.WriteLine);
         snapshot = scanner.ReadNearby(new Vector3(x, 0, z), radius);
     }
     finally { Console.SetOut(output); }

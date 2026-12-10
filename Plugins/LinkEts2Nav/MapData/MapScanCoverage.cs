@@ -23,13 +23,13 @@ public sealed class MapScanCoverage
             Sectors = recordedSectors;
             return;
         }
-        var sectors = NearbyCameraScanner.SectorsNear(position, radius + 100).ToHashSet();
+        var sectors = MapWindowScanner.SectorsNear(position, radius + 100).ToHashSet();
         foreach (var (from, to) in segments)
         {
             // The halo and <=100 m sampling cover every crossed cell, including corners.
             int steps = Math.Max(1, (int)Math.Ceiling(Vector3.Distance(from, to) / 100));
             for (int i = 0; i <= steps; i++)
-                sectors.UnionWith(NearbyCameraScanner.SectorsNear(Vector3.Lerp(from, to, (float)i / steps), CorridorRadius + 100));
+                sectors.UnionWith(MapWindowScanner.SectorsNear(Vector3.Lerp(from, to, (float)i / steps), CorridorRadius + 100));
         }
         Sectors = Array.AsReadOnly(sectors.OrderBy(s => s.X).ThenBy(s => s.Z).ToArray());
     }

@@ -36,7 +36,7 @@ internal static class LocalMergePathAudit
             if (sectors.Length == 0) throw new NavigationContractException("No mounted map sectors were found.");
 
             var clock = Stopwatch.StartNew();
-            var scanner = new NearbyCameraScanner(data);
+            var scanner = new MapWindowScanner(data);
             var snapshot = scanner.ReadNearby(Vector3.Zero, coverage: MapScanCoverage.FromRecordedSectors(Vector3.Zero, sectors));
             if (sectors.Except(snapshot.Map.Sectors.Keys).Any())
                 throw new NavigationContractException("The mounted map contains unread sectors.");

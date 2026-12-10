@@ -85,7 +85,7 @@ public sealed class NavigationGeometrySamplingTests
 
         CameraObservation Camera(Vector3 center) => new("camera", center, center, -Vector3.UnitZ, true, "", "")
             { TriggerDistanceMeters = 2 };
-        var cameraLane = Assert.Single(CameraCoverage.PrefabLanes([edge]));
+        var cameraLane = Assert.Single(LaneGeometry.PrefabLanes([edge]));
         Assert.Null(CameraCoverage.FirstEntry(Camera(gap), cameraLane));
         Assert.Equal(13, CameraCoverage.FirstEntry(Camera(after), cameraLane)!.Value.Along);
         Assert.Equal(20, cameraLane.Length);

@@ -16,7 +16,7 @@ internal sealed class AuditSpeechPlayback : IDisposable
     }
 
     private readonly object gate = new();
-    private readonly SpeechAnnouncementQueue cache;
+    private readonly SpeechPreparationCache cache;
     private readonly GuidancePlaybackManager playback;
     private readonly SpeechUsageCollector usage = new();
     private long completed;

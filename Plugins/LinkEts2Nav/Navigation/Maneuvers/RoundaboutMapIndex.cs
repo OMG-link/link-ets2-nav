@@ -92,7 +92,7 @@ public sealed class RoundaboutMapIndex
     private static CubicPlaneCurve Native(Vector3 p,Vector3 q,Vector3 u,Vector3 v)
         => CubicPlaneCurve.Hermite(new(p.X,-(double)p.Z),new(q.X,-(double)q.Z),new(u.X,-(double)u.Z),new(v.X,-(double)v.Z));
 
-    public void AddRoad(Road road,SpeedLimitDefinitionReader? definitions=null)
+    public void AddRoad(Road road,TrafficRuleDefinitionReader? definitions=null)
     {
         if (road.Node is not Node || road.ForwardNode is not Node || curves.ContainsKey(new(road.Uid, -1))) return;
         var (points,normals,reversePoints,reverseNormals)=SampleRoad(road);

@@ -275,7 +275,7 @@ public sealed class SpeechTemplateTests : IDisposable
         {
             ModelDirectory = model, WorkerPath = typeof(SpeechPack).Assembly.Location, CacheDirectory = cache, PackDirectory = pack
         });
-        await using var queue = new Runtime.SpeechAnnouncementQueue(navigation, _ => { });
+        await using var queue = new Runtime.SpeechPreparationCache(navigation, _ => { });
         Assert.Equal(generic, (await navigation.PrepareAsync(named, Token)).SpokenText);
         using var report = await Replay(
             (recorded, null), (assembled, null), (hybrid.Text, hybrid.Content), (cached, null),

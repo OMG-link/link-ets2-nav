@@ -66,7 +66,7 @@ public sealed class TrafficSignalBinder
         {reason="The stop line has an ambiguous signal group";return null;}
         if(!routed)
         {
-            var approach=paths!.CurrentRoad(position,vehicle.ForwardDirection);
+            var approach=paths!.FindLocalPassages(position,vehicle.ForwardDirection);
             if(!approach.Any(e=>e.EndNodeUid==closest.Path.EntryNodeUid))
             {reason="Without a route, the junction has not been established as unavoidable";return null;}
             var alternatives=throughTraffic!.From(closest.Path.EntryNodeUid).SelectMany(p=>p.LanePaths).ToArray();
@@ -102,7 +102,7 @@ public sealed class TrafficSignalBinder
         Reset();
         previousMap=nearby.Map;previousPaths=nearby.PrefabPaths;
         paths=new(nearby.Map,nearby.PrefabPaths,native:nearby.NativeGraph,
-            playerAccess:nearby.Data is {} data?data.SpeedLimits.RoadPlayerAccess:null);
+            playerAccess:nearby.Data is {} data?data.TrafficDefinitions.RoadPlayerAccess:null);
         throughTraffic=(nearby.NativeGraph??new NativeLaneGraph(paths.GetNavigationGraph())).ThroughTraffic;
     }
     private static TrafficSignalControl? First(PrefabLanePath path,TrafficSignalMap controls)

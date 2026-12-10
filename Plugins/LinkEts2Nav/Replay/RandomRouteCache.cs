@@ -33,7 +33,7 @@ internal sealed record RandomRouteInput(int Number, long Attempt, bool StartComp
     internal string Key => string.Join('-', Nodes.Select(node => node.Uid.ToString("X16")));
 }
 
-internal sealed record RouteCacheRequest(string Path, GameVersionHash.StrictIdentity Mount, bool Read);
+internal sealed record RouteCacheRequest(string Path, GameDatasetIdentity.StrictIdentity Mount, bool Read);
 
 internal static class RandomRouteCache
 {
@@ -53,7 +53,7 @@ internal static class RandomRouteCache
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };
 
-    internal static void Write(string path, GameVersionHash.StrictIdentity mount, int seed, RandomRouteInput[] routes, CancellationToken token = default)
+    internal static void Write(string path, GameDatasetIdentity.StrictIdentity mount, int seed, RandomRouteInput[] routes, CancellationToken token = default)
     {
         ValidateRoutes(routes);
         var document = new Document(Format, seed, Fingerprint(seed, routes, token), routes, mount.MapPath, mount.Sha256);
@@ -73,7 +73,7 @@ internal static class RandomRouteCache
         finally { File.Delete(temporary); }
     }
 
-    internal static (int Seed, RandomRouteInput[] Routes) Read(string path, GameVersionHash.StrictIdentity mount, int count, CancellationToken token = default)
+    internal static (int Seed, RandomRouteInput[] Routes) Read(string path, GameDatasetIdentity.StrictIdentity mount, int count, CancellationToken token = default)
     {
         Document document;
         try
@@ -94,7 +94,7 @@ internal static class RandomRouteCache
                 break;
             case 1:
                 CheckMount(document.MapPath is null && document.MountSha256 is null && document.Mount is { } saved
-                    && mount.MapPath == GameVersionHash.DefaultMap && saved.Version == mount.GameBuild
+                    && mount.MapPath == GameDatasetIdentity.DefaultMap && saved.Version == mount.GameBuild
                     && LegacyMatches(saved.Archives, mount.Archives) && LegacyMatches(saved.Mods, mount.Mods));
                 break;
             default:
@@ -115,7 +115,7 @@ internal static class RandomRouteCache
             throw new InvalidDataException("路线缓存的地图版本、归档或模组内容及挂载顺序与当前地图不一致。");
     }
 
-    private static bool LegacyMatches(LegacyResource[]? saved, IReadOnlyList<GameVersionHash.ContentResource> mounted)
+    private static bool LegacyMatches(LegacyResource[]? saved, IReadOnlyList<GameDatasetIdentity.ContentResource> mounted)
         => saved is not null && saved.Length == mounted.Count && saved.Zip(mounted).All(pair =>
             !pair.Second.IsDirectory && pair.First is { } resource && resource.Name == pair.Second.Name
             && resource.Sha256 == pair.Second.Sha256);

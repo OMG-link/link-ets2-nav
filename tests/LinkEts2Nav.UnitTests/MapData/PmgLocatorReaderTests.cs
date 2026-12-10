@@ -134,7 +134,7 @@ public sealed class PmgLocatorReaderTests
     [Fact]
     public void NegativeSectorCoordinatesUseFloorAcrossOrigin()
     {
-        var sectors = NearbyCameraScanner.SectorsNear(new Vector3(-1, 0, -1), 2);
+        var sectors = MapWindowScanner.SectorsNear(new Vector3(-1, 0, -1), 2);
         Assert.Contains(new TruckLib.ScsMap.SectorCoordinate(-1, -1), sectors);
         Assert.Contains(new TruckLib.ScsMap.SectorCoordinate(0, 0), sectors);
         Assert.Equal(4, sectors.Length);
@@ -143,19 +143,19 @@ public sealed class PmgLocatorReaderTests
     [Fact]
     public void InvalidSectorSelectionCannotEnumerateUnboundedCoordinates()
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => NearbyCameraScanner.SectorsNear(new Vector3(float.PositiveInfinity, 0, 0), 1000));
-        Assert.Throws<ArgumentOutOfRangeException>(() => NearbyCameraScanner.SectorsNear(Vector3.Zero, float.NaN));
-        Assert.Throws<ArgumentOutOfRangeException>(() => NearbyCameraScanner.SectorsNear(new Vector3(float.MaxValue, 0, 0), 1000));
-        Assert.Throws<ArgumentOutOfRangeException>(() => NearbyCameraScanner.SectorsNear(Vector3.Zero, -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => MapWindowScanner.SectorsNear(new Vector3(float.PositiveInfinity, 0, 0), 1000));
+        Assert.Throws<ArgumentOutOfRangeException>(() => MapWindowScanner.SectorsNear(Vector3.Zero, float.NaN));
+        Assert.Throws<ArgumentOutOfRangeException>(() => MapWindowScanner.SectorsNear(new Vector3(float.MaxValue, 0, 0), 1000));
+        Assert.Throws<ArgumentOutOfRangeException>(() => MapWindowScanner.SectorsNear(Vector3.Zero, -1));
     }
 
     [Fact]
     public void TypedSiiFloatAndBooleanAttributesAreAccepted()
     {
-        Assert.Equal((20f, true), NearbyCameraScanner.ReadDefinitionValues(20f, true));
-        Assert.Equal((20f, false), NearbyCameraScanner.ReadDefinitionValues("20.0", "false"));
-        Assert.Throws<InvalidDataException>(() => NearbyCameraScanner.ReadDefinitionValues(float.NaN, false));
-        Assert.Throws<InvalidDataException>(() => NearbyCameraScanner.ReadDefinitionValues(-1f, false));
+        Assert.Equal((20f, true), MapWindowScanner.ReadDefinitionValues(20f, true));
+        Assert.Equal((20f, false), MapWindowScanner.ReadDefinitionValues("20.0", "false"));
+        Assert.Throws<InvalidDataException>(() => MapWindowScanner.ReadDefinitionValues(float.NaN, false));
+        Assert.Throws<InvalidDataException>(() => MapWindowScanner.ReadDefinitionValues(-1f, false));
     }
 
     [Fact]

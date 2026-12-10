@@ -12,7 +12,7 @@ public static class PrefabPlayerAccessWindow
     private sealed record Port(int Vertex,int Source,int Node,int Slot,bool Input,ulong NodeUid,Vector3 Position,Vector3 Heading);
 
     public static IReadOnlyDictionary<ulong,PrefabPlayerProjection> Build(IEnumerable<PrefabPermissionSource> sources,
-        SpeedLimitDefinitionReader definitions,GameMapData? map=null,Action<string>? diagnostic=null,CancellationToken token=default)
+        TrafficRuleDefinitionReader definitions,GameMapData? map=null,Action<string>? diagnostic=null,CancellationToken token=default)
         =>Build(sources,definitions.RoadLanePlayerAccess,definitions.RoadPlayerAccess,definitions.RulePlayerAccess,
             map is null?null:map.ConnectedItems,diagnostic,token);
 

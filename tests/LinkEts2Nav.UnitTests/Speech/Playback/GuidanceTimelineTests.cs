@@ -67,6 +67,7 @@ public sealed class GuidanceTimelineTests
         timeline.Publish(new("navigation","s","old",first,true,Now,[GuidanceTestSeries.Route("turn",150,[new("turn",100,"turn")],
             [new("execute","turn",SpeechTriggerKind.Execution,80,"左转。"){Priority=0}])]){CoordinateFrame=frame});
         Assert.Empty(scheduler.Update(timeline,Now,0));
+        // The new geometry starts at road b and extends to road c. Road b anchors the same coordinate frame.
         double second=progress.Update("s",[b,c],10);Assert.Equal(110,second);Assert.Equal(frame,progress.Frame);
         timeline.Publish(new("navigation","s","trimmed",second,true,Now,[GuidanceTestSeries.Route("later",250,[new("later",220,"later")],[])]){CoordinateFrame=frame});
         Assert.Equal("左转。",Assert.Single(scheduler.Update(timeline,Now,0)).Trigger.Text);

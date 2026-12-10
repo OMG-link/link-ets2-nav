@@ -140,6 +140,7 @@ public sealed class SignComponentV2Tests
         Assert.Equal(30, initial.AlongMeters, 5);
         var progress = new RouteProgressTracker();
         _ = progress.Update("drive", route, RouteGeometry.ProjectStation(route, 1, P(30))!.Value);
+        // The next geometry input starts at the second component, with the same landmark and aligned station.
         RouteEdge[] trimmed = [second];
         double trimmedStation = RouteGeometry.ProjectStation(trimmed, 0, P(30))!.Value;
         double canonicalStation = progress.Update("drive", trimmed, trimmedStation);

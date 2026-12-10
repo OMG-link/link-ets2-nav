@@ -1,7 +1,7 @@
 using System.Numerics;
 namespace LinkEts2Nav.Core.Guidance;
 
-/// <summary>Keeps route coordinates stable when the SDK trims the driven prefix or adds a tail.</summary>
+/// <summary>Aligns route geometry using a known component origin or a directed edge shared by successive inputs.</summary>
 public sealed class RouteProgressTracker
 {
     private readonly record struct EdgeKey(string Id,ulong Start,ulong End);

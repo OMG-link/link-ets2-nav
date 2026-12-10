@@ -45,9 +45,9 @@ internal sealed class NavigationActionVisits
         HashSet<string> replacedSequences, IReadOnlyList<NavigationManeuver> passageConstraints,
         bool continuing=false)
     {
-        // The retained physical entrance anchors one visit even after the SDK
-        // truncates its route prefix or selects a different exit. Distinct later
-        // visits have distinct entrance positions, without another lifecycle cache.
+        // Use the physical entrance to anchor the same visit as the stable navigation route
+        // advances or the maneuver's exit changes within the same route generation.
+        // Separate visits have distinct entrance positions.
         if(sdkRouteGeneration is {} routeVersion)
             foreach(var previous in actions.Where(p=>p.Value.SdkRouteGeneration is {} old && old!=routeVersion).ToArray())
             {
@@ -76,8 +76,8 @@ internal sealed class NavigationActionVisits
             if(start is null)
             {
                 // One route can visit the same physical entrance/exit repeatedly.
-                // Match existing occurrences by their nearest route position when
-                // a prefix is trimmed; never overwrite another visit in this batch.
+                // Match existing occurrences by their nearest aligned route position.
+                // Reserve each occurrence for at most one incoming visit in this batch.
                 var used=inputs.Select(p=>p.Key).ToHashSet(StringComparer.Ordinal);
                 var existing=actions.Where(p=>p.Value.Maneuver.Id==m.Id&&!used.Contains(p.Key)
                     &&(m.PlanningVisitOrdinal is {} ordinal?p.Value.Maneuver.PlanningVisitOrdinal==ordinal

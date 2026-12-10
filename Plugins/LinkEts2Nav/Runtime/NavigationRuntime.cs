@@ -187,7 +187,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
         string routeRevision=stable.CurrentSnapshot.Revision;
         paths!.SetSdkOrigin(stable.FirstNodeOrdinal);
         var components=paths.GetRouteComponents(sdkRoute,currentNode);
-        // Every known SDK component is planned in full before position matching.
+        // Plan known components of the stable navigation route in full before position matching.
         // Unknown map gaps keep their separate coordinate frames; they are never
         // bridged by a player-dependent route or a fabricated distance.
         var evidence=windowEvidence??=new(nearby,paths.GetNavigationGraph());

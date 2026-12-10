@@ -1,6 +1,6 @@
 namespace LinkEts2Nav.Runtime;
 
-/// <summary>FullRoute and CurrentNodeIndex address one geometry window. CurrentSnapshot is the raw SDK sample.</summary>
+/// <summary>FullRoute is the stable navigation route. CurrentNodeIndex points to the first node of the current SDK route snapshot.</summary>
 public sealed record NavigationRouteState(
     RouteSnapshot FullRoute, RouteSnapshot CurrentSnapshot, int CurrentNodeIndex, long Generation)
 {
@@ -10,15 +10,15 @@ public sealed record NavigationRouteState(
 
     /// <summary>Changes when physical geometry or its local visit indices must be rebuilt.</summary>
     public long GeometryGeneration => Generation;
-    /// <summary>Changes on a fresh route, proven replacement, or confirmed clear. Roll-forward windows retain it.</summary>
+    /// <summary>Changes on a fresh route, replacement, or confirmed clear.</summary>
     public long ContinuityGeneration { get; private init; }
     /// <summary>Visit ordinal of FullRoute.Nodes[0] in the current continuous route.</summary>
     internal long FirstNodeOrdinal { get; private init; }
     internal RouteAvailability Availability { get; private init; } = RouteAvailability.Unknown;
     private RouteSnapshot? lastAvailable;
     private ulong? confirmedGoal;
-    // A shortened SDK window can hide an already proved branch. Keep at most one older
-    // window until the current view covers its remaining tail or chooses another path.
+    // An SDK route snapshot that ends earlier can hide an already proved branch. Keep one
+    // earlier snapshot until a new snapshot covers its remaining tail or chooses another path.
     private RouteSnapshot? forwardWindow;
     private long forwardWindowOrdinal;
     private object? source;
@@ -48,8 +48,8 @@ public sealed record NavigationRouteState(
         long head = FirstNodeOrdinal + CurrentNodeIndex;
         var reference = forwardWindow ?? lastAvailable;
         long referenceStart = forwardWindow is null ? head : forwardWindowOrdinal;
-        // Even a single node can be the exact suffix of the currently visible window.
-        // A lone node shared with a different future window cannot establish direction.
+        // Even a single node can be the exact suffix of the last available SDK route snapshot.
+        // A lone node shared only with an earlier snapshot that reaches farther cannot establish direction.
         int visibleSuffix = forwardWindow is not null && lastAvailable is not null
             ? RouteContinuity.ExactSuffixOffset(lastAvailable, next) : -1;
         var change = visibleSuffix >= 0 ? new RouteChange(visibleSuffix == 0 ? RouteChangeKind.Same : RouteChangeKind.PrefixTrimmed, visibleSuffix)

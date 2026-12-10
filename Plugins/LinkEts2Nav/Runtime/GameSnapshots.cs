@@ -81,7 +81,7 @@ public sealed record GameDataSnapshot(VehicleSnapshot? Vehicle, RouteSnapshot Ro
     RouteAvailability RouteAvailability, string SessionId, bool IsVehicleUsable, FineObservation? LatestFine = null,
     FineObservation? LatestCameraFine = null, IReadOnlyList<FineObservation>? FineHistory = null, long DroppedFineCount = 0)
 {
-    /// <summary>Stable route and its current SDK node pointer, captured atomically with Route.</summary>
+    /// <summary>Stable navigation route and its current position pointer, captured atomically with the SDK route snapshot in Route.</summary>
     public NavigationRouteState NavigationRoute { get; init; } = NavigationRouteState.Empty;
     public PositionSignalStatus PositionSignal {get;init;}=PositionSignalStatus.None;
     public FerryUseObservation? FerryUse {get;init;}
@@ -111,7 +111,7 @@ public sealed class GameSnapshotStore
         set => navigationRoute = navigationRoute.Clear(value); // A placement/session reset explicitly clears its geometry.
     }
     /// <summary>
-    /// The first available route, confirmed clear, or new geometry window. Called outside the
+    /// The first available route, confirmed clear, or new stable route geometry. Called outside the
     /// store lock. Consumers can compare the payload's geometry and continuity generations.
     /// </summary>
     public event Action<NavigationRouteState>? RouteChanged;

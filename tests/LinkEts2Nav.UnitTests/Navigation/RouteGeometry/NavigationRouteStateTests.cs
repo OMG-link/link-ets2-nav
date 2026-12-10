@@ -150,21 +150,26 @@ public sealed partial class NavigationRouteStateTests
 
     [Trait("Group", "RouteGeometry")]
     [Fact]
-    public void RollingWindowKeepsVisitOrdinalsButRebuildsTheUnseenGeometry()
+    public void RollingSnapshotWithADifferentLastNodeStartsANewRoute()
     {
         var original = NavigationRouteState.Empty.Accept(Route(1, 2, 3));
         var next = Route(2, 3, 4);
-        var extended = original.Accept(next);
-        Assert.Equal(original.ContinuityGeneration, extended.ContinuityGeneration);
-        Assert.Equal(original.GeometryGeneration + 1, extended.GeometryGeneration);
-        Assert.Same(next, extended.FullRoute);
-        Assert.Equal(1, extended.FirstNodeOrdinal);
-        Assert.Equal(0, extended.CurrentNodeIndex);
-        var trimmed = extended.Accept(Route(3, 4));
-        Assert.Equal(2, trimmed.FirstNodeOrdinal + trimmed.CurrentNodeIndex);
-        Assert.Equal(extended.GeometryGeneration, trimmed.GeometryGeneration);
+        Assert.Null(original.FullRoute.ConfirmedGoalUid);
+        Assert.Null(next.ConfirmedGoalUid);
+
+        var replacement = original.Accept(next);
+        Assert.Equal(original.ContinuityGeneration + 1, replacement.ContinuityGeneration);
+        Assert.Equal(original.GeometryGeneration + 1, replacement.GeometryGeneration);
+        Assert.Same(next, replacement.FullRoute);
+        Assert.Equal(0, replacement.FirstNodeOrdinal);
+        Assert.Equal(0, replacement.CurrentNodeIndex);
+
+        var advanced = replacement.Accept(Route(3, 4));
+        Assert.Equal(1, advanced.FirstNodeOrdinal + advanced.CurrentNodeIndex);
+        Assert.Equal(replacement.ContinuityGeneration, advanced.ContinuityGeneration);
+        Assert.Equal(replacement.GeometryGeneration, advanced.GeometryGeneration);
         Assert.False(LinkEts2Nav.Map.LoadedNavigationRoute.Covers(original.FullRoute, next));
-        Assert.True(LinkEts2Nav.Map.LoadedNavigationRoute.Covers(next, trimmed.CurrentSnapshot));
+        Assert.True(LinkEts2Nav.Map.LoadedNavigationRoute.Covers(next, advanced.CurrentSnapshot));
     }
 
     [Trait("Group", "RouteGeometry")]
@@ -189,10 +194,21 @@ public sealed partial class NavigationRouteStateTests
         var original = NavigationRouteState.Empty.Accept(Route(1, 2, 3, 4));
         var partial = original.Accept(Route(2, 3)).Accept(Route(3));
         Assert.Equal(original.ContinuityGeneration, partial.ContinuityGeneration);
-        var next = partial.Accept(Route(3, 4, 5));
-        Assert.Equal(original.ContinuityGeneration, next.ContinuityGeneration);
-        Assert.Equal(2, next.FirstNodeOrdinal);
+        var restored = partial.Accept(Route(3, 4));
+        Assert.Equal(original.ContinuityGeneration, restored.ContinuityGeneration);
+        Assert.Equal(2, restored.FirstNodeOrdinal);
         Assert.NotEqual(original.ContinuityGeneration, partial.Accept(Route(4)).ContinuityGeneration);
+    }
+
+    [Trait("Group", "RouteGeometry")]
+    [Fact]
+    public void RecoveredEdgeWithANewLastNodeStartsANewRoute()
+    {
+        var original = NavigationRouteState.Empty.Accept(Route(1, 2, 3, 4));
+        var partial = original.Accept(Route(2, 3)).Accept(Route(3));
+        var replacement = partial.Accept(Route(3, 4, 5));
+        Assert.Equal(original.ContinuityGeneration + 1, replacement.ContinuityGeneration);
+        Assert.Equal(0, replacement.FirstNodeOrdinal);
     }
 
     [Trait("Group", "RouteGeometry")]

@@ -15,12 +15,12 @@ public sealed class TrafficLightBindingTests
     {
         var control=Control();
         var nearby=Nearby([control]);var navigation=Navigation(Lane(1,2));
-        Assert.NotNull(new TrafficSignalBinder().Match(Data(),nearby,navigation,out _));
-        Assert.Null(new TrafficSignalBinder().Match(Data() with{TrafficSignals=new(Now,[])},nearby,navigation,out _));
+        Assert.NotNull(new TrafficSignalBinder().Match(Data(),nearby,navigation,RouteAvailability.Available, out _));
+        Assert.Null(new TrafficSignalBinder().Match(Data() with{TrafficSignals=new(Now,[])},nearby,navigation,RouteAvailability.Available, out _));
         var inconsistent=Data() with{TrafficSignals=new(Now,[new(1,new(100,0,4),Quaternion.Identity,SignalPhase.Red,2),
             new(2,new(100,0,4),Quaternion.Identity,SignalPhase.Green,2)])};
-        Assert.Null(new TrafficSignalBinder().Match(inconsistent,nearby,navigation,out _));
-        Assert.Null(new TrafficSignalBinder().Match(Data(),Nearby([control,Control(1,1)]),Navigation(Lane(1,2),Lane(1,3,1)),out _));
+        Assert.Null(new TrafficSignalBinder().Match(inconsistent,nearby,navigation,RouteAvailability.Available, out _));
+        Assert.Null(new TrafficSignalBinder().Match(Data(),Nearby([control,Control(1,1)]),Navigation(Lane(1,2),Lane(1,3,1)),RouteAvailability.Available, out _));
     }
     private static readonly DateTimeOffset Now=DateTimeOffset.UtcNow;
     private static PrefabLanePath Lane(ulong entry,ulong exit,int curve=0,int lane=0)=>new(7,entry,exit,lane,0,lane,0,2,1,[curve],
@@ -44,7 +44,7 @@ public sealed class TrafficLightBindingTests
         if(actualSignal is {} signal)controls.Add(Control(0,signal));
         var map=Nearby(controls,paths:roads) with{NativeGraph=new(roads)};
         var navigation=new NavigationDiagnostic("routed"){ReferenceLanes=[new(edge.Id,planned,0)]};
-        var selection=new TrafficSignalBinder().Match(Data(),map,navigation,out _);
+        var selection=new TrafficSignalBinder().Match(Data(),map,navigation,RouteAvailability.Available, out _);
         Assert.Equal(expected,selection!=null);
         if(expected)Assert.Equal(0,selection!.Control.CurveIndex);
     }
@@ -63,30 +63,30 @@ public sealed class TrafficLightBindingTests
     public void NavigationBindsOnlyItsChosenCurveGroupInsteadOfTheNearestLamp()
     {
         var binder=new TrafficSignalBinder();
-        var selected=binder.Match(Data(),Nearby([Control(),Control(1,1)]),Navigation(Lane(1,2)),out _);
+        var selected=binder.Match(Data(),Nearby([Control(),Control(1,1)]),Navigation(Lane(1,2)),RouteAvailability.Available, out _);
         Assert.NotNull(selected);Assert.Equal(0,selected.Control.SignalId);Assert.Equal(10,selected.StopDistance);
-        Assert.Null(binder.Match(Data(),Nearby([Control(1,1)]),Navigation(Lane(1,2)),out _));
+        Assert.Null(binder.Match(Data(),Nearby([Control(1,1)]),Navigation(Lane(1,2)),RouteAvailability.Available, out _));
     }
     [Theory]
     [InlineData(74,0)] // A stopped traffic jam over 25 m before the line.
     [InlineData(101,0)] // Already beyond the stop line.
     [InlineData(90,3)] // A different lane cannot borrow this controlled curve.
     public void WaitingMustBeImmediatelyBeforeTheSelectedStopLine(float x,float z)
-        =>Assert.Null(new TrafficSignalBinder().Match(Data(x:x,z:z),Nearby([Control()]),Navigation(Lane(1,2)),out _));
+        =>Assert.Null(new TrafficSignalBinder().Match(Data(x:x,z:z),Nearby([Control()]),Navigation(Lane(1,2)),RouteAvailability.Available, out _));
 
     [Fact]
     public void OppositelyFacingLampsCannotBindToTheSelectedGroup()
     {
         var binder=new TrafficSignalBinder();
         var data=Data() with{TrafficSignals=new(Now,[new(99,new(100,0,4),Quaternion.CreateFromAxisAngle(Vector3.UnitY,MathF.PI),SignalPhase.Red,2)])};
-        Assert.Null(binder.Match(data,Nearby([Control()]),Navigation(Lane(1,2)),out _));
+        Assert.Null(binder.Match(data,Nearby([Control()]),Navigation(Lane(1,2)),RouteAvailability.Available, out _));
     }
     [Fact]
     public void DuplicatedSameGroupLampsMustAgreeOnPhaseAndRemainingTime()
     {
         var data=Data() with{TrafficSignals=new(Now,[new(1,new(100,0,4),Quaternion.Identity,SignalPhase.Red,2),
             new(2,new(100,0,4),Quaternion.Identity,SignalPhase.Green,2)])};
-        Assert.Null(new TrafficSignalBinder().Match(data,Nearby([Control()]),Navigation(Lane(1,2)),out _));
+        Assert.Null(new TrafficSignalBinder().Match(data,Nearby([Control()]),Navigation(Lane(1,2)),RouteAvailability.Available, out _));
     }
     [Fact]
     public void NoNavigationRequiresEveryLegalContinuationToUseOneGroup()
@@ -96,12 +96,12 @@ public sealed class TrafficLightBindingTests
         var through=Lane(entry,2);var turn=Lane(entry,3,1,1);
         var binder=new TrafficSignalBinder();
         var shared=Nearby([Control(),Control(1,z:3.5f)],map,[Edge(through),Edge(turn)]);
-        Assert.NotNull(binder.Match(Data(false),shared,Navigation(),out _));
+        Assert.NotNull(binder.Match(Data(false),shared,Navigation(),RouteAvailability.None, out _));
         var split=Nearby([Control(),Control(1,1,3.5f)],map,[Edge(through),Edge(turn)]);
-        Assert.Null(new TrafficSignalBinder().Match(Data(false),split,Navigation(),out var reason));
+        Assert.Null(new TrafficSignalBinder().Match(Data(false),split,Navigation(),RouteAvailability.None, out var reason));
         Assert.Contains("do not share",reason);
         // A nearby lamp is insufficient when there is no proven road approach at all.
-        Assert.Null(new TrafficSignalBinder().Match(Data(false),Nearby([Control()],paths:[Edge(through)]),Navigation(),out _));
+        Assert.Null(new TrafficSignalBinder().Match(Data(false),Nearby([Control()],paths:[Edge(through)]),Navigation(),RouteAvailability.None, out _));
     }
 
     [Theory]
@@ -113,7 +113,7 @@ public sealed class TrafficLightBindingTests
         ulong entry=road.ForwardNode.Uid;
         var forward=Lane(entry,2);var returning=Lane(entry,entry,1);
         var controls=returnHasDifferentGroup?new[]{Control(),Control(1,1)}:new[]{Control()};
-        var selected=new TrafficSignalBinder().Match(Data(false),Nearby(controls,map,[Edge(forward),Edge(returning)]),Navigation(),out _);
+        var selected=new TrafficSignalBinder().Match(Data(false),Nearby(controls,map,[Edge(forward),Edge(returning)]),Navigation(),RouteAvailability.None, out _);
         Assert.NotNull(selected);Assert.Equal(0,selected.Control.SignalId);
     }
 
@@ -122,7 +122,7 @@ public sealed class TrafficLightBindingTests
     {
         var returning=Lane(1,1,1);
         var edge=new RouteEdge("prefab:7:0:0",1,1,returning.Points){LanePaths=[returning]};
-        var selected=new TrafficSignalBinder().Match(Data(),Nearby([Control(),Control(1,1)],paths:[edge]),Navigation(returning),out _);
+        var selected=new TrafficSignalBinder().Match(Data(),Nearby([Control(),Control(1,1)],paths:[edge]),Navigation(returning),RouteAvailability.Available, out _);
         Assert.NotNull(selected);Assert.Equal(1,selected.Control.SignalId);
     }
 }

@@ -23,9 +23,17 @@ public sealed partial class NavigationRuntimeTests
             cancellationToken: TestContext.Current.CancellationToken);
         var guidance = new GuidanceCoordinator(playback: playback);
         using var runtime = new NavigationRuntime(guidance: guidance);
-        var data = Data(scene.Route, 680);
+        var nearby = scene.Map with { CameraProjections = projections, Cameras = [camera] };
+        var data = Data(scene.Route, 680) with { NavigationRoute = NavigationRouteState.Empty.Accept(scene.Route) };
+        var paused = data with { Vehicle = data.Vehicle! with { Paused = true } };
+        guidance.Observe(paused, Now, processJourney: false);
+        var pausedDiagnostic = runtime.ProcessFrame(paused, nearby, Now);
+        guidance.Tick(paused, Now);
+        Assert.Equal(nameof(RouteAvailability.Available), pausedDiagnostic.RouteState);
+        Assert.Empty(pausedDiagnostic.Cameras);
+        Assert.Empty(playback.Pending);
         guidance.Observe(data, Now, processJourney: false);
-        runtime.ProcessFrame(data, scene.Map with { CameraProjections = projections, Cameras = [camera] }, Now);
+        runtime.ProcessFrame(data, nearby, Now);
         guidance.Tick(data, Now);
         var pending = playback.Pending.Where(cue => cue.Source == "landmarks" || cue.Stage == "Execution").ToArray();
         Assert.Collection(pending,

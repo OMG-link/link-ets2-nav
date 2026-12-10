@@ -164,7 +164,7 @@ public sealed class NavPlugin : Plugin
             else logOutput.Report(snapshot);
         }
         void PublishStatus(DateTimeOffset now, PlayerStatus status, GameDataSnapshot data, bool isWarning = false)
-            => Publish(new(now, status.Text, data.RouteAvailability.ToString(), 0, []) { DiagnosticState = status.Diagnostic }, isWarning);
+            => Publish(new(now, status.Text, data.NavigationRoute.Availability.ToString(), 0, []) { DiagnosticState = status.Diagnostic }, isWarning);
 
         BackgroundMapScanner? mapScanner = null;
         guidance.JourneyEstimateProvider=route=>mapScanner?.Capture().Estimate(route);
@@ -368,7 +368,7 @@ public sealed class NavPlugin : Plugin
                     if (GuidanceCoordinator.IsPositionUsable(latest,frameTime)) guidance.BeginFrame();
                     hostSession.Observe(latest, frameTime, mapScanner);
                     var diagnostic=navigation.ProcessFrame(latest,nearby,frameTime);
-                    diagnostic=diagnostic with{TrafficLight=trafficLightReminder.Process(latest,nearby,diagnostic.Navigation!,frameTime)};
+                    diagnostic=diagnostic with{TrafficLight=trafficLightReminder.Process(latest,nearby,diagnostic.Navigation!,guidance.CurrentRoute,frameTime)};
                     guidance.Tick(latest,frameTime);
                     diagnostic=diagnostic with{Guidance=guidance.Diagnostic};
                     motionTrace?.Record(latest, nearby, diagnostic, signature, currentInstallation.Path);

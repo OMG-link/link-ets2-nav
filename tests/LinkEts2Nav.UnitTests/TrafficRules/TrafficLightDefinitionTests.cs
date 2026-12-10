@@ -53,15 +53,15 @@ public sealed class TrafficLightDefinitionTests
     public void MapTypeAndSdkPoseBothGateBinding(SemaphoreType type,bool custom,bool binds)
     {
         var f=Fixture(type,custom);var binder=new TrafficSignalBinder();
-        Assert.Null(binder.Match(Data(f.Control),f.Map,f.Navigation,out _));
+        Assert.Null(binder.Match(Data(f.Control),f.Map,f.Navigation,RouteAvailability.Available, out _));
         var lamp = new TrafficSignalLamp(new(0, 0, 3), Quaternion.Identity);
-        Assert.Equal(binds, binder.Match(Data(f.Control,Live(lamp,NativeType.TRAFFICLIGHT)),f.Map,f.Navigation,out _) is not null);
-        Assert.Null(binder.Match(Data(f.Control,Live(lamp,NativeType.GATE)),f.Map,f.Navigation,out _));
+        Assert.Equal(binds, binder.Match(Data(f.Control,Live(lamp,NativeType.TRAFFICLIGHT)),f.Map,f.Navigation,RouteAvailability.Available, out _) is not null);
+        Assert.Null(binder.Match(Data(f.Control,Live(lamp,NativeType.GATE)),f.Map,f.Navigation,RouteAvailability.Available, out _));
         if(!binds)return;
         Assert.Single(f.Control.Lamps);
         // A gate at the same pose must not contaminate the matched traffic-light group's phase.
         Assert.NotNull(binder.Match(Data(f.Control,Live(lamp,NativeType.GATE,2,20,SignalPhase.Green),
-            Live(lamp,NativeType.TRAFFICLIGHT)),f.Map,f.Navigation,out _));
+            Live(lamp,NativeType.TRAFFICLIGHT)),f.Map,f.Navigation,RouteAvailability.Available,out _));
     }
     [Fact]
     public void PlayerProjectionExcludesForbiddenSignalCurvesWithoutChangingTheirLength()
@@ -92,9 +92,9 @@ public sealed class TrafficLightDefinitionTests
     public void MultipleRealHeadsInAProfileGroupMustAgreeOnPhaseAndCountdown()
     {
         var f=Fixture(SemaphoreType.UseProfile,false,secondVisual:false);var a=f.Control.Lamps[0];var b=f.Control.Lamps[1];var binder=new TrafficSignalBinder();
-        Assert.NotNull(binder.Match(Data(f.Control,Live(a,NativeType.TRAFFICLIGHT),Live(b,NativeType.TRAFFICLIGHT,2)),f.Map,f.Navigation,out _));
-        Assert.Null(binder.Match(Data(f.Control,Live(a,NativeType.TRAFFICLIGHT),Live(b,NativeType.TRAFFICLIGHT,2,1,SignalPhase.Green)),f.Map,f.Navigation,out _));
-        Assert.Null(binder.Match(Data(f.Control,Live(a,NativeType.TRAFFICLIGHT),Live(b,NativeType.TRAFFICLIGHT,2,1.5f)),f.Map,f.Navigation,out _));
+        Assert.NotNull(binder.Match(Data(f.Control,Live(a,NativeType.TRAFFICLIGHT),Live(b,NativeType.TRAFFICLIGHT,2)),f.Map,f.Navigation,RouteAvailability.Available, out _));
+        Assert.Null(binder.Match(Data(f.Control,Live(a,NativeType.TRAFFICLIGHT),Live(b,NativeType.TRAFFICLIGHT,2,1,SignalPhase.Green)),f.Map,f.Navigation,RouteAvailability.Available, out _));
+        Assert.Null(binder.Match(Data(f.Control,Live(a,NativeType.TRAFFICLIGHT),Live(b,NativeType.TRAFFICLIGHT,2,1.5f)),f.Map,f.Navigation,RouteAvailability.Available, out _));
     }
 
     [Fact]

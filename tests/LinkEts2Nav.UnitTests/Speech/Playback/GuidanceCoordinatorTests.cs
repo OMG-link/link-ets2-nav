@@ -68,6 +68,28 @@ public sealed partial class GuidanceCoordinatorTests
 
     [Trait("Group", "GuidancePlayback")]
     [Fact]
+    public void PendingJourneyEstimateUsesTheStableRoutesAvailability()
+    {
+        var raw = RouteSnapshot.Parse([new(1, 100, 10), new(2, 0, 0)], Now);
+        var stable = NavigationRouteState.Empty.Accept(raw);
+        var frame = new GameDataSnapshot(new(0, 0, 0, 0, 10, 100, true, false, 1, Now),
+            raw, RouteAvailability.Available, "s", true) { NavigationRoute = stable };
+        var coordinator = new GuidanceCoordinator();
+        var requests = new List<NavigationRouteState>();
+        coordinator.JourneyEstimateProvider = route => { requests.Add(route); return null; };
+
+        coordinator.UpdateJourney(frame, Now, stable);
+        Assert.Same(stable, Assert.Single(requests));
+        requests.Clear();
+
+        coordinator.UpdateJourney(frame, Now, stable.Accept(raw, RouteAvailability.Stale));
+        Assert.Empty(requests);
+        coordinator.UpdateJourney(frame with { RouteAvailability = RouteAvailability.Unknown }, Now, stable);
+        Assert.Same(stable, Assert.Single(requests));
+    }
+
+    [Trait("Group", "GuidancePlayback")]
+    [Fact]
     public async Task EndingNavigationClearsEverySourceThenEnqueuesExactlyOneNotice()
     {
         await using var manager=new GuidancePlaybackManager(null,new NoPlayer(),()=>null);

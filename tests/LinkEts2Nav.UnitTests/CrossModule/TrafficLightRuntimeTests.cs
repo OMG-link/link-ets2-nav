@@ -27,17 +27,18 @@ public sealed class TrafficLightRuntimeTests
             var map=new NearbyMapSnapshot(new(),[],[],[]){TrafficSignals=new([control])};
             var path=new PrefabLanePath(7,1,2,0,0,0,0,1,1,[0],[new(100,0,0),new(130,0,0)],30);
             var navigation=new NavigationDiagnostic("test"){ReferenceLanes=[new("prefab:7:0",path,0)]};
+            var stableRoute=NavigationRouteState.Empty.Accept(RouteSnapshot.Parse([new(1,100,1),new(2,0,0)],begin));
             GameDataSnapshot Sample(double seconds,SignalPhase phase=SignalPhase.Red,double speed=0)
             {
                 var now=begin.AddSeconds(seconds);
                 return new(new(90,0,0,.75,speed,100,true,false,1,now),RouteSnapshot.Parse([new(1,100,1),new(2,0,0)],now),
-                    RouteAvailability.Available,"s",true){TrafficSignals=new(now,[new(1,new(100,0,4),Quaternion.Identity,phase,1.4f-(float)seconds)])};
+                    RouteAvailability.Unknown,"s",true){NavigationRoute=stableRoute,TrafficSignals=new(now,[new(1,new(100,0,4),Quaternion.Identity,phase,1.4f-(float)seconds)])};
             }
-            runtime.Process(Sample(0),map,navigation,begin);
-            runtime.Process(Sample(.2),map,navigation,begin.AddSeconds(.2));
-            runtime.Process(Sample(.4),map,navigation,begin.AddSeconds(.4));
+            runtime.Process(Sample(0),map,navigation,stableRoute,begin);
+            runtime.Process(Sample(.2),map,navigation,stableRoute,begin.AddSeconds(.2));
+            runtime.Process(Sample(.4),map,navigation,stableRoute,begin.AddSeconds(.4));
             Assert.Equal(TrafficLightReminderRuntime.Text,Assert.Single(playback.Pending).Text);
-            runtime.Process(Sample(.6,SignalPhase.Green),map,navigation,begin.AddSeconds(.6));
+            runtime.Process(Sample(.6,SignalPhase.Green),map,navigation,stableRoute,begin.AddSeconds(.6));
             runtime.Suspend(Sample(.8),begin.AddSeconds(.8),"Location unavailable");
             Assert.Equal(TrafficLightReminderRuntime.Text,Assert.Single(playback.Pending).Text);
             Assert.False(player.Played.Task.IsCompleted);
@@ -68,7 +69,7 @@ public sealed class TrafficLightRuntimeTests
             var frame=new GameDataSnapshot(new(90,0,0,.75,0,250,true,false,1,now),route,route.Availability,"s",true)
             {TrafficSignals=new(now,[new(1,new(100,0,4),Quaternion.Identity,SignalPhase.Green,10-(float)seconds)])};
             host.Observe(frame,now,null,processJourney:false);
-            var queued=lights.Process(frame,map,navigation,now).Queued;
+            var queued=lights.Process(frame,map,navigation,guidance.CurrentRoute,now).Queued;
             guidance.Tick(frame,now);
             return queued;
         }

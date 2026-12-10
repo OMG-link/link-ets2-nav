@@ -95,7 +95,7 @@ public sealed class NavigationRuntime(SpeechAnnouncementQueue? speech = null,
                 Coordinator.Observe(data,now);
                 Coordinator.Tick(data,now);
             }
-            return cameraWarnings.Collect(data, nearby, now, null, null, 0, null, NavigationRouteState.Empty) with
+            return cameraWarnings.Collect(data, nearby, now, null, null, 0, null, data.NavigationRoute) with
             { Navigation = new("等待有效的行驶数据。") {DiagnosticState = "Waiting for valid driving data."} };
         }
         if (guidance is null) Coordinator.Observe(data, now);

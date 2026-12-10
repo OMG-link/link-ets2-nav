@@ -173,7 +173,7 @@ public sealed class RoadPathSource:IDisposable
         return (path, visit is int found ? RouteGeometry.ProjectStation(path, found, position) : null, visit);
     }
 
-    /// <summary>Locates a visit within the current SDK route for reference-line projection.</summary>
+    /// <summary>Locates a visit on the stable navigation route from its current position pointer for reference-line projection.</summary>
     internal (RouteComponent Path, int? Visit) LocateRouteVisit(
         Vector3 position, Vector3 heading, RouteSnapshot route, int currentNodeIndex)
         => FindRouteVisit(position, heading, route, currentNodeIndex, requirePhysicalOwnership: false);

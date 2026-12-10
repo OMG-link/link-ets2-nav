@@ -4,7 +4,7 @@ using LinkEts2Nav.Map;
 using LinkEts2Nav.Runtime;
 using TruckLib.ScsMap;
 namespace LinkEts2Nav.UnitTests;
-// Constructed production Runtime handoff; actual recorded SDK suffix evidence is checked separately.
+// Exercises the production runtime with constructed inputs. Recorded SDK route snapshots are checked separately.
 public sealed partial class WrapperRoundaboutProgressTests
 {
     [Trait("Group", "RouteGeometry")]

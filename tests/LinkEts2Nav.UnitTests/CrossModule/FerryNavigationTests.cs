@@ -41,7 +41,7 @@ public sealed partial class FerryNavigationTests
         Assert.Contains("未唯一匹配",result.State);Assert.NotNull(runtime.ExpectedFerry);
         Assert.True(coordinator.Scheduler.IsConsumed("navigation",SpeechSequence.EndTriggerId(series.Id)));
         Assert.Contains(coordinator.Diagnostic.LatestTriggers,r=>r.Disposition==TriggerDisposition.Ended);
-        // Booking can trim away both activation records while placement is still in the departure port.
+        // After booking, the SDK route snapshot starts at the arrival exit while placement is still in the departure port.
         var booked=RouteSnapshot.Parse([new(scene.Exit.Node.Uid,1000,100),new(scene.Exit.ForwardNode.Uid,0,0)],Now);
         runtime.Process(Data(booked,1250,Now.AddSeconds(.4),paused:true),scene.Map,Now.AddSeconds(.4));
         Assert.NotNull(runtime.ExpectedFerry);Assert.Equal("b",runtime.ExpectedFerry.Leg.Target.Id);

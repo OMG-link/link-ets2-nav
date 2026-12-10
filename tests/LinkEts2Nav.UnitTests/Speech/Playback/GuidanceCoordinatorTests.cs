@@ -231,6 +231,7 @@ public sealed partial class GuidanceCoordinatorTests
             c.Tick(data,Now);
         }
         Publish(Route(1,2,3),"a","b");Assert.Equal(2,manager.Pending.Count(p=>!p.IsNotification));
+        // The next SDK route snapshot starts at the second node of the same stable navigation route.
         Publish(Route(2,3),"b");Assert.Equal(2,manager.Pending.Count(p=>!p.IsNotification));
         c.Notify("traffic-light","s",new("light","???"));
         Publish(Route(2,9),"new");

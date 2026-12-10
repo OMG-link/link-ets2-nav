@@ -28,8 +28,8 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null)
         projectionSource=cachedProjection=null;projectionGeometry=null;currentLandmarks=[];
     }
 
-    /// <param name="routeOriginAlongMeters">Canonical coordinate of route[0].Points[0],
-    /// kept stable when trimming a driven prefix.</param>
+    /// <param name="routeOriginAlongMeters">Aligned coordinate of the first point in the supplied route geometry.
+    /// It keeps landmark coordinates stable when the input starts at a later component.</param>
     /// <param name="projectionPrefabPaths">Full cached snapshot PPD paths, used only if
     /// the data has no existing sign index. Production scanner output already has one.</param>
     public IReadOnlyList<EnvironmentPreviewEvent> Build(IReadOnlyList<RouteEdge> route,

@@ -16,9 +16,8 @@ public static class NarrowRoadEventBuilder
         void Finish()
         {
             if(first is null)return;
-            // A trimmed route can begin in the middle of this same section.
-            // Recover its known entry along the unique single-track chain so
-            // trimming does not invent a second warning for the remaining half.
+            // The supplied route geometry can start partway through a single-track section.
+            // Follow the unique known chain back to its entry to keep the same warning identity.
             var entry=first;double entryAlong=start;
             var seen=new HashSet<string>(StringComparer.Ordinal){entry.Id};
             while(true)

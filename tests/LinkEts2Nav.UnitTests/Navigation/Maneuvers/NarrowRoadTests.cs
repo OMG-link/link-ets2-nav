@@ -24,6 +24,7 @@ public sealed class NarrowRoadTests
     public void TrimmingTheFirstHalfDoesNotInventANewSeriesOrMoveItsEntry()
     {
         var full=Assert.Single(NarrowRoadEventBuilder.Build([Approach,First,Second,After],Data()));
+        // The supplied geometry starts inside the narrow section. The map can still resolve its entry.
         var trimmed=Assert.Single(NarrowRoadEventBuilder.Build([Second,After],Data(),625));
         Assert.Equal(full.Id,trimmed.Id);Assert.Equal(full.AlongMeters,trimmed.AlongMeters);
         Assert.Equal(full.EndAlongMeters,trimmed.EndAlongMeters);

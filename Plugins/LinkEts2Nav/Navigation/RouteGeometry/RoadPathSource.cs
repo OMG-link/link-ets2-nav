@@ -430,7 +430,7 @@ public sealed class RoadPathSource:IDisposable
                 {passages.Add(new(sdkStart,null,[],null));startChunk=true;reachableLanes=[];continue;}
                 if(confirmInOrder&&sdkStart<currentNodeIndex)
                 {
-                    // The live SDK list already dropped this unavailable prefix.
+                    // Skip already driven passages with missing map geometry. The stable route retains their nodes.
                     chunks.Clear();passages.Clear();startChunk=true;reachableLanes=[];
                     cachedStart=currentNodeIndex;i=currentNodeIndex;continue;
                 }

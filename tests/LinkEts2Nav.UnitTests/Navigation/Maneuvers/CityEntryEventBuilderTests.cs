@@ -184,6 +184,7 @@ public sealed class CityEntryEventBuilderTests
             [Sign("entry",600)],[],new Dictionary<string,TruckSpeedLimit>(),null);
         data=ProjectedSignBuilder.Build(data,[],TestContext.Current.CancellationToken);var builder=new CityEntryEventBuilder();
         var full=Assert.Single(builder.Build([first,second],350,data));
+        // Start the supplied geometry at the second component with its aligned route origin.
         var trimmed=Assert.Single(builder.Build([second],550,data,500));
         Assert.Equal(600,trimmed.AlongMeters);Assert.Equal(full.Id,trimmed.Id);
     }

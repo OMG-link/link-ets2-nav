@@ -17,6 +17,7 @@ public sealed class NavigationJourneyTrackerTests
         var tracker=new NavigationJourneyTracker();
         Assert.Equal(NavigationJourneyNoticeKind.Start,tracker.Update(Data(0,1000,truncated:true),Now).Notice!.Kind);
         Assert.Null(tracker.Update(Data(.2,990,truncated:true),Now.AddSeconds(.2)).Notice);
+        // Receive an SDK route snapshot starting at the next node, then one extending the same route.
         Assert.Null(tracker.Update(Data(1,900,[2,3],truncated:true),Now.AddSeconds(1)).Notice);
         Assert.Null(tracker.Update(Data(2,800,[2,3,4]),Now.AddSeconds(2)).Notice);
     }

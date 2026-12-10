@@ -41,8 +41,8 @@ internal sealed class FerryNavigationProgress
             routeNodes=nodes.Select(n=>n.Uid).ToArray();
             routeGoal=goal;
             var candidate=index.OnRoute(data.Route).FirstOrDefault();
-            // The SDK drops the ferry records when the player books the crossing,
-            // before placement moves. Preserve that entered, still-legal transfer.
+            // After booking, the SDK route snapshot can start at the arrival exit before placement moves.
+            // Preserve the entered leg if its known destination still agrees.
             bool arrivalPrefix=entered is not null&&planned is not null&&planned.ExitUid!=0
                 &&nodes.Count>0&&nodes[0].Uid==planned.ExitUid;
             bool goalChanged=planned?.GoalUid is {} previousGoal&&goal is {} newGoal&&previousGoal!=newGoal;

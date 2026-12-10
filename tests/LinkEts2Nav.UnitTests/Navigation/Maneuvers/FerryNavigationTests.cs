@@ -50,7 +50,7 @@ public sealed partial class FerryNavigationTests
         AtPort(scene.Route);
         var original = Assert.IsType<FerryTravelExpectation>(progress.Expected);
         Assert.Equal(scene.Exit.ForwardNode.Uid, original.Leg.GoalUid);
-        // The SDK window now ends at the opposite ferry activation, before its known road exit.
+        // The new SDK route snapshot ends at the arrival port's ferry activation, before its known road exit.
         AtPort(RouteSnapshot.Parse(scene.Route.Nodes.Take(4), Now));
         Assert.Equal(original.Leg.GoalUid, progress.Expected?.Leg.GoalUid);
         Assert.Equal(scene.Exit.Node.Uid, progress.Expected?.Leg.ExitUid);

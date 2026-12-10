@@ -5,7 +5,7 @@ using LinkEts2Nav.Map;
 using LinkEts2Nav.Runtime;
 using TruckLib.ScsMap;
 namespace LinkEts2Nav.UnitTests;
-// Constructed production Runtime handoff; actual recorded SDK suffix evidence is checked separately.
+// Exercises the production runtime with constructed inputs. Recorded SDK route snapshots are checked separately.
 public sealed partial class WrapperRoundaboutProgressTests
 {
     [Trait("Group", "CrossModule")]
@@ -104,7 +104,7 @@ public sealed partial class WrapperRoundaboutProgressTests
         GameDataSnapshot Data(double x)=>new(new(x,0,0,.75,10,400,true,false,1,now),stable.CurrentSnapshot,RouteAvailability.Available,"same-session",true){NavigationRoute=stable};
         var first=runtime.Process(Data(90),nearby,now);int structures=runtime.StructureBuildCount,plans=runtime.EventPlanBuildCount;
         stable=stable.Accept(RouteSnapshot.Parse(host.Skip(hostCut),now));
-        // At the shared endpoint both the trimmed approach and the ring lane fit the vehicle.
+        // At the shared endpoint both the approach road and the ring lane fit the vehicle.
         var publishedMap=new TruckLib.ScsMap.Map();
         foreach(var node in map.Nodes)publishedMap.Nodes.Add(node.Key,node.Value);
         foreach(var item in map.MapItems)publishedMap.MapItems.Add(item.Key,item.Value);
@@ -152,7 +152,7 @@ public sealed partial class WrapperRoundaboutProgressTests
         GameDataSnapshot Data(double x)=>new(new(x,0,0,.75,10,400,true,false,1,now),stable.CurrentSnapshot,RouteAvailability.Available,"same-session",true){NavigationRoute=stable};
         var original=new NearbyMapSnapshot(map,[],[],[]){PrefabPaths=[passage],RoadStructures=annotations};
         runtime.Process(Data(90),original,now);
-        // The SDK dropped its driven prefix and the active window contains only the ring and tail.
+        // The new SDK route snapshot starts at the ring entrance. The new map window omits the approach road.
         var window=new TruckLib.ScsMap.Map();window.MapItems.Add(after.Uid,after);
         window.Nodes.Add(after.Node.Uid,after.Node);window.Nodes.Add(after.ForwardNode.Uid,after.ForwardNode);
         var smaller=new NearbyMapSnapshot(window,[],[],[]){PrefabPaths=[passage],RoadStructures=annotations,

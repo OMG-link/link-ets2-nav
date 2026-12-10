@@ -13,7 +13,6 @@ public sealed class WorldDefinitionIndex
     public IReadOnlyDictionary<string,GameResourceDefinition> Models {get;}
     public IReadOnlyDictionary<string,GameResourceDefinition> Signs {get;}
     public IReadOnlyDictionary<string,GameResourceDefinition> Prefabs {get;}
-    internal IReadOnlyDictionary<string, IReadOnlyList<string?>> SemaphoreProfiles { get; }
     internal SemaphoreProfileIndex SignalProfiles { get; }
     internal WorldDefinitionIndex(GameDataManager data)
     {
@@ -21,7 +20,6 @@ public sealed class WorldDefinitionIndex
         var models=new Dictionary<string,GameResourceDefinition>(StringComparer.Ordinal);
         var signs=new Dictionary<string,GameResourceDefinition>(StringComparer.Ordinal);
         var prefabs=new Dictionary<string,GameResourceDefinition>(StringComparer.Ordinal);
-        var profiles = new Dictionary<string, IReadOnlyList<string?>>(StringComparer.Ordinal);
         var signalProfiles = new Dictionary<string, (Unit, string)>(StringComparer.Ordinal);
         var signalModels = new Dictionary<string, (Unit, string)>(StringComparer.Ordinal);
         foreach(string path in data.GetFiles("/unit/hookup/").Where(p=>p.EndsWith(".sii",StringComparison.OrdinalIgnoreCase)))
@@ -51,7 +49,6 @@ public sealed class WorldDefinitionIndex
                     if(unit.Attributes.ContainsKey("model_desc"))signs[unit.Name.Split('.').Last()]=new(path,unit,Text(unit,"model_desc"));
                 foreach (var unit in document.OfClass("tr_semaphore_profile"))
                 {
-                    profiles[unit.Name.Split('.').Last()] = TollGateMap.ReadTypes(unit);
                     signalProfiles[unit.Name] = (unit, path);
                 }
                 foreach (var unit in document.OfClass("tr_semaphore_model"))
@@ -61,7 +58,6 @@ public sealed class WorldDefinitionIndex
         Models=new ReadOnlyDictionary<string,GameResourceDefinition>(models);
         Signs=new ReadOnlyDictionary<string,GameResourceDefinition>(signs);
         Prefabs=new ReadOnlyDictionary<string,GameResourceDefinition>(prefabs);
-        SemaphoreProfiles = new ReadOnlyDictionary<string, IReadOnlyList<string?>>(profiles);
         SignalProfiles = new(signalProfiles, signalModels);
     }
     public static (float MeasurementDistance,bool ReverseDirection) CameraValues(object? distance,object? reverse)

@@ -3,8 +3,6 @@ using LinkEts2Nav.Core;
 using LinkEts2Nav.Core.Guidance;
 using LinkEts2Nav.Map;
 using LinkEts2Nav.Runtime;
-using TruckLib.Models.Ppd;
-using TruckLib.ScsMap;
 
 namespace LinkEts2Nav.UnitTests;
 
@@ -12,211 +10,180 @@ namespace LinkEts2Nav.UnitTests;
 public sealed class TollApproachTests
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.UnixEpoch.AddDays(1);
-    private const string TollAsset = "/prefab2/tollgate/plaza.ppd";
-    private static Vector3 P(float x, float z = 0) => new(x, 0, z);
-
-    private static (RouteEdge Edge, TollGateMap Map) Plaza(bool bypassRejoins, bool bypassHasGate = false)
-    {
-        NativeLaneCurve Curve(int index, Vector3 start, Vector3 end, int[] previous, params int[] next)
-            => new(index, start, end, end - start, end - start, next, previous);
-        var geometry = new NativeLaneGeometry(45,
-        [
-            Curve(0, P(0), P(20), [], 1, 2),
-            Curve(1, P(20), P(60), [0], 3),
-            Curve(2, P(20), P(28, 8), [0], 4),
-            Curve(3, P(60), P(100), bypassRejoins ? [1,5] : [1]),
-            Curve(4, P(28, 8), P(60, 8), [2], 5),
-            Curve(5, P(60, 8), bypassRejoins ? P(60) : P(100, 8), [4], bypassRejoins ? [3] : []),
-            Curve(6, P(100, -5), P(0, -5), [])
-        ])
-        {
-            Inputs = [new(1, 0, 0, 0), new(2, 0, 0, 6)],
-            Outputs = bypassRejoins ? [new(2, 0, 0, 3), new(1, 0, 0, 6)]
-                : [new(2, 0, 0, 3), new(3, 0, 0, 5), new(1, 0, 0, 6)]
-        };
-        // The representative intentionally omits the longer chain that can share its exact ports.
-        var lane = new PrefabLanePath(45, 1, 2, 0, 0, 0, 0, 1, 1, [0, 1, 3], [P(0), P(20), P(60), P(100)], 100)
-            { NativeGeometry = geometry };
-        var edge = new RouteEdge("prefab:000000000000002D:0:1", 1, 2, lane.Points) { LanePaths = [lane] };
-        var gates = new List<(ulong, TollGate)> { (45, new(1, 1, P(48, -2), TollBarrierKind.Manual)) };
-        if (bypassHasGate) gates.Add((45, new(4, 9, P(49, 10), TollBarrierKind.Automatic)));
-        return (edge, new(gates));
-    }
+    private static Vector3 P(float x,float z=0) => new(x,0,z);
+    private static RouteEdge Road(ulong from,ulong to,float start,float end) => new($"road:{from}:{to}",from,to,[P(start),P(end)]);
+    private static RouteEdge Prefab(ulong uid,ulong from,ulong to,params Vector3[] points)
+        => new($"prefab:{uid:X16}:0:1",from,to,points);
+    private static RouteSnapshot Sdk(params ulong[] nodes)
+        => RouteSnapshot.Parse(nodes.Select((uid,index)=>new RouteNode(uid,(nodes.Length-index-1)*100,10)),Now);
+    private static RouteComponent Component(params RouteEdge[] edges)
+        => new([..edges],edges.Select((_,visit)=>(visit,visit+1)).ToList(),edges.Length+1);
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(8)]
-    public void BothPlazaBranchesShareAnEntranceActionAndBlockTheNextTurnThroughTheExit(int laneOffset)
-    {
-        var (plaza, gates) = Plaza(bypassRejoins: true);
-        var approach = new RouteEdge("approach", 9, 1, [P(-300), P(0)]);
-        var component = new RouteComponent([approach, plaza], [(0, 1), (1, 2)], 3);
-        var sdk = RouteSnapshot.Parse([new(9, 400, 50), new(1, 100, 10), new(2, 0, 0)], Now);
-        var nearby = new NearbyMapSnapshot(new(), [], [], []) { PrefabPaths = [plaza], TollGates = gates };
-        using var paths = new RoadPathSource(nearby);
-        var structure = new NavigationStructurePlanner().Build(component, sdk, nearby, paths, null, component.SourceNodeIndices);
-        var toll = Assert.Single(structure.Actions, action => action.Kind == ManeuverKind.ApproachTollGate);
-        Assert.Equal(300, toll.DistanceMeters);
-        Assert.Equal(400, toll.EndDistanceMeters);
-
-        var planner = new NavigationEventPlanner();
-        var scheduler = new SpeechTriggerScheduler();
-        var turn = new NavigationManeuver("next", ManeuverKind.TurnRight, 425, "exit", "right") { EndDistanceMeters = 443 };
-        var plan = planner.Build("test", Now, 0, [toll, turn], true, false, false, scheduler,
-            confirmedRouteEndAlong: 500, routeEndKnown: true);
-        var tollPlan = Assert.Single(plan.ActionPlanning, action => action.Kind == ManeuverKind.ApproachTollGate);
-        var turnPlan = Assert.Single(plan.ActionPlanning, action => action.Kind == ManeuverKind.TurnRight);
-        Assert.Equal(tollPlan.ExitAlong, turnPlan.FirstAlong);
-        Assert.True(turnPlan.RequiresCrossing);
-        var reference = new RouteReferenceStructure(component);
-        var samples = new[] { -50d,42,55,100,101 };
-        var timeline=new GuidanceTimeline();
-        timeline.Publish(plan);
-        for(int i=0;i<samples.Length;i++)
-        {
-            double x=samples[i];
-            double along=i is 1 or 2
-                ? reference.Project(1,P((float)x,laneOffset))!.Along
-                : 300+x;
-            timeline.UpdateProgress(plan.Source,plan.SessionId,along,Now.AddSeconds(i),true);
-            var due=scheduler.Update(timeline,Now.AddSeconds(i),15);
-            Assert.Equal(i==4,due.Any(point=>point.Event.Id==turnPlan.EventId&&point.Disposition==TriggerDisposition.Queued));
-            if(i==0)Assert.Contains(due,point=>point.Event.Id==tollPlan.EventId&&point.Disposition==TriggerDisposition.Queued);
-        }
-    }
+    [InlineData("/prefab2/tollgate/tollgate_storebaeltsbroen_poc.ppd",true)]
+    [InlineData("/prefab2/tollgate/weigh_station_small_tr_blke.ppd",false)]
+    [InlineData("/prefab2/tollgate/weigh_station_tr_blke.ppd",false)]
+    [InlineData("/ordinary/entry_TollGate_shared.PPD",true)]
+    [InlineData("/ordinary/toll_plaza.ppd",false)]
+    [InlineData("/ordinary/peage_plaza.ppd",false)]
+    public void OnlyThePrefabNameClassifiesTheTollStation(string resource,bool toll)
+        => Assert.Equal(toll,TollStationRoutePlanner.IsTollStation(resource));
 
     [Theory]
-    [InlineData(false,false)]
-    [InlineData(true,false)]
-    [InlineData(true,true)]
-    public void AnyReachableGateQualifiesButTheReverseAndAnUngatedOutletAreSilent(bool bypassRejoins,bool bypassHasGate)
+    [InlineData(false,false,1)]
+    [InlineData(true,false,1)]
+    [InlineData(true,true,2)]
+    public void ConnectedStationsShareAnEntranceWhileAnOrdinaryPassageSeparatesThem(bool second,bool separated,int expected)
     {
-        var (edge,map)=Plaza(bypassRejoins,bypassHasGate);
-        Assert.True(TollRoutePassage.Build(edge,map).Value);
-        Assert.False(TollRoutePassage.Build(edge,new TollGateMap([])).Value);
-        Assert.False(TollRoutePassage.Build(edge with{StartNodeUid=2,EndNodeUid=1},map).Value);
-        if(!bypassRejoins)
-            Assert.False(TollRoutePassage.Build(edge with{EndNodeUid=3},map).Value);
+        var approach=Road(9,1,0,900);
+        var first=Prefab(45,1,2,P(900),P(1000));
+        var gap=Road(2,3,1000,1200);
+        var next=separated?Prefab(46,3,4,P(1200),P(1300)):Prefab(46,2,4,P(1000),P(1100));
+        RouteEdge[] edges=!second?[approach,first]:separated?[approach,first,gap,next]:[approach,first,next];
+        var route=Component(edges);
+        var sdk=Sdk([9,..edges.Select(edge=>edge.EndNodeUid)]);
+        var nearby=new NearbyMapSnapshot(new(),[],[],[]) { PrefabPaths=edges,TollStations=new HashSet<ulong>{45,46} };
+        using var paths=new RoadPathSource(nearby);
+        var plan=new NavigationStructurePlanner().Build(route,sdk,nearby,paths,null,route.SourceNodeIndices);
+        var actions=plan.Actions.Where(action=>action.Kind==ManeuverKind.ApproachTollGate).ToArray();
+        Assert.Equal(expected,actions.Length);
+        Assert.Equal(900,actions[0].DistanceMeters);
+        Assert.Equal(second&&!separated?1100:1000,actions[0].EndDistanceMeters);
+        Assert.Equal(second&&!separated?next.Id:first.Id,actions[0].ExitId);
+        if(separated)Assert.Equal(1200,actions[1].DistanceMeters);
+
+        var speech=new NavigationEventPlanner().Build("s",Now,0,actions,true,false,false,new(),
+            confirmedRouteEndAlong:plan.ConfirmedUntil,routeEndKnown:true);
+        Assert.Equal(expected,speech.Sequences.Count);
+        var firstSequence=speech.Sequences.First();
+        Assert.Contains(firstSequence.Triggers,t=>t.Kind==SpeechTriggerKind.Advance&&t.Text.Contains("收费站"));
+        Assert.Equal(NavigationPrompts.TollApproachText,Assert.Single(firstSequence.Triggers,t=>t.Kind==SpeechTriggerKind.Execution).Text);
+        Assert.DoesNotContain(speech.Triggers,t=>t.Kind==SpeechTriggerKind.Execution&&Math.Abs(t.AlongMeters-1000)<.001);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void AMapGapBeforeOrAtThePlazaBlocksItAndFollowingActions(bool beforePlaza)
+    [Fact]
+    public void WholeStationSuppressesOrdinaryJunctionActionsAndConstrainsTheNextPreview()
     {
-        var (plaza,gates)=Plaza(bypassRejoins:true);
-        var upstream=new RouteEdge("prefab:002C:0:1",8,9,[P(-400),P(-300)]);
-        var approach=new RouteEdge("approach",9,1,[P(-300),P(0)]);
-        var tail=new RouteEdge("tail",2,3,[P(100),P(250)]);
-        var missing=new MissingMapObjects([new(MapObjectKind.Item,92)],"Action data is loading.");
-        var component=new RouteComponent([upstream,approach,plaza,tail],[(0,1),(1,2),(2,3),(3,4)],5);
-        var incomplete=beforePlaza
-            ?new RouteComponent([upstream with{JunctionLaneDependency=missing},approach,plaza,tail],[(0,1),(1,2),(2,3),(3,4)],5)
-            :component;
-        var sdk=RouteSnapshot.Parse([new(8,650,65),new(9,550,55),new(1,250,25),new(2,150,15),new(3,0,0)],Now);
-        var full=new NearbyMapSnapshot(new(),[],[],[]){PrefabPaths=[upstream,plaza],TollGates=gates};
-        var waiting=beforePlaza?full:full with{TollGates=new([],
-            new Dictionary<ulong,MissingMapObjects>{{45,missing}})};
-        using var waitingPaths=new RoadPathSource(waiting);
+        var approach=Road(9,1,0,700);
+        var first=Prefab(45,1,2,P(700),P(800));
+        var bend=Prefab(46,2,3,P(800),P(845),P(845,-45)) with
+        { Junction=new(2,2,1),NativeEntryTangent=Vector3.UnitX,NativeExitTangent=-Vector3.UnitZ };
+        var innerAlternative=Prefab(46,2,5,P(800),P(920)) with
+        { Junction=bend.Junction,NativeEntryTangent=Vector3.UnitX,NativeExitTangent=Vector3.UnitX };
+        var gap=new RouteEdge("gap",3,6,[P(845,-45),P(845,-49)]);
+        var next=Prefab(47,6,7,P(845,-49),P(855,-61),P(875,-61)) with
+        { Junction=bend.Junction,NativeEntryTangent=-Vector3.UnitZ,NativeExitTangent=Vector3.UnitX };
+        var straight=Prefab(47,6,8,P(845,-49),P(845,-79)) with
+        { Junction=bend.Junction,NativeEntryTangent=-Vector3.UnitZ,NativeExitTangent=-Vector3.UnitZ };
+        var route=Component(approach,first,bend,gap,next);
+        var sdk=Sdk(9,1,2,3,6,7);
+        var nearby=new NearbyMapSnapshot(new(),[],[],[])
+        { PrefabPaths=[approach,first,bend,innerAlternative,gap,next,straight],TollStations=new HashSet<ulong>{45,46} };
+        using var paths=new RoadPathSource(nearby);
         var planner=new NavigationStructurePlanner();
-        var partial=planner.Build(incomplete,sdk,waiting,waitingPaths,null,incomplete.SourceNodeIndices);
-        Assert.Equal(beforePlaza?0:400,partial.ActionConfirmedUntil,3);
-        Assert.Same(missing,Assert.Single(partial.Dependencies).Issue);
-        Assert.DoesNotContain(partial.Actions,action=>action.Kind is ManeuverKind.ApproachTollGate or ManeuverKind.Destination);
+        var ordinary=planner.Build(route,sdk,nearby with{TollStations=new HashSet<ulong>()},paths,null,route.SourceNodeIndices);
+        Assert.Contains(ordinary.Actions,action=>action.Kind==ManeuverKind.TurnLeft&&action.DistanceMeters==800);
+        var plan=planner.Build(route,sdk,nearby,paths,null,route.SourceNodeIndices);
+        var toll=Assert.Single(plan.Actions,action=>action.Kind==ManeuverKind.ApproachTollGate);
+        var turn=Assert.Single(plan.Actions,action=>action.Kind is ManeuverKind.TurnLeft or ManeuverKind.TurnRight);
+        Assert.Equal(890,toll.EndDistanceMeters);
+        Assert.Equal(894,turn.DistanceMeters,3);
+        Assert.DoesNotContain(plan.Actions,action=>action.DistanceMeters>700&&action.DistanceMeters<890);
+        Assert.DoesNotContain(plan.Merges,merge=>merge.SourceVisitIndex is 1 or 2);
 
-        using var fullPaths=new RoadPathSource(full);
-        var complete=planner.Build(component,sdk,full,fullPaths,null,component.SourceNodeIndices,previous:partial,
-            firstChangedVisit:partial.FirstPendingVisit!.Value);
-        Assert.Equal(400,Assert.Single(complete.Actions,action=>action.Kind==ManeuverKind.ApproachTollGate).DistanceMeters,3);
-        Assert.Equal(650,Assert.Single(complete.Actions,action=>action.Kind==ManeuverKind.Destination).DistanceMeters,3);
-        Assert.Empty(complete.Dependencies);
-    }
+        var previous=new NavigationManeuver("preceding",ManeuverKind.TurnLeft,640,"before","approach")
+            { EntryDistanceMeters=640,EndDistanceMeters=660,JunctionId="preceding" };
+        var scheduler=new SpeechTriggerScheduler();
+        var speech=new NavigationEventPlanner().Build("s",Now,0,[previous,toll,turn],true,false,false,scheduler,
+            confirmedRouteEndAlong:plan.ConfirmedUntil,routeEndKnown:true);
+        var tollPlan=Assert.Single(speech.ActionPlanning,action=>action.Kind==ManeuverKind.ApproachTollGate);
+        var turnPlan=Assert.Single(speech.ActionPlanning,action=>action.Kind==turn.Kind);
+        Assert.Equal(890,turnPlan.FirstAlong);
+        Assert.True(turnPlan.RequiresCrossing);
+        Assert.Contains(speech.Triggers,t=>t.Kind==SpeechTriggerKind.Execution&&t.Text.Contains("然后")&&t.Text.Contains("收费站"));
 
-    [Fact]
-    public void ProfileResolutionUsesDirectedGroupsAndTheMapInstanceOverride()
-    {
-        var descriptor = new PrefabDescriptor
+        var timeline=new GuidanceTimeline();
+        timeline.Publish(speech);
+        foreach(int x in new[]{640,690,720,800,870,890,891})
         {
-            Nodes = [new() { Position = P(0) }, new() { Position = P(100) }],
-            NavCurves = [new() { SemaphoreId = 1 }, new() { SemaphoreId = 11 }, new() { SemaphoreId = -1 }],
-            Semaphores =
-            [
-                new() { Type = SemaphoreType.UseProfile, SemaphoreId = 1, Profile = "manual", Position = P(50) },
-                new() { Type = SemaphoreType.UseProfile, SemaphoreId = 11, Profile = "automatic", Position = P(55, 8) },
-                new() { Type = SemaphoreType.ModelOnly, SemaphoreId = 1, Profile = "manual", Position = P(50, 6) }
-            ]
-        };
-        var prefab = new Prefab { Uid = 45, Nodes = [new Node { Position = P(0) }, new Node { Position = P(100) }] };
-        var profiles = new Dictionary<string, IReadOnlyList<string?>>
-        {
-            ["manual"] = ["barrier_manual"], ["automatic"] = ["barrier_automatic"], ["lights"] = ["traffic_light"]
-        };
-        Assert.Equal(new[] { TollBarrierKind.Manual, TollBarrierKind.Automatic },
-            TollGateMap.Build(prefab, TollAsset, new(descriptor, "", 0), profiles).Select(gate => gate.Kind));
-        Assert.Equal(2, TollGateMap.Build(prefab, "/prefab2/toll_norway_small_sc.ppd", new(descriptor, "", 0), profiles).Count);
-        Assert.Empty(TollGateMap.Build(prefab, "/prefab2/warehouse/gate.ppd", new(descriptor, "", 0), profiles));
-        prefab.CustomSemaphores = true;
-        Assert.Equal(11, Assert.Single(TollGateMap.Build(prefab, TollAsset, new(descriptor, "", 0), profiles,
-            position => position.Z < 5)).SemaphoreId);
-        prefab.SemaphoreProfile = "lights";
-        Assert.Empty(TollGateMap.Build(prefab, TollAsset, new(descriptor, "", 0), profiles));
-    }
-
-    [Fact]
-    public void TollDependencyRetriesWhenPublishedAndWaitsForAValidProjection()
-    {
-        var (edge,gates) = SingleLanePlaza();
-        var map = new TruckLib.ScsMap.Map();
-        const ulong missing = 22;
-        var dependency = new MissingMapObjects([new(MapObjectKind.Item,missing)],"missing semaphore removal polygon");
-        var incomplete = new TollGateMap([(46,new(0,0,P(500),TollBarrierKind.Manual))],
-            new Dictionary<ulong,MissingMapObjects>{{45,dependency}});
-        var retries = new ObservedMapRetries();
-        var waiting = new NearbyMapSnapshot(map,[],[],[]) {PrefabPaths=[edge],TollGates=incomplete,Retries=retries};
-        var sdk = RouteSnapshot.Parse([new(1,100,10),new(2,0,0)],Now);
-        var guidance = new GuidanceCoordinator();
-        using var runtime = new NavigationRuntime(guidance:guidance);
-        var queued = new List<QueuedGuidanceSpeech>();
-        guidance.Queued += item => {if(item.Source=="navigation")queued.Add(item);};
-
-        retries.Owner.Adopt(waiting,1);
-        Frame(waiting,true);
-        Assert.Empty(queued);
-        Assert.Equal(1,retries.Waits);
-        Assert.Equal(0,retries.CompletedReads);
-
-        var readyMap = new TruckLib.ScsMap.Map();
-        readyMap.MapItems.Add(missing,new TruckLib.ScsMap.Road{Uid=missing});
-        var ready = waiting with {Map=readyMap,TollGates=gates};
-        retries.Owner.Adopt(ready,2);
-        Assert.Equal(1,retries.CompletedReads);
-        Frame(ready,false);
-        Assert.Empty(queued);
-        Frame(ready,true);
-        Frame(ready,true);
-        Assert.Single(queued);
-
-        void Frame(NearbyMapSnapshot window,bool located)
-        {
-            var pose = new VehicleSnapshot(0,0,0,-.25,10,100,true,false,1,Now);
-            var data = new GameDataSnapshot(pose,sdk with { MayBeTruncated = true },sdk.Availability,"test",located);
-            guidance.Observe(data,Now,processJourney:false);
-            runtime.ProcessFrame(data,window,Now);
-            guidance.Tick(data,Now);
+            timeline.UpdateProgress(speech.Source,speech.SessionId,x,Now.AddSeconds(x),true);
+            var due=scheduler.Update(timeline,Now.AddSeconds(x),10).Where(item=>item.Disposition==TriggerDisposition.Queued).ToArray();
+            Assert.Equal(x==891,due.Any(item=>item.Event.Id==turnPlan.EventId));
+            if(x is 720 or 800 or 870) Assert.DoesNotContain(due,item=>item.Event.Id==tollPlan.EventId);
         }
     }
 
-    private static (RouteEdge Edge,TollGateMap Gates) SingleLanePlaza()
+    [Fact]
+    public void MissingConnectionWaitsAtTheWholeStationsEntranceAndRebuildMatchesCompleteMap()
     {
-        var geometry = new NativeLaneGeometry(45, [new(0, P(0), P(100), P(100), P(100), [], [])])
-        {
-            InputCurveIndices = [0], OutputCurveIndices = [0], Inputs = [new(1, 0, 0, 0)], Outputs = [new(2, 0, 0, 0)]
-        };
-        var lane = new PrefabLanePath(45, 1, 2, 0, 0, 0, 0, 1, 1, [0], [P(0), P(100)], 100)
-            { NativeGeometry = geometry, CurveStartPointIndices = [0] };
-        var edge = new RouteEdge("prefab:000000000000002D:0:1", 1, 2, lane.Points) { LanePaths = [lane] };
-        var gates = new TollGateMap([(45, new(0, 0, P(48), TollBarrierKind.Manual))]);
-        return (edge,gates);
+        var first=Prefab(45,1,2,P(0),P(100));
+        var second=Prefab(46,2,3,P(100),P(200));
+        var exit=Road(3,4,200,450);
+        var sdk=Sdk(1,2,3,4);
+        var issue=new MissingMapObjects([new(MapObjectKind.Item,46)],"The second native toll passage has not been published.");
+        var partialMap=new NearbyMapSnapshot(new(),[],[],[])
+        { PrefabPaths=[first,exit],TollStations=new HashSet<ulong>{45},MissingConnection=_=>issue };
+        var completeMap=partialMap with{PrefabPaths=[first,second,exit],TollStations=new HashSet<ulong>{45,46},MissingConnection=null};
+        using var partialPaths=new RoadPathSource(partialMap,confirmInOrder:true);
+        var partialRoute=Assert.Single(partialPaths.GetRouteComponents(sdk));
+        var planner=new NavigationStructurePlanner();
+        var partial=planner.Build(partialRoute,sdk,partialMap,partialPaths,null,partialRoute.SourceNodeIndices);
+        Assert.Empty(partial.Actions);
+        Assert.Equal(0,partial.FirstPendingVisit);
+        Assert.Equal(0,partial.ActionConfirmedUntil);
+        Assert.Equal(issue.Keys,Assert.Single(partial.Dependencies).Issue.Keys);
+        using var completePaths=new RoadPathSource(completeMap,confirmInOrder:true);
+        var completeRoute=Assert.Single(completePaths.GetRouteComponents(sdk));
+        var rebuilt=planner.Build(completeRoute,sdk,completeMap,completePaths,null,completeRoute.SourceNodeIndices,
+            previous:partial,firstChangedVisit:1);
+        var complete=new NavigationStructurePlanner().Build(completeRoute,sdk,completeMap,completePaths,null,completeRoute.SourceNodeIndices);
+        Assert.Equal(complete.Actions,rebuilt.Actions);
+        Assert.Equal(200,Assert.Single(rebuilt.Actions,action=>action.Kind==ManeuverKind.ApproachTollGate).EndDistanceMeters);
+        Assert.Empty(rebuilt.Dependencies);
     }
 
+    [Fact]
+    public void ATruncatedSdkTailInsideTheStationHasNoInventedExit()
+    {
+        var first=Prefab(45,1,2,P(0),P(100));
+        var route=Component(first);
+        var available=Sdk(1,2);
+        var nearby=new NearbyMapSnapshot(new(),[],[],[]) {PrefabPaths=[first],TollStations=new HashSet<ulong>{45}};
+        using var paths=new RoadPathSource(nearby);
+        var planner=new NavigationStructurePlanner();
+        var partial=planner.Build(route,available with{MayBeTruncated=true},nearby,paths,null,route.SourceNodeIndices);
+        Assert.Empty(partial.Actions);
+        Assert.Equal(0,partial.FirstPendingVisit);
+        Assert.Empty(partial.Dependencies);
+
+        var complete=planner.Build(route,available,nearby,paths,null,route.SourceNodeIndices,previous:partial);
+        Assert.Equal(100,Assert.Single(complete.Actions,action=>action.Kind==ManeuverKind.ApproachTollGate).EndDistanceMeters);
+    }
+
+    [Fact]
+    public void RepeatedTraversalKeepsIndependentPassageIdentitiesAcrossSuffixUpdates()
+    {
+        var first=Prefab(45,1,2,P(0),P(100));
+        var second=Prefab(46,2,3,P(100),P(200));
+        var loop=new RouteEdge("loop",3,1,[P(200),P(200,50),P(0,50),P(0)]);
+        var route=Component(first,second,loop,first,second);
+        var sdk=Sdk(1,2,3,1,2,3);
+        var state=NavigationRouteState.Empty.Accept(sdk);
+        var nearby=new NearbyMapSnapshot(new(),[],[],[]) { PrefabPaths=[first,second,loop],TollStations=new HashSet<ulong>{45,46} };
+        using var paths=new RoadPathSource(nearby);
+        var structure=new NavigationStructurePlanner().Build(route,sdk,nearby,paths,null,route.SourceNodeIndices);
+        var tracker=new SdkPassageIdentity();
+        var passages=tracker.Update(route,0,state);
+        var tolls=structure.Actions.Where(action=>action.Kind==ManeuverKind.ApproachTollGate).ToArray();
+        var entered=TollStationRoutePlanner.BindPassage(tolls[0],passages,0);
+        var repeated=TollStationRoutePlanner.BindPassage(tolls[1],passages,3);
+        Assert.NotEqual(entered.Id,repeated.Id);
+        var advanced=state.Accept(Sdk(3,1,2,3));
+        Assert.Same(state.FullRoute,advanced.FullRoute);
+        Assert.Equal(repeated.Id,TollStationRoutePlanner.BindPassage(tolls[1],tracker.Update(route,3,advanced),3).Id);
+        var speech=new NavigationEventPlanner().Build("s",Now,0,[entered,repeated],true,false,false,new(),
+            confirmedRouteEndAlong:structure.ConfirmedUntil,routeEndKnown:true);
+        Assert.Equal(2,speech.Triggers.Count(t=>t.Kind==SpeechTriggerKind.Execution));
+        Assert.Equal(2,speech.Sequences.Count);
+    }
 }

@@ -4,7 +4,7 @@ using LinkEts2Nav.Core;
 namespace LinkEts2Nav.Map;
 
 /// <summary>Marks roundabout visits and creates their actions without replacing any route edge.</summary>
-public static class RoundaboutRouteAdapter
+public static class RoundaboutRoutePlanner
 {
     private const double FullTurn=2*Math.PI;
     private const double BearingTolerance=1e-6;
@@ -24,22 +24,15 @@ public static class RoundaboutRouteAdapter
         var offsets=referenceStarts??Offsets(route);
         var retained=recheckVisits is null?null:previous?.Where(range=>
             !recheckVisits.Any(range.ContainsVisit)).ToDictionary(range=>range.StartVisitIndex);
-        for (int i = startVisit; i < route.Count; i++)
+        RoundaboutStructure? Owner(int visit) => TryOwner(route[visit],out ulong uid)?annotations.GetValueOrDefault(uid):null;
+        bool EndsAt(RoundaboutStructure ring,int visit) => ring.ExitPorts.Any(p=>p.BoundaryNodeUid==route[visit].EndNodeUid);
+        foreach(var (ring,range) in SpecialStructureRouteRanges.Find(route,sourceNodeIndices,firstNodeOrdinal,offsets,Owner,EndsAt,startVisit,(a,b)=>a.Id==b.Id))
         {
-            if(retained?.GetValueOrDefault(i) is {} existing)
-            {
+            if(retained?.GetValueOrDefault(range.StartVisitIndex) is {} existing
+                && existing.EndVisitIndexExclusive==range.EndVisitIndexExclusive)
                 result.Add(existing);
-                i=existing.EndVisitIndexExclusive-1;
-                continue;
-            }
-            if (!TryOwner(route[i], out ulong uid) || !annotations.TryGetValue(uid, out var ring))
-                continue;
-            int last = i;
-            while (last + 1 < route.Count && TryOwner(route[last + 1], out var nextUid)
-                && annotations.TryGetValue(nextUid, out var nextRing) && nextRing.Id == ring.Id
-                && !ring.ExitPorts.Any(p=>p.BoundaryNodeUid==route[last].EndNodeUid)) last++;
-            result.Add(BuildRange(route,ring,i,last,firstNodeOrdinal+sourceNodeIndices[i],offsets[i],offsets[last+1],mapNodePosition,confirmedInternalGoal));
-            i = last;
+            else result.Add(BuildRange(route,ring,range.StartVisitIndex,range.EndVisitIndexExclusive-1,range.EntryOrdinal,
+                range.StartMeters,range.EndMeters,mapNodePosition,confirmedInternalGoal));
         }
         return result;
     }

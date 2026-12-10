@@ -56,6 +56,11 @@ public sealed class RoadPathSource:IDisposable
     public IReadOnlyList<MapQueryIssue> MapIssues=>mapIssues;
     public MapQueryIssue DescribeMissingConnection(ulong node)=>missingConnection?.Invoke(node)
         ??GameDataManager.DescribeMissingNativeObjects(sourceMap,node);
+    internal bool IsConfirmedTransportPassage(int sourceNodeIndex)
+        =>confirmedPassages.Any(passage=>passage.Index==sourceNodeIndex&&passage.Edge is null);
+
+    internal MapQueryIssue DescribeRouteBoundary(int sourceNodeIndex,ulong node)
+        =>sourceNodeIndex==blockedAt&&mapIssues.FirstOrDefault() is {} issue?issue:DescribeMissingConnection(node);
     public void ReportMapIssue(MapQueryIssue issue)
     {
         if(!RecordMapIssue(issue) || issue is not MissingMapObjects missing || retries is null || routeOperationKey is null)

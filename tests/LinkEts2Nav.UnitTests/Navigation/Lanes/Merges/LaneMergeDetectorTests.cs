@@ -33,6 +33,28 @@ public sealed partial class LaneMergeDetectorTests
         var road=new RouteEdge("road",5,10,roadPoints);
         return(edge,[road,edge],new([new(edge.Id,e,0)],[],true,null));
     }
+    [Trait("Group", "Lanes")]
+    [Fact]
+    public void TollStationSuppressesAProvenLaneReduction()
+    {
+        var scene=Scene(shortApproach:true);
+        var approach=scene.Graph[0];
+        var preceding=new RouteEdge("prefab:000000000000002B:0:1",4,5,
+            [approach.Points[0]+new Vector3(0,0,80),approach.Points[0]]);
+        var route=new RouteComponent([preceding,approach,scene.Edge],[(0,1),(1,2),(2,3)],4);
+        var snapshot=new NearbyMapSnapshot(new(),[],[],[]){PrefabPaths=[..route],NativeGraph=new(route)};
+        using var paths=new RoadPathSource(snapshot);
+        var sdk=RouteSnapshot.Parse([new(4,900,70),new(5,800,60),new(10,200,15),new(20,0,0)],DateTimeOffset.UnixEpoch);
+        var planner=new NavigationStructurePlanner();
+        var lanes=scene.Plan with{Sections=[scene.Plan.Sections[0] with{SourceVisitIndex=2}]};
+        var ordinary=planner.Build(route,sdk,snapshot,paths,lanes,route.SourceNodeIndices);
+        Assert.Contains(ordinary.Merges,merge=>merge.Kind==LaneMergeKind.LaneReduction&&merge.SourceVisitIndex==2);
+
+        var toll=planner.Build(route,sdk,snapshot with{TollStations=new HashSet<ulong>{42}},paths,lanes,route.SourceNodeIndices);
+        Assert.DoesNotContain(toll.Merges,merge=>merge.SourceVisitIndex==2);
+        Assert.Contains(toll.Actions,action=>action.Kind==ManeuverKind.ApproachTollGate);
+    }
+
     [Fact]
     public void SixtyPrefabsReuseOneOriginIndexPerMapWindow()
     {

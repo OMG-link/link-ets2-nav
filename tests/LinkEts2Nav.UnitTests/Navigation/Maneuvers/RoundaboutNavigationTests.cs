@@ -8,7 +8,7 @@ namespace LinkEts2Nav.UnitTests;
 public sealed class RoundaboutNavigationTests
 {
     private static IReadOnlyList<RoundaboutRouteRange> Build(IReadOnlyList<RouteEdge> route,IReadOnlyDictionary<ulong,RoundaboutStructure> annotations)
-        =>RoundaboutRouteAdapter.Build(route,annotations,Enumerable.Range(0,route.Count).ToArray());
+        =>RoundaboutRoutePlanner.Build(route,annotations,Enumerable.Range(0,route.Count).ToArray());
     private static RoundaboutStructure Ring(bool mirrored=false)
     {
         Vector3 P(double a)=>new((float)(20*Math.Cos(a)),0,(float)((mirrored?20:-20)*Math.Sin(a)));
@@ -118,7 +118,7 @@ public sealed class RoundaboutNavigationTests
         var exit=new RouteEdge("prefab:1:0:2",50,12,
             [Polar(0),Polar(.2),Polar(.7),Polar(Math.PI/2),Polar(Math.PI/2)*2]);
         var ring=InternalStartRing(tied,target);
-        var range=Assert.Single(RoundaboutRouteAdapter.Build([exit],new Dictionary<ulong,RoundaboutStructure>{{1,ring}},[0],
+        var range=Assert.Single(RoundaboutRoutePlanner.Build([exit],new Dictionary<ulong,RoundaboutStructure>{{1,ring}},[0],
             uid=>uid==50?Polar(0):null));
         Assert.True(range.StartsInside);
         var expected=departureAhead?new[]{ManeuverKind.PassRoundaboutExit,ManeuverKind.ExitRoundabout}:[ManeuverKind.ExitRoundabout];
@@ -141,7 +141,7 @@ public sealed class RoundaboutNavigationTests
         var ring=InternalStartRing(target,Exit(11,Math.PI/2,Polar(Math.PI/2)),Exit(13,-Math.PI/2,Polar(3*Math.PI/2)));
         var points=(circuit?Enumerable.Range(0,9).Select(i=>Polar(i*Math.PI/4)):[Polar(0)]).Append(Polar(0)*2).ToArray();
         var exit=new RouteEdge("prefab:1:0:2",50,12,points){NativeCurveSpans=[new(12,points.Length-2)]};
-        var range=Assert.Single(RoundaboutRouteAdapter.Build([exit],new Dictionary<ulong,RoundaboutStructure>{{1,ring}},[0],_=>Polar(0)));
+        var range=Assert.Single(RoundaboutRoutePlanner.Build([exit],new Dictionary<ulong,RoundaboutStructure>{{1,ring}},[0],_=>Polar(0)));
         Assert.Equal(circuit?3:1,range.Actions.Count);
         Assert.Equal(ManeuverKind.ExitRoundabout,range.Actions[^1].Kind);
         Assert.Equal(circuit?3:1,range.Actions[^1].SpeechSequenceOrder);
@@ -152,7 +152,7 @@ public sealed class RoundaboutNavigationTests
     {
         var ring=InternalStartRing(Exit(12,1,Polar(1)));
         var exit=new RouteEdge("prefab:1:0:2",50,12,[Polar(0),Polar(1)]);
-        var range=Assert.Single(RoundaboutRouteAdapter.Build([exit],
+        var range=Assert.Single(RoundaboutRoutePlanner.Build([exit],
             new Dictionary<ulong,RoundaboutStructure>{{1,ring}},[8],_=>Polar(0)));
         var action=Assert.Single(range.Actions);
         Assert.True(range.StartsInside);
@@ -195,7 +195,7 @@ public sealed class RoundaboutNavigationTests
     {
         var ring=InternalStartRing(Exit(11,Math.PI/2,Polar(Math.PI/2)),Exit(12,Math.PI,Polar(Math.PI)));
         var exit=new RouteEdge("prefab:1:0:2",50,12,[Polar(Math.PI/4),Polar(Math.PI/2),Polar(Math.PI),Polar(Math.PI)*2]);
-        var range=Assert.Single(RoundaboutRouteAdapter.Build([exit],new Dictionary<ulong,RoundaboutStructure>{{1,ring}},[0],_=>Polar(3*Math.PI/4)));
+        var range=Assert.Single(RoundaboutRoutePlanner.Build([exit],new Dictionary<ulong,RoundaboutStructure>{{1,ring}},[0],_=>Polar(3*Math.PI/4)));
         var action=Assert.Single(range.Actions);
         Assert.Equal(1,action.SpeechSequenceOrder);
         var next=new NavigationManeuver("next",ManeuverKind.TurnRight,range.EndMeters+150,"in","out")

@@ -36,7 +36,7 @@ public sealed record NearbyMapSnapshot(ScsMap Map, IReadOnlyList<CameraObservati
     public FerryJourneyIndex? Ferries {get;init;}
     public IReadOnlyList<FreeNavigationArea> FreeNavigationAreas { get; init; } = [];
     public TrafficSignalMap TrafficSignals {get;init;}=TrafficSignalMap.Empty;
-    internal TollGateMap TollGates { get; init; } = TollGateMap.Empty;
+    internal IReadOnlySet<ulong> TollStations { get; init; } = new HashSet<ulong>();
 }
 
 /// <summary>
@@ -53,7 +53,7 @@ public sealed class NearbyCameraScanner
     private ComponentContinuityIndex? components;
     private IReadOnlyList<FreeNavigationArea> freeNavigationAreas = [];
     private TrafficSignalMap trafficSignals=TrafficSignalMap.Empty;
-    private TollGateMap tollGates = TollGateMap.Empty;
+    private IReadOnlySet<ulong> tollStations = new HashSet<ulong>();
     private string[] junctionDiagnostics = [];
     private ScsMap? map;
     private SectorCoordinate[] loadedSectors = [];
@@ -121,19 +121,14 @@ public sealed class NearbyCameraScanner
             var junctions = new List<RouteEdge>();
             var nativeGeometries = new List<NativeLaneGeometry>();
             var signalPrefabs = new List<(PrefabSignalResolution Signals, PrefabPlayerProjection Access)>();
-            var gates = new List<(ulong Prefab, TollGate Gate)>();
-            var tollDependencies = new Dictionary<ulong, MissingMapObjects>();
             var semaphoreMasks = nextMap.MapItems.Values.OfType<TrafficArea>().Where(area => area.RemoveSemaphores).ToArray();
             var knownMasks = TrafficSignalMap.RemovalRegions(semaphoreMasks);
             bool masksReady = knownMasks.Length == semaphoreMasks.Length;
-            bool IsRemoved(Vector3 position) => !masksReady || knownMasks.Any(area => area.Contains(position));
-            var maskDependencies = new HashSet<MapObjectKey>();
             foreach (var area in semaphoreMasks)
             {
                 var missing = area.Nodes.Where(node => node is not Node).Select(node => new MapObjectKey(MapObjectKind.Node, node.Uid)).ToArray();
                 if (missing.Length > 0)
                 {
-                    maskDependencies.UnionWith(missing);
                     typedIssues.Add(new MissingMapObjects(missing, $"Semaphore removal area {area.Uid:X16} needs its native polygon.")
                         { QueryAnchor = area.Nodes.OfType<Node>().FirstOrDefault()?.Position });
                 }
@@ -157,6 +152,8 @@ public sealed class NearbyCameraScanner
                 prefabSources.Add(new(prefab,descriptor));prefabResources[prefab.Uid]=resource!;
             }
             var seams = data.LaneSeams(nextMap);
+            var nextTollStations=prefabResources.Where(pair=>TollStationRoutePlanner.IsTollStation(pair.Value))
+                .Select(pair=>pair.Key).ToHashSet();
             typedIssues.AddRange(seams.Prepare(nextMap.MapItems.Values.OfType<Prefab>(), cancellationToken));
             var permissions=PrefabPlayerAccessWindow.Build(prefabSources,speedReader.RoadLanePlayerAccess,
                 speedReader.RoadPlayerAccess,speedReader.RulePlayerAccess,data.Map.ConnectedItems,issues.Add,cancellationToken,seams);
@@ -167,17 +164,7 @@ public sealed class NearbyCameraScanner
                 var access=AccessFor(prefab.Uid);
                 if (masksReady || !prefab.CustomSemaphores)
                     signalPrefabs.Add((data.ResolvePrefabSignals(prefab, resource, speedReader.CountryNames, knownMasks), access));
-                if (!masksReady && prefab.CustomSemaphores && TollGateMap.IsFacility(resource))
-                {
-                    if (maskDependencies.Count > 0)
-                        tollDependencies.Add(prefab.Uid,new(maskDependencies,
-                            $"Toll prefab {prefab.Uid:X16} needs its semaphore removal polygons.")
-                            {QueryAnchor=prefab.Nodes.OfType<Node>().FirstOrDefault()?.Position});
-                }
-                else
-                    gates.AddRange(TollGateMap.Build(prefab, resource, access, data.World.SemaphoreProfiles, IsRemoved)
-                        .Select(gate => (prefab.Uid, gate)));
-                roundaboutIndex.AddPrefab(prefab,access,resource);
+                if(!nextTollStations.Contains(prefab.Uid))roundaboutIndex.AddPrefab(prefab,access,resource);
                 var geometry = data.GetPrefabNavigation(prefab, resource, source.Descriptor, access.Descriptor, access.CacheKey);
                 nextGeometry.Add(prefab.Uid, geometry);
                 areas.AddRange(geometry.FreeNavigationAreas);
@@ -251,7 +238,7 @@ public sealed class NearbyCameraScanner
                 {
                     LanePaths = edge.LanePaths.Select(path => path with { LaneSeams = seams }).ToArray()
                 }).ToArray();
-                junctions.AddRange(roundaboutMembers.Contains(prefab.Uid) ? paths
+                junctions.AddRange(roundaboutMembers.Contains(prefab.Uid)||nextTollStations.Contains(prefab.Uid) ? paths
                     : WithJunctionLanes(prefab, access.Descriptor, prefabResources[prefab.Uid], paths));
             }
             areaCache ??= new(data);
@@ -262,7 +249,7 @@ public sealed class NearbyCameraScanner
             var builtLimits = signWindow.Build(junctions,regionData,cancellationToken);
             var builtCameras = CameraProjectionIndex.Build(data, nextMap, objects, junctions, signWindow.CameraGeometryPending, cancellationToken);
             var builtSignals = TrafficSignalMap.ForPlayer(signalPrefabs);
-            tollGates = new(gates,tollDependencies);
+            tollStations = nextTollStations;
             // One annotated geometry graph per map version, shared with navigation consumers.
             var navigation=new RoadPathSource(nextMap,junctions,playerAccess:speedReader.RoadPlayerAccess,roadHalfWidth:data.RoadReferenceHalfWidth,missingConnection:need,reportMapIssue:typedIssues.Add)
                 { RoadNavigation = data.RoadNavigationForWindow };
@@ -314,7 +301,7 @@ public sealed class NearbyCameraScanner
             var seen = cameras.Select(camera => camera.Id).ToHashSet(StringComparer.Ordinal);
             cameras.AddRange(cameraProjections.Observations.Values.Where(camera => seen.Add(camera.Id)));
         }
-        return new NearbyMapSnapshot(currentMap, cameras, diagnostics.Distinct().ToArray(), loadedSectors) { ReadySectors=loadedSectors,EmptySectors=emptySectors,Coverage=coverage,MissingConnection=missingConnection,MapIssues=mapIssues,Data=data, RoadNames=roadNames, Companies=companies, NativeGraph=nativeGraph,Components=components,RoadStructures=roadStructures,Roundabouts=roundabouts, PrefabPaths = junctionGeometry, SpeedLimits = speedLimits, PublishedObjects = publishedObjects, PendingSignProjections = pendingSignProjections, CameraProjections = cameraProjections, Ferries=Ferries, FreeNavigationAreas = freeNavigationAreas,TrafficSignals=trafficSignals,TollGates=tollGates };
+        return new NearbyMapSnapshot(currentMap, cameras, diagnostics.Distinct().ToArray(), loadedSectors) { ReadySectors=loadedSectors,EmptySectors=emptySectors,Coverage=coverage,MissingConnection=missingConnection,MapIssues=mapIssues,Data=data, RoadNames=roadNames, Companies=companies, NativeGraph=nativeGraph,Components=components,RoadStructures=roadStructures,Roundabouts=roundabouts, PrefabPaths = junctionGeometry, SpeedLimits = speedLimits, PublishedObjects = publishedObjects, PendingSignProjections = pendingSignProjections, CameraProjections = cameraProjections, Ferries=Ferries, FreeNavigationAreas = freeNavigationAreas,TrafficSignals=trafficSignals,TollStations=tollStations };
     }
 
     private static List<SingleNodeItem> FindCameraCandidates(ScsMap map, CancellationToken cancellationToken)

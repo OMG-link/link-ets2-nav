@@ -6,7 +6,7 @@ internal sealed class NavigationSpeechTransitions
     private const double CombinationRange=100;
 
     internal static bool CanCombineAfter(NavigationManeuver action) =>
-        !action.ExecutionOnly && action.Kind is not (ManeuverKind.EnterRoundabout or ManeuverKind.ApproachTollGate or ManeuverKind.Destination)
+        !action.ExecutionOnly && action.Kind is not (ManeuverKind.EnterRoundabout or ManeuverKind.ApproachTollGate or ManeuverKind.Destination or ManeuverKind.BoardFerry)
         && action.AnnouncementMode==NavigationAnnouncementMode.Normal;
 
     internal static bool KnowsFollowingWording(NavigationActionVisit current,NavigationActionVisit? next,
@@ -31,7 +31,7 @@ internal sealed class NavigationSpeechTransitions
         var positions=ordered.Select((visit,index)=>(visit.Id,index)).ToDictionary(item=>item.Id,item=>item.index,StringComparer.Ordinal);
         return sequences.Select(sequence=>sequence.MapTriggers(trigger=>
         {
-            if(trigger.Kind!=SpeechTriggerKind.Execution)return trigger;
+            if(trigger.Kind!=SpeechTriggerKind.Execution||sequence.End is SdkPassageSpeechEnd)return trigger;
             int index=positions[trigger.EventId], nextIndex=ActionIndex(ordered,index+1);
             var state=ordered[index];
             var next=nextIndex>=0?ordered[nextIndex]:null;
@@ -59,7 +59,7 @@ internal sealed class NavigationSpeechTransitions
         var main = NavigationAudioWording.Bind(text, NavigationSpeechStages.Content(m, text, allowRecordedFallback: true), instruction);
         if(!CanCombineAfter(m))return main;
         if(following is null||following.Maneuver.AnnouncementMode!=NavigationAnnouncementMode.Normal
-            ||following.Maneuver.ExecutionOnly||following.Maneuver.JunctionId==m.JunctionId)return main;
+            ||following.Maneuver.SdkPassageEnd is not null||following.Maneuver.ExecutionOnly||following.Maneuver.JunctionId==m.JunctionId)return main;
         if (current.EndAlong is not {} end || end < current.Along || following.BriefingAlong is not {} briefing) return main;
         double afterExit = following.Along - end;
         double available = following.Along - briefing;

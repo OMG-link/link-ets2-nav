@@ -372,6 +372,8 @@ public sealed class RoadPathSource:IDisposable
         var checkedPassages=new List<int>();
         if(previous is not null)cachedStart=previous.Start;
         var reusable=previous?.Passages.ToDictionary(passage=>passage.Index);
+        var transportVisits=(ferries?.OnRoute(route)??[]).SelectMany(leg=>
+            Enumerable.Range(leg.EntranceIndex,leg.ExitIndex-leg.EntranceIndex)).ToHashSet();
         for (int i = cachedStart+1; i < ids.Length; i++)
         {
             int sdkStart=i-1;
@@ -389,7 +391,7 @@ public sealed class RoadPathSource:IDisposable
                     directed=ReferenceEquals(nativeRoad,prior?.Road)?prior!.Edge:Orient(nativeRoad,key.Item1);
                 else if (junctionLinks.TryGetValue(key, out var junction)) directed = junction;
             }
-            bool transport=directed is null&&(ferries?.Connects(key.Item1,key.Item2)==true||ferries?.TryPortPassage(key.Item1,key.Item2,out _)==true);
+            bool transport=directed is null&&(transportVisits.Contains(sdkStart)||ferries?.Connects(key.Item1,key.Item2)==true||ferries?.TryPortPassage(key.Item1,key.Item2,out _)==true);
             if(prior is not null
                 && (prior.Edge is null ? transport : directed is not null&&RoutePassageEvidence.SameGeometry(prior.Edge,directed)
                     &&(startChunk||reachableLanes.Count==0||directed.LanePaths.Count==0

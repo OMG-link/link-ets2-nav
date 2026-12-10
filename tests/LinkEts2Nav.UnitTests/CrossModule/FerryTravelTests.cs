@@ -13,7 +13,7 @@ public sealed partial class FerryTravelTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task HostResumesAVerifiedFerryJourneyAndReplansOnlyForANewGoal(bool changedGoal)
+    public async Task HostPreservesTheJourneyAcrossSessionChangesOnlyForAStableRoute(bool changedGoal)
     {
         var store = Store();
         await using var playback = new GuidancePlaybackManager(null,new NoAudio(),()=>null);
@@ -34,11 +34,10 @@ public sealed partial class FerryTravelTests
         Assert.Single(spoken);
         Assert.False(host.Observe(arrived, now, null));
         Assert.False(host.Observe(arrived, now, null));
-        Assert.Equal(1, warnings.Clears);
-        string start = NavigationJourneyPrompts.Format(NavigationJourneyNoticeKind.Start, 1000, 60);
-        string replan = NavigationJourneyPrompts.Format(NavigationJourneyNoticeKind.Replanned, 1000, 60);
-        Assert.Equal(changedGoal ? new[] { start, replan } : [start], spoken);
-        Assert.Equal(changedGoal ? replan : start,Assert.Single(playback.Pending).Text);
+        Assert.Equal(changedGoal?2:1,warnings.Clears);
+        string start=NavigationJourneyPrompts.Format(NavigationJourneyNoticeKind.Start,1000,60);
+        Assert.Equal(changedGoal?[start,start]:new[]{start},spoken);
+        Assert.Equal(start,Assert.Single(playback.Pending).Text);
     }
 
     [Trait("Group", "CrossModule")]
@@ -124,7 +123,7 @@ public sealed partial class FerryTravelTests
         var route = RouteSnapshot.Parse([new(road.Node.Uid, 300, 30), new(road.ForwardNode.Uid, 0, 0)], Now);
         store.UpdateVehicle(Pose(0, 0) with { Z = 20, HeadingTurns = .5 });
         store.UpdateRoute(route);
-        store.ExpectFerry(Expectation());
+        store.SetTransportStations(Stations());
         store.UpdateTrafficSignals(new(Now, [new(1, Vector3.Zero, Quaternion.Identity, SignalPhase.Red, 1)]));
         var guidance = new GuidanceCoordinator(playback: playback) { JourneyEstimateProvider = _ => new(1000, 60, null) };
         var warnings = new WarningPlans();

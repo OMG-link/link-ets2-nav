@@ -330,6 +330,7 @@ public sealed class NavPlugin : Plugin
                     if (!scan.IsScanning) scanBusySince = DateTimeOffset.MinValue;
                     else if (scanBusySince == DateTimeOffset.MinValue) scanBusySince = now;
                     var nearby = scan.Map;
+                    if(nearby?.Ferries is {} stations)source.Store.SetTransportStations(stations);
                     if (scan.Revision != observedScanRevision)
                     {
                         observedScanRevision = scan.Revision;
@@ -366,7 +367,6 @@ public sealed class NavPlugin : Plugin
                     if (GuidanceCoordinator.IsPositionUsable(latest,frameTime)) guidance.BeginFrame();
                     hostSession.Observe(latest, frameTime, mapScanner);
                     var diagnostic=navigation.ProcessFrame(latest,nearby,frameTime);
-                    source.Store.ExpectFerry(navigation.ExpectedFerry);
                     diagnostic=diagnostic with{TrafficLight=trafficLightReminder.Process(latest,nearby,diagnostic.Navigation!,frameTime)};
                     guidance.Tick(latest,frameTime);
                     diagnostic=diagnostic with{Guidance=guidance.Diagnostic};

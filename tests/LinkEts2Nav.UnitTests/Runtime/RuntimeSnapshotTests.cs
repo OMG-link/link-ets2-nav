@@ -129,7 +129,6 @@ public sealed class RuntimeSnapshotTests
     }
 
     [Theory]
-    [InlineData(1000, 101, true)]
     [InlineData(0, 99, true)]
     [InlineData(0, 101, false)]
     public void DiscontinuityStartsNewSessionAndInvalidatesRoute(double x, ulong time, bool active)

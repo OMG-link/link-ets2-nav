@@ -2,6 +2,7 @@ using System.Numerics;
 using LinkEts2Nav.Core;
 using LinkEts2Nav.Map;
 using LinkEts2Nav.Runtime;
+using TruckLib.ScsMap;
 
 namespace LinkEts2Nav.UnitTests;
 
@@ -11,165 +12,150 @@ public sealed partial class FerryTravelTests
     private static VehicleSnapshot Pose(double x,double seconds,ulong clock=1,bool sdk=true)
         =>new(x,0,0,0,0,1000,sdk,false,clock,Now.AddSeconds(seconds));
     private static FerryTelemetrySample Raw(bool flag,string from="",string to="")=>new(flag,from,to,100);
-    private static FerryTravelExpectation Expectation(float destination = 10000)
+
+    private static FerryJourneyIndex Stations(float destination=10000,bool train=false,float unloadOffset=0,
+        bool alternateDirection=false,bool withArea=false,bool ambiguous=false)
     {
-        FerryPort Port(string id,ulong node,float x)=>new(id,id,node+100,node,new(x,0,0),node+200,[node+300],false);
-        var from=Port("a",1,0);var to=Port("b",2,destination);
-        FreeNavigationArea Area(string id,float x)=>new(id,[new(x-20,0,-20),new(x+20,0,-20),new(x+20,0,20),new(x-20,0,20)],[]);
-        return new(new(from,to,301,302,999),Now,[Area("from",0)],[Area("to",destination)]);
+        var map=new TruckLib.ScsMap.Map();
+        Ferry Port(string id,float x)
+        {
+            var road=Road.Add(map,new(x,0,-200),new(x,0,-100),default);
+            var port=FerryMapFixture.AddPort(map,road.ForwardNode,new(x,0,0),id);
+            port.TrainTransport=train;
+            return port;
+        }
+        var a=Port("a",0);
+        var b=Port("b",destination);
+        b.UnloadOffset=new(unloadOffset,0,0);
+        if(ambiguous)Port("c",10);
+        if(alternateDirection){Port("c",2000);Port("d",4000);}
+        (string,string)[] links=ambiguous?[("a","b"),("c","b")]
+            :alternateDirection?[("b","a"),("a","c"),("d","b")]:[("a","b")];
+        var area=new FreeNavigationArea(a.Prefab.Uid.ToString("X16"),[new(25,8,-10),new(50,8,-10),new(50,8,10),new(25,8,10)],[]);
+        return new(new GameMapData(map),links,null,prefab=>withArea&&prefab.Uid==a.Prefab.Uid?[area]:[]);
     }
-    private static GameSnapshotStore Store(bool initialFlag=false,string initialFrom="",string initialTo="")
+
+    private static GameSnapshotStore Store()
     {
-        var store=new GameSnapshotStore();store.UpdateVehicle(Pose(0,0),Raw(initialFlag,initialFrom,initialTo));
+        var store=new GameSnapshotStore();
+        store.SetTransportStations(Stations());
+        store.UpdateVehicle(Pose(0,0));
         store.UpdateRoute(RouteSnapshot.Parse([new(301,1000,10),new(999,0,0)],Now));
-        store.ExpectFerry(Expectation());return store;
+        return store;
     }
 
     [Trait("Group", "Runtime")]
-    [Fact]
-    public void ToggleThenLatePayloadIsConfirmedBeforeTheSpaceSessionChanges()
+    [Theory]
+    [InlineData(10000,false)]
+    [InlineData(189,false)]
+    [InlineData(189,true)]
+    public void TwoStationPositionsConfirmTheMoveImmediatelyEvenWithoutARoute(int destination,bool train)
     {
-        var store=Store();string before=store.Capture(Now).SessionId;
-        store.UpdateVehicle(Pose(10000,.1,2),Raw(true));
-        Assert.True(store.Capture(Now.AddSeconds(.1)).IsTransportPending);
-        Assert.False(store.Capture(Now.AddSeconds(.1)).IsVehicleUsable);
-        store.UpdateVehicle(Pose(10000,.2,3),Raw(true,"a","b"));
-        Assert.True(store.Capture(Now.AddSeconds(.2)).IsTransportPending);
-        store.UpdateVehicle(Pose(10000,.3,4),Raw(true,"a","b"));
-        var arrived=store.Capture(Now.AddSeconds(.3));
-        Assert.False(arrived.IsTransportPending);Assert.True(arrived.IsVehicleUsable);
-        Assert.NotEqual(before,arrived.SessionId);Assert.NotNull(arrived.FerryArrival);
-        Assert.Equal(before,arrived.FerryArrival.PreviousSessionId);Assert.Equal(arrived.SessionId,arrived.FerryArrival.CurrentSessionId);
-        Assert.Equal("a",arrived.FerryUse!.SourceId);Assert.Equal(RouteAvailability.Available,arrived.RouteAvailability);
+        var store=new GameSnapshotStore();
+        store.SetTransportStations(Stations(destination,train));
+        store.UpdateVehicle(Pose(0,0));
+        var departing=store.Capture(Now);
+        store.UpdateVehicle(Pose(destination,.1,2));
+        var arrived=store.Capture(Now.AddSeconds(.1));
+        var confirmed=Assert.IsType<VerifiedFerryArrival>(arrived.FerryArrival);
+        Assert.Equal(train?TransportKind.Train:TransportKind.Ferry,confirmed.Kind);
+        Assert.Equal("a",confirmed.SourceId);
+        Assert.Equal("b",confirmed.TargetId);
+        Assert.Equal(departing.SessionId,confirmed.PreviousSessionId);
+        Assert.Equal(arrived.SessionId,confirmed.CurrentSessionId);
+        Assert.NotEqual(departing.SessionId,arrived.SessionId);
+        Assert.True(arrived.IsVehicleUsable);
+        store.UpdateVehicle(Pose(destination,.2,3));
+        Assert.Same(confirmed,store.Capture(Now.AddSeconds(.2)).FerryArrival);
+    }
+
+    [Trait("Group", "Runtime")]
+    [Theory]
+    [InlineData(0,10,0,0,false)]    // Only one station.
+    [InlineData(30,189,0,0,false)]  // Arrival position only.
+    [InlineData(0,150,0,0,false)]   // Departure position only.
+    [InlineData(0,189,4,0,false)]   // Wrong departure level.
+    [InlineData(0,189,0,4,false)]   // Wrong unloading level.
+    [InlineData(0,189,0,0,true)]    // Only the reverse connection exists.
+    public void OrdinaryMovesContinueWithoutTransport(int from,int to,int fromY,int toY,bool reverse)
+    {
+        var store=new GameSnapshotStore();
+        store.SetTransportStations(Stations(189,alternateDirection:reverse));
+        store.UpdateVehicle(Pose(from,0) with{Y=fromY});
+        var previous=store.Capture(Now);
+        store.UpdateVehicle(Pose(to,.1,2) with{Y=toY});
+        var arrived=store.Capture(Now.AddSeconds(.1));
+        Assert.Null(arrived.FerryArrival);
+        Assert.Equal(previous.SessionId,arrived.SessionId);
+        Assert.True(arrived.IsVehicleUsable);
     }
 
     [Trait("Group", "Runtime")]
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void AShortCrossingConfirmsEvidenceBeforeOrAfterArrival(bool late)
+    public void ActivationAndUnloadRangesAndFreeAreasUseTheStationsOwnLevel(bool onLevel)
     {
-        var store = Store();
-        store.ExpectFerry(Expectation(189));
-        var initial = store.Capture(Now);
-        if (late)
-        {
-            store.UpdateVehicle(Pose(189, .1, 2), Raw(true));
-            Assert.True(store.Capture(Now.AddSeconds(.1)).IsTransportPending);
-        }
-        store.UpdateVehicle(Pose(late ? 189 : 0, .2, 3), Raw(true, "a", "b"));
-        Assert.Null(store.Capture(Now.AddSeconds(.2)).FerryArrival);
-        store.UpdateVehicle(Pose(late ? 189 : 0, .3, 4), Raw(true, "a", "b"));
-        if (!late)
-        {
-            Assert.Null(store.Capture(Now.AddSeconds(.3)).FerryArrival);
-            store.UpdateVehicle(Pose(189, .4, 5), Raw(true, "a", "b"));
-        }
-        var arrival = store.Capture(Now.AddSeconds(.4));
-        Assert.False(arrival.IsTransportPending);
-        Assert.Equal(initial.SessionId, Assert.IsType<VerifiedFerryArrival>(arrival.FerryArrival).PreviousSessionId);
-        Assert.NotEqual(initial.SessionId, arrival.SessionId);
-        Assert.Equal(initial.NavigationRoute.ContinuityGeneration, arrival.NavigationRoute.ContinuityGeneration);
-    }
-
-    [Trait("Group", "Runtime")]
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void AShortMoveWithoutMatchingEvidenceExpiresInTheSameDrivingSession(bool updateAtExpiry)
-    {
-        var store = Store();
-        store.ExpectFerry(Expectation(189));
-        var initial = store.Capture(Now);
-        store.UpdateVehicle(Pose(189, .1, 2), Raw(true, "a", "other"));
-        store.UpdateVehicle(Pose(189, .2, 3), Raw(true, "a", "other"));
-        Assert.True(store.Capture(Now.AddSeconds(.2)).IsTransportPending);
-        if (updateAtExpiry)
-            store.UpdateVehicle(Pose(189, 1.2, 4), Raw(true, "a", "other"));
-        var expired = store.Capture(Now.AddSeconds(1.2));
-        Assert.False(expired.IsTransportPending);
-        Assert.Null(expired.FerryArrival);
-        Assert.Equal(initial.SessionId, expired.SessionId);
-        Assert.Equal(initial.NavigationRoute.ContinuityGeneration, expired.NavigationRoute.ContinuityGeneration);
+        var store=new GameSnapshotStore();
+        store.SetTransportStations(Stations(unloadOffset:2000,withArea:true));
+        store.UpdateVehicle(Pose(40,0) with{Y=onLevel?8:12});
+        store.UpdateVehicle(Pose(12000,.1,2));
+        Assert.Equal(onLevel,store.Capture(Now.AddSeconds(.1)).FerryArrival is not null);
+        var activationOnly=new GameSnapshotStore();
+        activationOnly.SetTransportStations(Stations(unloadOffset:2000));
+        activationOnly.UpdateVehicle(Pose(0,0));
+        activationOnly.UpdateVehicle(Pose(10000,.1,2));
+        Assert.Null(activationOnly.Capture(Now.AddSeconds(.1)).FerryArrival);
     }
 
     [Trait("Group", "Runtime")]
     [Fact]
-    public void AnEmptyRouteWhileWaitingForFerryProofCannotClearTheJourney()
+    public void TransportUsesTheLastValidPositionAndPreservesRouteContinuity()
     {
-        var store = Store();
-        var initial = store.Capture(Now);
-        store.UpdateVehicle(Pose(10000, .1, 2), Raw(true));
-        store.UpdateRoute(RouteSnapshot.Parse([], Now.AddSeconds(.1)));
-        var pending = store.Capture(Now.AddSeconds(.1));
-        Assert.True(pending.IsTransportPending);
-        Assert.Equal(RouteAvailability.None, pending.Route.Availability);
-        Assert.Equal(RouteAvailability.Invalid, pending.RouteAvailability);
-        Assert.Same(initial.NavigationRoute.FullRoute, pending.NavigationRoute.FullRoute);
-        store.UpdateVehicle(Pose(10000, .2, 3), Raw(true, "a", "b"));
-        store.UpdateVehicle(Pose(10000, .3, 4), Raw(true, "a", "b"));
-        store.UpdateRoute(RouteSnapshot.Parse([new(999, 0, 0)], Now.AddSeconds(.3)));
-        var arrived = store.Capture(Now.AddSeconds(.3));
+        var store=Store();
+        var previous=store.Capture(Now);
+        store.UpdateVehicle(Pose(double.NaN,.1,2));
+        store.UpdateVehicle(Pose(10000,.2,3));
+        var arrived=store.Capture(Now.AddSeconds(.2));
         Assert.NotNull(arrived.FerryArrival);
-        Assert.Equal(initial.NavigationRoute.ContinuityGeneration, arrived.NavigationRoute.ContinuityGeneration);
+        Assert.Equal(previous.NavigationRoute.ContinuityGeneration,arrived.NavigationRoute.ContinuityGeneration);
+        Assert.Equal(RouteAvailability.Available,arrived.RouteAvailability);
     }
 
     [Trait("Group", "Runtime")]
-    [Theory][InlineData(false)][InlineData(true)]
-    public void AStableOldNonemptyPayloadDoesNotConsumeTheNewEventEdge(bool initialFlag)
+    [Fact]
+    public void PublishingStationsAfterAMapResetDoesNotReuseAnOldDeparturePosition()
     {
-        var store=Store(initialFlag,"oldA","oldB");
-        store.UpdateVehicle(Pose(0,.1,2),Raw(!initialFlag,"oldA","oldB"));
-        store.UpdateVehicle(Pose(0,.2,3),Raw(!initialFlag,"oldA","oldB"));
-        store.UpdateVehicle(Pose(10000,.3,4),Raw(!initialFlag,"a","b"));
-        store.UpdateVehicle(Pose(10000,.4,5),Raw(!initialFlag,"a","b"));
-        Assert.NotNull(store.Capture(Now.AddSeconds(.4)).FerryArrival);
+        var store=Store();
+        var previous=store.Capture(Now);
+        store.ResetMapState();
+        store.SetTransportStations(Stations());
+        store.UpdateVehicle(Pose(10000,.1,2));
+        var captured=store.Capture(Now.AddSeconds(.1));
+        Assert.Null(captured.FerryArrival);
+        Assert.NotEqual(previous.SessionId,captured.SessionId);
+        Assert.Equal(RouteAvailability.Unknown,captured.RouteAvailability);
     }
 
     [Trait("Group", "Runtime")]
     [Theory]
-    [InlineData(true,"a","b",true,"a","b")] // A latched event at connection is not new.
-    [InlineData(false,"","",false,"a","b")] // Payload changed without an edge.
-    [InlineData(false,"","",true,"a","other")] // An unrelated event does not prove this crossing.
-    public void MissingOrUnrelatedEventExpiresAsAnOrdinaryTeleport(bool oldFlag,string oldFrom,string oldTo,bool flag,string from,string to)
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SdkReconnectAndSimulationRewindAreStillOrdinarySessionChanges(bool reconnect)
     {
-        var store=Store(oldFlag,oldFrom,oldTo);string before=store.Capture(Now).SessionId;
-        store.UpdateVehicle(Pose(10000,.1,2),Raw(flag,from,to));
-        store.UpdateVehicle(Pose(10000,.2,3),Raw(flag,from,to));
-        var expired=store.Capture(Now.AddSeconds(1.2)); // No further SDK sample is required to expire.
-        Assert.False(expired.IsTransportPending);Assert.Null(expired.FerryArrival);Assert.NotEqual(before,expired.SessionId);
-        Assert.Equal(RouteAvailability.Unknown,expired.RouteAvailability);
-    }
-
-    [Trait("Group", "Runtime")]
-    [Theory][InlineData(false)][InlineData(true)]
-    public void SdkReconnectAndSimulationRewindAreNeverExempted(bool sdkChange)
-    {
-        var store=Store();store.UpdateVehicle(Pose(0,.1,10),Raw(true,"a","b"));
-        store.UpdateVehicle(Pose(0,.2,11),Raw(true,"a","b"));
-        store.UpdateVehicle(Pose(10000,.3,sdkChange?12UL:1UL,!sdkChange),Raw(true,"a","b"));
-        var data=store.Capture(Now.AddSeconds(.3));Assert.Null(data.FerryArrival);Assert.False(data.IsTransportPending);
+        var store=Store();
+        store.UpdateVehicle(Pose(0,.1,10));
+        store.UpdateVehicle(Pose(10000,.2,reconnect?11UL:1UL,!reconnect));
+        Assert.Null(store.Capture(Now.AddSeconds(.2)).FerryArrival);
     }
 
     [Trait("Group", "Runtime")]
     [Fact]
-    public void EventAndLocationMustBothMatchTheRegisteredDestination()
+    public void AmbiguousStationCoverageNamesBothStations()
     {
-        var store=Store();store.UpdateVehicle(Pose(0,.1,2),Raw(true,"a","b"));
-        store.UpdateVehicle(Pose(0,.2,3),Raw(true,"a","b"));
-        store.UpdateVehicle(Pose(12000,.3,4),Raw(true,"a","b"));
-        var data=store.Capture(Now.AddSeconds(.3));Assert.Null(data.FerryArrival);Assert.False(data.IsTransportPending);
-    }
-
-    [Trait("Group", "Runtime")]
-    [Fact]
-    public void ArrivalUsesTheRealUnloadPositionInsteadOfAnActivationPointRadius()
-    {
-        var store=Store();var expected=Expectation();
-        expected=expected with{Leg=expected.Leg with{Target=expected.Leg.Target with{UnloadPosition=new(12000,0,0)}},ArrivalAreas=[]};
-        store.ExpectFerry(expected);store.UpdateVehicle(Pose(0,.1,2),Raw(true,"a","b"));
-        store.UpdateVehicle(Pose(0,.2,3),Raw(true,"a","b"));store.UpdateVehicle(Pose(12000,.3,4),Raw(true,"a","b"));
-        Assert.NotNull(store.Capture(Now.AddSeconds(.3)).FerryArrival);
+        var index=Stations(ambiguous:true);
+        var error=Assert.Throws<NavigationContractException>(()=>index.MatchTransfer(Vector3.Zero,new(10000,0,0)));
+        Assert.Contains("stations a and c",error.Message);
     }
 
     [Trait("Group", "Runtime")]

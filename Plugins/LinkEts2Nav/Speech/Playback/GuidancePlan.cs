@@ -57,6 +57,7 @@ public sealed record SpeechTrigger(string Id,string EventId,SpeechTriggerKind Ki
 }
 
 public abstract record SpeechEndBoundary;
+internal sealed record SdkPassageSpeechEnd(long Ordinal,ulong NodeUid):SpeechEndBoundary;
 public sealed record RouteSpeechEnd(double AlongMeters):SpeechEndBoundary;
 /// <summary>Existing camera passage detection observes this physical boundary; it is not a guessed route distance.</summary>
 public sealed record CameraSpeechEnd(Vector3 Position,Vector3? TravelDirection=null,
@@ -78,10 +79,10 @@ public sealed class SpeechSequence
         bool finite(Vector3 p)=>float.IsFinite(p.X)&&float.IsFinite(p.Y)&&float.IsFinite(p.Z);
         if(end is not RouteSpeechEnd {AlongMeters:var along} ||!double.IsFinite(along))
         {
-            if(end is not CameraSpeechEnd camera||!finite(camera.Position)
+            if(end is not SdkPassageSpeechEnd {Ordinal:>=0,NodeUid:>0}&&(end is not CameraSpeechEnd camera||!finite(camera.Position)
                 ||camera.TravelDirection is {} direction&&(!finite(direction)||direction.LengthSquared()<=0)
                 ||!double.IsFinite(camera.NearMeters)||!double.IsFinite(camera.LeaveMeters)
-                ||camera.NearMeters<=0||camera.LeaveMeters<=camera.NearMeters)
+                ||camera.NearMeters<=0||camera.LeaveMeters<=camera.NearMeters))
                 throw new ArgumentException("A series needs a finite route end or a real camera passage boundary.",nameof(end));
         }
         var ids=new HashSet<string>(StringComparer.Ordinal);

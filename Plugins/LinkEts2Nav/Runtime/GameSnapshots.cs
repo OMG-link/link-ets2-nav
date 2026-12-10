@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using System.Numerics;
+using LinkEts2Nav.Map;
 
 namespace LinkEts2Nav.Runtime;
 
@@ -84,11 +86,10 @@ public sealed record GameDataSnapshot(VehicleSnapshot? Vehicle, RouteSnapshot Ro
     public PositionSignalStatus PositionSignal {get;init;}=PositionSignalStatus.None;
     public FerryUseObservation? FerryUse {get;init;}
     public VerifiedFerryArrival? FerryArrival {get;init;}
-    public bool IsTransportPending {get;init;}
     public TrafficSignalSnapshot TrafficSignals {get;init;}=TrafficSignalSnapshot.Empty;
 
     /// <summary>Paused fresh placement can warm read-only map data, but never authorizes a warning.</summary>
-    public bool CanPrepareMap(DateTimeOffset now) => !IsTransportPending && Vehicle is { SdkActive: true, IsFinite: true } pose
+    public bool CanPrepareMap(DateTimeOffset now) => Vehicle is { SdkActive: true, IsFinite: true } pose
         && now >= pose.ReceivedAt && now - pose.ReceivedAt <= TimeSpan.FromSeconds(2)
         && (IsVehicleUsable || pose.Paused);
 }
@@ -122,15 +123,11 @@ public sealed class GameSnapshotStore
 
     private readonly FerryObservationTracker ferryEvents=new();
     private readonly FerryObservationTracker trainEvents=new(TransportKind.Train);
-    private LinkEts2Nav.Map.FerryTravelExpectation? ferryExpectation;
-    private sealed record PendingFerryMove(VehicleSnapshot Departure, DateTimeOffset Started,
-        LinkEts2Nav.Map.FerryTravelExpectation Expected, bool ResetSessionOnTimeout);
-    private PendingFerryMove? pendingFerry;
+    private FerryJourneyIndex? transportStations;
+    private VehicleSnapshot? lastTransportPose;
     private VerifiedFerryArrival? ferryArrival;
-    private readonly Dictionary<TransportKind, long> handledTransportEvents = [];
-    public static readonly TimeSpan FerryEvidenceWait=TimeSpan.FromSeconds(1);
-    public void ExpectFerry(LinkEts2Nav.Map.FerryTravelExpectation? expectation)
-    {lock(gate)if(pendingFerry is null)ferryExpectation=expectation;}
+    internal void SetTransportStations(FerryJourneyIndex index)
+    {lock(gate)transportStations=index;}
 
     internal void ResetMapState()
     {
@@ -141,8 +138,8 @@ public sealed class GameSnapshotStore
             zeroNavigationSamples = 0;
             routeClearedByTelemetry = false;
             trafficSignals = TrafficSignalSnapshot.Empty;
-            pendingFerry = null;
-            ferryExpectation = null;
+            transportStations = null;
+            lastTransportPose = null;
             ferryArrival = null;
             ferryEvents.Reset();trainEvents.Reset();
         }
@@ -157,56 +154,35 @@ public sealed class GameSnapshotStore
             if (vehicle is null || next.SimulationTime != vehicle.SimulationTime
                 || next.SdkActive != vehicle.SdkActive || next.Paused != vehicle.Paused)
                 lastVehicleProgress = next.ReceivedAt;
-            if ((pendingFerry?.Departure??vehicle) is { } previous)
+            if (vehicle is { } previous)
             {
                 double seconds = Math.Max(0, (next.ReceivedAt - previous.ReceivedAt).TotalSeconds);
                 double distance = Math.Sqrt(Math.Pow(next.X - previous.X, 2) + Math.Pow(next.Y - previous.Y, 2)
                     + Math.Pow(next.Z - previous.Z, 2));
                 bool identityChanged=next.SdkActive!=previous.SdkActive||next.SimulationTime<previous.SimulationTime;
                 bool jumped=distance>Math.Max(200,Math.Abs(previous.SpeedMetersPerSecond)*seconds+100);
-                FerryUseObservation? verified=null;
-                var expected=pendingFerry?.Expected??ferryExpectation;
-                // The native terminals can be closer than the generic position-jump threshold.
-                bool plannedLanding = !identityChanged && next.SdkActive
-                    && expected is not null && expected.AtDeparture(previous)
-                    && !expected.AtArrival(previous) && expected.AtArrival(next);
-                if(plannedLanding)
-                {
-                    var evidence=expected!.Leg.Source.Train?trainEvents.Latest:ferryEvents.Latest;
-                    if(evidence is not null&&evidence.Sequence>handledTransportEvents.GetValueOrDefault(evidence.Kind)
-                        &&expected!.Leg.Matches(evidence.SourceId,evidence.TargetId)
-                        &&evidence.ObservedAt>=expected.EnteredAt&&next.ReceivedAt>=evidence.ObservedAt
-                        &&next.ReceivedAt-evidence.ObservedAt<=TimeSpan.FromMinutes(2))verified=evidence;
-                    if(verified is null)
-                    {
-                        pendingFerry ??= new(previous, next.ReceivedAt, expected!, jumped);
-                        if(next.ReceivedAt-pendingFerry.Started<FerryEvidenceWait)
-                        {
-                            positionSignal.Update(vehicle,next);vehicle=next;
-                            return; // Placement-dependent guidance is suspended until proof or the one-second deadline.
-                        }
-                    }
-                }
-                bool expiredJump = plannedLanding && verified is null && pendingFerry?.ResetSessionOnTimeout == true;
-                if (identityChanged || jumped || verified is not null || expiredJump)
+                var transfer=!identityChanged&&next is {SdkActive:true,IsFinite:true}
+                    &&lastTransportPose is {} before&&next.ReceivedAt>before.ReceivedAt
+                    ?transportStations?.MatchTransfer(Position(before),Position(next)):null;
+                bool stableRoute=route.Availability==RouteAvailability.Available
+                    &&navigationRoute.FullRoute.Availability==RouteAvailability.Available
+                    &&next is {SdkActive:true,IsFinite:true,NavigationDistanceRemainingMeters:>0};
+                if (identityChanged || jumped&&!stableRoute || transfer is not null)
                 {
                     string oldSession=$"{instanceId}:{session}";session++;
-                    ferryArrival=verified is not null?new(verified.SourceId,verified.TargetId,
-                        verified.Sequence,oldSession,$"{instanceId}:{session}",next.ReceivedAt) { Kind = verified.Kind } : null;
-                    if(verified is not null)handledTransportEvents[verified.Kind]=verified.Sequence;
-                    else route=new(Array.Empty<RouteNode>(),string.Empty,RouteAvailability.Unknown,default);
-                    pendingFerry=null;ferryExpectation=null;
+                    ferryArrival=transfer is {} trip?new(trip.Source.Id,trip.Target.Id,
+                        session,oldSession,$"{instanceId}:{session}",next.ReceivedAt)
+                        {
+                            Kind=trip.Source.Train?TransportKind.Train:TransportKind.Ferry
+                        }:null;
+                    if(transfer is null)route=new(Array.Empty<RouteNode>(),string.Empty,RouteAvailability.Unknown,default);
+                    lastTransportPose=null;
                     trafficSignals=TrafficSignalSnapshot.Empty;
                     zeroNavigationSince=null;zeroNavigationSamples=0;routeClearedByTelemetry=false;fines.ResetSession();positionSignal.Reset();
                     if(identityChanged){ferryEvents.Reset();trainEvents.Reset();}
                 }
-                else if(pendingFerry is not null)
-                {
-                    // A short move without matching evidence can retain the driving session.
-                    pendingFerry = null;
-                    if (plannedLanding) ferryExpectation = null;
-                }
             }
+            if(next is {SdkActive:true,IsFinite:true})lastTransportPose=next;
             if (next.SdkActive && !next.Paused && next.IsFinite && next.NavigationDistanceRemainingMeters == 0)
             {
                 zeroNavigationSince ??= next.ReceivedAt;
@@ -258,20 +234,6 @@ public sealed class GameSnapshotStore
         GameDataSnapshot snapshot;
         lock (gate)
         {
-            if(pendingFerry is {} pending&&now-pending.Started>=FerryEvidenceWait)
-            {
-                pendingFerry = null;
-                ferryExpectation = null;
-                // Expiry of a short candidate leaves the driving session in place.
-                if (pending.ResetSessionOnTimeout)
-                {
-                    session++;ferryArrival=null;
-                    trafficSignals=TrafficSignalSnapshot.Empty;
-                    zeroNavigationSince=null;zeroNavigationSamples=0;routeClearedByTelemetry=false;fines.ResetSession();
-                    route=new(Array.Empty<RouteNode>(),string.Empty,RouteAvailability.Unknown,default);
-                    positionSignal.Reset();if(vehicle is {} current)positionSignal.Update(null,current);
-                }
-            }
             bool usable = VehicleUsable(now);
             var availability = EffectiveRouteAvailability(route, now, usable);
             long generation = navigationRoute.GeometryGeneration;
@@ -279,13 +241,13 @@ public sealed class GameSnapshotStore
             if (navigationRoute.GeometryGeneration != generation) changed = navigationRoute;
             snapshot = new(vehicle, route, availability, $"{instanceId}:{session}", usable,
                 fines.Latest, fines.LatestCamera, fines.GetHistory(), fines.DroppedCount)
-                {NavigationRoute=navigationRoute,PositionSignal=positionSignal.Capture(now),FerryUse=ferryEvents.Latest,FerryArrival=ferryArrival,IsTransportPending=pendingFerry is not null,TrafficSignals=trafficSignals};
+                {NavigationRoute=navigationRoute,PositionSignal=positionSignal.Capture(now),FerryUse=ferryEvents.Latest,FerryArrival=ferryArrival,TrafficSignals=trafficSignals};
         }
         if (changed is not null) RouteChanged?.Invoke(changed);
         return snapshot;
     }
     private bool VehicleUsable(DateTimeOffset now) =>
-        pendingFerry is null && vehicle is { SdkActive: true, Paused: false, IsFinite: true }
+        vehicle is { SdkActive: true, Paused: false, IsFinite: true }
         && IsFresh(vehicle.ReceivedAt, now, TimeSpan.FromSeconds(2))
         && IsFresh(lastVehicleProgress, now, TimeSpan.FromSeconds(2));
 
@@ -293,8 +255,6 @@ public sealed class GameSnapshotStore
     {
         if (raw.Availability != RouteAvailability.Unknown && !IsFresh(raw.ReceivedAt, now, TimeSpan.FromSeconds(3)))
             return RouteAvailability.Stale;
-        if (pendingFerry is not null && raw.Availability == RouteAvailability.None)
-            return RouteAvailability.Invalid;
         if (raw.Availability == RouteAvailability.Available && routeClearedByTelemetry) return RouteAvailability.None;
         // Pausing or a frozen pose cannot turn the same missing node list into a confirmed clear.
         if (raw.Availability == RouteAvailability.None
@@ -313,4 +273,6 @@ public sealed class GameSnapshotStore
 
     private static bool IsFresh(DateTimeOffset received, DateTimeOffset now, TimeSpan maxAge)
         => now >= received && now - received <= maxAge;
+
+    private static Vector3 Position(VehicleSnapshot pose)=>new((float)pose.X,(float)pose.Y,(float)pose.Z);
 }

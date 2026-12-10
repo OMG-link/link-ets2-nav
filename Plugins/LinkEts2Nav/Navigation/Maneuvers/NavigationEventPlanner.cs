@@ -101,8 +101,15 @@ public sealed class NavigationEventPlanner(string source = "navigation")
             var action=state.Maneuver;
             if(Locked(state)||state.BoundaryOnly||action.Kind==ManeuverKind.Straight||action.IsMainRoadContinuation
                 ||action.AnnouncementMode is NavigationAnnouncementMode.SilentPassage or NavigationAnnouncementMode.DistancePreview)continue;
+            if(action.SdkPassageEnd is not null)
+            {
+                state.BriefingAlong=state.Along;
+                state.BriefingReason=NavigationBriefingReason.ConfirmedPosition;
+                continue;
+            }
             // Execution-only points stay in their parent's series.
             var previous=known.Take(i).LastOrDefault(visit=>IsNavigationAction(visit.Maneuver)&&!visit.Maneuver.ExecutionOnly
+                &&visit.Maneuver.SdkPassageEnd is null
                 &&(!action.ExecutionOnly||action.JunctionId is null||visit.Maneuver.JunctionId!=action.JunctionId));
             previousByAction.Add(state.Id,previous);
             NavigationBriefing.Place(state,previous,playerAlong,initialBoundaryAlong);
@@ -118,7 +125,7 @@ public sealed class NavigationEventPlanner(string source = "navigation")
                 if(!IsNavigationAction(action)||state.BoundaryOnly||action.ExecutionOnly
                     ||action.AnnouncementMode==NavigationAnnouncementMode.SilentPassage)continue;
                 var next=known.Skip(i+1).FirstOrDefault(visit=>IsNavigationAction(visit.Maneuver));
-                if(state.EndAlong is null || !NavigationSpeechTransitions.KnowsFollowingWording(state,next,knownThrough,routeEndKnown&&pending is null))
+                if(state.EndAlong is null&&action.SdkPassageEnd is null || !NavigationSpeechTransitions.KnowsFollowingWording(state,next,knownThrough,routeEndKnown&&pending is null))
                 {
                     resumeAlong=state.EntryAlong??state.Along;
                     confirmedCount=i;
@@ -169,6 +176,7 @@ public sealed class NavigationEventPlanner(string source = "navigation")
         var rebuiltActions=new HashSet<string>(StringComparer.Ordinal);
         var events=new List<GuidanceEvent>();var triggers=new List<SpeechTrigger>();
         var environmentEvents=new List<EnvironmentPreviewEvent>();
+        var sdkEnds=new Dictionary<string,SdkPassageSpeechEnd>(StringComparer.Ordinal);
         var sequences=new Dictionary<string,double?>(StringComparer.Ordinal);
         foreach(var state in increment.JunctionEvidence)
         {
@@ -192,6 +200,17 @@ public sealed class NavigationEventPlanner(string source = "navigation")
                 events.Add(new(state.Id,state.Along,m.Instruction??NavigationPrompts.Action(m.Kind)){SpeechSequenceId=sequence});
                 if(!sequences.TryGetValue(sequence,out var previousEnd)||previousEnd is null)
                     sequences[sequence]=state.EndAlong;
+            }
+            if(m.SdkPassageEnd is {} sdkEnd)
+            {
+                if(planAction)
+                {
+                    sdkEnds.Add(sequence,sdkEnd);
+                    string text=NavigationPrompts.Execute(m.Kind);
+                    triggers.Add(new(state.Id+":execute",state.Id,SpeechTriggerKind.Execution,state.Along,text)
+                        {Content=NavigationAudioWording.Bind(text).Content,Enabled=active,Priority=0});
+                }
+                continue;
             }
             bool silent=m.AnnouncementMode==NavigationAnnouncementMode.Silent;
             if(m.Kind==ManeuverKind.Straight||m.IsMainRoadContinuation||m.AnnouncementMode==NavigationAnnouncementMode.SilentPassage)continue;
@@ -290,8 +309,8 @@ public sealed class NavigationEventPlanner(string source = "navigation")
         if(replaceRoute)environment.Reconcile(environmentEvents.Select(e=>e.Id).ToHashSet(StringComparer.Ordinal),playerAlong,scheduler,source);
         var environmental=environmentEvents.Count==0?new EnvironmentPreviewPlan([])
             :environment.Build(source,playerAlong,environmentEvents,scheduler,active);
-        var complete=events.GroupBy(e=>e.SequenceId).Where(g=>sequences.TryGetValue(g.Key,out var end)&&end is not null)
-            .Select(g=>new SpeechSequence(g.Key,new RouteSpeechEnd(sequences[g.Key]!.Value),g.ToArray(),
+        var complete=events.GroupBy(e=>e.SequenceId).Where(g=>sdkEnds.ContainsKey(g.Key)||sequences.TryGetValue(g.Key,out var end)&&end is not null)
+            .Select(g=>new SpeechSequence(g.Key,sdkEnds.TryGetValue(g.Key,out var sdkEnd)?sdkEnd:new RouteSpeechEnd(sequences[g.Key]!.Value),g.ToArray(),
                 triggers.Where(t=>g.Any(e=>e.Id==t.EventId)).ToArray())).ToArray();
         // The adjoining wording depends on the actual first briefing chosen for both actions.
         NavigationActionVisit[] wording=increment.FollowingWording is {} following?[..confirmed,following]:confirmed;
@@ -340,7 +359,7 @@ public sealed class NavigationEventPlanner(string source = "navigation")
 
     private NavigationActionPlanning DescribePlanning(NavigationActionVisit visit)
     {
-        var preview = NavigationSpeechStages.Preview(visit);
+        var preview = visit.Maneuver.SdkPassageEnd is null?NavigationSpeechStages.Preview(visit):default;
         var reason = visit.BoundaryOnly || visit.Maneuver.AnnouncementMode==NavigationAnnouncementMode.SilentPassage
             || visit.Maneuver.Kind==ManeuverKind.Straight || visit.Maneuver.IsMainRoadContinuation
             ? NavigationBriefingReason.PassageOnly : visit.Maneuver.AnnouncementMode==NavigationAnnouncementMode.DistancePreview

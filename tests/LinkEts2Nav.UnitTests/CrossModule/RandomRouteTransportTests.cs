@@ -23,7 +23,7 @@ public sealed class RandomRouteTransportTests
         var a = FerryMapFixture.AddPort(map, before.ForwardNode, new(0, train ? -11 : 0, 1250), "port_a");
         var b = FerryMapFixture.AddPort(map, after.Node, new(10000, 0, 0), "port_b");
         a.TrainTransport = b.TrainTransport = train;
-        var index = new FerryJourneyIndex(map, [("port_a", "port_b")], roadHalfWidth: _ => 4.5);
+        var index = new FerryJourneyIndex(map, [("port_a", "port_b")]);
         FreeNavigationArea[] areas =
         [
             new(a.Prefab.Uid.ToString("X16"), [new(-50,0,1200),new(50,0,1200),new(50,0,1300),new(-50,0,1300)], [before.ForwardNode.Uid]),
@@ -50,7 +50,7 @@ public sealed class RandomRouteTransportTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void ReplayUsesTheMatchingEventAndRestoresTheSameJourney(bool train)
+    public void ReplayUsesStationPositionsAndRestoresTheSameJourney(bool train)
     {
         var scene = MakeScene(train);
         var input = RandomRouteAudit.BuildInput(Route(scene), 1, 1, false, false, scene.Map, 1, Token);
@@ -66,12 +66,15 @@ public sealed class RandomRouteTransportTests
         {
             Signal = signal with { Kind = train ? TransportKind.Ferry : TransportKind.Train }
         } : frame).ToArray();
-        Assert.Contains("arrival was not confirmed", Assert.Throws<InvalidDataException>(() => Replay(input with { Frames = wrongChannel }, scene.Map)).Message);
+        Assert.Equal(result.Arrivals, Replay(input with { Frames = wrongChannel }, scene.Map).Arrivals);
         var wrongStation = input.Frames.Select(frame => frame.Signal is {} signal ? frame with
         {
             Signal = signal with { Source = signal.Target, Target = signal.Source }
         } : frame).ToArray();
-        Assert.Contains("arrival was not confirmed", Assert.Throws<InvalidDataException>(() => Replay(input with { Frames = wrongStation }, scene.Map)).Message);
+        Assert.Equal(result.Arrivals, Replay(input with { Frames = wrongStation }, scene.Map).Arrivals);
+        var stationStart = Replay(RandomRouteAudit.FromFirstStation(input), scene.Map);
+        Assert.Equal(result.Arrivals, stationStart.Arrivals);
+        Assert.Contains(stationStart.Spoken, text => text.EndsWith("导航结束。", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -85,7 +88,7 @@ public sealed class RandomRouteTransportTests
         FerryMapFixture.AddPort(native, bridge.Node, new(10000, 0, 0), "b");
         FerryMapFixture.AddPort(native, bridge.ForwardNode, new(10000, 0, 1250), "c").TrainTransport = true;
         FerryMapFixture.AddPort(native, finish.Node, new(20000, 0, 0), "d").TrainTransport = true;
-        var index = new FerryJourneyIndex(native, [("a", "b"), ("c", "d")], roadHalfWidth: _ => 4.5);
+        var index = new FerryJourneyIndex(native, [("a", "b"), ("c", "d")]);
         var sampler = new RandomRouteSampler(native, CompanyPlaceIndex.Empty,
             [Land(start, false), Land(bridge, false), Land(finish, false)], Token, index);
         var route = Assert.IsType<RandomRoute>(sampler.Find(start.Node.Uid, finish.ForwardNode.Uid, Token));

@@ -28,9 +28,9 @@ internal sealed class NavigationStructureEvidence(NearbyMapSnapshot snapshot,IRe
             &&(current==previous||current is not null&&previous is not null&&current.Keys.SequenceEqual(previous.Keys));
     }
     private TollGateMap Tolls=>snapshot.TollGates;
-    internal IEnumerable<(ulong Entrance,string Id,string Source,string Target)> FerryCalls(RouteSnapshot route)
+    internal IEnumerable<(ulong Entrance,int EntranceIndex,ulong Exit,int ExitIndex)> FerryCalls(RouteSnapshot route)
         => snapshot.Ferries?.OnRoute(route).Where(leg=>!leg.Source.Train)
-            .Select(leg=>(leg.EntranceUid,leg.Id,leg.Source.Name,leg.Target.Name))??[];
+            .Select(leg=>(leg.EntranceUid,leg.EntranceIndex,leg.ExitUid,leg.ExitIndex))??[];
 
     internal Visit For(RouteEdge edge)
     {

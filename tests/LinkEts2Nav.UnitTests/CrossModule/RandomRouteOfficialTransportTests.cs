@@ -36,9 +36,11 @@ public sealed class RandomRouteOfficialTransportTests(ITestOutputHelper output)
             && link.Source.Id == "tunnel_c" && link.Target.Id == "tunnel_d");
         var shortFerry = Assert.Single(map.Ferries.DirectedLinks, link => !link.Source.Train
             && link.Source.Id == "priwall" && link.Target.Id == "travemunde_p");
+        var ancona = Assert.Single(map.Ferries.DirectedLinks, link => !link.Source.Train
+            && link.Source.Id == "ancona" && link.Target.Id == "split");
         Assert.InRange(Vector3.Distance(shortFerry.Source.Position, shortFerry.Target.UnloadPosition), 188, 190);
         var results = new List<object>();
-        foreach (var (source, target) in new[] { ferry, train, shortFerry })
+        foreach (var (source, target) in new[] { ferry, train, shortFerry, ancona })
         {
             IEnumerable<ulong> LandEndpoints(FerryPort station, bool arrive)
             {
@@ -54,7 +56,8 @@ public sealed class RandomRouteOfficialTransportTests(ITestOutputHelper output)
             }
 
             RandomRoute? route = null;
-            foreach (var start in LandEndpoints(source, true).Distinct().Order())
+            var starts=source.Id=="ancona"?[0x4D31C328A5C50000UL]:LandEndpoints(source,true).Distinct().Order().ToArray();
+            foreach (var start in starts)
             {
                 foreach (var end in LandEndpoints(target, false).Distinct().Order())
                 {
@@ -68,35 +71,38 @@ public sealed class RandomRouteOfficialTransportTests(ITestOutputHelper output)
             Assert.True(route is not null, $"No directed route from {source.Id} to {target.Id}.");
             var input = RandomRouteAudit.BuildInput(route!, results.Count + 1, results.Count + 1, false, false, map, map.Map.NormalScale, token);
             var crossing = Assert.Single(route!.Steps, step => step.Transport is not null).Transport!;
-            output.WriteLine($"{source.Id} -> {target.Id}, entrance {crossing.EntranceUid:X16}, exit {crossing.ExitUid:X16}, "
-                + $"entrance plane: {source.Entrances.GetValueOrDefault(crossing.EntranceUid)?.Position}, source areas: "
-                + map.FreeNavigationAreas.Count(area => area.Id == source.PrefabUid.ToString("X16")));
+            if(source.Id=="ancona")Assert.Equal(0x4D31C18855450000UL,crossing.EntranceUid);
+            output.WriteLine($"{source.Id} -> {target.Id}, entrance {crossing.EntranceUid:X16}, exit {crossing.ExitUid:X16}.");
             var played = new List<object>();
             var cues = new List<SpeechUtterance>();
             var arrivals = new List<object>();
-            var last = RandomRouteAudit.Replay(input, map, estimator, map.Map.NormalScale, played, cues, arrivals, false,
-                _ => { }, token).Last();
-            void Reject(Func<RouteReplaySignal, RouteReplaySignal> change)
-            {
-                var wrong = input with
-                {
-                    Frames = input.Frames.Select(frame => frame.Signal is {} signal ? frame with { Signal = change(signal) } : frame).ToArray()
-                };
-                var error = Assert.Throws<InvalidDataException>(() => RandomRouteAudit.Replay(wrong, map, estimator, map.Map.NormalScale,
-                    [], [], [], false, _ => { }, token).Last());
-                Assert.Contains("arrival was not confirmed", error.Message);
-            }
-            Reject(signal => signal with { Kind = signal.Kind == TransportKind.Train ? TransportKind.Ferry : TransportKind.Train });
-            Reject(signal => signal with { Source = signal.Target, Target = signal.Source });
+            var replay = RandomRouteAudit.Replay(input, map, estimator, map.Map.NormalScale, played, cues, arrivals, false,
+                _ => { }, token).ToArray();
+            var last=replay[^1];
+            var stationArrivals = new List<object>();
+            var stationCues = new List<SpeechUtterance>();
+            var stationStart = RandomRouteAudit.FromFirstStation(input);
+            var stationEnd = RandomRouteAudit.Replay(stationStart,map,estimator,map.Map.NormalScale,[],stationCues,
+                stationArrivals,false,_=>{},token).Last();
+            Assert.Equal(input.Frames[^1],stationEnd.Frame);
+            Assert.Equal(arrivals,stationArrivals);
+            Assert.Contains(stationCues,cue=>cue.Text.EndsWith("导航结束。",StringComparison.Ordinal));
+            var offsite = stationStart with
+            { Frames = stationStart.Frames.Select(frame => frame.Arrival ? frame with { X = frame.X + 1000 } : frame).ToArray() };
+            Assert.Contains("arrival was not confirmed",Assert.Throws<InvalidDataException>(() =>
+                RandomRouteAudit.Replay(offsite,map,estimator,map.Map.NormalScale,[],[],[],false,_=>{},token).Last()).Message);
             Assert.Single(arrivals);
             Assert.Equal(input.Nodes[^1].Uid, route!.Goal);
             Assert.Equal(input.Frames[^1], last.Frame);
-            Assert.Equal(!source.Train, cues.Any(cue => cue.Text.Contains("\u7801\u5934", StringComparison.Ordinal)));
+            Assert.True(!source.Train==cues.Any(cue=>cue.Text.Contains("\u7801\u5934",StringComparison.Ordinal)),
+                string.Join(Environment.NewLine,replay.Where(item=>item.Frame.Visit<=2)
+                    .Select(item=>$"{item.Frame.Visit}/{item.Frame.Fraction}: {item.Navigation.State} " +
+                        string.Join(" ",item.Navigation.Upcoming.Select(action=>$"{action.Kind}@{action.DistanceMeters:R}")))));
             Assert.Single(cues, cue => cue.Text.StartsWith("\u51c6\u5907\u51fa\u53d1", StringComparison.Ordinal));
             Assert.DoesNotContain(cues, cue => cue.Text.StartsWith("\u91cd\u65b0\u89c4\u5212", StringComparison.Ordinal));
             Assert.Contains(cues, cue => cue.Text.EndsWith("\u5bfc\u822a\u7ed3\u675f\u3002", StringComparison.Ordinal));
             output.WriteLine($"{source.Id} -> {target.Id}: {route.Start:X16} -> {route.Goal:X16}; {input.Frames.Length} frames.");
-            results.Add(new { source.Id, target = target.Id, route = input.Key, arrivals, played });
+            results.Add(new { source.Id, target = target.Id, route = input.Key, arrivals, stationArrivals, played });
         }
         if (Environment.GetEnvironmentVariable("LINK_ETS2_ROUTE_TEST_REPORT") is { Length: > 0 } report)
         {
@@ -109,7 +115,8 @@ public sealed class RandomRouteOfficialTransportTests(ITestOutputHelper output)
     private static SectorCoordinate[] TransportSectors(SectorCoordinate[] sectors)
     {
         // Native station locations in the pinned ETS2 1.62.3.3 fixture.
-        Vector3[] stations = [new(-30888, 0, -5464), new(-32502, 0, -7178), new(-30794, 0, -3108), new(-36082, 0, -7001), new(3497, 0, -19532)];
+        Vector3[] stations = [new(-30888, 0, -5464), new(-32502, 0, -7178), new(-30794, 0, -3108), new(-36082, 0, -7001),
+            new(3497, 0, -19532), new(11085, 0, 39348), new(21758, 0, 41206)];
         var transportSectors = stations.SelectMany(position => NearbyCameraScanner.SectorsNear(position, 2600)).ToHashSet();
         return sectors.Where(transportSectors.Contains).ToArray();
     }

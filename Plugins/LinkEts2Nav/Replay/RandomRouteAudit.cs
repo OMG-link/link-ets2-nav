@@ -16,6 +16,7 @@ internal static class RandomRouteAudit
         List<object> Played, List<object> TransportArrivals)
     {
         internal bool Completed { get; set; }
+        internal IReadOnlyList<object>? StationStartArrivals { get; set; }
 
         internal object Snapshot() => new
         {
@@ -23,13 +24,14 @@ internal static class RandomRouteAudit
             startCompany = Input.StartCompany, goalCompany = Input.GoalCompany, goalCompanyName = GoalCompanyName,
             meters = Input.Steps.Sum(step => step.Meters), sampledSteps = Input.Steps.Select(Witness), steps = Traversed.Select(Witness),
             reroutes = Array.Empty<object>(), played = Played, transportArrivals = TransportArrivals,
+            stationStartArrivals = StationStartArrivals,
             replayStatus = Completed ? "completed" : "failed"
         };
     }
 
     public static int Run(NearbyCameraScanner scanner, Mount? mount, int count, int seed, string? output,
         Func<IReadOnlyList<SpeechUtterance>, int>? sampleSpeech = null, CancellationToken token = default,
-        Action<string>? log = null, RouteCacheRequest? cache = null)
+        Action<string>? log = null, RouteCacheRequest? cache = null, bool verifyStationStart = false)
     {
         Action<string> progress = log ?? Console.WriteLine;
 
@@ -88,6 +90,7 @@ internal static class RandomRouteAudit
             for (int index = 0; index < count; index++)
             {
                 var input = cached?[index] ?? Draw(index + 1);
+                progress($"Route {index + 1}/{count}: {input.Nodes[0].Uid:X16} -> {input.Nodes[^1].Uid:X16}.");
                 long attempts = input.Attempt;
                 var walk = input.Steps;
                 string key = input.Key;
@@ -136,6 +139,19 @@ internal static class RandomRouteAudit
                     if (matched) matchedRoutes++;
                     else unmatched.Add(new { attempt = attempts, nodes = key, state = lastState, steps = walk.Select(Witness) });
                     if (!planned) unplanned.Add(new { attempt = attempts, nodes = key, steps = walk.Select(Witness) });
+                    if (verifyStationStart && walk.Any(step => step.Transport is not null))
+                    {
+                        progress($"Route {index + 1}/{count}: confirmed {arrivals.Count} arrivals; replaying from the departure station without SDK transport events.");
+                        var fromStation = FromFirstStation(input);
+                        var stationArrivals = new List<object>();
+                        var stationCues = new List<SpeechUtterance>();
+                        var last = Replay(fromStation,map,estimator,sdkScale,[],stationCues,stationArrivals,false,
+                            frame=>lastFrame=frame,token).Last();
+                        if (last.Frame != input.Frames[^1] || !stationArrivals.SequenceEqual(arrivals)
+                            || !stationCues.Any(cue=>cue.Text.EndsWith("导航结束。",StringComparison.Ordinal)))
+                            throw new InvalidDataException("Replay from the departure station did not confirm the same arrivals and finish the original journey.");
+                        if (routeReport is not null) routeReport.StationStartArrivals = stationArrivals;
+                    }
                     if (routeReport is not null) routeReport.Completed = true;
                     finished++;
                 }
@@ -199,7 +215,7 @@ internal static class RandomRouteAudit
         var data = scanner.Data;
         var map = scanner.ReadNearby(Vector3.Zero, cancellationToken: token, coverage: MapScanCoverage.EntireMap(sectors));
         // An offline archive mount has no host route cache to publish the station index.
-        var ferries = map.Ferries ?? FerryJourneyIndex.Load(data, token, data.RoadReferenceHalfWidth);
+        var ferries = map.Ferries ?? FerryJourneyIndex.Load(data, token);
         var estimator = scanner.JourneyEstimator ?? new RouteJourneyEstimator(data.Map, data.RoadCategoryLimit,
             JourneyEstimationCalibration.PrefabDistanceFactor, ferries, (prefab, from, to) => data.GetPrefabPassageLengths(prefab.Uid, from, to));
         return (map with { Ferries = ferries }, estimator);
@@ -212,6 +228,7 @@ internal static class RandomRouteAudit
         var nodes = input.Nodes;
         RouteReplayFrame? current = null;
         bool usesTransport = input.Steps.Any(step => step.Transport is not null);
+        bool hasTransportSignals = input.Frames.Any(frame => frame.Signal is not null);
         using var speech = new AuditSpeechPlayback((cue, receipt) =>
         {
             cues.Add(receipt.Original);
@@ -239,6 +256,7 @@ internal static class RandomRouteAudit
         var runtime = new NavigationRuntime(guidance: guidance);
         var signals = new TrafficLightReminderRuntime(guidance, new());
         var store = new GameSnapshotStore();
+        if (map.Ferries is {} stations) store.SetTransportStations(stations);
         var host = new NavigationHostSession(guidance, runtime, signals, store);
         var tracker = NavigationRouteState.Empty;
         var binder = new TrafficSignalBinder();
@@ -257,7 +275,6 @@ internal static class RandomRouteAudit
             foreach (var frame in input.Frames)
             {
                 token.ThrowIfCancellationRequested();
-                var previous = current;
                 current = frame;
                 observeFrame(frame);
                 var now = frame.Time.AddSeconds(dwell);
@@ -268,7 +285,7 @@ internal static class RandomRouteAudit
                 {
                     var signal = frame.Signal;
                     FerryTelemetrySample? raw = signal is null ? null : new(signal.Flag, signal.Source, signal.Target, 0);
-                    var baseline = frame == input.Frames[0] ? new FerryTelemetrySample(false, "", "", 0) : null;
+                    var baseline = hasTransportSignals && frame == input.Frames[0] ? new FerryTelemetrySample(false, "", "", 0) : null;
                     store.UpdateVehicle(vehicle, signal?.Kind == TransportKind.Ferry ? raw : baseline,
                         signal?.Kind == TransportKind.Train ? raw : baseline);
                     store.UpdateRoute(route);
@@ -279,13 +296,7 @@ internal static class RandomRouteAudit
                         if (data.FerryArrival is not {} arrival || arrival.CurrentSessionId != data.SessionId
                             || arrival.ObservedAt != now || arrival.Kind != leg.Kind || arrival.SourceId != leg.Source || arrival.TargetId != leg.Target)
                         {
-                            var expected = runtime.ExpectedFerry;
-                            string reason = expected is null ? "departure entry was not confirmed"
-                                : !expected.AtArrival(vehicle) ? "placement is outside the expected unloading area"
-                                : previous is null || !expected.AtDeparture(previous.Vehicle())
-                                    ? $"the previous placement ({previous?.X:R}, {previous?.Y:R}, {previous?.Z:R}) is outside the departure area"
-                                    : "no matching transport event was confirmed";
-                            throw new InvalidDataException($"{leg.Kind} {leg.Source} -> {leg.Target}: arrival was not confirmed at ({frame.X:R}, {frame.Y:R}, {frame.Z:R}); {reason}.");
+                            throw new InvalidDataException($"{leg.Kind} {leg.Source} -> {leg.Target}: arrival was not confirmed at ({frame.X:R}, {frame.Y:R}, {frame.Z:R}).");
                         }
                         arrivals.Add(new { kind = leg.Kind.ToString().ToLowerInvariant(), leg.Source, leg.Target, frame.Visit, frame.X, frame.Y, frame.Z });
                     }
@@ -299,7 +310,6 @@ internal static class RandomRouteAudit
                 }
                 speech.FinishBatch();
                 var nav = runtime.ProcessFrame(data, map, now).Navigation!;
-                if (usesTransport) store.ExpectFerry(runtime.ExpectedFerry);
                 signals.Process(data, map, nav, now);
                 guidance.Tick(data, now);
                 speech.FinishBatch();
@@ -342,6 +352,13 @@ internal static class RandomRouteAudit
             signals.Reset();
             binder.Reset();
         }
+    }
+
+    internal static RandomRouteInput FromFirstStation(RandomRouteInput input)
+    {
+        var frames=input.Frames.SkipWhile(frame=>frame.Signal is null).Select(frame=>frame with{Signal=null}).ToArray();
+        if(frames.Length==0)throw new InvalidDataException("No departure station frame in transport replay.");
+        return input with{Frames=frames};
     }
 
     private static object Witness(RouteReplayStep step) => new
@@ -387,14 +404,20 @@ internal static class RandomRouteAudit
                 continue;
             }
 
-            var line = step.Road is {} road
-                ? RoadReplayLine(step, map.Data!.GetRoadNavigation(road) ??
-                    throw new NavigationContractException($"Replay road {road.Uid:X16} has no navigation geometry."))
-                : step.Lane is {} lane ? new LanePolyline(lane.Points, lane.SegmentStarts) : null;
+            var roadNavigation=step.Road is {} road
+                ?map.Data!.GetRoadNavigation(road)??throw new NavigationContractException($"Replay road {road.Uid:X16} has no navigation geometry.")
+                :null;
+            var line=roadNavigation is not null?RoadReplayLine(step,roadNavigation)
+                :step.Lane is {} lane?new LanePolyline(lane.Points,lane.SegmentStarts):null;
             bool entering = visit + 1 < walk.Count && walk[visit + 1].Transport is not null;
             bool beforeEntry = visit + 2 < walk.Count && walk[visit + 2].Transport is not null;
+            // Sample the SDK node on the same road reference used for route progress.
+            // A lane offset at the end of a curve can fall outside that reference.
+            var entrance=beforeEntry&&roadNavigation is not null
+                ?new LanePolyline(roadNavigation.Direction(step.From==roadNavigation.Road.Node.Uid).Points):line;
             bool last = visit == walk.Count - 1;
-            var fractions = last || beforeEntry ? VisitFractions.Append(1 - Math.Min(.1, 1 / step.Meters)) : VisitFractions;
+            var fractions = beforeEntry ? VisitFractions.Append(1)
+                : last ? VisitFractions.Append(1 - Math.Min(.1, 1 / step.Meters)) : VisitFractions;
             if (entering)
             {
                 fractions = new[] { Math.Min(.2, 1 / Math.Max(1, step.Meters)) }.Concat(fractions).Append(1).Distinct().Order();
@@ -403,11 +426,12 @@ internal static class RandomRouteAudit
             foreach (double fraction in fractions)
             {
                 Vector3 position, direction;
-                if (line is not null)
+                var geometry=beforeEntry&&fraction==1?entrance:line;
+                if(geometry is not null)
                 {
-                    double station = line.Length * fraction;
-                    position = line.At(station);
-                    direction = line.Heading(station);
+                    double station=geometry.Length*fraction;
+                    position=geometry.At(station);
+                    direction=geometry.Heading(station);
                 }
                 else
                 {
@@ -416,8 +440,7 @@ internal static class RandomRouteAudit
                     var from = inbound ? map.Map.Nodes[step.From].Position : port.UnloadPosition;
                     var to = inbound ? port.Position : map.Map.Nodes[step.To].Position;
                     position = Vector3.Lerp(from, to, (float)fraction);
-                    direction = entering && fraction == 0 && port.Entrances.TryGetValue(step.From, out var entrance)
-                        ? entrance.Inward : to - from;
+                    direction = to - from;
                 }
                 double remaining = nodes[visit].DistanceToEndMeters
                     + (nodes[visit + 1].DistanceToEndMeters - nodes[visit].DistanceToEndMeters) * fraction;

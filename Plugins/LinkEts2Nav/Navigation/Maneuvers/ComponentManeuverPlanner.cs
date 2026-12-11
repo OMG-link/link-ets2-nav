@@ -12,7 +12,18 @@ public sealed class ComponentManeuverPlanner
     public IReadOnlyList<NavigationUnresolvedSpan> Unresolved {get;private set;}=[];
     internal IReadOnlyList<(int Visit,MapQueryIssue Issue)> VisitIssues { get; private set; }=[];
     internal IReadOnlyList<(int Visit,NavigationUnresolvedSpan Span)> VisitUnresolved { get; private set; }=[];
+    internal IReadOnlyList<RoutePlanningDiagnostic> VisitFailures { get; private set; }=[];
     internal IReadOnlyDictionary<int,ConfirmedSilentMerge> SilentMerges { get; private set; }=new Dictionary<int,ConfirmedSilentMerge>();
+
+    internal void ClearVisitResults()
+    {
+        Issues=[];
+        Unresolved=[];
+        VisitIssues=[];
+        VisitUnresolved=[];
+        VisitFailures=[];
+        SilentMerges=new Dictionary<int,ConfirmedSilentMerge>();
+    }
     public IReadOnlyDictionary<int,IReadOnlyList<NavigationManeuver>> Build(IReadOnlyList<RouteEdge> route,
         IReadOnlyList<RouteEdge> source,LaneNavigationPlan? selected=null,Func<ulong,MapQueryIssue>? missing=null,Func<int,bool>? excludeVisit=null,int startVisit=0)
         =>Build(route,source,selected,missing,excludeVisit,startVisit,null,RouteGeometry.Stations(route));
@@ -24,6 +35,7 @@ public sealed class ComponentManeuverPlanner
         var result=new Dictionary<int,IReadOnlyList<NavigationManeuver>>();var issues=new List<MapQueryIssue>();var unresolved=new List<NavigationUnresolvedSpan>();
         var visitIssues=new List<(int,MapQueryIssue)>();
         var visitUnresolved=new List<(int,NavigationUnresolvedSpan)>();
+        var failures=new List<RoutePlanningDiagnostic>();VisitFailures=failures;
         var silentMerges=new Dictionary<int,ConfirmedSilentMerge>();SilentMerges=silentMerges;
         var selections=(selected?.Sections??[]).ToDictionary(s=>s.SourceVisitIndex,s=>s.Path);
 #if DEBUG
@@ -48,6 +60,7 @@ public sealed class ComponentManeuverPlanner
                     var issue=new MapQueryFailure(MapQueryFailureKind.DefinitionUnavailable,"Multi-port component lacks native lane geometry; lane continuity is unavailable.")
                         {QueryAnchor=edge.Points.FirstOrDefault()};
                     issues.Add(issue);visitIssues.Add((i,issue));
+                    failures.Add(RoutePlanningDiagnostic.At(i,edge,issue.Reason));
                     var span=new NavigationUnresolvedSpan(referenceStarts[i],referenceStarts[i+1]);
                     unresolved.Add(span);visitUnresolved.Add((i,span));
                     if(stopAtMissing)break;
@@ -61,6 +74,11 @@ public sealed class ComponentManeuverPlanner
             if(projected.SilentMerge is {} silentMerge)silentMerges.Add(i,silentMerge);
             result[i]=projected.Actions;issues.AddRange(projected.Issues);unresolved.AddRange(projected.Unresolved);
             visitIssues.AddRange(projected.Issues.Select(issue=>(i,issue)));
+            foreach(var issue in projected.Issues.Where(issue=>issue is not MissingMapObjects))
+            {
+                var fork=new RoadForkDiagnostic(NativeLaneGraph.Prefab(edge)??edge.Id,edge.StartNodeUid,edge.EndNodeUid,issue.Reason);
+                failures.Add(RoutePlanningDiagnostic.At(i,edge,fork.Reason,fork));
+            }
             visitUnresolved.AddRange(projected.Unresolved.Select(span=>(i,span)));
             if(stopAtMissing&&projected.Unresolved.Count>0)break;
         }

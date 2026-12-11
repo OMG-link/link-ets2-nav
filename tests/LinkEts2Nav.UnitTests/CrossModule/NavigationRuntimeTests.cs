@@ -104,11 +104,12 @@ public sealed partial class NavigationRuntimeTests
     [Trait("Group", "CrossModule")]
     [Trait("Interface", "RouteManeuverPlanning")]
     [Theory]
-    [InlineData(1200)]
-    [InlineData(800)]
-    [InlineData(799)]
-    [InlineData(100)]
-    public void UnresolvedManeuverLogsItsCauseAndBlocksTheLaterDestination(float distance)
+    [InlineData(1200, false)]
+    [InlineData(800, false)]
+    [InlineData(799, false)]
+    [InlineData(100, false)]
+    [InlineData(800, true)]
+    public void UnresolvedManeuverLogsItsCauseAndBlocksTheLaterDestination(float distance,bool merge)
     {
         var map = new TruckLib.ScsMap.Map();
         var approach = Road.Add(map, new(0, 0, 0), new(0, 0, distance), default);
@@ -120,6 +121,11 @@ public sealed partial class NavigationRuntimeTests
              new(0, 0, distance+100), new(0, 0, distance+100)])
             { LaneConnections = lanes, NativeEntryTangent = Vector3.UnitZ, NativeExitTangent = Vector3.UnitZ };
         var side = main with { Id = "prefab:ABC:2:1", StartNodeUid = 42 };
+        if(merge) main=main with
+        {
+            Junction=new(2,2,1),
+            JoinPriority=new(null,[],[],null,"Merge scores are tied.")
+        };
         var nearby = new NearbyMapSnapshot(map, [], [], []) { PrefabPaths = [main, side] };
         var route = RouteSnapshot.Parse([new(approach.Node.Uid, distance+2100, 100),
             new(entry, 2100, 90), new(exit, 2000, 80), new(after.ForwardNode.Uid, 0, 0)], Now);
@@ -128,7 +134,12 @@ public sealed partial class NavigationRuntimeTests
         Assert.Null(first.LastSpoken);
         Assert.DoesNotContain(first.Upcoming,action=>action.Kind==ManeuverKind.Destination);
         Assert.Equal(distance, first.ConfirmedAheadMeters!.Value, 1);
-        Assert.Single(lines,l=>l.StartsWith("Route connection resolution failed"));
+        var failure=Assert.Single(lines,l=>l.StartsWith("Route connection resolution failed"));
+        Assert.Contains("object=ABC",failure);
+        Assert.Contains($"entrance={entry:X16}, outlet={exit:X16}",failure);
+        Assert.Contains(merge?"Merge scores are tied.":"Multi-port component lacks native lane geometry",failure);
+        if(merge)
+            Assert.Contains(lines,line=>line.StartsWith("Unresolved road fork: ABC")&&line.EndsWith("Merge scores are tied."));
         runtime.Process(Data(route, 1), nearby, Now);
         Assert.DoesNotContain(lines,l=>l.StartsWith("Navigation instruction: "));
         Assert.Single(lines,l=>l.StartsWith("Route connection resolution failed"));

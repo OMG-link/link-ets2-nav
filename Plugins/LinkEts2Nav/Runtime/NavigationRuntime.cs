@@ -78,7 +78,7 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
     private TruckLib.ScsMap.Map? map;
     private RoadPathSource? paths;
     private string? lastSpoken, signature;
-    private string? connectionFailureSignature;
+    private HashSet<string> reportedPlanningIssues = [];
     private DateTimeOffset reportedAt;
 
     public NavigationDiagnostic Process(GameDataSnapshot data, NearbyMapSnapshot nearby, DateTimeOffset now)
@@ -232,7 +232,10 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
                 if(common!=component.Count||common!=old.Count)changedActions=null;
                 else
                 {
-                    if(!Equals(evidence.Company(component[^1].EndNodeUid),oldEvidence!.Company(old[^1].EndNodeUid)))
+                    ulong terminal=component[^1].EndNodeUid;
+                    if(!Equals(evidence.Company(terminal),oldEvidence!.Company(old[^1].EndNodeUid))
+                        ||sdkRoute.ConfirmedGoalUid==terminal&&component.SourceNodeRanges[^1].End==sdkRoute.Nodes.Count-1
+                        &&!(previous.DestinationWait?.Keys??[]).SequenceEqual(NavigationDestination.PendingComponents(nearby,terminal)?.Keys??[]))
                         changedActions!.Add(component.Count-1);
                     if(changedActions!.Count==0&&ReferenceEquals(previous.Route,component))
                     {
@@ -336,9 +339,7 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
         var structure=StructureFor(reference);
         if(!ReferenceEquals(publishedStructure,structure))
         {
-            ReportConnectionFailure(structure.Route,structure.ConfirmedUntil,structure.Unresolved,structure.UnresolvedAlong);
-            foreach(var issue in structure.Forks)
-                log?.Invoke($"Unresolved road fork: {issue.Prefab}, entrance={issue.EntryNode:X16}, outlet={issue.ExitNode:X16}; {issue.Reason}");
+            ReportConnectionFailure(structure);
         }
         var referenceLanes=reference.Lanes;
         bool structuralUpdate=!ReferenceEquals(publishedStructure,structure)||planningSession!=data.SessionId||publishedGeneration!=stable.GeometryGeneration;
@@ -517,27 +518,15 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
         cameraCoordinateFrame = "unavoidable:" + unavoidableProgress.Frame;
     }
 
-    // Missing map tails are normal. A failure inside the already constructed
-    // continuous graph is different: retain the physical edge identities for replay diagnosis.
-    private void ReportConnectionFailure(IReadOnlyList<RouteEdge> route,double confirmedUntil,
-        bool unresolved,double unresolvedAlong)
+    private void ReportConnectionFailure(NavigationStructurePlan structure)
     {
-        double total=route.Sum(r=>RouteGeometry.Length(r));
-        string? failure=null;
-        if(unresolved||confirmedUntil<total-.01)
-        {
-            double at=unresolved?Math.Min(confirmedUntil,unresolvedAlong):confirmedUntil;
-            double offset=0;RouteEdge? edge=null;
-            foreach(var candidate in route)
-            {
-                double end=offset+RouteGeometry.Length(candidate);
-                if(end>at+.001){edge=candidate;break;}offset=end;
-            }
-            failure=$"{edge?.Id}:{edge?.StartNodeUid:X16}:{edge?.EndNodeUid:X16}:{unresolved}";
-            if(failure!=connectionFailureSignature)
-                log?.Invoke($"Route connection resolution failed inside the loaded continuous route: object={edge?.Id}, entrance={edge?.StartNodeUid:X16}, outlet={edge?.EndNodeUid:X16}, reason={(unresolved?"merge or fork structure unresolved":"native geometry or junction connection unresolved")}.");
-        }
-        connectionFailureSignature=failure;
+        var current = structure.Failures.Select(failure => failure.Message)
+            .Concat(structure.Forks.Select(fork => $"Unresolved road fork: {fork.Prefab}, entrance={fork.EntryNode:X16}, outlet={fork.ExitNode:X16}; {fork.Reason}"))
+            .ToHashSet(StringComparer.Ordinal);
+        if (structure.DestinationWait is {} wait) current.Add(wait.Reason);
+        foreach (string message in current)
+            if (!reportedPlanningIssues.Contains(message)) log?.Invoke(message);
+        reportedPlanningIssues = current;
     }
 
     public NavigationDiagnostic Suspend(string state, DateTimeOffset now)
@@ -681,7 +670,7 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
         citySignData=null;cityRoute=null;cityPlanVisit=-1;cityConfirmedUntilVisit=0;
         planningSession=null;speechResumeAlong=null;handedOffActions.Clear();eventPlanner.Reset();progress.Reset();narrowPlanner.Reset();cityPlanner.Reset();cityEntries.Reset();citySession=null;cityFrame=null;
         structures.Clear();publishedStructure=null;publishedGeneration=-1;mapIdentity=null;structureFirstNodeOrdinal=0;
-        connectionFailureSignature=null;
+        reportedPlanningIssues.Clear();
         map = null;
         paths?.Dispose();paths = null;
         lastSpoken = signature = null;

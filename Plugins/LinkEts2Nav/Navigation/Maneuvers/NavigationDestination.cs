@@ -1,5 +1,6 @@
 using LinkEts2Nav.Core;
 using LinkEts2Nav.Map;
+using TruckLib.ScsMap;
 
 namespace LinkEts2Nav.Runtime;
 
@@ -16,5 +17,27 @@ public static class NavigationDestination
         double remaining=terminalAlong-vehicleAlong;
         return new("destination:"+goal.ToString("X16"),ManeuverKind.Destination,remaining,path[^1].Id,path[^1].Id)
             {EndDistanceMeters=remaining};
+    }
+
+    internal static MissingMapObjects? PendingComponents(NearbyMapSnapshot nearby, ulong terminal)
+    {
+        var node = nearby.Map.Nodes.TryGetValue(terminal, out var raw) && raw is Node local
+            ? local : nearby.PublishedObjects?.Node(terminal);
+        if (node is null) return null;
+
+        var missing = new List<MapObjectKey>();
+        foreach (var reference in new[] { node.BackwardItem, node.ForwardItem }.OfType<IMapObject>()
+                     .DistinctBy(item => item.Uid).OrderBy(item => item.Uid))
+        {
+            ulong uid = reference.Uid;
+            if (nearby.Map.MapItems.ContainsKey(uid)) continue;
+            var published = nearby.PublishedObjects;
+            var known = reference as MapItem ?? published?.Item(uid);
+            if (known is Prefab || known is null && published?.KnowsItem(uid) != true)
+                missing.Add(new(MapObjectKind.Item, uid));
+        }
+        return missing.Count == 0 ? null : new(missing,
+            $"Destination map data pending: terminal={terminal:X16}, missing objects=[{string.Join(", ", missing.Select(key => $"{key.Uid:X16}"))}].")
+            { QueryAnchor = node.Position };
     }
 }

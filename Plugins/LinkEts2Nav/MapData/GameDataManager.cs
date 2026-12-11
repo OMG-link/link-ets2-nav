@@ -493,6 +493,11 @@ public sealed class GameDataManager:IDisposable
         loadedWindow=map;loadedSectors=sectors;return map;
     }
 
+    internal CompanyOwnershipScan ScanCompanyOwnership(CancellationToken token)
+        => CompanyOwnershipEvidence.Scan(this, token);
+
+    private readonly CompanyOwnershipEvidence companyOwnership = new();
+
     internal IReadOnlyList<LimitRegion> ReadLimitRegions(IEnumerable<SectorCoordinate> requested)
     {
         var sectors=OrderedSectors(requested);
@@ -512,6 +517,7 @@ public sealed class GameDataManager:IDisposable
         var map=new SupplementMap(Map.NativeBase,evidence,regionsOnly);
         try{map.Read(mapPath,resources,sectors);}finally{evidence.End();}
         if(evidence.Failures.Count>0)throw new MapSectorReadException(evidence.Failures);
+        if(!regionsOnly)companyOwnership.ObserveWindow(map.Ownership);
         return map;
     }
 
@@ -580,12 +586,19 @@ public sealed class GameDataManager:IDisposable
 
     private sealed class SupplementMap(NativeMap? basis,SectorReadEvidence evidence,bool regionsOnly):NativeMap
     {
+        private SectorCoordinate sector;
+        internal CompanyOwnershipEvidence Ownership { get; } = new();
         internal HashSet<ulong> DiscardedItems { get; } = [];
 
         protected override void OnSectorLoading(Sector sector,int current,int total)
-        {evidence.Begin(sector.Coordinate);base.OnSectorLoading(sector,current,total);}
+        {
+            this.sector=sector.Coordinate;
+            evidence.Begin(this.sector);
+            base.OnSectorLoading(sector,current,total);
+        }
         protected override bool PostProcessItem(MapItem item)
         {
+            if(!regionsOnly)Ownership.Record(item,sector);
             if(basis?.MapItems.ContainsKey(item.Uid)==true)return false;
             if(regionsOnly)return item is CityArea or TrafficArea;
             // TruckLib calls this after the entire native data payload is read.

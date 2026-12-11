@@ -1,12 +1,32 @@
 using System.Text;
+using LinkEts2Nav.Core;
 using LinkEts2Nav.Map;
 using TruckLib;
+using TruckLib.ScsMap;
 
 namespace LinkEts2Nav.UnitTests;
 
 [Trait("Group", "MapData")]
 public sealed class CompanyPlaceReaderTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CompaniesAndPrefabsObservedInDifferentWindowsStillValidateSerializedSectors(bool companyFirst)
+    {
+        var prefab=new Prefab{Uid=31};
+        var company=new Company{Uid=41,Prefab=prefab};
+        var left=new CompanyOwnershipEvidence();
+        var right=new CompanyOwnershipEvidence();
+        left.Record(company,new(-3,4));
+        right.Record(prefab,new(-2,4));
+        var known=new CompanyOwnershipEvidence();
+        known.ObserveWindow(companyFirst?left:right);
+        var error=Assert.Throws<NavigationContractException>(()=>known.ObserveWindow(companyFirst?right:left));
+        Assert.Contains($"Company {company.Uid:X16} in sector (-3, 4)",error.Message);
+        Assert.Contains($"prefab {prefab.Uid:X16} in sector (-2, 4)",error.Message);
+    }
+
     [Fact]
     public void AbsentAndUntranslatedDisplayNamesDoNotInventCompanyNames()
     {

@@ -121,6 +121,7 @@ public sealed class NavigationDestinationTests
         var road=TruckLib.ScsMap.Road.Add(map,Vector3.Zero,new(0,0,180),default);
         ulong terminal=road.ForwardNode.Uid;
         var prefab=new Prefab{Uid=81,Nodes=[road.ForwardNode]};
+        ((Node)road.ForwardNode).ForwardItem=prefab;
         var key=new MapObjectKey(MapObjectKind.Item,prefab.Uid);
         var retries=new ObservedMapRetries();
         var missing=new MissingMapObjects([key],"Terminal ownership is loading.");
@@ -135,7 +136,8 @@ public sealed class NavigationDestinationTests
         var sdk=RouteSnapshot.Parse([new(road.Node.Uid,180,30),new(terminal,0,0)],Now);
         var frame=new GameDataSnapshot(new(0,0,0,.5,0,180,true,false,1,Now),sdk,sdk.Availability,"s",true);
         var guidance=new GuidanceCoordinator();
-        using var runtime=new NavigationRuntime(guidance:guidance);
+        var logs=new List<string>();
+        using var runtime=new NavigationRuntime(guidance:guidance,log:logs.Add);
         retries.Owner.Adopt(initial,1);
         guidance.Observe(frame,Now,processJourney:false);
         runtime.ProcessFrame(frame,initial,Now);
@@ -144,6 +146,11 @@ public sealed class NavigationDestinationTests
         Assert.Empty(partial.Sequences);
         Assert.Equal(180,partial.NavigationResumeAlong!.Value,3);
         Assert.Equal(1,retries.Waits);
+        runtime.ProcessFrame(frame,initial,Now);
+        var wait=Assert.Single(logs,line=>line.StartsWith("Destination map data pending:"));
+        Assert.Contains($"terminal={terminal:X16}",wait);
+        Assert.Contains($"{prefab.Uid:X16}",wait);
+        Assert.DoesNotContain(logs,line=>line.StartsWith("Route connection resolution failed")||line.StartsWith("Unresolved road fork"));
 
         retries.Owner.Adopt(ready,2);
         runtime.ProcessFrame(frame,ready,Now);
@@ -156,6 +163,53 @@ public sealed class NavigationDestinationTests
         fullRuntime.ProcessFrame(frame,ready,Now);
         var full=Assert.Single(fresh.Timeline.Sources,plan=>plan.Source=="navigation");
         Assert.True(NavigationEventPlanner.Equivalent(Assert.Single(full.Sequences),Assert.Single(completed.Sequences)));
+    }
+
+    [Theory]
+    [InlineData("generic")]
+    [InlineData("named")]
+    [InlineData("unnamed")]
+    [InlineData("multiple")]
+    public void TerminalWaitsForBothPrefabsAndIgnoresTheirUnrelatedReferences(string example)
+    {
+        var terminal=new Node {Uid=20,Position=new(100,0,100)};
+        var unrelated=new Node {Uid=30};
+        var a=new Prefab {Uid=81,Nodes=[terminal,unrelated]};
+        var b=new Prefab {Uid=82,Nodes=[terminal]};
+        terminal.BackwardItem=a;
+        terminal.ForwardItem=b;
+        var bus=new BusStop {Uid=83};
+        a.SlaveItems.Add(bus);
+        CompanyPlace[] companies=example switch
+        {
+            "named"=>[new(91,a.Uid,"named","town","Depot")],
+            "unnamed"=>[new(91,a.Uid,"unnamed","town",null)],
+            "multiple"=>[new(91,a.Uid,"named","town","Depot"),new(92,b.Uid,"other","town","Other")],
+            _=>[]
+        };
+        var path=Path();
+        var planner=new NavigationStructurePlanner();
+        NavigationStructurePlan Build(Prefab[] loaded,NavigationStructurePlan? previous=null)
+        {
+            var map=new TruckLib.ScsMap.Map();
+            map.Nodes.Add(terminal.Uid,terminal);
+            foreach(var prefab in loaded)map.MapItems.Add(prefab.Uid,prefab);
+            var nearby=new NearbyMapSnapshot(map,[],[],[])
+                {PrefabPaths=[Road],Companies=new(companies,loaded),MissingConnection=_=>throw new InvalidOperationException()};
+            using var paths=new RoadPathSource(nearby);
+            return planner.Build(path,Route(),nearby,paths,null,path.SourceNodeIndices,previous:previous);
+        }
+        var empty=Build([]);
+        Assert.Equal([81ul,82ul],empty.DestinationWait!.Keys.Select(key=>key.Uid));
+        var partial=Build([a],empty);
+        Assert.Equal(82ul,Assert.Single(partial.DestinationWait!.Keys).Uid);
+        Assert.Empty(partial.Failures);
+        Assert.DoesNotContain(partial.Actions,action=>action.Kind==ManeuverKind.Destination);
+        var full=Build([a,b],partial);
+        Assert.Null(full.DestinationWait);
+        var action=Assert.Single(full.Actions);
+        Assert.Equal(example=="named"?"Depot":null,action.DestinationCompanyName);
+        Assert.Equal(Build([a,b]).Actions,full.Actions);
     }
 
     [Fact]

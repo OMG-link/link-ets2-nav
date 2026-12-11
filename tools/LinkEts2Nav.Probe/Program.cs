@@ -16,6 +16,8 @@ if (args.FirstOrDefault() == "audit-sign-associations")
     return SignAssociationAudit.Run(args[1..]);
 if (args.FirstOrDefault() == "audit-border-stations")
     return BorderStationAudit.Run(args[1..]);
+if (args.FirstOrDefault() == "audit-company-ownership")
+    return CompanyOwnershipAudit.Run(args[1..]);
 if (args.FirstOrDefault() == "audit-toll-stations")
     return TollStationAudit.Run(args[1..]);
 if (args.FirstOrDefault() == "audit-traffic-signals")
@@ -52,6 +54,7 @@ if (args.Length == 0 || args.Contains("--help"))
     Console.WriteLine("局部合流路径检查：audit-local-merge-paths --help");
     Console.WriteLine("标牌组件关联审计：audit-sign-associations --help");
     Console.WriteLine("道路导航数据审计：audit-road-navigation --help");
+    Console.WriteLine("公司归属区块审计：audit-company-ownership --help");
     Console.WriteLine("运输站点审计：audit-transport-stations --help");
     Console.WriteLine("--no-sign-cache 跳过现有标牌关联缓存，强制重建并写入新缓存。");
     Console.WriteLine("Reads local game archives only; does not start ETS2 or ETS2LA. Default mounts installed official archives, not the active profile. Explicit --archive order is highest priority first.");

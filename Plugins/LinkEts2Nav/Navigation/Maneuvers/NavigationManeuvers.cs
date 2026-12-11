@@ -98,6 +98,7 @@ public sealed class NavigationManeuverDetector
     public IReadOnlyList<NavigationUnresolvedSpan> UnresolvedSpans { get; private set; }=[];
     internal IReadOnlyList<(int Visit,NavigationManeuver Action)> VisitActions { get; private set; }=[];
     internal IReadOnlyList<(int Visit,NavigationUnresolvedSpan Span,bool Ordinary)> VisitUnresolved { get; private set; }=[];
+    internal IReadOnlyList<RoutePlanningDiagnostic> VisitFailures { get; private set; }=[];
     private const double TurnAngleDegrees = 45;
     private const double ForkAngleDegrees = 55;
     private const double MinimumForkSpreadDegrees = 5;
@@ -156,6 +157,7 @@ public sealed class NavigationManeuverDetector
         var result = new List<NavigationManeuver>();
         var visitActions=new List<(int,NavigationManeuver)>();VisitActions=visitActions;
         var visitUnresolved=new List<(int,NavigationUnresolvedSpan,bool)>();VisitUnresolved=visitUnresolved;
+        var failures=new List<RoutePlanningDiagnostic>();VisitFailures=failures;
         var noActions = new Dictionary<int, JunctionNoActionReason>();
         JunctionNoActions = noActions;
         var forkIssues=new List<RoadForkDiagnostic>();ForkDiagnostics=forkIssues;
@@ -163,10 +165,23 @@ public sealed class NavigationManeuverDetector
         ValidateRoundaboutRanges(route,ranges);
         var specials=specialRanges??[];
         bool InSpecialStructure(int visit)=>ranges.Any(r=>r.ContainsVisit(visit))||specials.Any(t=>t.ContainsVisit(visit));
+        Components.ClearVisitResults();
         if (!double.IsFinite(vehicleAlong) || vehicleAlong < 0 || route.Count == 0) return result;
-        if (route.Skip(startVisit).Any(r => !HasPassageGeometry(r))) return result;
+        for (int i = startVisit; i < route.Count; i++)
+            if (!HasPassageGeometry(route[i]))
+            {
+                failures.Add(RoutePlanningDiagnostic.At(i,route[i],"The loaded route passage has no usable native geometry."));
+                return result;
+            }
         for (int i = Math.Max(1,startVisit); i < route.Count; i++)
-            if (!Connected(route[i - 1], route[i])) return result;
+            if (!Connected(route[i - 1], route[i]))
+            {
+                var previous=route[i-1];
+                var next=route[i];
+                failures.Add(RoutePlanningDiagnostic.At(i,next,
+                    $"The loaded passages do not connect at the shared boundary: previous={previous.Id}, previous outlet={previous.EndNodeUid:X16}, next entrance={next.StartNodeUid:X16}."));
+                return result;
+            }
         referenceStarts??=RouteGeometry.Stations(route);
         Index(graph);
         int lastVisit=route.Count-1;
@@ -184,7 +199,11 @@ public sealed class NavigationManeuverDetector
         foreach(var issue in Components.Unresolved)
         {hasUnresolvedJoin=true;firstUnresolvedJoinAlong=Math.Min(firstUnresolvedJoinAlong,issue.StartMeters);unresolvedSpans.Add(issue);}
         visitUnresolved.AddRange(Components.VisitUnresolved.Select(item=>(item.Visit,item.Span,false)));
-        foreach(var issue in Components.Issues)forkIssues.Add(new("component",0,0,issue.Reason));
+        foreach(var failure in Components.VisitFailures)
+        {
+            failures.Add(failure);
+            if(failure.Fork is {} fork)forkIssues.Add(fork);
+        }
 
         if (route.Count == 1 && PrefabKey(route[0]) is null&&!InSpecialStructure(0))
         {
@@ -241,6 +260,8 @@ public sealed class NavigationManeuverDetector
                 double pendingAt=Math.Max(offset,merges.Select(merge=>merge.EndDistanceMeters).Max()??offset);
                 AddUnresolved(new(pendingAt,Math.Max(pendingAt,end))
                     {NeedsMapObjects=current.JunctionLaneDependency is MissingMapObjects});
+                if(current.JunctionLaneDependency is not MissingMapObjects)
+                    failures.Add(RoutePlanningDiagnostic.At(i,current,current.JunctionLaneDependency.Reason));
                 if(stopAtMissing){confirmedUntil=referenceStarts[^1];break;}
                 confirmedUntil=end;continue;
             }
@@ -284,17 +305,23 @@ public sealed class NavigationManeuverDetector
                     if ((prefabEnds.GetValueOrDefault((prefab, current.EndNodeUid)) ?? [])
                         .Any(e => e.StartNodeUid != current.StartNodeUid))
                     {
-                        var role = RoadJoinClassifier.Classify(current).Role;
+                        var decision = RoadJoinClassifier.Classify(current);
+                        var role = decision.Role;
                         if (role == RoadJoinRole.Entering || role == RoadJoinRole.Ambiguous
                             && (!HasNativePassage(current) || current.JoinPriorityDependency is not null))
-                        { hasUnresolvedJoin = true; firstUnresolvedJoinAlong = Math.Min(firstUnresolvedJoinAlong, offset); AddUnresolved(new(offset,end){NeedsMapObjects=current.JoinPriorityDependency is MissingMapObjects}); }
+                        {
+                            hasUnresolvedJoin = true; firstUnresolvedJoinAlong = Math.Min(firstUnresolvedJoinAlong, offset);
+                            if(current.JoinPriorityDependency is MissingMapObjects)AddUnresolved(new(offset,end){NeedsMapObjects=true});
+                            else ForkFailure(current,offset,end,current.JoinPriorityDependency?.Reason??decision.Reason
+                                ?? $"Converging passages could not establish the selected entrance's merge role ({role}).");
+                        }
                     }
                     noActions[i] = JunctionNoActionReason.AlreadyEntered;
                     confirmedUntil = end;  continue;
                 }
                 if (!connections.Any(g => g[0].EndNodeUid == current.EndNodeUid))
                 {
-                    forkIssues.Add(new(prefab, current.StartNodeUid, current.EndNodeUid, "The selected outlet is absent from the current native graph."));
+                    failures.Add(RoutePlanningDiagnostic.At(i,current,"The selected outlet is absent from the current native graph."));
                     AddUnresolved(new(offset,end));
                     return result;
                 }
@@ -340,7 +367,7 @@ public sealed class NavigationManeuverDetector
                         confirmedUntil=end;continue;
                     }
                     var merge = MergeDecision(current, prefab);
-                    if (merge.Ambiguous && HasNativePassage(current) && current.JoinPriorityDependency is null)
+                    if (merge.Failure is not null && HasNativePassage(current) && current.JoinPriorityDependency is null)
                     {
                         // A priority tie at a confluence does not create another
                         // route choice. All approach lanes reach this sole outlet.
@@ -366,11 +393,12 @@ public sealed class NavigationManeuverDetector
 
                         continue;
                     }
-                    if (merge.Ambiguous)
+                    if (merge.Failure is not null)
                     {
                         hasUnresolvedJoin=true;
                         firstUnresolvedJoinAlong=Math.Min(firstUnresolvedJoinAlong,offset);
-                        AddUnresolved(new(offset,end){NeedsMapObjects=current.JoinPriorityDependency is not null});
+                        if(current.JoinPriorityDependency is MissingMapObjects)AddUnresolved(new(offset,end){NeedsMapObjects=true});
+                        else ForkFailure(current,offset,end,current.JoinPriorityDependency?.Reason??merge.Failure);
                         if(stopAtMissing){confirmedUntil=referenceStarts[^1];break;}
                     }
                     if (merge.Kind is { } mergeKind)
@@ -382,7 +410,7 @@ public sealed class NavigationManeuverDetector
                             JunctionKind=rampJunction?NavigationJunctionKind.Ramp:NavigationJunctionKind.Ordinary,
                             HasSeparateApproachRoad = i > 0 && PrefabKey(route[i - 1]) is null });
                     }
-                    else if(!merge.Ambiguous&&anyJunction)
+                    else if(merge.Failure is null&&anyJunction)
                         AddAction(new($"prefab:{prefab}:{current.StartNodeUid:X16}:{current.EndNodeUid:X16}",ManeuverKind.Straight,
                             offset-vehicleAlong,i>0?route[i-1].Id:current.Id,i+1<route.Count?route[i+1].Id:current.Id)
                         {EntryDistanceMeters=offset-vehicleAlong,EndDistanceMeters=end-vehicleAlong,JunctionId="prefab:"+prefab,
@@ -414,8 +442,7 @@ public sealed class NavigationManeuverDetector
                     {
                         if (exits is null)
                         {
-                            forkIssues.Add(new(prefab, current.StartNodeUid, current.EndNodeUid, "The route has no verified native outlet direction."));
-                            AddUnresolved(new(offset,end));
+                            ForkFailure(current,offset,end,"The junction's native outlet directions cannot establish the selected fork.");
                             return result;
                         }
                         noActions[i] = JunctionNoActionReason.SoleForwardOutlet;
@@ -449,6 +476,10 @@ public sealed class NavigationManeuverDetector
                 if (!exits.Any(e => SameEdge(e, route[i + 1]))
                     || exits.Length >= 2 && exits.Any(e => !HasPassageGeometry(e) || !Connected(current, e)))
                 {
+                    var next=route[i+1];
+                    string reason=!exits.Any(e=>SameEdge(e,next))?"The selected road connection is absent from the loaded native outlets."
+                        :"A loaded road outlet has unusable geometry or does not connect at the junction.";
+                    failures.Add(RoutePlanningDiagnostic.At(i,next,reason));
                     AddUnresolved(new(end,referenceStarts[i+2]));
                     confirmedUntil=end;
                     return result;
@@ -463,7 +494,15 @@ public sealed class NavigationManeuverDetector
         {
             var issue=MissingJunctionDirection(edge);
             if(!stopAtMissing)throw issue;
-            forkIssues.Add(new(PrefabKey(edge)!,edge.StartNodeUid,edge.EndNodeUid,issue.Message));
+            failures.Add(RoutePlanningDiagnostic.At(visit,edge,issue.Message));
+            AddUnresolved(new(start,end));
+        }
+
+        void ForkFailure(RouteEdge edge,double start,double end,string reason)
+        {
+            var diagnostic=new RoadForkDiagnostic(PrefabKey(edge)!,edge.StartNodeUid,edge.EndNodeUid,reason);
+            forkIssues.Add(diagnostic);
+            failures.Add(RoutePlanningDiagnostic.At(visit,edge,diagnostic.Reason,diagnostic));
             AddUnresolved(new(start,end));
         }
 
@@ -610,21 +649,21 @@ public sealed class NavigationManeuverDetector
         _ => ManeuverKind.Straight
     };
 
-    private (ManeuverKind? Kind, bool Ambiguous) MergeDecision(RouteEdge selected, string prefab)
+    private (ManeuverKind? Kind, string? Failure) MergeDecision(RouteEdge selected, string prefab)
     {
         var alternatives = (prefabEnds.GetValueOrDefault((prefab, selected.EndNodeUid)) ?? [])
             .Where(e => e.StartNodeUid != selected.StartNodeUid).ToArray();
-        if (alternatives.Length == 0) return (null, false);
+        if (alternatives.Length == 0) return (null, null);
         var decision = RoadJoinClassifier.Classify(selected);
-        if (decision.Role == RoadJoinRole.Ambiguous) return (null, true);
-        if (decision.Role != RoadJoinRole.Entering) return (null, false);
+        if (decision.Role == RoadJoinRole.Ambiguous) return (null, decision.Reason??"Converging passages do not establish merge priority.");
+        if (decision.Role != RoadJoinRole.Entering) return (null, null);
         // Independent side lanes are not yet a required lane change. Their full
         // approach is handled only once a later merge or mandatory main-road exit
         // constraint proves that the added lane must be left.
-        if(RoadJoinTopology.IndependentEntries(selected.LaneConnections,selected.EndNodeUid).Count>0)return(null,false);
+        if(RoadJoinTopology.IndependentEntries(selected.LaneConnections,selected.EndNodeUid).Count>0)return(null,null);
         var main = alternatives.FirstOrDefault(e => e.StartNodeUid == decision.MainEntry);
         if (main is null || main.Points.Count < 4 || selected.Points.Count < 4
-            || NativeTangent(main, false) is not { } direction) return (null, true);
+            || NativeTangent(main, false) is not { } direction) return (null, "Merge priority is known, but the main or entering lane lacks usable geometry.");
         // Geometry only labels left/right after lane structure establishes a road merge.
         var delta = selected.Points[LastLanePoint(selected)] - main.Points[LastLanePoint(main)];
         double side = direction.X * delta.Z - direction.Y * delta.X;
@@ -633,8 +672,8 @@ public sealed class NavigationManeuverDetector
             delta = selected.Points[FirstLanePoint(selected)] - main.Points[FirstLanePoint(main)];
             side = direction.X * delta.Z - direction.Y * delta.X;
         }
-        if (Math.Abs(side) < .1) return (null, true);
-        return (side > 0 ? ManeuverKind.MergeLeft : ManeuverKind.MergeRight, false);
+        if (Math.Abs(side) < .1) return (null, "Merge priority is known, but the native lanes do not establish the side of the merge.");
+        return (side > 0 ? ManeuverKind.MergeLeft : ManeuverKind.MergeRight, null);
     }
 
     /// <summary>Junction rule: classify all turns, reversals and shallow directions together.

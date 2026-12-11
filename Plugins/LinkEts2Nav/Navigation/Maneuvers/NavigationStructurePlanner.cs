@@ -15,6 +15,8 @@ internal sealed record NavigationStructurePlan(IReadOnlyList<RouteEdge> Route,
     internal IReadOnlyList<int> RebuiltVisits { get; init; }=[];
     internal IReadOnlyDictionary<int,ConfirmedSilentMerge> SilentMerges { get; init; }=new Dictionary<int,ConfirmedSilentMerge>();
     internal IReadOnlyList<(int Visit,NavigationUnresolvedSpan Span,bool Ordinary)> VisitUnresolved { get; init; }=[];
+    internal IReadOnlyList<RoutePlanningDiagnostic> Failures { get; init; }=[];
+    internal MissingMapObjects? DestinationWait { get; init; }
     public IReadOnlyList<RoundaboutRouteRange> RoundaboutRanges {get;init;}=[];
     internal IReadOnlyList<SpecialStructurePassage> SpecialRanges { get; init; }=[];
     public AuxiliaryLaneIndex? Auxiliaries {get;init;}
@@ -73,9 +75,7 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
             }
         }
         var destination=route is RouteComponent confirmed?NavigationDestination.Find(sdkRoute,confirmed,starts[^1],0):null;
-        var ownershipIssue=destination is not null&&(nearby.Data is not null||nearby.MissingConnection is not null)
-            ?paths.DescribeMissingConnection(route[^1].EndNodeUid) as MissingMapObjects
-                ??CompanyPlaceIndex.PendingOwnership(nearby.Map,route[^1].EndNodeUid):null;
+        var ownershipIssue=destination is not null?NavigationDestination.PendingComponents(nearby,route[^1].EndNodeUid):null;
         var ranges=RoundaboutRoutePlanner.Build(route,nearby.RoadStructures,sourceNodeIndices,firstNodeOrdinal,
             uid=>nearby.Map.Nodes.TryGetValue(uid,out var node)&&node is TruckLib.ScsMap.Node?node.Position:null,
             firstChangedVisit,previous?.RoundaboutRanges,starts,recheckVisits,confirmedInternalGoal:destination is not null&&ownershipIssue is null);
@@ -166,8 +166,18 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
         foreach(var issue in detector.Components.Issues.Where(issue=>issue is not MissingMapObjects))paths.ReportMapIssue(issue);
         foreach(var (_,issue) in observedIssues.Where(item=>item.Issue is not MissingMapObjects))paths.ReportMapIssue(issue);
         upcoming=ActionPointConstraints.Apply(LaneContractionGuidance.Apply(upcoming,merges)).Where(BeforeWait).ToArray();
-        var issues=detector.ForkDiagnostics.Concat(merges.Where(m=>m.Kind==LaneMergeKind.Uncertain)
-            .Select(m=>new RoadForkDiagnostic($"prefab:{m.PrefabUid:X16}",m.EndingEntryNode??0,0,m.Reason))).Distinct().ToArray();
+        var mergeFailures=merges.Where(merge=>merge.Kind==LaneMergeKind.Uncertain&&merge.Origin?.MapIssue is not MissingMapObjects)
+            .Select(merge=>
+            {
+                int visit=merge.SourceVisitIndex;
+                var edge=route[visit];
+                var fork=new RoadForkDiagnostic($"prefab:{merge.PrefabUid:X16}",edge.StartNodeUid,edge.EndNodeUid,merge.Reason);
+                return RoutePlanningDiagnostic.At(visit,edge,fork.Reason,fork);
+            }).ToArray();
+        var issues=detector.ForkDiagnostics.Concat(mergeFailures.Select(failure=>failure.Fork!)).Distinct().ToArray();
+        var failures=(previous?.Failures.Where(failure=>failure.Visit<route.Count&&!Rebuilt(failure.Visit))??[])
+            .Concat(detector.VisitFailures).Concat(mergeFailures)
+            .Where(failure=>pendingAction.Span is null||failure.Visit<=pendingAction.Visit).Distinct().ToArray();
         if(pendingAction.Span is not null)
             visitUnresolved.RemoveAll(item=>item.Visit>pendingAction.Visit);
         var unresolved=visitUnresolved.Select(item=>item.Span).Distinct().OrderBy(span=>span.StartMeters).ToArray();
@@ -182,6 +192,7 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
             SpecialRanges=specials,Auxiliaries=auxiliaries,
             RebuiltVisits=Enumerable.Range(0,pendingAction.Span is null?route.Count:pendingAction.Visit+1).Where(Rebuilt).ToArray(),
             FirstPendingVisit=pendingAction.Span is null?null:pendingAction.Visit,VisitUnresolved=visitUnresolved,
+            Failures=failures,DestinationWait=ownershipIssue,
             SilentMerges=(previous?.SilentMerges.Where(item=>item.Key<route.Count&&!Rebuilt(item.Key))??[])
                 .Concat(detector.Components.SilentMerges)
                 .Where(item=>item.Value.Action.EndDistanceMeters<=limit).ToDictionary(),

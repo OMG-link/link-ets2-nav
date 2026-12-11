@@ -46,6 +46,21 @@ public sealed class LoadedConnectionDiagnosticTests
         Assert.Single(source.GetRouteComponents(Route(s.First.Node.Uid,s.First.ForwardNode.Uid)));
         Assert.Empty(log);Assert.Empty(source.MapIssues);
     }
+
+    [Fact]
+    public void SdkPassageWithInvalidGeometryReportsTheLoadedComponentAndBothNodes()
+    {
+        var map=new TruckLib.ScsMap.Map();
+        var edge=new RouteEdge("prefab:42:0:1",10,20,[]);
+        var log=new List<string>();
+        using var source=new RoadPathSource(map,[edge],log:log.Add,confirmInOrder:true);
+        var route=Route(10,20);
+        Assert.Empty(source.GetRouteComponents(route));
+        Assert.Empty(source.GetRouteComponents(route));
+        var failure=Assert.Single(log,line=>line.StartsWith("Route connection resolution failed"));
+        Assert.Contains("object=42, entrance=000000000000000A, outlet=0000000000000014",failure);
+        Assert.Contains("has invalid route geometry",failure);
+    }
     [Fact]
     public void VerifiedNativeSpanCannotReplaceAnUnmappedSdkNode()
     {

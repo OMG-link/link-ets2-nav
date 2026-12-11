@@ -384,7 +384,15 @@ public sealed class RoadPathSource:IDisposable
                     cachedStart=currentNodeIndex;i=currentNodeIndex;continue;
                 }
                 if(confirmInOrder)blockedAt=sdkStart;
-                if(laneIssue is not null)RecordMapIssue(laneIssue);
+                if(laneIssue is not null)
+                {
+                    RecordMapIssue(laneIssue);
+                    if(laneIssue is MapQueryFailure failure&&directed is not null&&reportedLoadedConnectionFailures.Add(key))
+                    {
+                        string component=NativeLaneGraph.Prefab(directed)??directed.Id;
+                        diagnosticLog?.Invoke($"Route connection resolution failed: object={component}, entrance={key.Item1:X16}, outlet={key.Item2:X16}, reason={failure.Reason}");
+                    }
+                }
                 else if(ambiguous.Contains(key))RecordMapIssue(new MapQueryFailure(MapQueryFailureKind.Ambiguous,
                     $"Conflicting loaded route connections: {key.Item1:X16}/{key.Item2:X16}"));
                 else ReportMissingPassage(key);
@@ -415,9 +423,11 @@ public sealed class RoadPathSource:IDisposable
             issue=null;
             if(!NavigationManeuverDetector.HasPassageGeometry(edge))
             {
+                var anchor=sourceMap.Nodes.TryGetValue(edge.StartNodeUid,out var raw)&&raw is Node node
+                    ? node.Position : (Vector3?)null;
                 issue=new MapQueryFailure(MapQueryFailureKind.DefinitionUnavailable,
                     $"SDK passage {edge.StartNodeUid:X16}/{edge.EndNodeUid:X16} has invalid route geometry.")
-                    {QueryAnchor=edge.EntryInterface};
+                    {QueryAnchor=anchor};
                 return false;
             }
             if(startChunk||reachableLanes.Count==0||edge.LanePaths.Count==0||edge.ReturnsToEntry
@@ -496,7 +506,11 @@ public sealed class RoadPathSource:IDisposable
     private void ReportLoadedFailure(Node from,Node to,MapQueryIssue first,MapQueryIssue second)
     {
         validateMissingPrefabPassage?.Invoke(from,to);
-        string message=$"Route connection resolution failed: loaded adjacent SDK nodes {from.Uid:X16} to {to.Uid:X16} have no verifiable driveable connection; start: {first.Reason}; end: {second.Reason}";
+        var shared=new[]{from.BackwardItem?.Uid,from.ForwardItem?.Uid}
+            .Intersect(new[]{to.BackwardItem?.Uid,to.ForwardItem?.Uid}).OfType<ulong>()
+            .Where(uid=>sourceMap.MapItems.GetValueOrDefault(uid) is Road or Prefab).ToArray();
+        string location=shared.Length==0?"":$"object={string.Join(", ",shared.Select(uid=>$"{uid:X16}"))}, ";
+        string message=$"Route connection resolution failed: {location}loaded adjacent SDK nodes {from.Uid:X16} to {to.Uid:X16} have no verifiable driveable connection; start: {first.Reason}; end: {second.Reason}";
         RecordMapIssue(new MapQueryFailure(MapQueryFailureKind.DefinitionUnavailable,message){QueryAnchor=from.Position});
         if(reportedLoadedConnectionFailures.Add((from.Uid,to.Uid)))diagnosticLog?.Invoke(message);
     }

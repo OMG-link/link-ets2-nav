@@ -132,6 +132,13 @@ internal static class Spoken
         private Toll() : base(Wording) { }
     }
 
+    internal sealed class BorderStation : FixedSpeechText
+    {
+        internal const string Wording = "到达边检站";
+        internal static BorderStation Instance { get; } = new();
+        private BorderStation() : base(Wording) { }
+    }
+
     internal sealed class DestinationNearby : FixedSpeechText
     {
         internal const string Wording = "到达目的地附近";

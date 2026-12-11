@@ -4,7 +4,7 @@ using LinkEts2Nav.Core.Guidance;
 
 namespace LinkEts2Nav.Core;
 
-public enum ManeuverKind { TurnLeft, TurnRight, KeepLeft, KeepRight, Straight, UTurn, MergeLeft, MergeRight, EnterRoundabout, ExitRoundabout, PassRoundaboutExit, ChooseLanes, Destination, BoardFerry, RearLeft, RearRight, Merge, ApproachTollGate }
+public enum ManeuverKind { TurnLeft, TurnRight, KeepLeft, KeepRight, Straight, UTurn, MergeLeft, MergeRight, EnterRoundabout, ExitRoundabout, PassRoundaboutExit, ChooseLanes, Destination, BoardFerry, RearLeft, RearRight, Merge, ApproachTollGate, ApproachBorderStation }
 
 public sealed record NavigationUnresolvedSpan(double StartMeters,double EndMeters)
 {
@@ -145,7 +145,7 @@ public sealed class NavigationManeuverDetector
         IReadOnlyList<RouteEdge> graph,out double confirmedUntil,out bool hasUnresolvedJoin,out double firstUnresolvedJoinAlong,
         LaneNavigationPlan? selectedLanes,IReadOnlyList<RoundaboutRouteRange>? roundaboutRanges,int startVisit,
         IReadOnlySet<int>? recheckVisits,IReadOnlyDictionary<int,ConfirmedSilentMerge>? previousMerges,IReadOnlyList<double>? referenceStarts,bool stopAtMissing=false,
-        IReadOnlyList<TollStationRouteRange>? tollRanges=null)
+        IReadOnlyList<SpecialStructurePassage>? specialRanges=null)
     {
         confirmedUntil = referenceStarts?[startVisit]??0;
         hasUnresolvedJoin = false;
@@ -161,8 +161,8 @@ public sealed class NavigationManeuverDetector
         var forkIssues=new List<RoadForkDiagnostic>();ForkDiagnostics=forkIssues;
         var ranges=roundaboutRanges??[];
         ValidateRoundaboutRanges(route,ranges);
-        var tolls=tollRanges??[];
-        bool InSpecialStructure(int visit)=>ranges.Any(r=>r.ContainsVisit(visit))||tolls.Any(t=>t.ContainsVisit(visit));
+        var specials=specialRanges??[];
+        bool InSpecialStructure(int visit)=>ranges.Any(r=>r.ContainsVisit(visit))||specials.Any(t=>t.ContainsVisit(visit));
         if (!double.IsFinite(vehicleAlong) || vehicleAlong < 0 || route.Count == 0) return result;
         if (route.Skip(startVisit).Any(r => !HasPassageGeometry(r))) return result;
         for (int i = Math.Max(1,startVisit); i < route.Count; i++)
@@ -173,7 +173,7 @@ public sealed class NavigationManeuverDetector
         if(stopAtMissing)
         {
             for(int i=startVisit;i<route.Count;i++)
-                if(tolls.Any(t=>t.AwaitingExit&&t.Range.StartVisitIndex==i)
+                if(specials.Any(t=>t.AwaitingExit&&t.Range.StartVisitIndex==i)
                     ||!InSpecialStructure(i)&&route[i].JunctionLaneDependency is not null
                     ||ranges.Any(range=>range.AwaitingExit&&range.StartVisitIndex==i))
                 {lastVisit=i;break;}
@@ -201,22 +201,22 @@ public sealed class NavigationManeuverDetector
                 confirmedUntil=referenceStarts[i+1];continue;
             }
             double offset=referenceStarts[i],end=referenceStarts[i+1];
-            if(tolls.FirstOrDefault(t=>t.Range.StartVisitIndex==i) is {} toll)
+            if(specials.FirstOrDefault(passage=>passage.Range.StartVisitIndex==i) is {} special)
             {
-                if(toll.Action is not {} action)
+                if(special.AwaitingExit)
                 {
-                    AddUnresolved(new(toll.Range.StartMeters,toll.Range.EndMeters){NeedsMapObjects=toll.Issue is MissingMapObjects});
+                    AddUnresolved(new(special.Range.StartMeters,special.Range.EndMeters){NeedsMapObjects=special.Issue is MissingMapObjects});
                     confirmedUntil=referenceStarts[^1];
                     break;
                 }
-                if(action.DistanceMeters>=vehicleAlong)
+                if(special.Action is {} action&&action.DistanceMeters>=vehicleAlong)
                     AddAction(action with
                     {
                         DistanceMeters=action.DistanceMeters-vehicleAlong,EntryDistanceMeters=action.EntryDistanceMeters-vehicleAlong,
                         EndDistanceMeters=action.EndDistanceMeters-vehicleAlong
                     });
-                confirmedUntil=toll.Range.EndMeters;
-                i=toll.Range.EndVisitIndexExclusive-1;
+                confirmedUntil=special.Range.EndMeters;
+                i=special.Range.EndVisitIndexExclusive-1;
                 continue;
             }
             if(current.JunctionLaneComponent is not null)current=ResolveJunctionLaneComponent(route,i);

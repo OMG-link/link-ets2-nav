@@ -211,6 +211,7 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
                             &&(AdjacentRoadType(component,common-1)!=AdjacentRoadType(old,common-1)
                                 ||AdjacentRoadType(component,common+1)!=AdjacentRoadType(old,common+1))
                         ||!evidence.For(component[common]).Same(oldEvidence!.For(old[common]))
+                        ||!evidence.SameBorder(component[common],oldEvidence!)
                         ||!evidence.SameToll(component[common],oldEvidence!))
                         changedActions.Add(common);
                     common++;
@@ -481,6 +482,7 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
             : new("当前连续路径内没有可确认的普通路口操作。", "No confirmed ordinary junction maneuver on the continuous path.");
         var actions = upcoming;
         var nextAction = actions.FirstOrDefault(NavigationEventPlanner.IsNavigationAction);
+        if (nextAction?.Kind == ManeuverKind.ApproachBorderStation) state = new(NavigationPrompts.BorderApproachText, "Approaching a border station.");
         if (nextAction?.Kind == ManeuverKind.ApproachTollGate) state = new(NavigationPrompts.TollApproachText, "Approaching a toll gate.");
         Report(state, nextAction, now);
         return new(state.Text, nextAction, lastSpoken) { DiagnosticState = state.Diagnostic, ReferenceLanes = referenceLanes, LaneMerges = merges, RoadForks=structure.Forks, Upcoming = actions, ConfirmedAheadMeters = progressFrame.ConfirmedAhead, DeferredUntilJunctionExit = defer };
@@ -603,7 +605,7 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
             double entry=along+(original.EntryDistanceMeters??original.DistanceMeters);
             int entryVisit=VisitAt(reference,entry);
             long ordinal=firstNodeOrdinal+route.SourceNodeIndices[entryVisit];
-            var action=TollStationRoutePlanner.BindPassage(original,passageIds,entryVisit) with{PlanningVisitOrdinal=ordinal};
+            var action=SpecialStructureRouteRanges.BindPassage(original,passageIds,entryVisit) with{PlanningVisitOrdinal=ordinal};
             double? Station(double? meters)=>meters is {} value?Math.Round(playerAlong+value,6):null;
             var evidence=action with
             {

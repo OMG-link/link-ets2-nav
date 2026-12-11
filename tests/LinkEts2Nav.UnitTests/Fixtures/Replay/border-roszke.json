@@ -1,0 +1,13 @@
+{
+  "focal": [36000, 20, 26100],
+  "passages": [
+    {"Owner":"4A12BCD83D46F27D","Start":"4A12BCF0D206A69C","End":"4A12BCF0CEC6AD13","EntrySlot":-1,"ExitSlot":-1},
+    {"Owner":"4A12BCD00EC64C7C","Start":"4A12BCF0CEC6AD13","End":"4A12BCE0BE86E435","EntrySlot":-1,"ExitSlot":-1},
+    {"Owner":"4A12BCD0BAC64C83","Start":"4A12BCE0BE86E435","End":"4BEC4EDCAE930002","EntrySlot":-1,"ExitSlot":-1},
+    {"Owner":"4BEC4EDCADD30001","Start":"4BEC4EDCAE930002","End":"4BEC4CA8DED30003","EntrySlot":0,"ExitSlot":0},
+    {"Owner":"4BEC4CA864D30001","Start":"4BEC4CA8DED30003","End":"4BEC4CA84B530002","EntrySlot":0,"ExitSlot":0},
+    {"Owner":"4BEC5044EE130001","Start":"4BEC4CA84B530002","End":"4BEC504499530002","EntrySlot":0,"ExitSlot":0},
+    {"Owner":"4A12BCD02C464C7D","Start":"4BEC504499530002","End":"4A12BCE00606E42E","EntrySlot":-1,"ExitSlot":-1},
+    {"Owner":"4A12BCD0D7C64C7F","Start":"4A12BCE00606E42E","End":"4A12BCE07D86E42D","EntrySlot":0,"ExitSlot":1}
+  ]
+}

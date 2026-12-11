@@ -150,12 +150,21 @@ public sealed class GameDataManager:IDisposable
         PrepareAssociationIndexes(token, null, rebuildSigns: !mismatch.Camera, rebuildCameras: mismatch.Camera);
     }
 
+    private IReadOnlySet<ulong>? borderStations;
+    internal IReadOnlySet<ulong> BorderStations => borderStations ?? BorderStationIndex.Empty;
+
+    internal BorderStationInventory ScanBorderStations(CancellationToken token)
+    {
+        Prepare(token);
+        return BorderStationIndex.Build(this,SignAssociationMap.Read(this,token,retainBorderSources:true).Native,token,audit:true);
+    }
+
     private ComponentAssociationIndex PrepareAssociationIndexes(CancellationToken token, Action<string>? report,
         bool rebuildSigns, bool rebuildCameras)
     {
         lock (preparation)
         {
-            if (!rebuildSigns && !rebuildCameras && signAssociations is not null && cameraAssociations is not null)
+            if (!rebuildSigns && !rebuildCameras && signAssociations is not null && cameraAssociations is not null && borderStations is not null)
                 return signAssociations;
             Prepare(token);
             report ??= message => System.Diagnostics.Trace.WriteLine(message);
@@ -166,12 +175,13 @@ public sealed class GameDataManager:IDisposable
             if (!rebuildCameras && existingCameras is null && ComponentAssociationIndex.TryOpen(signCacheDirectory, fingerprint, token, report,
                 version: CameraComponentAssociations.BuildVersion, camera: true) is { } storedCameras)
                 existingCameras = new(storedCameras);
+            var existingBorders=borderStations??BorderStationCache.TryOpen(signCacheDirectory,fingerprint,token,report);
             var input = new Lazy<SignAssociationMap>(() =>
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 var map = mount is null && !FileExists(mapPath) && !DirectoryExists(mapPath)
                     ? new SignAssociationMap(this, Map.NativeBase ?? new NativeMap())
-                    : SignAssociationMap.Read(this, token, retainCameraSources: existingCameras is null);
+                    : SignAssociationMap.Read(this, token, retainCameraSources: existingCameras is null,retainBorderSources:existingBorders is null);
                 report($"Association map read: {clock.Elapsed.TotalSeconds:F3}s.");
                 return map;
             });
@@ -188,6 +198,8 @@ public sealed class GameDataManager:IDisposable
                 signCacheDirectory, fingerprint, () => World.Cameras.Count == 0 ? [] :
                     CameraComponentAssociations.Build(this, input.Value, grid.Value, token, report),
                 token, report, version: CameraComponentAssociations.BuildVersion, camera: true, forceRebuild: true));
+            borderStations=existingBorders??BorderStationCache.Build(signCacheDirectory,fingerprint,token,report,
+                ()=>BorderStationIndex.Build(this,input.Value.Native,token).Inside);
             cameraAssociations = cameras;
             return signAssociations = signs;
         }

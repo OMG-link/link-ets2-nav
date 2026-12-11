@@ -69,7 +69,9 @@ public static class PrefabPathGeometry
         {
             ContinuationOverrides = continuityOverrides,
             Inputs = Ports(entryOrders, true),
-            Outputs = Ports(exitOrders, false)
+            Outputs = Ports(exitOrders, false),
+            PortHeightOffsets = Enumerable.Range(0,prefab.Nodes.Count).ToDictionary(
+                index=>prefab.Nodes[index].Uid,index=>placement.ControlHeightAdjustment(index,prefab.Nodes[index].Position))
         };
         var forks=PrefabForkTopology.Build(prefab,descriptor,placement,node=>entryOrders[node]);
         var laneSignals=PrefabForkTopology.LaneSignals(prefab,descriptor,placement,node=>entryOrders[node]);

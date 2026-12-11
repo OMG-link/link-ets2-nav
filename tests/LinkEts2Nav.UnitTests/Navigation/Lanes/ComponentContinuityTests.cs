@@ -466,6 +466,26 @@ public sealed partial class ComponentContinuityTests
         Assert.Equal(missing.Keys,Assert.IsType<MissingMapObjects>(outlet.Issue).Keys);
     }
 
+    [Theory]
+    [InlineData("toll")]
+    [InlineData("border")]
+    [InlineData("ring")]
+    public void OutletTracingStopsAtTheNearEndOfAnUpstreamSpecialRoad(string kind)
+    {
+        var (graph,side)=SeparateOutletWithoutUpstream();
+        var road=new RouteEdge("000000000000005A",9,10,[new(-100,0,0),Vector3.Zero]);
+        var rings=new Dictionary<ulong,RoundaboutStructure>();
+        if(kind=="ring")rings[90]=new("ring",[90],[],[],0,[]);
+        var structures=new LaneTraceStructures(new HashSet<ulong>(kind=="toll"?[90ul]:[]),
+            new HashSet<ulong>(kind=="border"?[90ul]:[]),rings,new Dictionary<ulong,IReadOnlyList<PendingRoundaboutBoundary>>());
+        var index=ComponentContinuityIndex.Build(new(graph.Edges.Append(road).ToArray(),[],structures),
+            _=>throw new InvalidOperationException("The upstream boundary already confirmed the outcome."));
+        var lane=Assert.Single(index.ForExit(side.Id)!.Lanes);
+        Assert.Equal(ComponentLaneFate.Continues,lane.Fate);
+        Assert.Equal(road.Id,lane.Terminal?.EdgeId);
+        Assert.Equal(ComponentBoundaryInterface.End,lane.Terminal?.Interface);
+    }
+
     [Trait("Group", "Lanes")]
     [Fact]
     public void OutletWithNoUsableUpstreamComponentRemainsUnresolved()

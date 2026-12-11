@@ -260,7 +260,10 @@ public sealed class MapWindowScanner
             var pendingRoundabouts=roundaboutIndex.PendingComponents;
             var builtRoadStructures=roundaboutIndex.RoadAnnotations;
             var builtGraph=new NativeLaneGraph(navigation.GetNavigationGraph(), nativeGeometries,
-                new(nextTollStations,data.BorderStations,builtRoadStructures,pendingRoundabouts));
+                new(nextTollStations,data.BorderStations,builtRoadStructures,pendingRoundabouts),
+                edge=>NativeLaneGraph.ComponentUid(edge) is ulong uid&&nextMap.MapItems.GetValueOrDefault(uid) is Road road
+                    ?LaneGeometry.RoadLanes(data,road,materialize:false).Where(lane=>lane.PlayerAllowed&&lane.Passage.StartNodeUid==edge.StartNodeUid)
+                        .Select(lane=>new RoadLaneTracePort(lane.EntrySlot,lane.Points[0],lane.Points[^1])).ToArray():null);
             var builtComponents=ComponentContinuityIndex.Build(builtGraph,need,cancellationToken:cancellationToken);
             typedIssues.AddRange(navigation.MapIssues);
             // Static index diagnostics are not load demands. Only a queried route

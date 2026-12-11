@@ -191,6 +191,31 @@ public sealed class ComponentReferenceRangeTests
         Assert.Null(resumed.FirstPendingVisit);
         Assert.Contains(resumed.Actions,action=>action.Kind==ManeuverKind.Destination);
     }
+
+    [Fact]
+    public void ASharedRoadNodeKeepsTheSlotWhenTheRoadLookShiftsItsCenter()
+    {
+        var initial=Initial();
+        var first=initial.Graph[2];
+        var second=new RouteEdge("road:shifted",40,45,[new(150,0,3),new(180,0,3)]);
+        var before=Ending()[0];
+        var shift=new Vector3(30,0,3);
+        var terminal=before with
+        {
+            StartNodeUid=45,Points=before.Points.Select(point=>point+shift).ToArray(),
+            LanePaths=before.LanePaths.Select(path=>path with{EntryNodeUid=45,Points=path.Points.Select(point=>point+shift).ToArray()}).ToArray()
+        };
+        static RoadLaneTracePort[] Ports(float start,float end,float lateral) =>
+            [new(0,new(start,0,lateral),new(end,0,lateral)),new(1,new(start,0,lateral+4),new(end,0,lateral+4))];
+        var structures=new LaneTraceStructures(new HashSet<ulong>{2},new HashSet<ulong>(),
+            new Dictionary<ulong,RoundaboutStructure>(),new Dictionary<ulong,IReadOnlyList<PendingRoundaboutBoundary>>());
+        var graph=new NativeLaneGraph(initial.Graph.Concat([second,terminal]).ToArray(),[],structures,
+            road=>road.Id==first.Id?Ports(100,150,0):road.Id==second.Id?Ports(150,180,3):null);
+        var lane=Assert.Single(ComponentContinuityIndex.Build(graph).ForEntry(initial.Side.Id)!.Lanes);
+        Assert.Equal(ComponentLaneFate.Continues,lane.Fate);
+        Assert.Equal(terminal.Id,lane.Terminal?.EdgeId);
+        Assert.Equal(80,lane.TerminalDistanceFromExitMeters);
+    }
 #if DEBUG
     [Fact]
     public void InvalidNativeReferenceFailsWhenFirstEncountered()

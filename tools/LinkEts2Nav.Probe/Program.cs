@@ -18,6 +18,8 @@ if (args.FirstOrDefault() == "audit-border-stations")
     return BorderStationAudit.Run(args[1..]);
 if (args.FirstOrDefault() == "audit-company-ownership")
     return CompanyOwnershipAudit.Run(args[1..]);
+if (args.FirstOrDefault() == "audit-native-lane-tracing")
+    return NativeLaneTracingAudit.Run(args[1..]);
 if (args.FirstOrDefault() == "audit-toll-stations")
     return TollStationAudit.Run(args[1..]);
 if (args.FirstOrDefault() == "audit-traffic-signals")

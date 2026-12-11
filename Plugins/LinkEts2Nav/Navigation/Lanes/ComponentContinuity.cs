@@ -31,6 +31,8 @@ public sealed record ComponentLaneOutcome(int EntryOrder,int ExitOrder,Component
     ComponentBoundary? SoftAction,ComponentTurn? Turn=null,MapQueryIssue? Issue=null)
 {
     public IReadOnlyList<int> CurveIndices {get;init;}=[];
+    internal int? NativeEntrySlot {get;init;}
+    internal int? NativeExitSlot {get;init;}
     public double MidpointDistanceFromExitMeters {get;init;}
     public double LifecycleDistanceFromExitMeters {get;init;}
     public double SoftActionDistanceFromExitMeters {get;init;}

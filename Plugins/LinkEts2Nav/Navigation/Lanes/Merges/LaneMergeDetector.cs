@@ -63,7 +63,7 @@ public sealed class LaneMergeDetector
             if(edge.LanePaths.FirstOrDefault() is {} local&&!models.ContainsKey(local.PrefabUid))
             {
                 if(origins is null){origins=new(through,missingConnection);OriginIndexBuildCount++;}
-                models.Add(local.PrefabUid,Build(through.InPrefab(edge),local.PrefabUid,origins));
+                models.Add(local.PrefabUid,Build(through.InPrefab(edge),local.PrefabUid,origins,through.TracePaths));
             }
             var localModels=edge.LanePaths.FirstOrDefault() is {} path?models[path.PrefabUid]:[];
             foreach(var m in localModels.Where(m=>edge.LanePaths.Any(p=>p.PrefabUid==m.Ending.PrefabUid
@@ -98,10 +98,11 @@ public sealed class LaneMergeDetector
     }
 
 
-    private static IReadOnlyList<Model> Build(IReadOnlyList<RouteEdge> prefabEdges,ulong prefab,LaneMergeOriginClassifier origins)
+    private static IReadOnlyList<Model> Build(IReadOnlyList<RouteEdge> prefabEdges,ulong prefab,LaneMergeOriginClassifier origins,
+        NativeLaneTracePaths tracePaths)
     {
         var lanes=prefabEdges
-            .SelectMany(edge=>edge.LanePaths.Where(path=>path.PrefabUid==prefab).Select(path=>(Edge:edge,Path:path)))
+            .SelectMany(edge=>tracePaths.For(edge).Where(path=>path.PrefabUid==prefab).Select(path=>(Edge:edge,Path:path)))
             .DistinctBy(lane=>(lane.Path.PrefabUid,lane.Path.EntryNodeUid,lane.Path.EntryLane,lane.Path.ExitNodeUid,lane.Path.ExitLane)).ToArray();
         var result=new List<Model>();
         var continuity=lanes.Select(lane=>lane.Path).Where(p=>p.NativeGeometry is not null).GroupBy(p=>p.PrefabUid)
@@ -120,7 +121,7 @@ public sealed class LaneMergeDetector
                 if(y.CurveStartPointIndices.Count==y.CurveIndices.Count)yi=y.CurveStartPointIndices[^common];
                 var xp=new LanePolyline(x.Points, x.SegmentStarts);var yp=new LanePolyline(y.Points, y.SegmentStarts);
                 double xa=xp.Along[xi],ya=yp.Along[yi];
-                var direction=NativeMergeContinuity.Read(x,y,common,continuity.GetValueOrDefault(x.PrefabUid),edge.LanePaths);
+                var direction=NativeMergeContinuity.Read(x,y,common,continuity.GetValueOrDefault(x.PrefabUid),tracePaths.For(edge));
                 if(direction is null)continue;
                 bool xEnds=direction.FirstEnds??true;
                 var ending=xEnds?x:y;var main=xEnds?y:x;int ei=xEnds?xi:yi,mi=xEnds?yi:xi;

@@ -76,9 +76,7 @@ public static class ComponentManeuverProjection
         {
             if(!outgoing && fact.Kind==ComponentContinuityKind.UnprioritizedMerge)
             {
-                var selectedEnd=selectedPath is null?fact.LifecycleEnd:fact.Lanes.Single(lane=>
-                    lane.EntryOrder==selectedPath.EntryOrder&&lane.ExitOrder==selectedPath.ExitOrder
-                    &&lane.CurveIndices.SequenceEqual(selectedPath.CurveIndices)).LifecycleEnd;
+                var selectedEnd=selectedPath is null?fact.LifecycleEnd:SelectedLane(fact,selectedPath)?.LifecycleEnd;
                 string mergeId=$"merge-without-main:{edge.Id}";
                 if(previousMerge is not null&&previousMerge.Boundary==selectedEnd
                     &&previousMerge.Action.Id==mergeId&&previousMerge.Action.DistanceMeters==referenceStarts[visit])
@@ -192,10 +190,15 @@ public static class ComponentManeuverProjection
         {
             if(selectedPath is null)
                 throw new ArgumentNullException(nameof(selectedPath),$"Component {fact.EdgeId} ({fact.Kind}) requires the selected lane to describe its turn.");
-            var lane=fact.Lanes.FirstOrDefault(l=>l.EntryOrder==selectedPath.EntryOrder&&l.ExitOrder==selectedPath.ExitOrder
-                &&(l.CurveIndices.Count==0||l.CurveIndices.SequenceEqual(selectedPath.CurveIndices)))
+            var lane=SelectedLane(fact,selectedPath)
                 ??throw new ArgumentException($"Component {fact.EdgeId} ({fact.Kind}) has no outcome for selected lane {selectedPath.EntryOrder}->{selectedPath.ExitOrder}.",nameof(selectedPath));
             return lane.Turn??throw new ArgumentException($"Component {fact.EdgeId} ({fact.Kind}) selected lane {selectedPath.EntryOrder}->{selectedPath.ExitOrder} has no turn result.",nameof(fact));
+        }
+        static ComponentLaneOutcome? SelectedLane(ComponentPassageContinuity fact,PrefabLanePath selected)
+        {
+            var candidates=fact.Lanes.Where(lane=>lane.EntryOrder==selected.EntryOrder&&lane.ExitOrder==selected.ExitOrder).ToArray();
+            return candidates.FirstOrDefault(lane=>lane.CurveIndices.Count==0||lane.CurveIndices.SequenceEqual(selected.CurveIndices))
+                ??(candidates.Length==1?candidates[0]:null);
         }
         void AddPassage(ComponentPassageContinuity fact,double end)
         {

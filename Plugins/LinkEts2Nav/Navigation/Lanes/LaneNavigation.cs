@@ -15,6 +15,8 @@ public sealed record PrefabLanePath(ulong PrefabUid,ulong EntryNodeUid,ulong Exi
     public NativeLaneGeometry? NativeGeometry {get;init;}
     internal NativeLaneSeamIndex? LaneSeams { get; init; }
     internal bool ReverseSeams { get; init; }
+    internal NativeLaneIdentityTrace? TraceIdentity { get; init; }
+    internal NativeLaneIdentityTrace? UpstreamSourceStop { get; init; }
     public IReadOnlyList<int> CurveStartPointIndices { get; init; } = [];
     [JsonIgnore]
     public SampledGeometry? Geometry => Points as SampledGeometry;

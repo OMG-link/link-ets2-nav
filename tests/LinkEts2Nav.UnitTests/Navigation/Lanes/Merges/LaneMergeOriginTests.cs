@@ -1,5 +1,6 @@
 using System.Numerics;
 using LinkEts2Nav.Core;
+using LinkEts2Nav.Map;
 namespace LinkEts2Nav.UnitTests;
 
 [Trait("Group", "Lanes")]
@@ -22,6 +23,38 @@ public sealed class LaneMergeOriginTests
         Assert.Equal(LaneMergeKind.Ramp,result.Kind);Assert.Equal(43UL,result.SourcePrefab);
         Assert.Equal(100UL,result.EndingEntrance);Assert.Equal(200UL,result.MainEntrance);
         Assert.Equal(130,result.BackwardMeters);Assert.Equal(2,result.Steps.Count);
+    }
+
+    [Theory]
+    [InlineData("toll")]
+    [InlineData("border")]
+    [InlineData("ring")]
+    [InlineData("pending")]
+    public void UpstreamOriginStopsOrWaitsBeforeEnteringTheNextStructure(string kind)
+    {
+        var ending=Lane(42,10,20,1,0);var main=Lane(42,10,20,0,0);
+        var road=Road(100) with{Id="000000000000005A"};
+        var missing=new MissingMapObjects([new(MapObjectKind.Item,91)],"undeclared adjacent prefab");
+        var rings=new Dictionary<ulong,RoundaboutStructure>();
+        if(kind=="ring")rings[90]=new("ring",[90],[],[],0,[]);
+        var pending=new Dictionary<ulong,IReadOnlyList<PendingRoundaboutBoundary>>();
+        if(kind=="pending")pending[90]=[new(30,missing)];
+        var structures=new LaneTraceStructures(new HashSet<ulong>(kind=="toll"?[90ul]:[]),
+            new HashSet<ulong>(kind=="border"?[90ul]:[]),rings,pending);
+        var graph=new NativeLaneGraph([Edge("prefab:42:0:1",ending,main),road],[],structures);
+        var result=new LaneMergeOriginClassifier(graph,_=>throw new InvalidOperationException("No upstream lookup is needed."))
+            .Classify(ending,20,main,20);
+        Assert.Equal(20,result.BackwardMeters);
+        if(kind=="pending")
+        {
+            Assert.Equal(LaneMergeKind.Uncertain,result.Kind);
+            Assert.Equal(missing.Keys,Assert.IsType<MissingMapObjects>(result.MapIssue).Keys);
+        }
+        else
+        {
+            Assert.Equal(LaneMergeKind.LaneReduction,result.Kind);
+            Assert.Null(result.MapIssue);
+        }
     }
 
     [Theory]

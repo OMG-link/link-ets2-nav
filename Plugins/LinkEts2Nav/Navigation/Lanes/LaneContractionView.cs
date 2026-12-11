@@ -87,7 +87,12 @@ public static class LaneContractionGuidance
     public static IReadOnlyList<NavigationManeuver> Apply(IReadOnlyList<NavigationManeuver> actions,IReadOnlyList<LaneMergeObservation> merges)
     {
         // Generic prefab entrance roles are not physical contraction positions.
-        var result=actions.Where(a=>!a.Id.StartsWith("merge:",StringComparison.Ordinal)).ToList();
+        return actions.Where(a=>!a.Id.StartsWith("merge:",StringComparison.Ordinal))
+            .Concat(CreateActions(merges)).OrderBy(m=>m.DistanceMeters).ToArray();
+    }
+
+    internal static IEnumerable<NavigationManeuver> CreateActions(IReadOnlyList<LaneMergeObservation> merges)
+    {
         // Entrance/exit navigation belongs exclusively to ComponentContinuity.
         // Only actual same-source lane reductions remain environment events.
         foreach(var merge in merges.Where(m=>m.Kind==LaneMergeKind.LaneReduction)
@@ -103,9 +108,8 @@ public static class LaneContractionGuidance
                 ?LaneInstructionFormatter.Selection(count,merge.SurvivingEntryOrders):null;
             action=action with{AnnouncementMode=NavigationAnnouncementMode.DistancePreview,
                 Instruction=selection is null?"车道合并，请注意观察":"车道合并，建议提前"+selection};
-            result.Add(action);
+            yield return action;
         }
-        return result.OrderBy(m=>m.DistanceMeters).ToArray();
     }
     // The real exit identifies this visit even when its cue was advanced or later clamped.
     // This tolerance only absorbs coordinate arithmetic rounding, never an approach-distance heuristic.

@@ -24,18 +24,12 @@ internal static class BorderStationRoutePlanner
                 passage=passage with {EndVisitIndexExclusive=next.EndVisitIndexExclusive,EndMeters=next.EndMeters};
             }
 
-            var entry=route[passage.StartVisitIndex];
-            var exit=route[passage.EndVisitIndexExclusive-1];
             int nodeIndex=SpecialStructureRouteRanges.EndNodeIndex(route,sourceNodeIndices,route.Count-1);
             bool closed=index+1<parts.Length||starts[^1]-passage.EndMeters>MergeGapMeters
                 ||SpecialStructureRouteRanges.HasConfirmedEnd(sdk,paths,nodeIndex,route[^1].EndNodeUid);
             bool startsInside=passage.EntryOrdinal==0;
-            var issue=!closed&&nodeIndex<sdk.Nodes.Count-1?paths.DescribeRouteBoundary(nodeIndex,route[^1].EndNodeUid):null;
-            var kind=ManeuverKind.ApproachBorderStation;
-            string id=$"border:{entry.StartNodeUid:X16}:visit:{passage.EntryOrdinal}";
-            var action=closed&&!startsInside?new NavigationManeuver(id,kind,passage.StartMeters,entry.Id,exit.Id)
-                {EntryDistanceMeters=passage.StartMeters,EndDistanceMeters=passage.EndMeters,JunctionId=id}:null;
-            result.Add(new(passage,action,issue,startsInside,closed));
+            result.Add(new(passage,ManeuverKind.ApproachBorderStation,startsInside,closed)
+                {MissingExit=!closed&&nodeIndex<sdk.Nodes.Count-1?(nodeIndex,route[^1].EndNodeUid):null});
         }
         return result.ToArray();
     }

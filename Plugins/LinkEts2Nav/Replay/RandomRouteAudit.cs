@@ -223,7 +223,8 @@ internal static class RandomRouteAudit
 
     internal static IEnumerable<(NavigationDiagnostic Navigation, bool HasStructure, RouteReplayFrame Frame)> Replay(
         RandomRouteInput input, NearbyMapSnapshot map, RouteJourneyEstimator estimator, double sdkScale, List<object> played,
-        List<SpeechUtterance> cues, List<object> arrivals, bool sampleStates, Action<RouteReplayFrame> observeFrame, CancellationToken token)
+        List<SpeechUtterance> cues, List<object> arrivals, bool sampleStates, Action<RouteReplayFrame> observeFrame, CancellationToken token,
+        Action<string>? navigationLog = null)
     {
         var nodes = input.Nodes;
         RouteReplayFrame? current = null;
@@ -253,7 +254,7 @@ internal static class RandomRouteAudit
             driving = Math.Max(0, driving);
             return new(driving, driving / SpeedMetersPerSecond + transportTime, null);
         };
-        var runtime = new NavigationRuntime(guidance: guidance);
+        var runtime = new NavigationRuntime(guidance: guidance,log:navigationLog);
         var signals = new TrafficLightReminderRuntime(guidance, new());
         var store = new GameSnapshotStore();
         if (map.Ferries is {} stations) store.SetTransportStations(stations);

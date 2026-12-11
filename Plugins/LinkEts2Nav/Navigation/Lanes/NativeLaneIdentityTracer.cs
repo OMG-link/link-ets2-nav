@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using LinkEts2Nav.Map;
 
 namespace LinkEts2Nav.Core;
@@ -31,7 +30,6 @@ internal sealed class NativeLaneIdentityTracer
     {
         prefabUid = geometry.PrefabUid;
         var continuity = LaneContinuity.Analyze(geometry);
-        AssertAnalyzed(continuity.MapIssue);
         curves = geometry.Curves.ToDictionary(curve => curve.Index);
         points = continuity.Points.ToDictionary(point => (point.Kind, point.SharedCurveIndex));
         inputs = geometry.Inputs.ToDictionary(port => (port.NodeUid, port.Slot));
@@ -46,33 +44,40 @@ internal sealed class NativeLaneIdentityTracer
     public NativeLaneIdentityTrace FromOutput(ulong node, int slot)
         => Trace(outputs, inputsByCurve, node, slot, reverse: true);
 
+    internal NativeLaneIdentityTrace UpstreamOfBirth(int sharedCurve,ulong node,int slot)
+        => Trace(inputsByCurve,Curve(sharedCurve,node,slot),node,slot,reverse:true);
+
     private NativeLaneIdentityTrace Trace(Dictionary<(ulong, int), NativeLanePort> starts,
         ILookup<int, NativeLanePort> ends, ulong node, int slot, bool reverse)
     {
-#if DEBUG
-        if (!starts.ContainsKey((node, slot)))
+        if (!starts.TryGetValue((node,slot),out var port))
             throw new NavigationContractException($"Prefab {prefabUid:X16}: no native {(reverse ? "output" : "input")} port at node {node:X16}, slot {slot}.");
-#endif
-        var current = curves[starts[(node, slot)].CurveIndex];
+        return Trace(ends,Curve(port.CurveIndex,node,slot),node,slot,reverse);
+    }
+
+    private NativeLaneIdentityTrace Trace(ILookup<int, NativeLanePort> ends,
+        NativeLaneCurve current,ulong node,int slot,bool reverse)
+    {
         var divergence = reverse ? LaneContinuityPointKind.Merge : LaneContinuityPointKind.Split;
         var convergence = reverse ? LaneContinuityPointKind.Split : LaneContinuityPointKind.Merge;
         var trace = new List<int>();
         var visited = new HashSet<int>();
         while (visited.Add(current.Index))
         {
+            AssertAnalyzed(current.MapIssue,node,slot);
             trace.Add(current.Index);
             var ports = ends[current.Index];
             if (ports.Any())
             {
                 if (ports.Skip(1).Any())
-                    throw new InvalidDataException($"Prefab {prefabUid:X16}: curve {current.Index} reaches multiple native ports.");
+                    throw new NavigationContractException($"Prefab {prefabUid:X16}, node {node:X16}, slot {slot}: curve {current.Index} reaches multiple native ports.");
                 return new(NativeLaneTraceEnd.Port, trace, Port: ports.First());
             }
 
             int next;
             if (points.TryGetValue((divergence, current.Index), out var fork))
             {
-                AssertAnalyzed(fork.MapIssue);
+                AssertAnalyzed(fork.MapIssue,node,slot);
                 var main = fork.Branches.FirstOrDefault(branch => branch.Role == LaneContinuityRole.Survivor);
                 if (main is null)
                     return new(NativeLaneTraceEnd.NoMainContinuation, trace, Point: fork);
@@ -86,24 +91,32 @@ internal sealed class NativeLaneIdentityTracer
                 next = links[0];
             }
 
+            var successor=Curve(next,node,slot);
+            if(!(reverse?successor.Next:successor.Previous).Contains(current.Index))
+                throw Contract(node,slot,$"native curves {current.Index} and {next} are not reciprocal.");
             if (points.TryGetValue((convergence, next), out var join))
             {
-                AssertAnalyzed(join.MapIssue);
-                var branch = join.Branches.First(candidate => candidate.CurveIndex == current.Index);
+                AssertAnalyzed(join.MapIssue,node,slot);
+                var branch = join.Branches.FirstOrDefault(candidate => candidate.CurveIndex == current.Index)
+                    ?? throw Contract(node,slot,$"native curve {current.Index} is absent from event {next}.");
                 if (branch.Role != LaneContinuityRole.Survivor)
                     return new(reverse ? NativeLaneTraceEnd.SplitBirth : NativeLaneTraceEnd.MergeDeath,
                         trace, Point: join, Branch: branch);
             }
-            current = curves[next];
+            current = successor;
         }
         return new(NativeLaneTraceEnd.Cycle, trace);
     }
 
-    // Remove this assertion when local analysis no longer returns issues.
-    [Conditional("DEBUG")]
-    private void AssertAnalyzed(MapQueryIssue? issue)
+    private NativeLaneCurve Curve(int index,ulong node,int slot)
+        =>curves.TryGetValue(index,out var curve)?curve:throw Contract(node,slot,$"native curve {index} is absent.");
+
+    private NavigationContractException Contract(ulong node,int slot,string reason)
+        =>new($"Prefab {prefabUid:X16}, node {node:X16}, slot {slot}: {reason} Reproduce with LinkEts2Nav.Probe audit-native-lane-tracing.");
+
+    private void AssertAnalyzed(MapQueryIssue? issue,ulong node,int slot)
     {
         if (issue is not null)
-            throw new NavigationContractException($"Prefab {prefabUid:X16}: {issue.Reason}");
+            throw Contract(node,slot,issue.Reason);
     }
 }

@@ -21,22 +21,12 @@ internal static class TollStationRoutePlanner
         foreach (var (_,range) in SpecialStructureRouteRanges.Find(route,sourceNodeIndices,firstNodeOrdinal,starts,Owner,(_,_)=>false))
         {
             int last=range.EndVisitIndexExclusive-1;
-            var entry=route[range.StartVisitIndex];
             var exit=route[last];
             int lastNode=SpecialStructureRouteRanges.EndNodeIndex(route,sourceNodeIndices,last);
             bool closed=range.EndVisitIndexExclusive<route.Count
                 || SpecialStructureRouteRanges.HasConfirmedEnd(sdkRoute,paths,lastNode,exit.EndNodeUid);
-            if (!closed)
-            {
-                var issue=lastNode<sdkRoute.Nodes.Count-1?paths.DescribeRouteBoundary(lastNode,exit.EndNodeUid):null;
-                ranges.Add(new(range,null,issue,Closed:false));
-                continue;
-            }
-            string id=$"toll:{entry.StartNodeUid:X16}:visit:{range.EntryOrdinal}";
-            ranges.Add(new(range,new(id,ManeuverKind.ApproachTollGate,range.StartMeters,entry.Id,exit.Id)
-            {
-                EntryDistanceMeters=range.StartMeters,EndDistanceMeters=range.EndMeters,JunctionId=id
-            },null));
+            ranges.Add(new(range,ManeuverKind.ApproachTollGate,Closed:closed)
+                {MissingExit=!closed&&lastNode<sdkRoute.Nodes.Count-1?(lastNode,exit.EndNodeUid):null});
         }
         return ranges;
     }

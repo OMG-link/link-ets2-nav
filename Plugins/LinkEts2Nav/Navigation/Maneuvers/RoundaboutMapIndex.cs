@@ -19,6 +19,8 @@ public sealed class RoundaboutMapIndex
     private readonly HashSet<SectorCoordinate> dirtyAttachments = [];
     private readonly Dictionary<ulong, MapQueryResult<NativeLaneSeam?>> attachments = [];
     public IReadOnlyList<MapQueryIssue> MapIssues {get;private set;}=[];
+    internal IReadOnlyDictionary<ulong,IReadOnlyList<PendingRoundaboutBoundary>> PendingComponents {get;private set;}
+        = new Dictionary<ulong,IReadOnlyList<PendingRoundaboutBoundary>>();
     public IReadOnlyDictionary<SectorCoordinate, IReadOnlySet<ulong>> UnresolvedBoundaryNodes =>
         waitingBoundaries.ToDictionary(p => p.Key, p => (IReadOnlySet<ulong>)p.Value.Select(d=>d.NodeUid).ToHashSet());
     private readonly Dictionary<ulong, (SectorCoordinate Sector, RoundaboutCurve[] Curves, RoundaboutCurveKey[] Entrances,string Access)> prefabs = [];
@@ -131,8 +133,6 @@ public sealed class RoundaboutMapIndex
             {
                 built.Remove(pending.Key);
                 dirtyAttachments.Add(pending.Key);
-                pending.Value.RemoveWhere(d=>added.Contains(d.NodeUid));
-                if (pending.Value.Count == 0) waitingBoundaries.Remove(pending.Key);
             }
     }
 
@@ -143,6 +143,7 @@ public sealed class RoundaboutMapIndex
     internal void BuildNewSectors(IEnumerable<SectorCoordinate> sectors, CancellationToken token,
         Func<ulong,MapQueryIssue>? missingConnection, NativeLaneSeamIndex? seams)
     {
+        var oldPending=PendingComponents.Values.SelectMany(value=>value).Select(p=>p.NodeUid).ToHashSet();
         if (seams is not null)
             foreach (ulong node in curves.Values.Where(curve => curve.ExitNode != 0 && curve.PrefabUid.HasValue)
                 .Select(curve => curve.ExitNode).Distinct().Where(seams.HasNode))
@@ -153,6 +154,13 @@ public sealed class RoundaboutMapIndex
                     attachments[node] = result;
                     if (result.IsSuccess && prior.Issue is not null) AttachmentsAdded([node]);
                 }
+            }
+        foreach(var (sector,dependencies) in waitingBoundaries)
+            if(dependencies.Any(dependency=>oldPending.Contains(dependency.NodeUid)
+                && Resolve(dependency.NodeUid) is not MissingMapObjects))
+            {
+                built.Remove(sector);
+                dirtyAttachments.Add(sector);
             }
         // A completed attachment can dirty an older search cell outside the new
         // active window. Its native curves are already retained by this index.
@@ -218,10 +226,28 @@ public sealed class RoundaboutMapIndex
             built.Add(sector);
             dirtyAttachments.Remove(sector);
         }
-        MapIssues=waitingBoundaries.Values.SelectMany(nodes=>nodes).Distinct()
-            .Select(p=>(attachments.GetValueOrDefault(p.NodeUid).Issue ?? missingConnection?.Invoke(p.NodeUid)
+        var boundaryIssues = waitingBoundaries.Values.SelectMany(nodes=>nodes)
+            .DistinctBy(p=>(p.Entrance,p.NodeUid))
+            .Select(p=>(Boundary:p, Issue:(Resolve(p.NodeUid)
                 ??new MapQueryFailure(MapQueryFailureKind.UnresolvedReference,$"Roundabout search interface {p.NodeUid:X16} has an unresolved external attachment and lacks evidence from its owning sector"))
-                with{QueryAnchor=p.QueryAnchor})
+                with{QueryAnchor=p.QueryAnchor}))
             .ToArray();
+        MapIssues=boundaryIssues.Select(item=>item.Issue).ToArray();
+        var members=RoadAnnotations.Keys.ToHashSet();
+        var pending=boundaryIssues.Where(item=>item.Issue is MissingMapObjects)
+            .SelectMany(item=>item.Boundary.Owners.Select(owner=>(Owner:owner,
+                Boundary:new PendingRoundaboutBoundary(item.Boundary.NodeUid,(MissingMapObjects)item.Issue))));
+        // A road at an unpublished joint may have no loaded prefab entrance
+        // from which the roundabout search could reach it.
+        var roadBoundaries=graph.Values.Where(curve=>curve.PrefabUid is null&&curve.Next.Count==0&&curve.ExitNode!=0
+            &&!members.Contains(curve.Key.ItemUid))
+            .Select(curve=>(Curve:curve,Issue:Resolve(curve.ExitNode))).Where(item=>item.Issue is MissingMapObjects)
+            .Select(item=>(Owner:item.Curve.Key.ItemUid,
+                Boundary:new PendingRoundaboutBoundary(item.Curve.ExitNode,(MissingMapObjects)item.Issue!)));
+        PendingComponents=pending.Concat(roadBoundaries).Where(item=>!members.Contains(item.Owner))
+            .GroupBy(item=>item.Owner).ToDictionary(g=>g.Key,g=>(IReadOnlyList<PendingRoundaboutBoundary>)
+                g.Select(item=>item.Boundary).DistinctBy(boundary=>boundary.NodeUid).OrderBy(boundary=>boundary.NodeUid).ToArray());
+
+        MapQueryIssue? Resolve(ulong node)=>attachments.GetValueOrDefault(node).Issue??missingConnection?.Invoke(node);
     }
 }

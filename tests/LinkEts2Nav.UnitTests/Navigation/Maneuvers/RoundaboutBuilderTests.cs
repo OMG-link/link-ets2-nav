@@ -242,12 +242,16 @@ public sealed class RoundaboutBuilderTests
         Assert.Equal(2, index.BuiltSectorCount);
         Assert.Contains(20UL, index.UnresolvedBoundaryNodes[sectors[0]]);
         Assert.Equal(left.Position,Assert.Single(index.MapIssues).QueryAnchor);
+        var pending=Assert.Single(index.PendingComponents[1]);
+        Assert.Equal(20ul,pending.NodeUid);
+        Assert.Equal(new MapObjectKey(MapObjectKind.Item,10),Assert.Single(pending.Issue.Keys));
         index.AddPrefab(new Prefab { Uid = 2, Nodes = [right, left] }, Half(right, left, 0, MathF.PI));
         Assert.Equal(1, index.BuiltSectorCount);
         // The old search cell need not still belong to the current active window.
         index.BuildNewSectors([sectors[1]], TestContext.Current.CancellationToken);
         Assert.Single(index.Structures);
         Assert.Empty(index.UnresolvedBoundaryNodes);
+        Assert.Empty(index.PendingComponents);
         Assert.Equal(2, index.BuiltSectorCount);
     }
 

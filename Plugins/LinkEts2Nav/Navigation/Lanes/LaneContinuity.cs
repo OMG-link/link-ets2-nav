@@ -22,6 +22,7 @@ public sealed record NativeLaneGeometry(ulong PrefabUid,IReadOnlyList<NativeLane
     public IReadOnlyList<int> OutputCurveIndices {get;init;}=[];
     internal IReadOnlyList<NativeLanePort> Inputs { get; init; } = [];
     internal IReadOnlyList<NativeLanePort> Outputs { get; init; } = [];
+    internal IReadOnlyDictionary<ulong,float> PortHeightOffsets { get; init; } = new Dictionary<ulong,float>();
     internal IReadOnlyList<NativeContinuationOverride> ContinuationOverrides {get;init;}=[];
 }
 internal sealed record NativeLanePort(ulong NodeUid, int Slot, int Order, int CurveIndex);

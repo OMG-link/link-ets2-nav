@@ -13,10 +13,10 @@ internal sealed class SignAssociationMap(GameDataManager data, NativeMap map)
 {
     internal NativeMap Native => map;
 
-    internal static SignAssociationMap Read(GameDataManager data, CancellationToken token, bool retainCameraSources = false)
+    internal static SignAssociationMap Read(GameDataManager data, CancellationToken token, bool retainCameraSources = false, bool retainBorderSources = false)
     {
         using var evidence = new SectorReadEvidence();
-        var map = new InputMap(evidence, token, model => retainCameraSources && CameraSource.HasLocators(data, model));
+        var map = new InputMap(evidence, token, model => retainCameraSources && CameraSource.HasLocators(data, model), retainBorderSources);
         var files = data.SequentialMapReads();
         if (!files.FileExists(data.MapPath) && !files.DirectoryExists(data.MapPath))
             throw new FileNotFoundException($"The mounted map {data.MapPath} is missing.", data.MapPath);
@@ -126,7 +126,7 @@ internal sealed class SignAssociationMap(GameDataManager data, NativeMap map)
             throw new NavigationContractException($"Sign association input {item.Uid:X16} needs physical node {node?.Uid:X16}.");
     }
 
-    private sealed class InputMap(SectorReadEvidence evidence, CancellationToken token, Func<Model, bool> keepCamera) : NativeMap
+    private sealed class InputMap(SectorReadEvidence evidence, CancellationToken token, Func<Model, bool> keepCamera, bool keepGates) : NativeMap
     {
         protected override void OnSectorLoading(Sector sector, int index, int total)
         {
@@ -150,11 +150,11 @@ internal sealed class SignAssociationMap(GameDataManager data, NativeMap map)
                     prefab.VegetationSpheres = null;
                     return true;
                 case Compound compound:
-                    return LoadedMapItems.RetainSupplementSources(compound, keepCamera);
+                    return LoadedMapItems.RetainSupplementSources(compound, keepCamera, keepGates);
                 case Model { ModelHookups: true } model:
                     return keepCamera(model);
                 default:
-                    return item is Sign;
+                    return item is Sign || keepGates && item is Gate;
             }
         }
     }

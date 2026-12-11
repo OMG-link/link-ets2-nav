@@ -1,4 +1,4 @@
-﻿using System.Numerics;
+using System.Numerics;
 using LinkEts2Nav.Core;
 using LinkEts2Nav.Core.Guidance;
 using LinkEts2Nav.Map;
@@ -10,8 +10,10 @@ namespace LinkEts2Nav.UnitTests;
 [Trait("Group", "CrossModule")]
 public sealed class TollStationPublicationTests
 {
-    [Fact]
-    public void AStationPublishedInTwoWindowsEntersOnceAndMatchesTheCompleteWindow()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AStationPublishedInTwoWindowsEntersOnceAndMatchesTheCompleteWindow(bool border)
     {
         var now=DateTimeOffset.UnixEpoch.AddDays(1);
         var map=new TruckLib.ScsMap.Map();
@@ -23,15 +25,22 @@ public sealed class TollStationPublicationTests
         var sdk=RouteSnapshot.Parse([new(approach.Node.Uid,1350,80),new(approach.ForwardNode.Uid,550,38),
             new(seam,450,30),new(onward.Node.Uid,350,22),new(onward.ForwardNode.Uid,0,0)],now);
         var stable=NavigationRouteState.Empty.Accept(sdk);
+        var kind=border?ManeuverKind.ApproachBorderStation:ManeuverKind.ApproachTollGate;
+        var wording=border?NavigationPrompts.BorderApproachText:NavigationPrompts.TollApproachText;
+        var stationText=NavigationPrompts.Action(kind);
         var retries=new ObservedMapRetries();
         var waiting=new NearbyMapSnapshot(map,[],[],[])
         {
-            PrefabPaths=[first],TollStations=new HashSet<ulong>{firstPrefab},Retries=retries,
+            PrefabPaths=[first],Retries=retries,
+            TollStations=border?BorderStationIndex.Empty:new HashSet<ulong>{firstPrefab},
+            BorderStations=border?new HashSet<ulong>{firstPrefab}:BorderStationIndex.Empty,
             MissingConnection=_=>new MissingMapObjects([new(MapObjectKind.Item,secondPrefab)],"The next station prefab is loading.")
         };
         var ready=waiting with
         {
-            PrefabPaths=[first,second],TollStations=new HashSet<ulong>{firstPrefab,secondPrefab},MissingConnection=null
+            PrefabPaths=[first,second],MissingConnection=null,
+            TollStations=border?BorderStationIndex.Empty:new HashSet<ulong>{firstPrefab,secondPrefab},
+            BorderStations=border?new HashSet<ulong>{firstPrefab,secondPrefab}:BorderStationIndex.Empty
         };
         var guidance=new GuidanceCoordinator();
         var baseline=new GuidanceCoordinator();
@@ -51,8 +60,8 @@ public sealed class TollStationPublicationTests
 
         retries.Owner.Adopt(waiting,1);
         Frame(runtime,guidance,waiting,100,0);
-        Assert.Empty(guidance.Diagnostic.Actions.Where(action=>action.Action.Kind==ManeuverKind.ApproachTollGate));
-        Assert.DoesNotContain(queued,cue=>cue.Text.Contains("收费站"));
+        Assert.Empty(guidance.Diagnostic.Actions.Where(action=>action.Action.Kind==kind));
+        Assert.DoesNotContain(queued,cue=>cue.Text.Contains(stationText));
 
         // Publish the lookup key and the geometry in the same window.
         var readyMap=new TruckLib.ScsMap.Map();
@@ -63,15 +72,15 @@ public sealed class TollStationPublicationTests
         retries.Owner.Adopt(ready,2);
         Frame(runtime,guidance,ready,100,1);
         Frame(fresh,baseline,ready with{Retries=null},100,1);
-        var actual=Assert.Single(guidance.Diagnostic.Actions.Where(action=>action.Action.Kind==ManeuverKind.ApproachTollGate)).Action;
-        var expected=Assert.Single(baseline.Diagnostic.Actions.Where(action=>action.Action.Kind==ManeuverKind.ApproachTollGate)).Action;
+        var actual=Assert.Single(guidance.Diagnostic.Actions.Where(action=>action.Action.Kind==kind)).Action;
+        var expected=Assert.Single(baseline.Diagnostic.Actions.Where(action=>action.Action.Kind==kind)).Action;
         Assert.Equal(expected,actual);
         Assert.Equal(800,actual.ActionAlong,3);
         Assert.Equal(1000,actual.ExitAlong!.Value,3);
         foreach(var (x,time) in new[]{(290,2),(590,3),(780,4),(805,5),(895,6),(905,7),(980,8),(1002,9)})
             Frame(runtime,guidance,ready,x,time);
-        var entry=Assert.Single(queued,cue=>cue.Text==NavigationPrompts.TollApproachText);
-        Assert.StartsWith("toll:passage:",entry.EventId);
-        Assert.Contains(queued,cue=>cue.Text.Contains("米后")&&cue.Text.Contains("收费站"));
+        var entry=Assert.Single(queued,cue=>cue.Text==wording);
+        Assert.StartsWith(border?"border:passage:":"toll:passage:",entry.EventId);
+        Assert.Contains(queued,cue=>cue.Text.Contains("米后")&&cue.Text.Contains(stationText));
     }
 }

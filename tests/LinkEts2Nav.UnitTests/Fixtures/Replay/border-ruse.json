@@ -1,0 +1,198 @@
+{
+  "passages": [
+    {
+      "Owner": "6008522E5C930001",
+      "Start": "6008522D69130002",
+      "End": "310BDE147FD30002",
+      "EntrySlot": 0,
+      "ExitSlot": 1
+    },
+    {
+      "Owner": "310BDE1479930001",
+      "Start": "310BDE147FD30002",
+      "End": "2D11E8506E130003",
+      "EntrySlot": 1,
+      "ExitSlot": 0
+    },
+    {
+      "Owner": "2C73BAA805530132",
+      "Start": "2D11E8506E130003",
+      "End": "2C73BAA8655302D8",
+      "EntrySlot": 0,
+      "ExitSlot": 0
+    },
+    {
+      "Owner": "2C73BAA8D6930131",
+      "Start": "2C73BAA8655302D8",
+      "End": "2C73BAA8CF9302D7",
+      "EntrySlot": -1,
+      "ExitSlot": -1
+    },
+    {
+      "Owner": "2C73BAA8F2530130",
+      "Start": "2C73BAA8CF9302D7",
+      "End": "2C73BAA88A9302D3",
+      "EntrySlot": 0,
+      "ExitSlot": 0
+    },
+    {
+      "Owner": "2C73BAA8A153012D",
+      "Start": "2C73BAA88A9302D3",
+      "End": "311A8320E6D30000",
+      "EntrySlot": -1,
+      "ExitSlot": -1
+    },
+    {
+      "Owner": "311A83203A130001",
+      "Start": "311A8320E6D30000",
+      "End": "2C73BAA897D302D4",
+      "EntrySlot": -1,
+      "ExitSlot": -1
+    },
+    {
+      "Owner": "2C73BAA83C93012E",
+      "Start": "2C73BAA897D302D4",
+      "End": "2C73BAA8685302D0",
+      "EntrySlot": 0,
+      "ExitSlot": 0
+    },
+    {
+      "Owner": "2C73BAA86093012B",
+      "Start": "2C73BAA8685302D0",
+      "End": "2C73BAA82B5302D1",
+      "EntrySlot": -1,
+      "ExitSlot": -1
+    },
+    {
+      "Owner": "2C73BAA83353012C",
+      "Start": "2C73BAA82B5302D1",
+      "End": "2C73BAA8A05302D2",
+      "EntrySlot": 1,
+      "ExitSlot": 0
+    },
+    {
+      "Owner": "2C73BAA8EDD3012F",
+      "Start": "2C73BAA8A05302D2",
+      "End": "2C73BAA8FF5302CF",
+      "EntrySlot": -1,
+      "ExitSlot": -1
+    },
+    {
+      "Owner": "2C73BAA8D1D3012A",
+      "Start": "2C73BAA8FF5302CF",
+      "End": "2D22007C62130000",
+      "EntrySlot": -1,
+      "ExitSlot": -1
+    },
+    {
+      "Owner": "60084B4E30130001",
+      "Start": "2D22007C62130000",
+      "End": "60084B4E21930003",
+      "EntrySlot": 1,
+      "ExitSlot": 0
+    },
+    {
+      "Owner": "60084B1833930001",
+      "Start": "60084B4E21930003",
+      "End": "2C7455B4B8130003",
+      "EntrySlot": -1,
+      "ExitSlot": -1
+    },
+    {
+      "Owner": "2C7455B4C4930001",
+      "Start": "2C7455B4B8130003",
+      "End": "2C7455B4C7D30004",
+      "EntrySlot": 0,
+      "ExitSlot": 0
+    },
+    {
+      "Owner": "310BD8906AD30001",
+      "Start": "2C7455B4C7D30004",
+      "End": "2C73BAA83A530293",
+      "EntrySlot": -1,
+      "ExitSlot": -1
+    },
+    {
+      "Owner": "2C73BAA895D300F8",
+      "Start": "2C73BAA83A530293",
+      "End": "2C73BAA893D30287",
+      "EntrySlot": 0,
+      "ExitSlot": 0
+    },
+    {
+      "Owner": "310BD8ECF6930000",
+      "Start": "2C73BAA893D30287",
+      "End": "329EFF24DA020000",
+      "EntrySlot": -1,
+      "ExitSlot": -1
+    },
+    {
+      "Owner": "329EFF24A9C20001",
+      "Start": "329EFF24DA020000",
+      "End": "60084EA0DE130000",
+      "EntrySlot": -1,
+      "ExitSlot": -1
+    },
+    {
+      "Owner": "60084EA382130001",
+      "Start": "60084EA0DE130000",
+      "End": "609C5E1D2E130003",
+      "EntrySlot": -1,
+      "ExitSlot": -1
+    },
+    {
+      "Owner": "609C5E1E82930001",
+      "Start": "609C5E1D2E130003",
+      "End": "609C5E1EE6930002",
+      "EntrySlot": 0,
+      "ExitSlot": 0
+    },
+    {
+      "Owner": "609C5EC5B7130000",
+      "Start": "609C5E1EE6930002",
+      "End": "609C5EC6B8130002",
+      "EntrySlot": -1,
+      "ExitSlot": -1
+    },
+    {
+      "Owner": "609C5A3B83130001",
+      "Start": "609C5EC6B8130002",
+      "End": "609C5C3AA6130000",
+      "EntrySlot": 0,
+      "ExitSlot": 0
+    },
+    {
+      "Owner": "2D2281D8FCD3001C",
+      "Start": "609C5C3AA6130000",
+      "End": "2D2281D88E93003E",
+      "EntrySlot": -1,
+      "ExitSlot": -1
+    },
+    {
+      "Owner": "2D2281D8F013001D",
+      "Start": "2D2281D88E93003E",
+      "End": "2D2281D8E5530021",
+      "EntrySlot": -1,
+      "ExitSlot": -1
+    },
+    {
+      "Owner": "2D2281D889930000",
+      "Start": "2D2281D8E5530021",
+      "End": "2D2281D81F130020",
+      "EntrySlot": -1,
+      "ExitSlot": -1
+    },
+    {
+      "Owner": "2D2281D85AD30001",
+      "Start": "2D2281D81F130020",
+      "End": "2D2281D824130022",
+      "EntrySlot": -1,
+      "ExitSlot": -1
+    }
+  ],
+  "focal": [
+    62485.613,
+    13,
+    34225.832
+  ]
+}

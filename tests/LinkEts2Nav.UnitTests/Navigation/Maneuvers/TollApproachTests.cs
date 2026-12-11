@@ -175,12 +175,12 @@ public sealed class TollApproachTests
         var tracker=new SdkPassageIdentity();
         var passages=tracker.Update(route,0,state);
         var tolls=structure.Actions.Where(action=>action.Kind==ManeuverKind.ApproachTollGate).ToArray();
-        var entered=TollStationRoutePlanner.BindPassage(tolls[0],passages,0);
-        var repeated=TollStationRoutePlanner.BindPassage(tolls[1],passages,3);
+        var entered=SpecialStructureRouteRanges.BindPassage(tolls[0],passages,0);
+        var repeated=SpecialStructureRouteRanges.BindPassage(tolls[1],passages,3);
         Assert.NotEqual(entered.Id,repeated.Id);
         var advanced=state.Accept(Sdk(3,1,2,3));
         Assert.Same(state.FullRoute,advanced.FullRoute);
-        Assert.Equal(repeated.Id,TollStationRoutePlanner.BindPassage(tolls[1],tracker.Update(route,3,advanced),3).Id);
+        Assert.Equal(repeated.Id,SpecialStructureRouteRanges.BindPassage(tolls[1],tracker.Update(route,3,advanced),3).Id);
         var speech=new NavigationEventPlanner().Build("s",Now,0,[entered,repeated],true,false,false,new(),
             confirmedRouteEndAlong:structure.ConfirmedUntil,routeEndKnown:true);
         Assert.Equal(2,speech.Triggers.Count(t=>t.Kind==SpeechTriggerKind.Execution));

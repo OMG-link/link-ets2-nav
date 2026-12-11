@@ -17,6 +17,9 @@ internal sealed class NavigationStructureEvidence(NearbyMapSnapshot snapshot,IRe
 
     internal bool Published(MapObjectKey key)=>context.Contains(key);
     internal CompanyPlace? Company(ulong uid)=>snapshot.Companies.AtTerminal(uid);
+    private IReadOnlySet<ulong> Borders=>snapshot.BorderStations;
+    internal bool SameBorder(RouteEdge edge,NavigationStructureEvidence other)
+        => ReferenceEquals(Borders,other.Borders)||BorderStationRoutePlanner.Contains(Borders,edge)==BorderStationRoutePlanner.Contains(other.Borders,edge);
     private IReadOnlySet<ulong> TollStations=>snapshot.TollStations;
     internal bool SameToll(RouteEdge edge,NavigationStructureEvidence other)
         =>ReferenceEquals(snapshot.TollStations,other.TollStations)

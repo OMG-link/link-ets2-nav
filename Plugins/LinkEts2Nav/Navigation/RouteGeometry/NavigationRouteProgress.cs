@@ -105,15 +105,16 @@ internal sealed class NavigationRouteProgress
         var next=upcoming.FirstOrDefault(NavigationEventPlanner.IsNavigationAction);
         var currentRing=structure.RoundaboutRanges.SingleOrDefault(r=>
             (along>r.StartMeters||r.StartsInside&&along==r.StartMeters)&&along<r.EndMeters);
-        var currentToll=structure.TollRanges.FirstOrDefault(t=>along>=t.Range.StartMeters&&along<t.Range.EndMeters);
+        var currentSpecial=structure.SpecialRanges.FirstOrDefault(t=>along>=t.Range.StartMeters&&along<t.Range.EndMeters);
         var currentJunction=yardApproach?null:currentRing is {} ring?"roundabout:"+ring.RingId:
-            currentToll?.Action?.JunctionId??CurrentJunction(structure,along);
+            currentSpecial?.Action?.JunctionId??CurrentJunction(structure,along);
         var lastAction=structure.Actions.LastOrDefault(NavigationEventPlanner.IsNavigationAction);
         double? lastActionEnd=lastAction?.EndDistanceMeters??(lastAction?.SdkPassageEnd is not null?lastAction.DistanceMeters:null);
         double continuationEnd=structure.ConfirmationEndAfter(lastActionEnd??along);
         double? componentEnd=structure.Actions.Where(NavigationEventPlanner.IsNavigationAction)
             .Where(m=>m.DistanceMeters<along&&m.EndDistanceMeters>=along).Select(m=>m.EndDistanceMeters).FirstOrDefault();
         if(!yardApproach&&currentRing is {StartsInside:true})componentEnd=currentRing.EndMeters;
+        if(!yardApproach&&currentSpecial is {StartsInside:true,AwaitingExit:false})componentEnd=currentSpecial.Range.EndMeters;
         return new(routeOrigin, playerAlong, tracker.Frame, upcoming, plannedActions, confirmedContinuation,
             confirmedAhead, continuationEnd, componentEnd, currentJunction, lastActionEnd, next,
             projection is {} located?SdkPosition(route,located,along,firstOrdinal):null);

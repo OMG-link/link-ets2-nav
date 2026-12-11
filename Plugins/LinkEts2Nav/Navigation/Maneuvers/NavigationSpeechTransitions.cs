@@ -6,7 +6,7 @@ internal sealed class NavigationSpeechTransitions
     private const double CombinationRange=100;
 
     internal static bool CanCombineAfter(NavigationManeuver action) =>
-        !action.ExecutionOnly && action.Kind is not (ManeuverKind.EnterRoundabout or ManeuverKind.ApproachTollGate or ManeuverKind.Destination or ManeuverKind.BoardFerry)
+        !action.ExecutionOnly && action.Kind is not (ManeuverKind.EnterRoundabout or ManeuverKind.ApproachTollGate or ManeuverKind.ApproachBorderStation or ManeuverKind.Destination or ManeuverKind.BoardFerry)
         && action.AnnouncementMode==NavigationAnnouncementMode.Normal;
 
     internal static bool KnowsFollowingWording(NavigationActionVisit current,NavigationActionVisit? next,

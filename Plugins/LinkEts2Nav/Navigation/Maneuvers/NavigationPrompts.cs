@@ -6,6 +6,7 @@ public static class NavigationPrompts
 {
     public const int MaximumPreviewDistanceMeters=1000;
     public const string TollApproachText = Spoken.Toll.Wording + "。";
+    public const string BorderApproachText = Spoken.BorderStation.Wording + "。";
     public static string Action(ManeuverKind kind) => kind switch
     {
         ManeuverKind.TurnLeft => Spoken.Left.Wording, ManeuverKind.TurnRight => Spoken.Right.Wording,
@@ -18,6 +19,7 @@ public static class NavigationPrompts
         ManeuverKind.ChooseLanes => Spoken.ChooseLanes.Wording,
         ManeuverKind.Destination => Spoken.Destination.Wording,
         ManeuverKind.BoardFerry => Spoken.BoardFerry.Wording,
+        ManeuverKind.ApproachBorderStation => Spoken.BorderStation.Wording,
         ManeuverKind.ApproachTollGate => Spoken.Toll.Wording,
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
@@ -38,6 +40,7 @@ public static class NavigationPrompts
         {
             ManeuverKind.Destination => (instruction ?? "到达目的地附近，导航结束") + "。",
             ManeuverKind.ApproachTollGate when instruction is null => TollApproachText,
+            ManeuverKind.ApproachBorderStation when instruction is null => BorderApproachText,
             _ => (instruction ?? Action(kind)) + "。"
         };
 
@@ -55,6 +58,7 @@ public static class NavigationPrompts
         {
             ManeuverKind.Straight => "保持直行。",
             ManeuverKind.ApproachTollGate when instruction is null => TollApproachText,
+            ManeuverKind.ApproachBorderStation when instruction is null => BorderApproachText,
             _ => "即将" + (instruction ?? Action(kind)) + "。"
         };
 
@@ -128,13 +132,17 @@ public static class NavigationPrompts
     public static IEnumerable<string> AllTexts()
     {
         yield return TollApproachText;
+        yield return BorderApproachText;
         for (int distance = 50; distance <= MaximumPreviewDistanceMeters; distance += 50)
+        {
             yield return AtDistance(ManeuverKind.ApproachTollGate, distance);
+            yield return AtDistance(ManeuverKind.ApproachBorderStation, distance);
+        }
         foreach (var kind in Enum.GetValues<ManeuverKind>())
         {
             // Lane selection carries its actual lane set in Instruction and is
             // synthesized through the normal dynamic-text cache.
-            if(kind is ManeuverKind.ChooseLanes or ManeuverKind.ApproachTollGate)continue;
+            if(kind is ManeuverKind.ChooseLanes or ManeuverKind.ApproachTollGate or ManeuverKind.ApproachBorderStation)continue;
             foreach (int distance in new[] { 2000,1000,500,450,400,350,300,250,200,150,100,50 })
                 yield return AtDistance(kind,distance);
             yield return Immediate(kind);

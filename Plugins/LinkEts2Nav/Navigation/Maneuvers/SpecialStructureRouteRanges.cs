@@ -9,6 +9,13 @@ internal readonly record struct SpecialStructureRouteRange(
     internal bool ContainsVisit(int visit) => visit >= StartVisitIndex && visit < EndVisitIndexExclusive;
 }
 
+internal sealed record SpecialStructurePassage(SpecialStructureRouteRange Range, NavigationManeuver? Action, MapQueryIssue? Issue,
+    bool StartsInside = false, bool Closed = true)
+{
+    internal bool ContainsVisit(int visit) => Range.ContainsVisit(visit);
+    internal bool AwaitingExit => !Closed;
+}
+
 /// <summary>Projects consecutive native passages of a special structure onto the unchanged SDK route.</summary>
 internal static class SpecialStructureRouteRanges
 {
@@ -34,6 +41,22 @@ internal static class SpecialStructureRouteRanges
     internal static bool TryPrefabOwner(RouteEdge edge, out ulong uid)
         => ulong.TryParse(NativeLaneGraph.Prefab(edge),NumberStyles.HexNumber,CultureInfo.InvariantCulture,out uid);
 
-    internal static long? PassageIdentity(IReadOnlyList<long> passages,int entryVisit)
-        => entryVisit < passages.Count ? passages[entryVisit] : null;
+    internal static int EndNodeIndex(IReadOnlyList<RouteEdge> route,IReadOnlyList<int> sourceNodeIndices,int visit)
+        =>route is RouteComponent component?component.SourceNodeRanges[visit].End:sourceNodeIndices[visit]+1;
+
+    internal static bool HasConfirmedEnd(LinkEts2Nav.Runtime.RouteSnapshot sdk,RoadPathSource paths,int nodeIndex,ulong node)
+        =>nodeIndex==sdk.Nodes.Count-1&&node==sdk.ConfirmedGoalUid||paths.IsConfirmedTransportPassage(nodeIndex);
+
+    internal static NavigationManeuver BindPassage(NavigationManeuver action,IReadOnlyList<long> passages,int entryVisit)
+    {
+        string? prefix=action.Kind switch
+        {
+            ManeuverKind.ApproachTollGate=>"toll",
+            ManeuverKind.ApproachBorderStation=>"border",
+            _=>null
+        };
+        if(prefix is null||entryVisit>=passages.Count)return action;
+        string id=$"{prefix}:passage:{passages[entryVisit]}";
+        return action with {Id=id,JunctionId=id};
+    }
 }

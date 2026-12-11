@@ -20,6 +20,7 @@ public sealed record LaneMergeOriginDecision(LaneMergeKind Kind,ulong? SourcePre
 public sealed class LaneMergeOriginClassifier
 {
     private readonly Func<ulong,MapQueryIssue>? missingConnection;
+    private readonly LaneTraceStructures traceStructures;
     private readonly IReadOnlyDictionary<ulong,RouteEdge[]> roads;
     private readonly IReadOnlyDictionary<ulong,PrefabLanePath[]> lanes;
     private readonly IReadOnlyDictionary<(ulong Prefab,ulong Entry),PrefabLanePath[]> entries;
@@ -27,6 +28,7 @@ public sealed class LaneMergeOriginClassifier
     public LaneMergeOriginClassifier(NativeLaneGraph graph,Func<ulong,MapQueryIssue>? missingConnection=null)
     {
         this.missingConnection=missingConnection;
+        traceStructures=graph.TraceStructures;
         var native=graph.ThroughTraffic.Edges;
         roads=native.Where(e=>NativeLaneGraph.Prefab(e) is null).GroupBy(e=>e.EndNodeUid).ToDictionary(g=>g.Key,g=>g.ToArray());
         var paths=native.SelectMany(e=>e.LanePaths)
@@ -110,6 +112,13 @@ public sealed class LaneMergeOriginClassifier
             return Decision(LaneMergeKind.Uncertain,reason);
         }
         LaneMergeOriginDecision Window()=>Decision(LaneMergeKind.LaneReduction,"The native origin search covered 500 m and found no distinct entrances for the two lanes");
+        LaneMergeOriginDecision? Boundary(LaneTraceStructure kind,MissingMapObjects? issue)
+            =>kind switch
+            {
+                LaneTraceStructure.Special=>Decision(LaneMergeKind.LaneReduction,"The origin search reached a special structure before finding distinct entrances."),
+                LaneTraceStructure.PendingRoundabout=>Missing(issue!.Reason,issue),
+                _=>null
+            };
         LaneMergeOriginDecision? Budget()=>Math.Max(a,b)<=500?null:Math.Max(aMin,bMin)<=500
             ?Missing("Native curve candidates cross the 500 m search boundary, leaving the origin ambiguous"):Window();
         if(ending.EntryNodeUid==main.EntryNodeUid
@@ -154,11 +163,14 @@ public sealed class LaneMergeOriginClassifier
                 var previous=(roads.GetValueOrDefault(boundary)??[]).Where(e=>e.Id!=lastRoad).ToArray();
                 if(previous.Length==0)break;
                 if(previous.Length!=1)return Missing("The upstream ordinary road is ambiguous");
-                var road=previous[0];double length=LaneTraceDistance.Positive(RouteGeometry.Length(road),$"Road {road.Id}");
+                var road=previous[0];
+                if(Boundary(traceStructures.At(road,out var roadIssue),roadIssue) is {} roadBoundary)return roadBoundary;
+                double length=LaneTraceDistance.Positive(RouteGeometry.Length(road),$"Road {road.Id}");
                 a=LaneTraceDistance.Advance(a,length);b=LaneTraceDistance.Advance(b,length);
                 aMin=LaneTraceDistance.Advance(aMin,length);bMin=LaneTraceDistance.Advance(bMin,length);
                 boundary=road.StartNodeUid;lastRoad=road.Id;
                 if(Budget() is {} roadEnd)return roadEnd;
+                if(Math.Max(aMin,bMin)>=500)return Window();
             }
             var source=(lanes.GetValueOrDefault(boundary)??[]).Where(p=>p.PrefabUid!=ending.PrefabUid).ToArray();
             var attachment = lastRoad is null ? ending.LaneSeams?.Get(boundary) : null;
@@ -177,6 +189,9 @@ public sealed class LaneMergeOriginClassifier
                 return Missing(reason,missingConnection?.Invoke(boundary)
                     ??new MapQueryFailure(MapQueryFailureKind.UnresolvedReference,reason));
             }
+            var upstreamOwners=source.Where(path=>Side(path)||Main(path)).Select(path=>path.PrefabUid).Distinct().ToArray();
+            if(upstreamOwners.Length==1&&Boundary(traceStructures.At(upstreamOwners[0],out var prefabIssue),prefabIssue) is {} prefabBoundary)
+                return prefabBoundary;
             var relevant=source.Where(p=>orders.Values.Any(order=>Matches(p,order)))
                 .Select(p=>(Path:p,Evidence:IdentityOf(p,
                     Side(p)?aMin:Main(p)?bMin:Math.Min(aMin,bMin),

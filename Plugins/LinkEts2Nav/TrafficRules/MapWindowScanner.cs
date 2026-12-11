@@ -38,6 +38,9 @@ public sealed record NearbyMapSnapshot(ScsMap Map, IReadOnlyList<CameraObservati
     public TrafficSignalMap TrafficSignals {get;init;}=TrafficSignalMap.Empty;
     internal IReadOnlySet<ulong> BorderStations { get; init; } = BorderStationIndex.Empty;
     internal IReadOnlySet<ulong> TollStations { get; init; } = new HashSet<ulong>();
+    internal IReadOnlyDictionary<ulong,IReadOnlyList<PendingRoundaboutBoundary>> PendingRoundabouts { get; init; }
+        = ReadOnlyDictionary<ulong,IReadOnlyList<PendingRoundaboutBoundary>>.Empty;
+    internal LaneTraceStructures TraceStructures() => new(TollStations,BorderStations,RoadStructures,PendingRoundabouts);
 }
 
 /// <summary>
@@ -254,14 +257,16 @@ public sealed class MapWindowScanner
             // One annotated geometry graph per map version, shared with navigation consumers.
             var navigation=new RoadPathSource(nextMap,junctions,playerAccess:speedReader.RoadPlayerAccess,roadHalfWidth:data.RoadReferenceHalfWidth,missingConnection:need,reportMapIssue:typedIssues.Add)
                 { RoadNavigation = data.RoadNavigationForWindow };
-            var builtGraph=new NativeLaneGraph(navigation.GetNavigationGraph(), nativeGeometries);
+            var pendingRoundabouts=roundaboutIndex.PendingComponents;
+            var builtRoadStructures=roundaboutIndex.RoadAnnotations;
+            var builtGraph=new NativeLaneGraph(navigation.GetNavigationGraph(), nativeGeometries,
+                new(nextTollStations,data.BorderStations,builtRoadStructures,pendingRoundabouts));
             var builtComponents=ComponentContinuityIndex.Build(builtGraph,need,cancellationToken:cancellationToken);
             typedIssues.AddRange(navigation.MapIssues);
             // Static index diagnostics are not load demands. Only a queried route
             // passage reports its component dependencies through RoadPathSource.
             cancellationToken.ThrowIfCancellationRequested();
             var builtRoadNames = new RoadNameIndex(nextMap.MapItems.Values);
-            var builtRoadStructures = roundaboutIndex.RoadAnnotations;
             junctionGeometry = junctions;
             freeNavigationAreas = areas;
             junctionDiagnostics = issues.Distinct().ToArray();
@@ -302,7 +307,7 @@ public sealed class MapWindowScanner
             var seen = cameras.Select(camera => camera.Id).ToHashSet(StringComparer.Ordinal);
             cameras.AddRange(cameraProjections.Observations.Values.Where(camera => seen.Add(camera.Id)));
         }
-        return new NearbyMapSnapshot(currentMap, cameras, diagnostics.Distinct().ToArray(), loadedSectors) { ReadySectors=loadedSectors,EmptySectors=emptySectors,Coverage=coverage,MissingConnection=missingConnection,MapIssues=mapIssues,Data=data, RoadNames=roadNames, Companies=companies, NativeGraph=nativeGraph,Components=components,RoadStructures=roadStructures,Roundabouts=roundabouts, PrefabPaths = junctionGeometry, RoadTrafficRules = speedLimits, PublishedObjects = publishedObjects, PendingSignProjections = pendingSignProjections, CameraProjections = cameraProjections, Ferries=Ferries, FreeNavigationAreas = freeNavigationAreas,TrafficSignals=trafficSignals,TollStations=tollStations,BorderStations=data.BorderStations };
+        return new NearbyMapSnapshot(currentMap, cameras, diagnostics.Distinct().ToArray(), loadedSectors) { ReadySectors=loadedSectors,EmptySectors=emptySectors,Coverage=coverage,MissingConnection=missingConnection,MapIssues=mapIssues,Data=data, RoadNames=roadNames, Companies=companies, NativeGraph=nativeGraph,Components=components,RoadStructures=roadStructures,Roundabouts=roundabouts, PrefabPaths = junctionGeometry, RoadTrafficRules = speedLimits, PublishedObjects = publishedObjects, PendingSignProjections = pendingSignProjections, CameraProjections = cameraProjections, Ferries=Ferries, FreeNavigationAreas = freeNavigationAreas,TrafficSignals=trafficSignals,TollStations=tollStations,BorderStations=data.BorderStations,PendingRoundabouts=roundaboutIndex.PendingComponents };
     }
 
     private static List<SingleNodeItem> FindCameraCandidates(ScsMap map, CancellationToken cancellationToken)

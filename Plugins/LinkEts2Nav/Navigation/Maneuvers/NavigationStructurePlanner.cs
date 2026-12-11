@@ -36,6 +36,8 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
     private readonly LaneMergeDetector mergeDetector=new();
     private NativeLaneGraph? fallbackGraph;
     private IReadOnlyList<RouteEdge>? fallbackEdges;
+    private NearbyMapSnapshot? fallbackSnapshot;
+    private ComponentContinuityIndex? fallbackComponents;
     internal int MergeOriginIndexBuildCount=>mergeDetector.OriginIndexBuildCount;
 
     public NavigationStructurePlan Build(IReadOnlyList<RouteEdge> route,RouteSnapshot sdkRoute,NearbyMapSnapshot nearby,RoadPathSource paths,LaneNavigationPlan? lanes,IReadOnlyList<int> sourceNodeIndices,AuxiliaryLaneIndex? auxiliaries=null,long firstNodeOrdinal=0,
@@ -103,7 +105,15 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
         var earlier=previous?.NativeActions.Where(item=>!Rebuilt(item.Visit)&&item.Visit<route.Count).ToArray()??[];
         detector.MissingConnection=paths.DescribeMissingConnection;
         var graph=paths.GetNavigationGraph();
-        if(nearby.Components is {} components)detector.Components.UseIndex(graph,components);
+        if(!ReferenceEquals(fallbackEdges,graph)||!ReferenceEquals(fallbackSnapshot,nearby))
+        {
+            fallbackEdges=graph;fallbackSnapshot=nearby;
+            fallbackGraph=nearby.NativeGraph??new(graph,[],nearby.TraceStructures());
+            fallbackComponents=null;
+        }
+        var nativeGraph=fallbackGraph!;
+        var components=nearby.Components??(fallbackComponents??=ComponentContinuityIndex.Build(nativeGraph,paths.DescribeMissingConnection));
+        detector.Components.UseIndex(graph,components);
         detector.FindSequence(route,0,graph,out double confirmedUntil,out bool unresolvedJoin,
             out double firstUnresolvedJoinAlong,lanes,ranges,firstChangedVisit,recheckVisits,previous?.SilentMerges,starts,
             stopAtMissing:true,specialRanges:specials);
@@ -114,9 +124,8 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null)
         (int Visit,NavigationUnresolvedSpan Span,bool Ordinary) FirstMissing()
             =>visitUnresolved.OrderBy(item=>item.Span.StartMeters).FirstOrDefault();
         var pendingAction=FirstMissing();
-        if(nearby.NativeGraph is null&&!ReferenceEquals(fallbackEdges,graph)){fallbackEdges=graph;fallbackGraph=new(graph);}
         var merges=(previous?.Merges.Where(merge=>merge.SourceVisitIndex<route.Count&&!Rebuilt(merge.SourceVisitIndex))??[])
-            .Concat(mergeDetector.Find(route,nearby.NativeGraph??fallbackGraph!,lanes,paths.DescribeMissingConnection,firstChangedVisit,startAlong,
+            .Concat(mergeDetector.Find(route,nativeGraph,lanes,paths.DescribeMissingConnection,firstChangedVisit,startAlong,
                 recheckVisits,pendingAction.Span is null?route.Count:pendingAction.Visit+1,stopAtMissing:true,
                 excludeVisit:InSpecialStructure)).ToArray();
         foreach(var merge in merges.Where(merge=>merge.Origin?.MapIssue is MissingMapObjects))

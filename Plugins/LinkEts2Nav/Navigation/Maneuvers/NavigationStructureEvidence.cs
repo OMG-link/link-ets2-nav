@@ -6,7 +6,7 @@ namespace LinkEts2Nav.Runtime;
 /// <summary>Map facts used by route maneuver detection around one visit.</summary>
 internal sealed class NavigationStructureEvidence(NearbyMapSnapshot snapshot,IReadOnlyList<RouteEdge> edges)
 {
-    private readonly NativeLaneGraph graph=snapshot.NativeGraph??new(edges);
+    private readonly NativeLaneGraph graph=snapshot.NativeGraph??new(edges,[],snapshot.TraceStructures());
     private readonly ILookup<ulong,RouteEdge> incoming=edges.ToLookup(edge=>edge.EndNodeUid);
     private readonly Dictionary<NativeRoadKey,Visit> visits=[];
     private readonly MapRetryContext context=new(snapshot,0);
@@ -61,7 +61,7 @@ internal sealed class NavigationStructureEvidence(NearbyMapSnapshot snapshot,IRe
             rings=rings.Append(owner);
         var affectedRings=rings.DistinctBy(ring=>ring.Id).OrderBy(ring=>ring.Id,StringComparer.Ordinal).ToArray();
         return visits[key]=new(candidates.OrderBy(candidate=>candidate.StartNodeUid).ThenBy(candidate=>candidate.EndNodeUid)
-            .ThenBy(candidate=>candidate.Id,StringComparer.Ordinal).ToArray(),affectedRings);
+            .ThenBy(candidate=>candidate.Id,StringComparer.Ordinal).ToArray(),affectedRings,graph.TraceStructures);
 
         void Explore(ulong node,Func<ulong,IEnumerable<RouteEdge>> adjoining,Func<RouteEdge,ulong> other)
         {
@@ -81,11 +81,20 @@ internal sealed class NavigationStructureEvidence(NearbyMapSnapshot snapshot,IRe
         }
     }
 
-    internal sealed record Visit(IReadOnlyList<RouteEdge> Graph,IReadOnlyList<RoundaboutStructure> Rings)
+    internal sealed record Visit(IReadOnlyList<RouteEdge> Graph,IReadOnlyList<RoundaboutStructure> Rings,LaneTraceStructures Structures)
     {
         internal bool Same(Visit other)=>ReferenceEquals(this,other)
-            || Graph.Count==other.Graph.Count&&Graph.Zip(other.Graph).All(pair=>RoutePassageEvidence.Same(pair.First,pair.Second))
+            || Graph.Count==other.Graph.Count&&Graph.Zip(other.Graph).All(pair=>RoutePassageEvidence.Same(pair.First,pair.Second)
+                &&SameStructure(pair.First,pair.Second,other.Structures))
             && Rings.Count==other.Rings.Count&&Rings.Zip(other.Rings).All(pair=>SameRing(pair.First,pair.Second));
+
+        private bool SameStructure(RouteEdge edge,RouteEdge other,LaneTraceStructures otherStructures)
+        {
+            if(ReferenceEquals(Structures,otherStructures))return true;
+            var state=Structures.At(edge,out var issue);
+            return state==otherStructures.At(other,out var otherIssue)
+                &&(issue?.Keys??[]).SequenceEqual(otherIssue?.Keys??[]);
+        }
 
         private static bool SameRing(RoundaboutStructure a,RoundaboutStructure b)
             => ReferenceEquals(a,b)||a.Id==b.Id&&a.RingLength==b.RingLength&&a.SpecialDefinitionId==b.SpecialDefinitionId

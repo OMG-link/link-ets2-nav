@@ -23,7 +23,7 @@ public sealed class ComponentContinuityIndex
         var entries=forward.Build();
         var reverseGeometry=new Dictionary<NativeLaneGeometry,NativeLaneGeometry>(ReferenceEqualityComparer.Instance);
         var reverseEdges=graph.ThroughTraffic.Edges.Select(e=>Reverse(e,reverseGeometry)).ToArray();
-        var backward=new Builder(new NativeLaneGraph(reverseEdges),missingConnection,true,cancellationToken);
+        var backward=new Builder(new NativeLaneGraph(reverseEdges,[],graph.TraceStructures),missingConnection,true,cancellationToken);
         var exits=forward.BuildExits(backward);
         foreach(var fact in exits.Values.Where(f=>f.Kind==ComponentContinuityKind.Natural))
             foreach(var main in exits.Values.Where(f=>f.IsMain&&f.EntryNodeUid==fact.EntryNodeUid&&f.PrefabUid==fact.PrefabUid).ToArray())
@@ -493,7 +493,7 @@ public sealed class ComponentContinuityIndex
                 if(referenceEnd<=ComponentContinuity.WindowMeters)
                     return Result(ComponentLaneFate.Continues,false,referenceEnd);
                 distance=LaneTraceDistance.Advance(distance,Length(localLane.Lane));
-                if(distance>ComponentContinuity.WindowMeters)return Result(ComponentLaneFate.Continues,false,distance);
+                if(distance>=ComponentContinuity.WindowMeters)return Result(ComponentLaneFate.Continues,false,distance);
                 ulong node=localLane.Edge.EndNodeUid;
                 var mainEnds=references.Where(r=>r.Local.Death is null&&r.Local.Lane.ExitNodeUid==node)
                     .Select(r=>(Path:r.Local.Lane,Distance:LaneTraceDistance.Advance(r.StartDistance,Length(r.Local.Lane)))).ToArray();
@@ -514,10 +514,13 @@ public sealed class ComponentContinuityIndex
                     var roads=next.Where(e=>NativeLaneGraph.Prefab(e) is null).ToArray();
                     if(roads.Length==0)break;
                     if(roads.Length!=1||next.Length!=1)return Missing("The adjoining ordinary road is ambiguous",node,new MapQueryFailure(MapQueryFailureKind.Ambiguous,"The adjoining ordinary road is ambiguous"));
-                    var road=roads[0];double length=LaneTraceDistance.Positive(RouteGeometry.Length(road),$"Road {road.Id}");
+                    var road=roads[0];
+                    if(graph.TraceStructures.At(road,out var roadIssue)!=LaneTraceStructure.Ordinary)
+                        return roadIssue is null?Result(ComponentLaneFate.Continues,false,distance):Missing(roadIssue.Reason,node,roadIssue);
+                    double length=LaneTraceDistance.Positive(RouteGeometry.Length(road),$"Road {road.Id}");
                     mainEnds=mainEnds.Select(r=>(r.Path,Distance:LaneTraceDistance.Advance(r.Distance,length))).ToArray();
                     trace.Add(new(road,null,distance,length));distance=LaneTraceDistance.Advance(distance,length);node=road.EndNodeUid;previousRoad=road.Id;
-                    if(distance>ComponentContinuity.WindowMeters)return Result(ComponentLaneFate.Continues,false,distance);
+                    if(distance>=ComponentContinuity.WindowMeters)return Result(ComponentLaneFate.Continues,false,distance);
                 }
                 bool Connects(PrefabLanePath from, PrefabLanePath to) => seam is not null && previousRoad is null
                     ? LaneRouteConnections.Connects(seam,from,to) : from.ExitOrder==to.EntryOrder;
@@ -529,6 +532,8 @@ public sealed class ComponentContinuityIndex
                     return Result(ComponentLaneFate.Continues,false,distance);
                 if(component.Select(e=>NativeLaneGraph.Prefab(e)).Distinct().Count()!=1)
                     return Missing("The adjoining prefab is ambiguous",node,new MapQueryFailure(MapQueryFailureKind.Ambiguous,"The adjoining prefab is ambiguous"));
+                if(graph.TraceStructures.At(component[0],out var componentIssue)!=LaneTraceStructure.Ordinary)
+                    return componentIssue is null?Result(ComponentLaneFate.Continues,false,distance):Missing(componentIssue.Reason,node,componentIssue);
                 var options=component.SelectMany(e=>e.LanePaths.Where(p=>Connects(source,p)).Select(p=>Inspect(e,p))).ToArray();
                 chosen=Choose(options);
                 if(chosen is null&&upstreamReferenceOrders is not null

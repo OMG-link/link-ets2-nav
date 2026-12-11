@@ -4,7 +4,8 @@ using LinkEts2Nav.Core;
 namespace LinkEts2Nav.Map;
 
 public sealed record RoundaboutCurveKey(ulong ItemUid, int CurveIndex);
-internal sealed record RoundaboutBoundaryDependency(ulong NodeUid,RoundaboutCurveKey Entrance,Vector3 QueryAnchor);
+internal sealed record RoundaboutBoundaryDependency(ulong NodeUid,RoundaboutCurveKey Entrance,Vector3 QueryAnchor,
+    IReadOnlyList<ulong> Owners);
 public sealed record RoundaboutExit(ulong NodeUid, IReadOnlyList<RoundaboutCurveKey> Branches);
 public sealed record RoundaboutStructure(string Id, IReadOnlyList<ulong> PrefabUids,
     IReadOnlyList<RoundaboutCurveKey> Ring, IReadOnlyList<Vector3> Geometry,
@@ -163,7 +164,8 @@ public sealed class RoundaboutBuilder
                 {
                     unresolvedBoundaryNodes.Add(curve.ExitNode);
                     if(graph.TryGetValue(start,out var entrance)&&entrance.Points.Count>0)
-                        boundaryDependencies.Add(new(curve.ExitNode,start,entrance.Points[0]));
+                        boundaryDependencies.Add(new(curve.ExitNode,start,entrance.Points[0],
+                            path.Select(key=>key.ItemUid).Distinct().ToArray()));
                 }
                 // A missing referenced curve is incomplete map data, not a permanent dead end.
                 cacheable = curve.Next.All(graph.ContainsKey)

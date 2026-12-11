@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using LinkEts2Nav.Map;
 
@@ -15,11 +16,13 @@ internal static class CompanyOwnershipAudit
         try
         {
             string game = Path.GetFullPath(args[0]);
-            using var mount = args.Length == 2
-                ? new OfficialArchiveMount(OfficialArchiveMount.FindInstalledArchives(game))
+            var archives = args.Length == 2
+                ? OfficialArchiveMount.FindInstalledArchives(game)
                 : args[2] == "--game-log"
-                    ? OfficialArchiveMount.FromGameLog(game, File.ReadLines(args[3]))
+                    ? TrafficSignalAudit.MountedArchives(game, args[3],
+                        FileVersionInfo.GetVersionInfo(Path.Combine(game, "bin", "win_x64", "eurotrucks2.exe")))
                     : throw new ArgumentException($"未知参数 {args[2]}。");
+            using var mount = new OfficialArchiveMount(archives);
             using var data = GameDataManager.FromMountedArchives(mount, gamePath: game);
             var scan = data.ScanCompanyOwnership(CancellationToken.None);
             var report = new

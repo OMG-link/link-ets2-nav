@@ -17,7 +17,9 @@ public static class RoundaboutRoutePlanner
     internal static IReadOnlyList<RoundaboutRouteRange> Build(IReadOnlyList<RouteEdge> route,
         IReadOnlyDictionary<ulong,RoundaboutStructure> annotations,IReadOnlyList<int> sourceNodeIndices,
         long firstNodeOrdinal,Func<ulong,Vector3?>? mapNodePosition,
-        int startVisit=0,IReadOnlyList<RoundaboutRouteRange>? previous=null,IReadOnlyList<double>? referenceStarts=null,IReadOnlySet<int>? recheckVisits=null,bool confirmedInternalGoal=false)
+        int startVisit=0,IReadOnlyList<RoundaboutRouteRange>? previous=null,IReadOnlyList<double>? referenceStarts=null,IReadOnlySet<int>? recheckVisits=null,
+        bool confirmedInternalGoal=false,bool deferActions=false,Func<bool>? confirmInternalGoal=null,
+        Action<int,NavigationManeuver>? actionConstructed=null)
     {
         ValidateSourceNodes(route,sourceNodeIndices);
         var result = previous?.Where(range=>range.EndVisitIndexExclusive<=startVisit).ToList()??[];
@@ -31,8 +33,20 @@ public static class RoundaboutRoutePlanner
             if(retained?.GetValueOrDefault(range.StartVisitIndex) is {} existing
                 && existing.EndVisitIndexExclusive==range.EndVisitIndexExclusive)
                 result.Add(existing);
+            else if(deferActions)
+            {
+                int first=range.StartVisitIndex,last=range.EndVisitIndexExclusive-1;
+                bool endsInside=last==route.Count-1&&ring.InternalNodes.Contains(route[last].EndNodeUid);
+                result.Add(new(ring.Id,first,last+1,range.StartMeters,range.EndMeters,[])
+                {
+                    StartsInside=!ring.EntryPorts.Any(port=>port.NodeUid==route[first].StartNodeUid),
+                    EndsInside=endsInside,AwaitingExit=endsInside&&!confirmedInternalGoal,
+                    PlanPassage=()=>BuildRange(route,ring,first,last,range.EntryOrdinal,range.StartMeters,range.EndMeters,
+                        mapNodePosition,confirmedInternalGoal&&(!endsInside||confirmInternalGoal?.Invoke()!=false),actionConstructed)
+                });
+            }
             else result.Add(BuildRange(route,ring,range.StartVisitIndex,range.EndVisitIndexExclusive-1,range.EntryOrdinal,
-                range.StartMeters,range.EndMeters,mapNodePosition,confirmedInternalGoal));
+                range.StartMeters,range.EndMeters,mapNodePosition,confirmedInternalGoal,actionConstructed));
         }
         return result;
     }
@@ -45,7 +59,8 @@ public static class RoundaboutRoutePlanner
     }
 
     private static RoundaboutRouteRange BuildRange(IReadOnlyList<RouteEdge> route, RoundaboutStructure ring,
-        int first, int last, long sourceNodeIndex, double startMeters, double endMeters, Func<ulong,Vector3?>? mapNodePosition,bool confirmedInternalGoal)
+        int first, int last, long sourceNodeIndex, double startMeters, double endMeters, Func<ulong,Vector3?>? mapNodePosition,bool confirmedInternalGoal,
+        Action<int,NavigationManeuver>? actionConstructed)
     {
         ulong firstNode=route[first].StartNodeUid;
         var entry = ring.EntryPorts.SingleOrDefault(p => p.NodeUid == firstNode);
@@ -62,6 +77,8 @@ public static class RoundaboutRoutePlanner
         RoundaboutRouteRange Range(int? exitNumber, IReadOnlyList<(int Number,double AlongMeters)> passed, double? departure)
         {
             var actions=BuildActions(ring.Id,sourceNodeIndex,route[first],route[last],startMeters,endMeters,exitNumber,passed,departure,startsInside);
+            if(actionConstructed is not null)
+                foreach(var action in actions)actionConstructed(first,action);
             return new(ring.Id,first,last+1,startMeters,endMeters,actions){StartsInside=startsInside,EndsInside=endsInside};
         }
         if(endsInside)

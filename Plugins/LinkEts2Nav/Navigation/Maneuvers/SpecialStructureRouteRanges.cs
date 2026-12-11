@@ -9,11 +9,31 @@ internal readonly record struct SpecialStructureRouteRange(
     internal bool ContainsVisit(int visit) => visit >= StartVisitIndex && visit < EndVisitIndexExclusive;
 }
 
-internal sealed record SpecialStructurePassage(SpecialStructureRouteRange Range, NavigationManeuver? Action, MapQueryIssue? Issue,
+internal sealed record SpecialStructurePassage(SpecialStructureRouteRange Range, ManeuverKind Kind,
     bool StartsInside = false, bool Closed = true)
 {
+    internal (int NodeIndex, ulong NodeUid)? MissingExit { get; init; }
+    internal NavigationManeuver? Action { get; init; }
+    internal MapQueryIssue? Issue { get; init; }
     internal bool ContainsVisit(int visit) => Range.ContainsVisit(visit);
     internal bool AwaitingExit => !Closed;
+
+    internal SpecialStructurePassage Plan(IReadOnlyList<RouteEdge> route, Func<int,ulong,MapQueryIssue?>? describeExit,
+        Action<int,NavigationManeuver>? actionConstructed)
+    {
+        if(AwaitingExit)
+            return MissingExit is {} exit?this with{Issue=describeExit?.Invoke(exit.NodeIndex,exit.NodeUid)}:this;
+        if(StartsInside)return this;
+
+        string prefix=Kind==ManeuverKind.ApproachTollGate?"toll":"border";
+        var entry=route[Range.StartVisitIndex];
+        var outlet=route[Range.EndVisitIndexExclusive-1];
+        string id=$"{prefix}:{entry.StartNodeUid:X16}:visit:{Range.EntryOrdinal}";
+        var action=new NavigationManeuver(id,Kind,Range.StartMeters,entry.Id,outlet.Id)
+            {EntryDistanceMeters=Range.StartMeters,EndDistanceMeters=Range.EndMeters,JunctionId=id};
+        actionConstructed?.Invoke(Range.StartVisitIndex,action);
+        return this with{Action=action};
+    }
 }
 
 /// <summary>Projects consecutive native passages of a special structure onto the unchanged SDK route.</summary>

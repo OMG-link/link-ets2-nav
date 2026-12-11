@@ -192,6 +192,80 @@ public sealed class ComponentReferenceRangeTests
         Assert.Contains(resumed.Actions,action=>action.Kind==ManeuverKind.Destination);
     }
 
+    [Theory]
+    [InlineData(ManeuverKind.ApproachTollGate)]
+    [InlineData(ManeuverKind.ApproachBorderStation)]
+    [InlineData(ManeuverKind.EnterRoundabout)]
+    public void AWaitingMergePreventsConstructionOfLaterSpecialAndOrdinaryActions(ManeuverKind specialKind)
+    {
+        var initial=Initial();
+        var ending=Ending(bothDie:true)[0];
+        var special=new RouteEdge("prefab:0000000000000003:0:1",50,60,[new(260,0,0),new(360,0,0)]);
+        var approach=new RouteEdge("road:to-junction",60,70,[new(360,0,0),new(960,0,0)]);
+        var left=new RouteEdge("prefab:0000000000000004:0:1",70,80,[new(960,0,0),new(1000,0,0),new(1000,0,-40)])
+            {Junction=new(2,2,1),NativeEntryTangent=Vector3.UnitX,NativeExitTangent=-Vector3.UnitZ};
+        var through=new RouteEdge("prefab:0000000000000004:0:2",70,90,[new(960,0,0),new(1040,0,0)])
+            {Junction=left.Junction,NativeEntryTangent=Vector3.UnitX,NativeExitTangent=Vector3.UnitX};
+        var route=new RouteComponent([initial.Side,initial.Graph[2],ending,special,approach,left],
+            [(0,1),(1,2),(2,3),(3,4),(4,5),(5,6)],7);
+        var sdk=RouteSnapshot.Parse([new(20,1100,60),new(30,1000,50),new(40,950,40),new(50,840,30),
+            new(60,740,25),new(70,140,10),new(80,0,0)],DateTimeOffset.UnixEpoch);
+        var dependency=new MissingMapObjects([new(MapObjectKind.Item,42)],"Missing roundabout joint.");
+        var rings=new Dictionary<ulong,RoundaboutStructure>();
+        if(specialKind==ManeuverKind.EnterRoundabout)
+            rings[3]=new("later-ring",[3],[],[],1,[])
+            {
+                RingLength=100,EntryPorts=[new(50,new(260,0,0)){Bearing=0}],
+                ExitPorts=[new(60,new(360,0,0)){Bearing=1,
+                    DepartureBranches=[new(new(3,0),new(350,0,0))]}]
+            };
+        var waiting=new NearbyMapSnapshot(new(),[],[],[])
+        {
+            PrefabPaths=[..initial.Graph,ending,special,approach,left,through],
+            PendingRoundabouts=new Dictionary<ulong,IReadOnlyList<PendingRoundaboutBoundary>>{{2,[new(50,dependency)]}},
+            TollStations=new HashSet<ulong>(specialKind==ManeuverKind.ApproachTollGate?[3ul]:[]),
+            BorderStations=new HashSet<ulong>(specialKind==ManeuverKind.ApproachBorderStation?[3ul]:[]),
+            RoadStructures=rings
+        };
+        waiting=waiting with{NativeGraph=new(waiting.PrefabPaths,[],waiting.TraceStructures())};
+        var built=new List<(int Visit,ManeuverKind Kind)>();
+        void ObserveConstruction(int visit,NavigationManeuver action)=>built.Add((visit,action.Kind));
+        var planner=new NavigationStructurePlanner(actionConstructed:ObserveConstruction);
+        using var partialSource=new RoadPathSource(waiting);
+        var starts=RouteGeometry.Stations(route);
+        if(specialKind==ManeuverKind.EnterRoundabout)
+        {
+            var range=Assert.Single(RoundaboutRoutePlanner.Build(route,rings,route.SourceNodeIndices,0,null,
+                deferActions:true,actionConstructed:ObserveConstruction));
+            Assert.Equal(3,range.StartVisitIndex);
+            Assert.Empty(range.Actions);
+        }
+        else
+        {
+            var range=Assert.Single(specialKind==ManeuverKind.ApproachTollGate
+                ?TollStationRoutePlanner.Build(route,sdk,waiting.TollStations,[],partialSource,route.SourceNodeIndices,0,starts)
+                :BorderStationRoutePlanner.Build(route,sdk,waiting.BorderStations,partialSource,route.SourceNodeIndices,0,starts));
+            Assert.Equal(3,range.Range.StartVisitIndex);
+            Assert.Null(range.Action);
+        }
+        var partial=planner.Build(route,sdk,waiting,partialSource,null,route.SourceNodeIndices);
+        Assert.Equal(0,partial.FirstPendingVisit);
+        Assert.Equal(dependency.Keys,Assert.Single(partial.Dependencies).Issue.Keys);
+        Assert.Empty(built);
+        Assert.Empty(partial.Actions);
+
+        var ready=waiting with{PendingRoundabouts=new Dictionary<ulong,IReadOnlyList<PendingRoundaboutBoundary>>()};
+        ready=ready with{NativeGraph=new(ready.PrefabPaths,[],ready.TraceStructures())};
+        using var readySource=new RoadPathSource(ready);
+        var resumed=planner.Build(route,sdk,ready,readySource,null,route.SourceNodeIndices,previous:partial,firstChangedVisit:2);
+        Assert.Null(resumed.FirstPendingVisit);
+        (int Visit,ManeuverKind Kind)[] expected=specialKind==ManeuverKind.EnterRoundabout
+            ?[(0,ManeuverKind.KeepRight),(3,specialKind),(3,ManeuverKind.ExitRoundabout),(5,ManeuverKind.TurnLeft)]
+            :[(0,ManeuverKind.KeepRight),(3,specialKind),(5,ManeuverKind.TurnLeft)];
+        Assert.Equal(expected,built);
+        Assert.Single(resumed.Actions,action=>action.Kind==specialKind);
+    }
+
     [Fact]
     public void ASharedRoadNodeKeepsTheSlotWhenTheRoadLookShiftsItsCenter()
     {

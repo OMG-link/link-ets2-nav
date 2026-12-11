@@ -598,16 +598,22 @@ public sealed class ComponentContinuityIndex
                     : from.NativeGeometry?.Inputs.Count>0&&to.NativeGeometry?.Inputs.Count>0
                         ? from.ExitLane==to.EntryLane : from.ExitOrder==to.EntryOrder;
                 var component=(starts.GetValueOrDefault(node)??[]).Where(e=>NativeLaneGraph.Prefab(e) is not null&&NativeLaneGraph.Prefab(e)!=previousPrefab).ToArray();
-                bool HasSeamPair(ulong? owner) => seam!.Pairs.Any(pair=>source.ReverseSeams
-                    ?pair.From==owner&&pair.To==source.PrefabUid&&pair.EntrySlot==source.ExitLane
-                    :pair.To==owner&&pair.From==source.PrefabUid&&pair.ExitSlot==source.ExitLane);
-                if (seam is not null && previousRoad is null && !component.Any(edge=>HasSeamPair(NativeLaneGraph.ComponentUid(edge))))
-                    return Result(ComponentLaneFate.Continues,false,distance);
+                if(seam is not null&&previousRoad is null)
+                {
+                    var approaches=component.SelectMany(edge=>edge.LanePaths).ToArray();
+                    bool Paired(PrefabLanePath lane)=>approaches.Any(to=>LaneRouteConnections.Connects(seam,lane,to));
+                    if(!Paired(source)||mainEnds.Length>0&&!mainEnds.Any(reference=>Paired(reference.Path)))
+                        return Result(ComponentLaneFate.Continues,false,distance);
+                }
                 if(component.Length==0)return Missing("The adjoining component within the 500 m window has not loaded",node);
                 if(component.Any(e=>e.Junction?.IsJunction==true))
                     return Result(ComponentLaneFate.Continues,false,distance);
-                if(measuredRoadPorts&&!component.Any(edge=>RoadLaneTracePorts.HasPrefabEntrance(edge,position)))
-                    return Result(ComponentLaneFate.Continues,false,distance,At(component[0],null,0));
+                if(measuredRoadPorts)
+                {
+                    bool ReachesPrefab(Vector3 port)=>component.Any(edge=>RoadLaneTracePorts.HasPrefabEntrance(edge,port));
+                    if(!ReachesPrefab(position)||mainEnds.Length>0&&!mainEnds.Any(reference=>ReachesPrefab(reference.Position)))
+                        return Result(ComponentLaneFate.Continues,false,distance,At(component[0],null,0));
+                }
                 if(component.Select(e=>NativeLaneGraph.Prefab(e)).Distinct().Count()!=1)
                     return Missing("The adjoining prefab is ambiguous",node,new MapQueryFailure(MapQueryFailureKind.Ambiguous,"The adjoining prefab is ambiguous"));
                 if(graph.TraceStructures.At(component[0],out var componentIssue)!=LaneTraceStructure.Ordinary)

@@ -215,18 +215,6 @@ public sealed class LaneMergeOriginClassifier
             if (attachment?.Issue is { } seamIssue) return Missing(seamIssue.Reason,seamIssue);
             var seam = attachment?.Value;
             var incoming=incomingPrefabs[boundary].Where(edge=>edge.LanePaths[0].PrefabUid!=ending.PrefabUid).ToArray();
-            // Check a closed native seam before consulting structure membership.
-            if(seam is not null)
-                incoming=incoming.Where(edge=>seam.Pairs.Any(pair=>pair.From==edge.LanePaths[0].PrefabUid
-                    &&pair.To==ending.PrefabUid&&target.Any(to=>to.EntryLane==pair.EntrySlot
-                        &&(to.EntryOrder==ending.EntryOrder||to.EntryOrder==main.EntryOrder)))).ToArray();
-            var owners=incoming.Select(edge=>edge.LanePaths[0].PrefabUid).Distinct().ToArray();
-            if(owners.Length==1&&Boundary(traceStructures.At(owners[0],out var prefabIssue),prefabIssue) is {} prefabBoundary)
-                return prefabBoundary;
-            var source=incoming.SelectMany(edge=>tracePaths.For(edge,upstream:true))
-                .DistinctBy(path=>(path.PrefabUid,path.EntryNodeUid,path.EntryLane,path.ExitNodeUid,path.ExitLane,
-                    Curves:string.Join(',',path.CurveIndices),Length:path.Geometry?.Length
-                        ??new LanePolyline(path.Points,path.SegmentStarts).Length)).ToArray();
             bool Matches(PrefabLanePath from, int order) => seam is not null
                 ? target.Any(to=>to.EntryOrder==order&&LaneRouteConnections.Connects(seam,from,to))
                 : measuredRoadPorts?positions.TryGetValue(order,out var position)
@@ -236,11 +224,24 @@ public sealed class LaneMergeOriginClassifier
                     : from.ExitOrder==order && from.ExitLaneCount==ending.EntryLaneCount;
             bool Side(PrefabLanePath from) => Matches(from,ending.EntryOrder);
             bool Main(PrefabLanePath from) => Matches(from,main.EntryOrder);
+            LaneMergeOriginDecision ClosedInterface()=>Decision(LaneMergeKind.LaneReduction,
+                $"The upstream prefab interface {boundary:X16} has no continuing lane pair.");
+            if(seam is not null||measuredRoadPorts&&incoming.Length>0)
+            {
+                incoming=incoming.Where(edge=>edge.LanePaths.Any(lane=>Side(lane)||Main(lane))).ToArray();
+                var availableLanes=incoming.SelectMany(edge=>edge.LanePaths).ToArray();
+                if(!availableLanes.Any(Side)||!availableLanes.Any(Main))return ClosedInterface();
+            }
+            var owners=incoming.Select(edge=>edge.LanePaths[0].PrefabUid).Distinct().ToArray();
+            if(owners.Length==1&&Boundary(traceStructures.At(owners[0],out var prefabIssue),prefabIssue) is {} prefabBoundary)
+                return prefabBoundary;
+            var source=incoming.SelectMany(edge=>tracePaths.For(edge,upstream:true))
+                .DistinctBy(path=>(path.PrefabUid,path.EntryNodeUid,path.EntryLane,path.ExitNodeUid,path.ExitLane,
+                    Curves:string.Join(',',path.CurveIndices),Length:path.Geometry?.Length
+                        ??new LanePolyline(path.Points,path.SegmentStarts).Length)).ToArray();
             if(!source.Any(Side) || !source.Any(Main))
             {
-                if (seam is not null) return Decision(LaneMergeKind.Uncertain,$"Interface {boundary:X16} has no paired upstream lane");
-                if(measuredRoadPorts&&incoming.Length>0)
-                    return Decision(LaneMergeKind.LaneReduction,"The upstream prefab interface has no continuing lane pair.");
+                if(seam is not null||measuredRoadPorts&&incoming.Length>0)return ClosedInterface();
                 string reason=$"Upstream map or native lane inheritance is unverified at interface {boundary:X16}";
                 return Missing(reason,missingConnection?.Invoke(boundary)
                     ??new MapQueryFailure(MapQueryFailureKind.UnresolvedReference,reason));

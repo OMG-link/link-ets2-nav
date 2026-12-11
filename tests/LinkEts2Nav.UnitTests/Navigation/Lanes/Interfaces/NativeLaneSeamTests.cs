@@ -146,6 +146,82 @@ public sealed partial class NativeLaneSeamTests
         Assert.Empty(AuxiliaryLaneIndex.Build(ended,TestContext.Current.CancellationToken).Corridors);
     }
 
+    [Trait("Group", "Lanes")]
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void DownstreamRoundaboutMattersOnlyIfTheSideAndAReferenceCanCrossTheSeam(int disconnectedCurve)
+    {
+        var fixture=Straight(30);
+        var sources=new[]{fixture.First,fixture.Second};
+        if(disconnectedCurve>=0)fixture.Second.Descriptor.NavCurves[disconnectedCurve].StartPosition+=new Vector3(0,2,0);
+        var seams=Index(Window(sources),sources);
+        var synthetic=ComponentContinuityTests.Soft(0);
+        var downstream=synthetic[3] with
+        {
+            StartNodeUid=30,
+            LanePaths=synthetic.Skip(3).SelectMany(edge=>edge.LanePaths).Select(path=>path with
+                {EntryNodeUid=30,EntryLane=1-path.EntryLane,EntryOrder=1-path.EntryOrder,LaneSeams=seams}).ToArray()
+        };
+        var edges=synthetic.Take(2).Select(edge=>edge with
+        {
+            LanePaths=edge.LanePaths.Select(path=>path with{LaneSeams=seams}).ToArray()
+        }).Append(downstream).ToArray();
+        var issue=new MissingMapObjects([new(MapObjectKind.Item,42)],"The next roundabout joint has not loaded.");
+        var graph=new NativeLaneGraph(edges,[],WaitingRoundabout(2,30,issue));
+        var result=ComponentContinuityIndex.Build(graph,cancellationToken:TestContext.Current.CancellationToken).ForEntry(edges[1].Id)!;
+
+        if(disconnectedCurve<0)
+        {
+            Assert.Equal(ComponentContinuityKind.NeedsMapObjects,result.Kind);
+            Assert.Equal(issue.Keys,Assert.IsType<MissingMapObjects>(result.Issue).Keys);
+        }
+        else
+        {
+            Assert.Equal(ComponentContinuityKind.Natural,result.Kind);
+            Assert.Null(result.Issue);
+            Assert.Equal(0,Assert.Single(result.Lanes).TerminalDistanceFromExitMeters);
+        }
+    }
+
+    [Trait("Group", "Lanes")]
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void UpstreamRoundaboutMattersOnlyIfBothLanesCanCrossTheSeam(int disconnectedCurve)
+    {
+        var fixture=Straight();
+        var source=new[]{fixture.First,fixture.Second};
+        if(disconnectedCurve>=0)fixture.Second.Descriptor.NavCurves[disconnectedCurve].StartPosition+=new Vector3(0,2,0);
+        var seams=Index(Window(source),source);
+        var ending=Path(2,20,30,1,0,1,0,new(10,0,-2),new(30,0,0),seams);
+        var main=Path(2,20,30,0,0,0,0,new(10,0,2),new(30,0,0),seams);
+        var left=Path(1,10,20,0,0,0,0,new(0,0,-2),new(10,0,-2),seams);
+        var right=Path(1,11,20,0,1,0,1,new(0,0,2),new(10,0,2),seams);
+        var fixtureGraph=SourceGeometryFixture.Graph([Edge(ending) with{LanePaths=[ending,main]},Edge(left),Edge(right)]);
+        var issue=new MissingMapObjects([new(MapObjectKind.Item,42)],"The previous roundabout joint has not loaded.");
+        var graph=new NativeLaneGraph(fixtureGraph.Edges,[],WaitingRoundabout(1,20,issue));
+        var result=new LaneMergeOriginClassifier(graph).Classify(ending,10,main,10);
+
+        if(disconnectedCurve<0)
+        {
+            Assert.Equal(LaneMergeKind.Uncertain,result.Kind);
+            Assert.Equal(issue.Keys,Assert.IsType<MissingMapObjects>(result.MapIssue).Keys);
+        }
+        else
+        {
+            Assert.Equal(LaneMergeKind.LaneReduction,result.Kind);
+            Assert.Null(result.MapIssue);
+            Assert.Equal(10,result.BackwardMeters);
+        }
+    }
+
+    private static LaneTraceStructures WaitingRoundabout(ulong prefab,ulong seam,MissingMapObjects issue)
+        =>new(new HashSet<ulong>(),new HashSet<ulong>(),new Dictionary<ulong,RoundaboutStructure>(),
+            new Dictionary<ulong,IReadOnlyList<PendingRoundaboutBoundary>>{{prefab,[new(seam,issue)]}});
+
     private static (PrefabPermissionSource First, PrefabPermissionSource Second) Straight(ulong joinUid = 20)
     {
         var join = new Node { Uid = joinUid, Position = new(10, 5, 0) };

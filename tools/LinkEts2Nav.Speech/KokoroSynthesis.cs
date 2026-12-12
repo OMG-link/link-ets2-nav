@@ -51,8 +51,8 @@ internal sealed class KokoroSynthesis(WorkerOptions options) : IDisposable
             PcmAudio.Write(temporary, pcm);
             var entry = new KokoroSpeechData.CacheEntry(key, Fingerprint, text, options.Voice, 36, SpeechPackFormat.HashFile(temporary));
             File.WriteAllText(temporaryMetadata, JsonSerializer.Serialize(entry), new UTF8Encoding(false));
-            PublishCacheFile(temporary, path);
-            PublishCacheFile(temporaryMetadata, metadataPath);
+            File.Move(temporary, path, overwrite: true);
+            File.Move(temporaryMetadata, metadataPath, overwrite: true);
             return (path, false);
         }
         finally
@@ -66,24 +66,6 @@ internal sealed class KokoroSynthesis(WorkerOptions options) : IDisposable
 
     internal bool CanSpeak(string text) =>
         FindCached(text) is not null || (pronunciation ??= data.ReadPronunciation()).CanSpeak(text);
-
-    internal static void PublishCacheFile(string source, string destination)
-    {
-        for (int delay = 10; ; delay *= 2)
-        {
-            try
-            {
-                File.Move(source, destination, overwrite: true);
-                return;
-            }
-            catch (Exception error) when (OperatingSystem.IsWindows() && delay <= 320
-                && (error is IOException or UnauthorizedAccessException)
-                && (error.HResult & 0xffff) is 5 or 32 or 33)
-            {
-                Thread.Sleep(delay);
-            }
-        }
-    }
 
     internal string? FindCached(string text)
     {

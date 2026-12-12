@@ -63,32 +63,6 @@ public sealed class SpeechTemplateTests : IDisposable
     }
 
     [Fact]
-    public async Task CachePublicationRetriesAWindowsReaderConflict()
-    {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "The sharing violation is Windows-specific.");
-        string destination = Path.Combine(root, "old.wav"), source = Path.Combine(root, "new.wav");
-        await File.WriteAllTextAsync(destination, "old", Token);
-        await File.WriteAllTextAsync(source, "new", Token);
-        Task replacement;
-        using (var reader = new FileStream(destination, FileMode.Open, FileAccess.Read, FileShare.Read))
-        {
-            Assert.True(Record.Exception(() => File.Move(source, destination, overwrite: true))
-                is IOException or UnauthorizedAccessException);
-            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            replacement = Task.Run(() =>
-            {
-                started.SetResult();
-                KokoroSynthesis.PublishCacheFile(source, destination);
-            }, Token);
-            await started.Task.WaitAsync(Token);
-            await Task.Delay(45, Token);
-            Assert.False(replacement.IsCompleted);
-        }
-        await replacement.WaitAsync(Token);
-        Assert.Equal("new", await File.ReadAllTextAsync(destination, Token));
-    }
-
-    [Fact]
     public void BothCatalogsDiscoverTemplatesAndFixedTextInTheSameOrder()
     {
         Assert.Equal(Core.SpeechCatalog.Templates.Select(t => (t.Id, t.Example)),

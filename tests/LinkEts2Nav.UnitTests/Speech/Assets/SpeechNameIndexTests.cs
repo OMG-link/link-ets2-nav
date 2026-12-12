@@ -24,6 +24,7 @@ public sealed class SpeechNameIndexTests : IDisposable
         var cached = new SpeechValues.CompanyName("Cached");
         var changedModel = new SpeechValues.CompanyName("Other");
         var missing = new SpeechValues.CityName("Missing");
+        var invalid = new SpeechValues.CityName("Invalid");
         var late = new SpeechValues.CityName("Later");
         string pack = Path.Combine(root, "pack");
         var manifest = await SpeechPackBuilder.BuildAsync(pack, "test", "voice", [yard.AudioKey, composed.AudioKey],
@@ -37,7 +38,7 @@ public sealed class SpeechNameIndexTests : IDisposable
         var data = new KokoroSpeechData(model, "zf_067", 2);
         WriteCached(data, cache, cached.Text);
         WriteCached(new KokoroSpeechData(model, "zf_067", 3), cache, changedModel.Text);
-        string wave = WriteCached(data, cache, late.Text, correctHash: false);
+        WriteCached(data, cache, invalid.Text, correctHash: false);
 
         // Files suffice for the rule check. No native inference session is loaded for this model.
         Assert.False(data.ReadPronunciation().CanSpeak(yard.Text));
@@ -48,12 +49,13 @@ public sealed class SpeechNameIndexTests : IDisposable
         Assert.True(speech.CanSpeakName(yard));
         Assert.False(speech.CanSpeakName(composed));
         Assert.False(speech.CanSpeakName(missing));
+        Assert.False(speech.CanSpeakName(invalid));
         Assert.False(speech.CanSpeakName(changedModel));
         Assert.Equal(!preparedOnly, speech.CanSpeakName(city));
         Assert.Equal(!preparedOnly, speech.CanSpeakName(cached));
 
         Assert.False(speech.CanSpeakName(late));
-        WriteCached(data, cache, late.Text);
+        string wave = WriteCached(data, cache, late.Text);
         if (!preparedOnly)
         {
             await Until(() => speech.CanSpeakName(late));
@@ -83,8 +85,8 @@ public sealed class SpeechNameIndexTests : IDisposable
         string temporary = Path.Combine(cache, key + ".tmp");
         File.WriteAllText(temporary, JsonSerializer.Serialize(new KokoroSpeechData.CacheEntry(
             key, model.Fingerprint, text, "zf_067", 36, correctHash ? HostPackFormat.HashFile(temporaryWave) : "invalid")));
-        KokoroSynthesis.PublishCacheFile(temporaryWave, file);
-        KokoroSynthesis.PublishCacheFile(temporary, Path.ChangeExtension(file, ".json"));
+        File.Move(temporaryWave, file);
+        File.Move(temporary, Path.ChangeExtension(file, ".json"));
         return file;
     }
 

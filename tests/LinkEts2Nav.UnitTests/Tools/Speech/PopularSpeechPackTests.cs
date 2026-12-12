@@ -273,7 +273,8 @@ public sealed class PopularSpeechPackTests : IDisposable
         Assert.False(File.Exists(Path.Combine(Output, SpeechPack.FileName("new"))));
         SaveUsage(("later", 2, 0));
         await Run(1);
-        Assert.Contains("Oslo", settings.Pending!.Names.Keys);
+        Assert.Equal(Output, settings.Read().ResolvedDirectory);
+        Assert.Contains("Oslo", PreGeneratedSpeech.Load(names, maximumEntries: 4096).Keys);
         Assert.Equal(initialOutput, Output);
     }
 

@@ -31,7 +31,7 @@ public sealed class SpeechPackSettingsTests:IDisposable
         Assert.False(document.RootElement.TryGetProperty("workerPath", out _));
         Assert.Equal(3,document.RootElement.GetProperty("extraFutureSetting").GetProperty("value").GetInt32());
         Assert.Equal(Path.Combine(root,"new-pack"),selection.Directory);Assert.Single(selection.Fixed);Assert.Empty(selection.Names);
-        Assert.Null(service.Read().ActiveDirectory);Assert.Equal(selection,service.Pending);
+        Assert.Null(service.Read().ActiveDirectory);Assert.Equal(selection.Directory,service.Read().ResolvedDirectory);
     }
     [Fact]
     public async Task InvalidPackNeverChangesExistingSettingsOrPendingSelection()
@@ -39,7 +39,7 @@ public sealed class SpeechPackSettingsTests:IDisposable
         await Pack("valid");var service=new SpeechPackSettings(root);
         var prior=await service.SaveAsync("valid",TestContext.Current.CancellationToken);string before=File.ReadAllText(SettingsFile);
         await Assert.ThrowsAsync<DirectoryNotFoundException>(()=>service.SaveAsync("missing",TestContext.Current.CancellationToken));
-        Assert.Equal(before,File.ReadAllText(SettingsFile));Assert.Same(prior,service.Pending);
+        Assert.Equal(before,File.ReadAllText(SettingsFile));
         string file=prior.Fixed.Values.Single();File.AppendAllText(file,"damaged");
         await Assert.ThrowsAsync<InvalidDataException>(()=>service.SaveAsync("valid",TestContext.Current.CancellationToken));
         Assert.Equal(before,File.ReadAllText(SettingsFile));

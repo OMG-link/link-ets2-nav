@@ -5,10 +5,7 @@ using LinkEts2Nav.Runtime.SpeechFiles;
 namespace LinkEts2Nav.Runtime;
 
 public sealed record SpeechPackSelection(string Directory,
-    IReadOnlyDictionary<string,string> Fixed,IReadOnlyDictionary<string,string> Names)
-{
-    internal SpeechPackResources? Resources { get; init; }
-}
+    IReadOnlyDictionary<string,string> Fixed,IReadOnlyDictionary<string,string> Names);
 public sealed record SpeechPackSettingView(string ConfiguredDirectory,string ResolvedDirectory,string? ActiveDirectory);
 internal sealed record AppliedSpeechPack(string SourceDirectory, string SnapshotId);
 
@@ -18,12 +15,10 @@ public sealed class SpeechPackSettings(string hostDirectory)
     public static SpeechPackSettings Current {get;}=new(AppContext.BaseDirectory);
     private const string DefaultDirectory="Assets/LinkEts2Nav/SpeechPack";
     private readonly object applicationGate = new();
-    private SpeechPackSelection? pending;
     private string? active;
     internal string ResourceCache => Path.Combine(hostDirectory,"Cache","LinkEts2Nav","SpeechResources");
     private string ConfigFile=>Path.Combine(hostDirectory,"Settings","LinkEts2Nav.Speech.json");
     internal string? ActiveDirectory => Volatile.Read(ref active);
-    internal SpeechPackSelection? Pending => Volatile.Read(ref pending);
     public void MarkActive(string? directory)=>Volatile.Write(ref active,directory);
     public SpeechPackSettingView Read()
     {
@@ -39,16 +34,14 @@ public sealed class SpeechPackSettings(string hostDirectory)
             throw new ArgumentException("A prepared speech pack directory is required.");
         directory = directory.Trim();
         string resolved = ResolveDirectory(directory);
-        var (validated, resources) = await Task.Run(() => SpeechPackResources.Capture(resolved, ResourceCache, token), token);
+        var validated = await Task.Run(() => SpeechPackResources.ValidateSource(resolved, token), token);
         lock (applicationGate)
         {
             var original = ReadDocument();
             original.Node["packDirectory"] = directory;
-            original.Node["selectedPack"] = JsonSerializer.SerializeToNode(new AppliedSpeechPack(resolved, resources.Id!));
+            original.Node["selectedPack"] = JsonSerializer.SerializeToNode(new AppliedSpeechPack(resolved, validated.Id!));
             WriteDocument(original, token);
-            var selection = new SpeechPackSelection(resolved, validated.Fixed, validated.Names) { Resources = resources };
-            Volatile.Write(ref pending, selection);
-            return selection;
+            return new(resolved, validated.Fixed, validated.Names);
         }
     }
 

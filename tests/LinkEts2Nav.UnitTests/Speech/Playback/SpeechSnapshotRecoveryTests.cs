@@ -15,7 +15,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ADeletedWavIsRebuiltOnReSelectionOrOnRestart(bool restart)
+    public async Task ADeletedWavIsRebuiltOnlyOnRestart(bool skipReselection)
     {
         string source = await Pack("source", 1);
         var settings = new SpeechPackSettings(root);
@@ -26,16 +26,18 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         string saved = File.ReadAllText(Config);
         File.Delete(original);
 
-        if (!restart)
+        if (!skipReselection)
         {
             await settings.SaveAsync(source, Token);
             Assert.Equal(original, speech.Fixed[Cue]);
+            Assert.False(File.Exists(original));
+            Assert.Equal(oldDirectory, Assert.Single(Directory.GetDirectories(settings.ResourceCache)));
         }
         await queue.DisposeAsync();
         var messages = new List<string>();
         await using var recovered = Start(new(root), source, messages.Add);
         AssertRecovered(recovered);
-        if (restart) Assert.Contains(messages, message => message.Contains(Path.GetFileName(original)));
+        if (skipReselection) Assert.Contains(messages, message => message.Contains(Path.GetFileName(original)));
 
         void AssertRecovered(ReloadableSpeech recovered)
         {
@@ -55,7 +57,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         string source = await Pack("source", 1);
         await Pack(Path.Combine("source", "Journey"), 2);
         var settings = new SpeechPackSettings(root);
-        var original = (await settings.SaveAsync(source, Token)).Resources!;
+        var original = SpeechPackResources.Capture(source, settings.ResourceCache, Token).Snapshot;
         string originalManifest = Path.Combine(original.Directory, "Journey", "manifest.json");
         string originalAudio = Path.Combine(original.Directory, "Journey", SpeechPack.FileName(Cue));
         if (missingManifest) File.Delete(originalManifest);
@@ -151,10 +153,9 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    [InlineData(false, true)]
-    public async Task RestartUsesTheValidatedSelection(bool damageSnapshot, bool changeSource)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RestartBuildsOnlyTheValidatedSelection(bool changeSource)
     {
         string source = await Pack("source", 1);
         var settings = new SpeechPackSettings(root);
@@ -164,14 +165,14 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
             await Pack("source", 2);
             string journey = Path.Combine("source", "Journey");
             await Pack(journey, 3);
-            var snapshot = (await settings.SaveAsync(source, Token)).Resources!;
-            if (damageSnapshot) File.Delete(Path.Combine(snapshot.Directory, "Journey", SpeechPack.FileName(Cue)));
+            await settings.SaveAsync(source, Token);
+            Assert.Equal(Path.GetDirectoryName(active.Fixed[Cue]), Assert.Single(Directory.GetDirectories(settings.ResourceCache)));
             if (changeSource) await Pack(journey, 4);
             Assert.Equal(new byte[] { 1, 0 }, PcmAudio.Read(active.Fixed[Cue]));
         }
         await using var restarted = StartFromConfiguration(new(root), log.Add);
-        Assert.Equal(new byte[] { damageSnapshot && changeSource ? (byte)1 : (byte)2, 0 }, PcmAudio.Read(restarted.Fixed[Cue]));
-        if (damageSnapshot && changeSource)
+        Assert.Equal(new byte[] { changeSource ? (byte)1 : (byte)2, 0 }, PcmAudio.Read(restarted.Fixed[Cue]));
+        if (changeSource)
             Assert.Contains(log, message => message.Contains("source speech pack changed after selection"));
         else
         {
@@ -181,7 +182,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
     }
 
     [Fact]
-    public async Task ASuccessfulSelectionRestartsWithTheNewRecordingEvenIfItsSourceDisappears()
+    public async Task ASnapshotBuiltAtStartupSurvivesSourceRemovalOnTheNextRestart()
     {
         string original = await Pack("original", 1);
         string updated = await Pack("updated", 2);
@@ -193,15 +194,44 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
             Assert.Equal(original, settings.ActiveDirectory);
             Assert.Equal(new byte[] { 1, 0 }, PcmAudio.Read(speech.Fixed[Cue]));
         }
-        File.Delete(Path.Combine(updated, "manifest.json"));
-        File.Delete(Path.Combine(original, "manifest.json"));
         // Test the same implicit enablement path used by the navigation plugin.
         var options = SpeechOptions.Load(root);
         Assert.True(options.Enabled);
         var restartedSettings = new SpeechPackSettings(root);
-        await using var restarted = new ReloadableSpeech(options, restartedSettings, create: _ => new Local());
-        Assert.Equal(updated, restartedSettings.Read().ActiveDirectory);
+        await using (var firstRestart = new ReloadableSpeech(options, restartedSettings, create: _ => new Local()))
+        {
+            Assert.Equal(updated, restartedSettings.Read().ActiveDirectory);
+            Assert.Equal(new byte[] { 2, 0 }, PcmAudio.Read(firstRestart.Fixed[Cue]));
+        }
+        File.Delete(Path.Combine(updated, "manifest.json"));
+        await using var restarted = StartFromConfiguration(new(root));
         Assert.Equal(new byte[] { 2, 0 }, PcmAudio.Read(restarted.Fixed[Cue]));
+    }
+
+    [Fact]
+    public async Task StartupCanReuseARepairedSnapshotOfTheSelectedContent()
+    {
+        string source = await Pack("source", 1);
+        string equivalent = await Pack("equivalent", 1);
+        string damaged;
+        await using (var speech = Start(new(root), source))
+        {
+            damaged = speech.Fixed[Cue];
+            File.Delete(damaged);
+        }
+
+        var settings = new SpeechPackSettings(root);
+        string repaired;
+        await using (var speech = Start(settings, source))
+        {
+            repaired = speech.Fixed[Cue];
+            Assert.NotEqual(damaged, repaired);
+            await settings.SaveAsync(equivalent, Token);
+        }
+
+        File.Delete(Path.Combine(equivalent, "manifest.json"));
+        await using var restored = StartFromConfiguration(new(root));
+        Assert.Equal(repaired, restored.Fixed[Cue]);
     }
 
     [Fact]

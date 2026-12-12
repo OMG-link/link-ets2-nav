@@ -71,7 +71,7 @@
               <label><input type="radio" name="existing-mode" value="replace"> 重新生成并替换</label>
             </fieldset>
             <button value="cancel">取消</button>
-            <button value="generate" class="primary">生成并应用</button>
+            <button value="generate" class="primary">生成并选用</button>
           </form>
         </dialog>
         <div class="job" id="job" hidden>
@@ -87,7 +87,7 @@
           <p class="intro">填写本机含有语音清单的目录，可以使用相对于宿主的路径。</p>
           <form id="import-form" autocomplete="off">
             <label for="directory">语音包目录</label><input id="directory" required maxlength="4096" placeholder="Assets/LinkEts2Nav/SpeechPack">
-            <button id="import-pack" type="submit">校验并应用</button>
+            <button id="import-pack" type="submit">校验并选用</button>
           </form>
           <p id="pack-info" class="foot"></p><p id="pack-message" role="status" class="feedback" hidden></p>
         </section>

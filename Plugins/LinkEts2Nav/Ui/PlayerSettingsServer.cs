@@ -156,7 +156,7 @@ public sealed class PlayerSettingsServer : IAsyncDisposable
         try
         {
             var pack = await generation.SelectPackAsync(input.Directory, token);
-            return Results.Json(new { message = $"已应用语音包，包含 {pack.Fixed.Count} 条语句和 {pack.Names.Count} 个名称。" });
+            return Results.Json(new { message = $"已选用语音包，包含 {pack.Fixed.Count} 条语句和 {pack.Names.Count} 个名称。重启导航插件后生效。" });
         }
         catch (DirectoryNotFoundException ex) { return ImportError(400, "找不到这个目录，请检查路径。", ex); }
         catch (UnauthorizedAccessException ex) { return ImportError(400, "无法读取语音包或写入配置，请检查目录权限。", ex); }

@@ -31,7 +31,7 @@ public sealed class SpeechPackSettingsTests:IDisposable
         Assert.False(document.RootElement.TryGetProperty("workerPath", out _));
         Assert.Equal(3,document.RootElement.GetProperty("extraFutureSetting").GetProperty("value").GetInt32());
         Assert.Equal(Path.Combine(root,"new-pack"),selection.Directory);Assert.Single(selection.Fixed);Assert.Empty(selection.Names);
-        Assert.Null(service.Read().ActiveDirectory);Assert.Equal(selection,service.Pending);
+        Assert.Null(service.Read().ActiveDirectory);Assert.Equal(selection.Directory,service.Read().ResolvedDirectory);
     }
     [Fact]
     public async Task InvalidPackNeverChangesExistingSettingsOrPendingSelection()
@@ -39,7 +39,7 @@ public sealed class SpeechPackSettingsTests:IDisposable
         await Pack("valid");var service=new SpeechPackSettings(root);
         var prior=await service.SaveAsync("valid",TestContext.Current.CancellationToken);string before=File.ReadAllText(SettingsFile);
         await Assert.ThrowsAsync<DirectoryNotFoundException>(()=>service.SaveAsync("missing",TestContext.Current.CancellationToken));
-        Assert.Equal(before,File.ReadAllText(SettingsFile));Assert.Same(prior,service.Pending);
+        Assert.Equal(before,File.ReadAllText(SettingsFile));
         string file=prior.Fixed.Values.Single();File.AppendAllText(file,"damaged");
         await Assert.ThrowsAsync<InvalidDataException>(()=>service.SaveAsync("valid",TestContext.Current.CancellationToken));
         Assert.Equal(before,File.ReadAllText(SettingsFile));
@@ -92,33 +92,6 @@ public sealed class SpeechPackSettingsTests:IDisposable
         Assert.Equal("zf_067", options.Voice);
         Assert.Equal(6, options.Threads);
         Assert.False(SpeechOptions.Load(root).Enabled);
-    }
-    [Fact]
-    public async Task HotSwapPreservesQueuePlansAndNamesReferenceWithoutUsingOldInFlightResult()
-    {
-        string old=await Pack("old");string next=await Pack("new");await Pack(Path.Combine("new","CityNames"),"Paris");
-        var service=new SpeechPackSettings(root);var workers=new List<ControlledSynth>();
-        var resources=new ReloadableSpeech(new(){Enabled=true,PackDirectory=old,CacheDirectory=root},service,
-            create:_=>{var synth=new ControlledSynth();workers.Add(synth);return synth;});
-        await using var queue=new SpeechPreparationCache(resources,_=>{},preGenerated:resources.Fixed);
-        queue.UpdatePlan("navigation",["等待合成"]);
-        await workers[0].Started.Task.WaitAsync(TimeSpan.FromSeconds(3),TestContext.Current.CancellationToken);
-        var nameReference=resources.Names;
-        await service.SaveAsync(next,TestContext.Current.CancellationToken);Assert.True(await resources.ApplyPendingAsync(queue));
-        Assert.True(workers[0].Disposed);Assert.DoesNotContain("Paris",nameReference);Assert.Contains("Paris",resources.Names);
-        workers[0].Finish.TrySetResult(Path.Combine(root,"stale.wav"));
-        await workers[1].Started.Task.WaitAsync(TimeSpan.FromSeconds(3),TestContext.Current.CancellationToken);
-        Assert.False(queue.IsReady("等待合成"));queue.ThrowIfFaulted();
-        Assert.True(queue.IsReady("左转。"));Assert.Equal(next,service.Read().ActiveDirectory);
-        workers[1].Finish.TrySetResult(Path.Combine(root,"new.wav"));
-    }
-    private sealed class ControlledSynth:ISpeechSynthesizer
-    {
-        public TaskCompletionSource Started {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public TaskCompletionSource<string> Finish {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public bool Disposed;
-        public Task<string> SynthesizeAsync(string text,CancellationToken token){Started.TrySetResult();return Finish.Task.WaitAsync(token);}
-        public ValueTask DisposeAsync(){Disposed=true;return ValueTask.CompletedTask;}
     }
     [Fact]
     public async Task DeveloperPageLinksBackToPlayerNavigationAndKeepsStatisticsExport()

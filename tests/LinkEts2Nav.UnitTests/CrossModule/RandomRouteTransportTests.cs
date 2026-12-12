@@ -74,7 +74,7 @@ public sealed class RandomRouteTransportTests
         Assert.Equal(result.Arrivals, Replay(input with { Frames = wrongStation }, scene.Map).Arrivals);
         var stationStart = Replay(RandomRouteAudit.FromFirstStation(input), scene.Map);
         Assert.Equal(result.Arrivals, stationStart.Arrivals);
-        Assert.Contains(stationStart.Spoken, text => text.EndsWith("导航结束。", StringComparison.Ordinal));
+        Assert.Contains(stationStart.Spoken, text => text.EndsWith("导航结束", StringComparison.Ordinal));
     }
 
     [Fact]

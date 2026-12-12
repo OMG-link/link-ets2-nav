@@ -7,9 +7,9 @@ public sealed class NavigationEventPlannerTests
     private static readonly DateTimeOffset Now=DateTimeOffset.Parse("2026-11-11T00:00:00Z");
     private static NavigationManeuver Turn(double distance,string id="turn")=>new(id,ManeuverKind.TurnLeft,distance,"in","out"){JunctionId=id,EndDistanceMeters=distance+50};
     [Theory]
-    [InlineData(25,null)] [InlineData(55,"五十米后，左转。")] [InlineData(88,"五十米后，左转。")]
-    [InlineData(128,"一百米后，左转。")] [InlineData(158,"一百五十米后，左转。")]
-    [InlineData(210,"两百米后，左转。")] [InlineData(388,"三百五十米后，左转。")]
+    [InlineData(25,null)] [InlineData(55,"五十米后，左转")] [InlineData(88,"五十米后，左转")]
+    [InlineData(128,"一百米后，左转")] [InlineData(158,"一百五十米后，左转")]
+    [InlineData(210,"两百米后，左转")] [InlineData(388,"三百五十米后，左转")]
     public void LateDiscoveryCreatesAnImmediateBriefingAndIndependentExecutionPoint(double initial,string? briefing)
     {
         var planner=new NavigationEventPlanner();var scheduler=new SpeechTriggerScheduler();var timeline=new GuidanceTimeline();
@@ -20,7 +20,7 @@ public sealed class NavigationEventPlannerTests
         }
         var first=Step(initial).Where(r=>r.Disposition==TriggerDisposition.Queued).ToArray();
         if(briefing is null)Assert.Empty(first);else Assert.Equal(briefing,Assert.Single(first).Trigger.Text);
-        Assert.Equal("左转。",Assert.Single(Step(20),r=>r.Disposition==TriggerDisposition.Queued).Trigger.Text);
+        Assert.Equal("左转",Assert.Single(Step(20),r=>r.Disposition==TriggerDisposition.Queued).Trigger.Text);
         Assert.Empty(Step(19));
     }
     [Theory]
@@ -43,29 +43,29 @@ public sealed class NavigationEventPlannerTests
         t.Publish(p.Build("s",Now,0,[Turn(300),Turn(1400,"later")],true,false,false,s));
         Assert.Equal(2,t.Sources[0].Events.Count);
         Assert.Contains(t.Sources[0].Triggers,x=>x.EventId.StartsWith("later@")&&x.Kind==SpeechTriggerKind.Execution&&x.Enabled);
-        Assert.Contains("五百米后，左转。",s.Prepare(t,Now));
+        Assert.Contains("五百米后，左转",s.Prepare(t,Now));
         Assert.All(s.Update(t,Now,0),r=>Assert.StartsWith("turn@",r.Event.Id));
         t.Publish(p.Build("s",Now,300,[Turn(1100,"later")],true,true,false,s));
         Assert.DoesNotContain(s.Update(t,Now,0),r=>r.Disposition==TriggerDisposition.Queued&&r.Event.Id.StartsWith("later@"));Assert.NotEmpty(s.Prepare(t,Now));
         t.Publish(p.Build("s",Now,351,[Turn(1049,"later")],true,false,false,s));
-        Assert.Equal("沿当前道路，继续行驶一公里。",Assert.Single(s.Update(t,Now,0),r=>r.Disposition==TriggerDisposition.Queued).Trigger.Text);
+        Assert.Equal("沿当前道路，继续行驶一公里",Assert.Single(s.Update(t,Now,0),r=>r.Disposition==TriggerDisposition.Queued).Trigger.Text);
         t.Publish(p.Build("s",Now,400,[Turn(1000,"later")],true,false,false,s));
-        Assert.Equal("一公里后，左转。",Assert.Single(s.Update(t,Now,0),r=>r.Disposition==TriggerDisposition.Queued).Trigger.Text);
+        Assert.Equal("一公里后，左转",Assert.Single(s.Update(t,Now,0),r=>r.Disposition==TriggerDisposition.Queued).Trigger.Text);
     }
     [Fact]
     public void FastHundredMeterPointStaysPreparedAndIsConsumedWithoutDroppingExecution()
     {
         var p=new NavigationEventPlanner();var s=new SpeechTriggerScheduler();var t=new GuidanceTimeline();
         t.Publish(p.Build("s",Now,0,[Turn(200)],true,false,false,s));s.Update(t,Now,0);
-        Assert.Contains("一百米后，左转。",s.Prepare(t,Now));
+        Assert.Contains("一百米后，左转",s.Prepare(t,Now));
         t.Publish(p.Build("s",Now,100,[Turn(100)],true,false,false,s));
         Assert.Equal(TriggerDisposition.SpeedSkipped,Assert.Single(s.Update(t,Now,60/3.6)).Disposition);
         t.Publish(p.Build("s",Now,180,[Turn(20)],true,false,false,s));
-        Assert.Equal("左转。",Assert.Single(s.Update(t,Now,60/3.6)).Trigger.Text);
+        Assert.Equal("左转",Assert.Single(s.Update(t,Now,60/3.6)).Trigger.Text);
     }
     [Theory]
-    [InlineData(55,"五十米后，近端动作。")] [InlineData(88,"五十米后，近端动作。")]
-    [InlineData(120,"一百米后，近端动作。")]
+    [InlineData(55,"五十米后，近端动作")] [InlineData(88,"五十米后，近端动作")]
+    [InlineData(120,"一百米后，近端动作")]
     public void TheAssignedHundredStageKeepsNearWordingAndSpeedFiltering(double distance,string text)
     {
         var p=new NavigationEventPlanner();var s=new SpeechTriggerScheduler();var t=new GuidanceTimeline();
@@ -76,7 +76,7 @@ public sealed class NavigationEventPlannerTests
         Assert.Contains(text,s.Prepare(t,Now));
         Assert.Equal(TriggerDisposition.SpeedSkipped,Assert.Single(s.Update(t,Now,60/3.6)).Disposition);
         t.Publish(p.Build("s",Now,distance-20,[action with{DistanceMeters=20,EndDistanceMeters=70}],true,false,false,s));
-        Assert.Equal("近端动作。",Assert.Single(s.Update(t,Now,60/3.6),r=>r.Disposition==TriggerDisposition.Queued).Trigger.Text);
+        Assert.Equal("近端动作",Assert.Single(s.Update(t,Now,60/3.6),r=>r.Disposition==TriggerDisposition.Queued).Trigger.Text);
     }
     [Theory]
     [InlineData(0,20)] [InlineData(5,20)] [InlineData(60,100d/3)]
@@ -90,7 +90,7 @@ public sealed class NavigationEventPlannerTests
             return scheduler.Update(timeline,Now,kph/3.6);
         }
         Step(500);
-        Assert.Contains("左转。",scheduler.Prepare(timeline,Now));
+        Assert.Contains("左转",scheduler.Prepare(timeline,Now));
         Assert.DoesNotContain(Step(distance+.1),r=>r.Trigger.Kind==SpeechTriggerKind.Execution&&r.Disposition==TriggerDisposition.Queued);
         Assert.Contains(Step(distance-.001),r=>r.Trigger.Kind==SpeechTriggerKind.Execution&&r.Disposition==TriggerDisposition.Queued);
         Assert.DoesNotContain(Step(10),r=>r.Disposition==TriggerDisposition.Queued);
@@ -102,7 +102,7 @@ public sealed class NavigationEventPlannerTests
         timeline.Publish(planner.Build("s",Now,0,[Turn(500)],true,false,false,scheduler));scheduler.Update(timeline,Now,0);
         timeline.Publish(planner.Build("s",Now,450,[Turn(50)],true,false,false,scheduler));
         Assert.DoesNotContain(scheduler.Update(timeline,Now,10),r=>r.Trigger.Kind==SpeechTriggerKind.Execution);
-        Assert.Equal("左转。",Assert.Single(scheduler.Update(timeline,Now,30),r=>r.Disposition==TriggerDisposition.Queued).Trigger.Text);
+        Assert.Equal("左转",Assert.Single(scheduler.Update(timeline,Now,30),r=>r.Disposition==TriggerDisposition.Queued).Trigger.Text);
         Assert.Empty(scheduler.Update(timeline,Now,0));
     }
     [Fact]
@@ -122,13 +122,13 @@ public sealed class NavigationEventPlannerTests
     {
         var planner=new NavigationEventPlanner();
         var plan=planner.Build("s",Now,0,[Turn(20),Turn(80,"second")],true,false,false,new());
-        Assert.Equal("左转，然后六十米左转。",Assert.Single(plan.Triggers,t=>t.Id.StartsWith("turn@")&&t.Kind==SpeechTriggerKind.Execution).Text);
+        Assert.Equal("左转，然后六十米左转",Assert.Single(plan.Triggers,t=>t.Id.StartsWith("turn@")&&t.Kind==SpeechTriggerKind.Execution).Text);
     }
     [Theory]
-    [InlineData(40, "左转，然后九十米左转。")]
-    [InlineData(50, "左转，然后一百米左转。")]
-    [InlineData(100, "左转。")]
-    [InlineData(10010, "左转。")]
+    [InlineData(40, "左转，然后九十米左转")]
+    [InlineData(50, "左转，然后一百米左转")]
+    [InlineData(100, "左转")]
+    [InlineData(10010, "左转")]
     public void LateRerouteUsesThePhysicalExitAndKeepsTheNewTurnsOwnExecution(double afterExit, string expectedFirst)
     {
         var planner = new NavigationEventPlanner();
@@ -145,7 +145,7 @@ public sealed class NavigationEventPlannerTests
         Assert.DoesNotContain(plan.Events, e => e.Id.StartsWith("old-branch@"));
         Assert.Equal(expectedFirst, Assert.Single(plan.Triggers, t => t.EventId.StartsWith("first@")
             && t.Kind == SpeechTriggerKind.Execution).Text);
-        Assert.Equal("左转。", Assert.Single(plan.Triggers, t => t.EventId.StartsWith("new-branch@")
+        Assert.Equal("左转", Assert.Single(plan.Triggers, t => t.EventId.StartsWith("new-branch@")
             && t.Kind == SpeechTriggerKind.Execution).Text);
         var timeline = new GuidanceTimeline();
         timeline.Publish(plan);
@@ -155,7 +155,7 @@ public sealed class NavigationEventPlannerTests
         var triggered = scheduler.Update(timeline, Now.AddSeconds(5), 10);
         Assert.Contains(triggered, t => t.Disposition == TriggerDisposition.Queued
             && t.Trigger.EventId.StartsWith("new-branch@") && t.Trigger.Kind == SpeechTriggerKind.Execution
-            && t.Trigger.Text == "左转。");
+            && t.Trigger.Text == "左转");
     }
     [Fact]
     public void RoundaboutExitHasOnlyExecutionAndStandaloneStraightRemainsStructural()
@@ -179,17 +179,17 @@ public sealed class NavigationEventPlannerTests
         var fork=new NavigationManeuver("fork",ManeuverKind.ChooseLanes,100,"in","out")
             {EndDistanceMeters=300,Instruction="走最右侧车道",ForkInstruction=new(ManeuverKind.ChooseLanes,false,"走最右侧车道",[2],[2])};
         t.Publish(p.Build("s",Now,0,[fork,Turn(700,"next")],true,false,false,s));
-        Assert.Contains("一百米后，走最右侧车道。",s.Prepare(t,Now));
+        Assert.Contains("一百米后，走最右侧车道",s.Prepare(t,Now));
         Assert.DoesNotContain(s.Prepare(t,Now),x=>x.Contains("个路口走"));
         s.Update(t,Now,0);
         t.Publish(p.Build("s",Now,80,[fork with{DistanceMeters=20,EndDistanceMeters=220},Turn(620,"next")],true,false,false,s));
-        Assert.Equal("走最右侧车道。",Assert.Single(s.Update(t,Now,0),r=>r.Disposition==TriggerDisposition.Queued).Trigger.Text);
+        Assert.Equal("走最右侧车道",Assert.Single(s.Update(t,Now,0),r=>r.Disposition==TriggerDisposition.Queued).Trigger.Text);
         t.Publish(p.Build("s",Now,300,[Turn(400,"next")],true,false,false,s));
         Assert.DoesNotContain(s.Update(t,Now,0),r=>r.Disposition==TriggerDisposition.Ended||r.Disposition==TriggerDisposition.Queued);
         t.Publish(p.Build("s",Now,301,[Turn(399,"next")],true,false,false,s));
         var results=s.Update(t,Now,0);
         Assert.Contains(results,r=>r.Disposition==TriggerDisposition.Ended);
-        Assert.Equal("四百米后，左转。",Assert.Single(results,r=>r.Disposition==TriggerDisposition.Queued).Trigger.Text);
+        Assert.Equal("四百米后，左转",Assert.Single(results,r=>r.Disposition==TriggerDisposition.Queued).Trigger.Text);
     }
 
     [Theory]

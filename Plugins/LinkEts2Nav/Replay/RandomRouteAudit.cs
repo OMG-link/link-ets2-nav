@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Text.Json;
 using LinkEts2Nav.Core;
+using LinkEts2Nav.Core.Guidance;
 using LinkEts2Nav.Map;
 using TruckLib.ScsMap;
 
@@ -224,7 +225,8 @@ internal static class RandomRouteAudit
     internal static IEnumerable<(NavigationDiagnostic Navigation, bool HasStructure, RouteReplayFrame Frame)> Replay(
         RandomRouteInput input, NearbyMapSnapshot map, RouteJourneyEstimator estimator, double sdkScale, List<object> played,
         List<SpeechUtterance> cues, List<object> arrivals, bool sampleStates, Action<RouteReplayFrame> observeFrame, CancellationToken token,
-        Action<string>? navigationLog = null)
+        Action<string>? navigationLog = null, Func<PlaceSpeechValue, bool>? canSpeakName = null,
+        Action<GuidanceTimeline>? observePlan = null)
     {
         var nodes = input.Nodes;
         RouteReplayFrame? current = null;
@@ -254,7 +256,7 @@ internal static class RandomRouteAudit
             driving = Math.Max(0, driving);
             return new(driving, driving / SpeedMetersPerSecond + transportTime, null);
         };
-        var runtime = new NavigationRuntime(guidance: guidance,log:navigationLog);
+        using var runtime = new NavigationRuntime(guidance: guidance, log: navigationLog, canSpeakName: canSpeakName);
         var signals = new TrafficLightReminderRuntime(guidance, new());
         var store = new GameSnapshotStore();
         if (map.Ferries is {} stations) store.SetTransportStations(stations);
@@ -311,6 +313,7 @@ internal static class RandomRouteAudit
                 }
                 speech.FinishBatch();
                 var nav = runtime.ProcessFrame(data, map, now).Navigation!;
+                observePlan?.Invoke(guidance.Timeline);
                 signals.Process(data, map, nav, guidance.CurrentRoute, now);
                 guidance.Tick(data, now);
                 speech.FinishBatch();

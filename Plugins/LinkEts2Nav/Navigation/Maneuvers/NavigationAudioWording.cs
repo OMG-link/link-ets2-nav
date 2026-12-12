@@ -18,21 +18,15 @@ internal static class NavigationAudioWording
             .ToHashSet(StringComparer.Ordinal);
         var utterance = Resolve(text, names, custom)
             ?? throw new NavigationContractException("No speech template matches maneuver wording: " + text);
-        if (names is not null)
-        {
-            var generic = Resolve(names.GenericText, null, custom)
-                ?? throw new NavigationContractException("No speech template matches unnamed maneuver wording: " + names.GenericText);
-            utterance = utterance.Or(generic);
-        }
         return legacy is null ? utterance : utterance with { Content = utterance.Content! with { Names = names } };
     }
 
     private static SpeechUtterance? Resolve(string text, NamedSpeech? names, IReadOnlySet<string> custom)
     {
+        if (text.EndsWith('。')) text = text[..^1];
         if (FixedSentences.TryGetValue(text, out var fixedTemplate)) return fixedTemplate.Create();
-        if (!text.EndsWith('。')) return null;
         var parts = new List<SpeechPart>();
-        foreach (string phrase in text[..^1].Split('，'))
+        foreach (string phrase in text.Split('，'))
         {
             if (parts.Count != 0) parts.Add(SpeechComma.Instance);
             if (!AddParts(phrase, names, custom, parts)) return null;

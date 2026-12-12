@@ -54,6 +54,13 @@ public sealed record SpeechTrigger(string Id,string EventId,SpeechTriggerKind Ki
     public double? SkipAtSpeedKph { get; init; }
     public bool Silent { get; init; }
     public IReadOnlyList<string> Supersedes { get; init; } = [];
+
+    internal SpeechTrigger RewordPlaceName(Func<SpeechUtterance, SpeechUtterance> select)
+    {
+        if (Content?.PlaceName is null) return this;
+        var wording = select(new(Text, Content));
+        return wording.Text == Text && wording.Content == Content ? this : this with { Text = wording.Text, Content = wording.Content };
+    }
 }
 
 public abstract record SpeechEndBoundary;
@@ -110,6 +117,9 @@ public sealed class SpeechSequence
     }
     public SpeechSequence MapTriggers(Func<SpeechTrigger,SpeechTrigger> transform)
         =>new(Id,End,Events,Triggers.Select(transform).ToArray(),Ended);
+    internal SpeechSequence RewordPlaceNames(Func<SpeechUtterance, SpeechUtterance> select)
+        => Triggers.Any(trigger => trigger.Content?.PlaceName is not null)
+            ? MapTriggers(trigger => trigger.RewordPlaceName(select)) : this;
     public SpeechSequence FilterTriggers(Func<SpeechTrigger,bool> predicate)
         =>new(Id,End,Events,Triggers.Where(predicate).ToArray(),Ended);
     public static string EndTriggerId(string id) => "sequence-end:"+id;

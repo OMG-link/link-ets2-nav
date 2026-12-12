@@ -93,7 +93,7 @@ void Write(Response response)
     Console.Out.Flush();
 }
 
-internal sealed record Request(string Id, string Text, bool Structured=false, SpeechContent? Content=null, bool CheckNames=false);
+internal sealed record Request(string Id, string Text, bool Structured=false, SpeechContent? Content=null);
 internal sealed record Response(string? Id, string? Path, bool CacheHit, string? Error,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MissingModelResource = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? ModelResourceUnreadable = null,

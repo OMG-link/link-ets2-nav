@@ -71,7 +71,7 @@ public sealed class SpeechPackFormatTests : IDisposable
         {
             Assert.Throws<InvalidDataException>(() => PreGeneratedSpeech.Load(dir));
             await Assert.ThrowsAsync<InvalidDataException>(() => settings.SaveAsync(dir, token));
-            Assert.Null(settings.Pending);
+            Assert.NotEqual(dir, settings.Read().ResolvedDirectory);
             Assert.Equal(("fallback", false), worker.Generate(Text, t => { Assert.Equal(Text, t); return ("fallback", false); }));
             return;
         }
@@ -99,7 +99,7 @@ public sealed class SpeechPackFormatTests : IDisposable
         Assert.Contains(messages, m => m.Contains("Could not restore the speech pack from its source directory") && m.Contains(badRoot ? dir : names));
         Assert.Equal("local", await speech.SynthesizeAsync("未录制。", TestContext.Current.CancellationToken));
         await Assert.ThrowsAsync<InvalidDataException>(() => settings.SaveAsync(dir, TestContext.Current.CancellationToken));
-        Assert.Null(settings.Pending);
+        Assert.NotEqual(dir, settings.Read().ResolvedDirectory);
     }
 
     private sealed class Dummy : ISpeechSynthesizer

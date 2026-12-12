@@ -9,9 +9,10 @@ namespace LinkEts2Nav.Map;
 /// Each confirmed urban entry sign on the directed route marks a physical entrance.
 /// The same town may have multiple entrances without an intervening signed exit.
 /// </summary>
-public sealed class CityEntryEventBuilder(Action<string>? log=null)
+public sealed class CityEntryEventBuilder(Action<string>? log=null, Func<PlaceSpeechValue, bool>? canSpeakName=null)
 {
     public const string Kind="city-entry";
+    internal Action<SpeechUtterance>? ValidateSpeech { private get; init; }
     private sealed record Landmark(string SignId,string RoadId,ulong From,ulong To,
         double Along,Vector3 Position,float? Side,string? CityName,int Visit)
     {
@@ -116,17 +117,17 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null)
             if(!ids.Add(id))id+=":"+sign.SignId;
             foreach(var board in station)board.EventId=id;
             if(sign.Along>=playerAlongMeters)
-                result.Add(new(id,Kind,sign.Along,sign.Along,meters=>Text(meters,sign.CityName))
+            {
+                string? cityName = sign.CityName is {} name && canSpeakName?.Invoke(new SpeechValues.CityName(name)) != false ? name : null;
+                var wording = new Dictionary<int, SpeechUtterance>();
+                SpeechUtterance Cue(int meters)
                 {
-                    Speech = meters =>
-                    {
-                        var cue = Utterance(meters, sign.CityName);
-                        if (sign.CityName is not { } name) return cue.Content;
-                        var names = NamedSpeechWording.Bind(cue.Text, "进入", name, "城区，请注意减速慢行",
-                            "进入城区，请注意减速慢行", allowRecordedFallback: meters < 50)?.Names;
-                        return cue.Content! with { Names = names };
-                    }
-                });
+                    if (!wording.TryGetValue(meters, out var cue))
+                        wording[meters] = cue = PlaceNameSpeech.Request(Utterance(meters, cityName, sign.CityName), ValidateSpeech);
+                    return cue;
+                }
+                result.Add(new(id,Kind,sign.Along,sign.Along,meters=>Cue(meters).Text) { Speech = meters => Cue(meters).Content });
+            }
         }
         if(removed.Count>0)removed=removed.Except(result.Select(e=>e.Id),StringComparer.Ordinal).ToArray();
         return result;
@@ -175,18 +176,10 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null)
     }
     public static string Text(int meters, string? cityName = null) => Utterance(meters, cityName).Text;
 
-    private static SpeechUtterance Utterance(int meters, string? cityName)
+    private static SpeechUtterance Utterance(int meters, string? cityName, string? raw = null)
     {
-        if (meters < 50)
-        {
-            var generic = SpeechTemplates.CitySoon.Instance.Create();
-            return cityName is null ? generic :
-                SpeechTemplates.NamedCitySoon.Instance.Create(new SpeechValues.CityName(cityName)).Or(generic);
-        }
-        var distance = new SpeechValues.MeterAdvance(NavigationPrompts.Distance(meters, round: false)[..^1]);
-        var unnamed = SpeechTemplates.CityAtDistance.Instance.Create(distance);
-        return cityName is null ? unnamed :
-            SpeechTemplates.NamedCityAtDistance.Instance.Create(distance, new SpeechValues.CityName(cityName)).Or(unnamed);
+        var distance = meters < 50 ? null : new SpeechValues.MeterAdvance(NavigationPrompts.Distance(meters, round: false)[..^1]);
+        return PlaceNameSpeech.City(distance, cityName, raw);
     }
 
     // Parallel boards can describe the same directed cross-section. Physical

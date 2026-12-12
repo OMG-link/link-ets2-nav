@@ -61,6 +61,7 @@ public sealed record NavigationManeuver(string Id, ManeuverKind Kind, double Dis
     public string? NearInstruction { get; init; }
     public string? ExecutionInstruction { get; init; }
     public string? DestinationCompanyName { get; init; }
+    internal string? DestinationCompanyCandidate { get; init; }
     public NamedSpeech? PlaceSpeech { get; init; }
     public bool ExecutionOnly { get; init; }
     internal SdkPassageSpeechEnd? SdkPassageEnd { get; init; }

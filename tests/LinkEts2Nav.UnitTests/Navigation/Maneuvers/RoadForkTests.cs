@@ -50,8 +50,8 @@ public sealed class RoadForkTests
         Assert.Equal("分岔口靠右，走右侧两车道",RoadForkRules.Decide(info,3).Text);
         Assert.Equal(ManeuverKind.ChooseLanes,RoadForkRules.Decide(info,3).Kind);
         var instruction=RoadForkRules.Decide(info,3);
-        Assert.Equal("两百米后，分岔口靠右，走右侧两车道。",NavigationPrompts.AtDistance(instruction.Kind,200,0,instruction.Text));
-        Assert.Equal("分岔口靠右，走右侧两车道。",NavigationPrompts.Execute(instruction.Kind,instruction.Text));
+        Assert.Equal("两百米后，分岔口靠右，走右侧两车道",NavigationPrompts.AtDistance(instruction.Kind,200,0,instruction.Text));
+        Assert.Equal("分岔口靠右，走右侧两车道",NavigationPrompts.Execute(instruction.Kind,instruction.Text));
     }
 
     [Fact]

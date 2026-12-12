@@ -65,14 +65,14 @@ public sealed class NavigationManeuverTests
                 EndDistanceMeters=action.EndDistanceMeters-along}],true,false,false,scheduler));
             return scheduler.Update(timeline,now,0).Where(r=>r.Disposition==TriggerDisposition.Queued).Select(r=>r.Trigger.Text).ToArray();
         }
-        if(turning)Assert.Equal("五百米后，右转。",Assert.Single(Step(500)));else Assert.Empty(Step(500));
+        if(turning)Assert.Equal("五百米后，右转",Assert.Single(Step(500)));else Assert.Empty(Step(500));
         Assert.Empty(Step(201));
         if(instruction is null)Assert.Empty(Step(200));
         else
         {
-            Assert.Equal("两百米后，"+instruction+"。",Assert.Single(Step(200)));
+            Assert.Equal("两百米后，"+instruction+"",Assert.Single(Step(200)));
             Assert.Empty(Step(199));
-            Assert.Equal(instruction+"。",Assert.Single(Step(20)));
+            Assert.Equal(instruction+"",Assert.Single(Step(20)));
         }
     }
 

@@ -32,24 +32,24 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparat
     private long nextId;
     private bool hasResponded;
 
-    public async Task<string> SynthesizeAsync(string text,CancellationToken cancellationToken)
-        => (await SendAsync(new(text),false,cancellationToken).ConfigureAwait(false)).File;
+    private readonly SemaphoreSlim requests = new(1);
 
-    public async Task<PreparedSpeechAudio> PrepareAsync(SpeechUtterance utterance, CancellationToken cancellationToken)
+    public async Task<string> SynthesizeAsync(string text,CancellationToken cancellationToken)
+        => (await SendAsync(new(text), false, cancellationToken).ConfigureAwait(false)).File;
+
+    public Task<PreparedSpeechAudio> PrepareAsync(SpeechUtterance utterance, CancellationToken cancellationToken)
+        => SendAsync(utterance, true, cancellationToken);
+
+    private async Task<PreparedSpeechAudio> SendAsync(SpeechUtterance utterance,
+        bool structured, CancellationToken cancellationToken)
     {
-        try
-        {
-            return await SendAsync(utterance, true, cancellationToken).ConfigureAwait(false);
-        }
-        catch (SpeechUnavailableException ex) when (ex.Reason == SpeechUnavailableReason.NameUnavailable &&
-            utterance.Content?.TemplateFallback is { } fallback)
-        {
-            var generic = new SpeechUtterance(fallback.Template.Render(fallback.Resolve()), new(Template: fallback));
-            return await SendAsync(generic, true, cancellationToken).ConfigureAwait(false);
-        }
+        await requests.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try { return await ExchangeAsync(utterance, structured, cancellationToken).ConfigureAwait(false); }
+        finally { requests.Release(); }
     }
 
-    private async Task<PreparedSpeechAudio> SendAsync(SpeechUtterance utterance,bool structured,CancellationToken cancellationToken)
+    private async Task<PreparedSpeechAudio> ExchangeAsync(SpeechUtterance utterance,
+        bool structured, CancellationToken cancellationToken)
     {
         LastCacheHit=null;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -64,8 +64,7 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparat
             string? line;
             try
             {
-                await process!.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { id, text=utterance.Text, structured, content=utterance.Content,
-                    checkNames = utterance.Content?.TemplateFallback is not null }, JsonSerializerOptions.Web).AsMemory(), deadline.Token);
+                await process!.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { id, text=utterance.Text, structured, content=utterance.Content }, JsonSerializerOptions.Web).AsMemory(), deadline.Token);
                 await process.StandardInput.FlushAsync(deadline.Token);
                 line = await process.StandardOutput.ReadLineAsync(deadline.Token);
             }

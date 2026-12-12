@@ -29,7 +29,7 @@ public sealed class ContinuationReplacementTests
         Assert.Contains(old,known.ReplacedSequenceIds);t.Publish(known);
         t.UpdateProgress("navigation","s",401,Now,true);
         var due=s.Update(t,Now,10).Where(r=>r.Disposition==TriggerDisposition.Queued).ToArray();
-        Assert.Equal("沿当前道路，继续行驶九点四公里。",Assert.Single(due).Trigger.Text);
+        Assert.Equal("沿当前道路，继续行驶九点四公里",Assert.Single(due).Trigger.Text);
         Assert.DoesNotContain(t.Sources[0].Sequences,x=>x.Id==old);
         // A later smaller map window must not resurrect the earlier wording.
         var regressed=p.Build("s",Now,500,[],true,false,true,s,"frame",confirmedContinuationEndAlong:1000);
@@ -38,8 +38,8 @@ public sealed class ContinuationReplacementTests
     }
 
     [Theory]
-    [InlineData(500,"五百米后，左转。")]
-    [InlineData(9400,"沿当前道路，继续行驶九点四公里。")]
+    [InlineData(500,"五百米后，左转")]
+    [InlineData(9400,"沿当前道路，继续行驶九点四公里")]
     public async Task AQueuedUnknownPreviewIsWithdrawnBeforeTheResolvedDistanceQueues(double distance,string text)
     {
         await using var playback=new GuidancePlaybackManager(null,new ImmediatePlayer(),()=>null,cancellationToken:TestContext.Current.CancellationToken);
@@ -89,7 +89,7 @@ public sealed class ContinuationReplacementTests
         var known=p.Build("s",Now,0,[Turn(9400)],true,false,false,coordinator.Scheduler,"f");
         coordinator.Publish(known);coordinator.Tick(Data(),Now);
         var distance=await played.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(3),TestContext.Current.CancellationToken);
-        Assert.Equal("沿当前道路，继续行驶九点四公里。",distance.Text);
+        Assert.Equal("沿当前道路，继续行驶九点四公里",distance.Text);
         coordinator.Publish(known);coordinator.Tick(Data(),Now);Assert.False(played.Reader.TryRead(out _));
         Assert.Contains(known.Triggers,t=>t.Id.EndsWith(":1000"));
         Assert.Contains(known.Triggers,t=>t.Kind==SpeechTriggerKind.Execution);

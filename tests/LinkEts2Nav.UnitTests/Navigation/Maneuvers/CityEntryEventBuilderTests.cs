@@ -53,7 +53,7 @@ public sealed class CityEntryEventBuilderTests
         if(announceBeforeFork)
         {
             Step(2,150);
-            Assert.Equal("五百米后，进入城区，请注意减速慢行。",Assert.Single(queued,q=>q.Source==CityEntryEventBuilder.Kind).Text);
+            Assert.Equal("五百米后，进入城区，请注意减速慢行",Assert.Single(queued,q=>q.Source==CityEntryEventBuilder.Kind).Text);
         }
         if(unloadSign)scene=scene with{RoadTrafficRules=ProjectedSignBuilder.Build(Data(),edges,TestContext.Current.CancellationToken)};
         Step(x,-20);Step(x,announceBeforeFork?-115:-280);
@@ -67,17 +67,55 @@ public sealed class CityEntryEventBuilderTests
         const string name="Patreksfjörður";
         var data=Data(Sign("entry",600) with{CityName=name});
         var named=Assert.Single(new CityEntryEventBuilder().Build([Road],0,data));
-        Assert.Equal("五百米后，进入城区，请注意减速慢行。",named.Speech!(500)!.Names!.GenericText);
-        Assert.Equal("五百米后，进入Patreksfjörður城区，请注意减速慢行。",named.Text(500));
-        Assert.Equal("即将进入Patreksfjörður城区，请注意减速慢行。",named.Text(0));
+        Assert.Equal("五百米后，进入城区，请注意减速慢行",named.Speech!(500)!.Names!.GenericText);
+        Assert.Equal("五百米后，进入Patreksfjörður城区，请注意减速慢行",named.Text(500));
+        Assert.Equal("即将进入Patreksfjörður城区，请注意减速慢行",named.Text(0));
     }
+    [Theory]
+    [InlineData(true, "NamedCityAtDistance")]
+    [InlineData(false, "CityAtDistance")]
+    public void SelectsTheCityTemplateAfterCheckingTheOriginalName(bool available, string templateId)
+    {
+        const string name = "Patreksfjörður";
+        var queries = new List<PlaceSpeechValue>();
+        var builder = new CityEntryEventBuilder(canSpeakName: value =>
+        {
+            queries.Add(value);
+            return available;
+        });
+        var entry = Assert.Single(builder.Build([Road], 0, Data(Sign("entry", 600) with { CityName = name })));
+        var queried = Assert.IsType<SpeechValues.CityName>(Assert.Single(queries));
+        Assert.Equal(name, queried.Value);
+        Assert.Equal(templateId, entry.Speech!(500)!.Template!.TemplateId);
+        Assert.StartsWith("五百米后，进入", entry.Text(500));
+        Assert.Equal(available, entry.Text(500).Contains(name, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void SynchronousNameFailureKeepsCityDistanceAndUsesOneDecisionForTextAndContent()
+    {
+        var requests = new List<SpeechUtterance>();
+        var builder = new CityEntryEventBuilder
+        {
+            ValidateSpeech = attempt =>
+            {
+                requests.Add(attempt);
+                throw new SpeechUnavailableException(SpeechUnavailableReason.NameUnavailable, "City name unavailable.");
+            }
+        };
+        var entry = Assert.Single(builder.Build([Road], 0, Data(Sign("entry", 600) with { CityName = "Tree-ET" })));
+        Assert.Equal("五百米后，进入城区，请注意减速慢行", entry.Text(500));
+        Assert.Equal("CityAtDistance", entry.Speech!(500)!.Template!.TemplateId);
+        Assert.Contains("Tree-ET", Assert.Single(requests).Text);
+    }
+
     [Fact] public void SignPositionIsTheEventAndEndWithOrdinaryFiveHundredTwoHundredProfile()
     {
         var e=Assert.Single(Events(Data(Sign("entry",600))));
         Assert.Equal(600,e.AlongMeters);Assert.Equal(600,e.EndAlongMeters);Assert.Equal("city-entry",e.Kind);
         var plan=new EnvironmentPreviewPlanner().Build("city",0,[e],new SpeechTriggerScheduler(),true);
         Assert.Equal(new[]{100d,400d},plan.Triggers.Select(t=>t.AlongMeters));
-        Assert.Equal(new[]{"五百米后，进入城区，请注意减速慢行。","两百米后，进入城区，请注意减速慢行。"},plan.Triggers.Select(t=>t.Text));
+        Assert.Equal(new[]{"五百米后，进入城区，请注意减速慢行","两百米后，进入城区，请注意减速慢行"},plan.Triggers.Select(t=>t.Text));
     }
     [Fact] public void OppositeEntryAndExitDoNotGenerateEntryOnTheWrongDirectedRoad()
     {
@@ -204,9 +242,9 @@ public sealed class CityEntryEventBuilderTests
         Assert.Equal(new[]{600d,1000d},e.Select(s=>s.AlongMeters));
     }
     [Theory]
-    [InlineData(450,"四百五十米后，进入城区，请注意减速慢行。")]
-    [InlineData(225,"两百米后，进入城区，请注意减速慢行。")]
-    [InlineData(25,"即将进入城区，请注意减速慢行。")]
+    [InlineData(450,"四百五十米后，进入城区，请注意减速慢行")]
+    [InlineData(225,"两百米后，进入城区，请注意减速慢行")]
+    [InlineData(25,"即将进入城区，请注意减速慢行")]
     public void LateEntryFloorsToFiftyAndKeepsTheAssignedPreviewProfile(double distance,string text)
     {
         var e=Assert.Single(Events(Data(Sign("entry",600)),600-distance));

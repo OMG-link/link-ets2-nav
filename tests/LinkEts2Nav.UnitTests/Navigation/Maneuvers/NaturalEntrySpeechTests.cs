@@ -25,8 +25,8 @@ public sealed class NaturalEntrySpeechTests
     public void DefaultPackManifestIncludesGenericMergePhrases()
     {
         foreach(int meters in Enumerable.Range(1,10).Select(n=>n*50).Concat(new[]{1000,2000}))
-            Assert.Contains(NavigationPrompts.AtDistance(ManeuverKind.Merge,meters),SpeechTextCatalog.DefaultTexts);
-        Assert.Contains(NavigationPrompts.Immediate(ManeuverKind.Merge),SpeechTextCatalog.DefaultTexts);
-        Assert.Contains(NavigationPrompts.Execute(ManeuverKind.Merge),SpeechTextCatalog.DefaultTexts);
+            Assert.Contains(NavigationPrompts.AtDistance(ManeuverKind.Merge,meters) + "。",SpeechTextCatalog.DefaultTexts);
+        Assert.Contains(NavigationPrompts.Immediate(ManeuverKind.Merge) + "。",SpeechTextCatalog.DefaultTexts);
+        Assert.Contains(NavigationPrompts.Execute(ManeuverKind.Merge) + "。",SpeechTextCatalog.DefaultTexts);
     }
 }

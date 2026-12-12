@@ -31,6 +31,9 @@ public sealed class NavigationEventPlanner(string source = "navigation")
     internal bool IsFinalized(NavigationManeuver action)
         =>action.PlanningVisitOrdinal is {} ordinal&&finalizedOccurrences.Contains((action.Id,ordinal));
     internal void ResumeAfterFerry(string nextSession) => session = nextSession;
+
+    internal Action<SpeechUtterance>? ValidateSpeech { private get; init; }
+
     public void Reset(){visits.Reset(null);environment.Reset();transitions.Reset();preparedActions.Clear();preparedPassages.Clear();straightSites.Clear();finalizedOccurrences.Clear();publishedSequences.Clear();publishedActions.Clear();session=frame=null;origin=null;continuity=null;}
 
     public GuidanceSourcePlan Build(string sessionId,DateTimeOffset observedAt,
@@ -315,6 +318,8 @@ public sealed class NavigationEventPlanner(string source = "navigation")
         // The adjoining wording depends on the actual first briefing chosen for both actions.
         NavigationActionVisit[] wording=increment.FollowingWording is {} following?[..confirmed,following]:confirmed;
         complete=transitions.Apply(wording,complete,rebuiltActions);
+        if (ValidateSpeech is { } validate)
+            complete = complete.Select(sequence => sequence.RewordPlaceNames(cue => PlaceNameSpeech.Request(cue, validate))).ToArray();
         foreach(var sequence in complete.Concat(auxiliaries).Concat(environmental.Sequences))
         {
             if(scheduler.IsConsumed(source,SpeechSequence.EndTriggerId(sequence.Id)))continue;

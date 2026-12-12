@@ -34,7 +34,7 @@ public sealed class UncalibratedWarningTests
         var warning = Assert.Single(audio.Queued);
         Assert.Contains(":UncalibratedProximity:",warning.EventId);
         Assert.Equal(WarningDistanceKind.Euclidean,Assert.Single(Assert.Single(audio.Guidance.Timeline.Sources.Where(source => source.Source == "landmarks")).Events).DistanceKind);
-        Assert.Equal(PlannedSpeechAnnouncer.UncalibratedText,warning.Text);
+        Assert.Equal(SpeechTemplates.CameraUncalibrated.Instance.Create().Text,warning.Text);
     }
 
     [Fact]

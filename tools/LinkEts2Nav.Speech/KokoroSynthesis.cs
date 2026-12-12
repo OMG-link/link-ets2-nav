@@ -1,67 +1,30 @@
 using System.Buffers.Binary;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using SherpaOnnx;
 
 namespace LinkEts2Nav.Speech;
 
-internal sealed class UnavailableModelResource(string path, Exception? readError = null)
-    : Exception(readError?.Message ?? "Required model resource missing or empty: " + path, readError)
+internal sealed class KokoroSynthesis(WorkerOptions options) : IDisposable
 {
-    internal string ResourcePath { get; } = path;
-}
-
-internal sealed class KokoroSynthesis : IDisposable
-{
-    private static readonly string[] ModelFiles =
-        ["model.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "lexicon-zh.txt"];
-    private readonly WorkerOptions options;
-    private readonly string fingerprint;
+    private readonly KokoroSpeechData data = new(options.ModelDirectory, options.Voice, options.Threads);
     private OfflineTts? model;
-    private HashSet<string>? englishWords;
-    private HashSet<string>? chineseCharacters;
-    internal string Fingerprint => fingerprint;
-
-    public KokoroSynthesis(WorkerOptions options)
-    {
-        this.options = options;
-        var files = ModelFiles.Select(name =>
-        {
-            string path = Path.Combine(options.ModelDirectory, name);
-            try
-            {
-                using var file = File.OpenRead(path);
-                if (file.Length == 0) throw new UnavailableModelResource(path);
-                return new { name, length = file.Length, sha256 = Convert.ToHexString(SHA256.HashData(file)) };
-            }
-            catch (FileNotFoundException) { throw new UnavailableModelResource(path); }
-            catch (DirectoryNotFoundException) { throw new UnavailableModelResource(path); }
-            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
-            { throw new UnavailableModelResource(path, ex); }
-        }).ToArray();
-        // Stable content keys bind the text, selected voice, tokenizer/lexicons,
-        // synthesis settings and engine. Moving the same model does not invalidate cache.
-        fingerprint = HashText(JsonSerializer.Serialize(new
-        {
-            schema = 1, engine = "sherpa-onnx-2.0.1", preset = "kokoro-multi-lang-v1_1",
-            options.Voice, speakerId = 36, speed = 1.0f, options.Threads, files
-        }));
-    }
+    private KokoroPronunciation? pronunciation;
+    internal string Fingerprint => data.Fingerprint;
 
     public (string Path, bool CacheHit) Generate(string text, Action? charge = null, bool reuse = true)
     {
-        string key = CacheKey(text);
+        string key = data.CacheKey(text);
         string path = Path.Combine(options.CacheDirectory, key + ".wav");
         string metadataPath = Path.Combine(options.CacheDirectory, key + ".json");
-        if (reuse && IsCached(path, metadataPath, key)) return (path, true);
+        if (reuse && data.ReadCachedText(path, metadataPath) == text) return (path, true);
         if (model is null)
         {
             var config = new OfflineTtsConfig();
-            config.Model.Kokoro.Model = Resource("model.onnx");
-            config.Model.Kokoro.Voices = Resource("voices.bin");
-            config.Model.Kokoro.Tokens = Resource("tokens.txt");
-            config.Model.Kokoro.Lexicon = Resource("lexicon-us-en.txt") + "," + Resource("lexicon-zh.txt");
+            config.Model.Kokoro.Model = data.Resource("model.onnx");
+            config.Model.Kokoro.Voices = data.Resource("voices.bin");
+            config.Model.Kokoro.Tokens = data.Resource("tokens.txt");
+            config.Model.Kokoro.Lexicon = data.Resource("lexicon-us-en.txt") + "," + data.Resource("lexicon-zh.txt");
             config.Model.NumThreads = options.Threads;
             config.Model.Provider = "cpu";
             model = new OfflineTts(config);
@@ -86,7 +49,7 @@ internal sealed class KokoroSynthesis : IDisposable
                 BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(i * 2, 2), quantized);
             }
             PcmAudio.Write(temporary, pcm);
-            var entry = new CacheEntry(key, fingerprint, text, options.Voice, 36, SpeechPackFormat.HashFile(temporary));
+            var entry = new KokoroSpeechData.CacheEntry(key, Fingerprint, text, options.Voice, 36, SpeechPackFormat.HashFile(temporary));
             File.WriteAllText(temporaryMetadata, JsonSerializer.Serialize(entry), new UTF8Encoding(false));
             File.Move(temporary, path, overwrite: true);
             File.Move(temporaryMetadata, metadataPath, overwrite: true);
@@ -101,59 +64,14 @@ internal sealed class KokoroSynthesis : IDisposable
         }
     }
 
-    internal bool CanSpeak(string text)
-    {
-        if (FindCached(text) is not null) return true;
-        if (englishWords is null || chineseCharacters is null)
-        {
-            var phones = File.ReadLines(Resource("tokens.txt"))
-                .Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                .Where(fields => fields.Length == 2).Select(fields => fields[0]).ToHashSet(StringComparer.Ordinal);
-            englishWords = Lexicon("lexicon-us-en.txt", phones);
-            chineseCharacters = Lexicon("lexicon-zh.txt", phones);
-        }
-        string normalized = text.Normalize(NormalizationForm.FormC).ToLowerInvariant();
-        foreach (var unit in System.Text.RegularExpressions.Regex.EnumerateMatches(
-            normalized, @"[a-z]+(?:'[a-z]+)*|[0-9]+|\S"))
-        {
-            var word = normalized.Substring(unit.Index, unit.Length);
-            if (word.All(char.IsAsciiDigit) || englishWords.Contains(word) || chineseCharacters.Contains(word)) continue;
-            if (word.Length == 1 && word[0] is '-' or '·' or '、' or '.' or '\'') continue;
-            return false;
-        }
-        return true;
-    }
-
-    private HashSet<string> Lexicon(string name, HashSet<string> phones) => File.ReadLines(Resource(name))
-        .Select(line => line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-        .Where(fields => fields.Length > 1 && fields.Skip(1).All(phones.Contains))
-        .Select(fields => fields[0].ToLowerInvariant())
-        .ToHashSet(StringComparer.Ordinal);
+    internal bool CanSpeak(string text) =>
+        FindCached(text) is not null || (pronunciation ??= data.ReadPronunciation()).CanSpeak(text);
 
     internal string? FindCached(string text)
     {
-        string key = CacheKey(text);
-        string path = Path.Combine(options.CacheDirectory, key + ".wav");
-        return IsCached(path, Path.ChangeExtension(path, ".json"), key) ? path : null;
+        string path = Path.Combine(options.CacheDirectory, data.CacheKey(text) + ".wav");
+        return data.ReadCachedText(path, Path.ChangeExtension(path, ".json")) == text ? path : null;
     }
 
-    private string CacheKey(string text) => HashText(JsonSerializer.Serialize(new { fingerprint, text }));
-
-    private bool IsCached(string path, string metadataPath, string key)
-    {
-        try
-        {
-            if (!File.Exists(metadataPath) || new FileInfo(metadataPath).Length > 16384) return false;
-            var entry = JsonSerializer.Deserialize<CacheEntry>(File.ReadAllText(metadataPath));
-            if (entry is null || entry.Key != key || entry.Fingerprint != fingerprint) return false;
-            SpeechPackFormat.VerifyWave(path, entry.Sha256);
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException or UnauthorizedAccessException) { return false; }
-    }
-
-    private string Resource(string name) => Path.Combine(options.ModelDirectory, name);
-    private static string HashText(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     public void Dispose() => model?.Dispose();
-    private sealed record CacheEntry(string Key, string Fingerprint, string Text, string Voice, int SpeakerId, string Sha256);
 }

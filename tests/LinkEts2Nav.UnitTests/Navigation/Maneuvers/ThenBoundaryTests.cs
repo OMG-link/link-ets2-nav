@@ -20,7 +20,7 @@ public sealed class ThenBoundaryTests
     public void EarlyExecutionUsesRealEndForEligibilityButRealActionGapForSpokenDistance()
     {
         var plan=Plan(200.174428606,282.274874294);
-        Assert.Equal("向右前方行驶，然后一百八十米向右前方行驶。",Execution(plan).Text);
+        Assert.Equal("向右前方行驶，然后一百八十米向右前方行驶",Execution(plan).Text);
         Assert.Equal(200.174428606,Assert.Single(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Overview&&t.EventId.StartsWith("next@")).AlongMeters);
     }
     [Theory]
@@ -31,8 +31,8 @@ public sealed class ThenBoundaryTests
         =>Assert.Equal(joined,Execution(Plan(250,250+available)).Text.Contains("然后"));
 
     [Theory]
-    [InlineData(99.9, "向右前方行驶，然后一百九十米向右前方行驶。")]
-    [InlineData(100, "向右前方行驶。")]
+    [InlineData(99.9, "向右前方行驶，然后一百九十米向右前方行驶")]
+    [InlineData(100, "向右前方行驶")]
     public void LateDiscoveryRetainsItsFirstBriefingButCannotBridgeADistantExit(double afterExit, string expected)
     {
         var planner=new NavigationEventPlanner();var scheduler=new SpeechTriggerScheduler();
@@ -111,7 +111,7 @@ public sealed class ThenBoundaryTests
         string Execution(GuidanceSourcePlan current)=>Assert.Single(current.Triggers,
             trigger=>trigger.EventId.StartsWith("b@")&&trigger.Kind==SpeechTriggerKind.Execution).Text;
         var execution=Execution(plan);
-        Assert.Equal("左转，然后八十米右转。",execution);
+        Assert.Equal("左转，然后八十米右转",execution);
         Assert.Equal(240,plan.NavigationResumeAlong);
         Assert.Equal(!sideEvidencePending,plan.Triggers.Any(trigger=>trigger.Kind==SpeechTriggerKind.ActionAssist));
         Assert.DoesNotContain(plan.ActionPlanning,action=>action.EventId.StartsWith("c@"));
@@ -129,7 +129,7 @@ public sealed class ThenBoundaryTests
         timeline.UpdateProgress("navigation","s",191,Now,true);
         var cue=Assert.Single(scheduler.Update(timeline,Now,0),result=>result.Trigger.Kind==SpeechTriggerKind.ActionAssist);
         Assert.Equal(TriggerDisposition.Queued,cue.Disposition);
-        Assert.Equal("直行通过当前路口。",cue.Trigger.Text);
+        Assert.Equal("直行通过当前路口",cue.Trigger.Text);
         timeline.UpdateProgress("navigation","s",226,Now,true);
         Assert.Contains(scheduler.Update(timeline,Now,0),result=>result.Sequence.Id==cue.Sequence.Id&&result.Disposition==TriggerDisposition.Ended);
     }
@@ -240,6 +240,24 @@ public sealed class ThenBoundaryTests
         Assert.Equal(expected,ExecutionAt(450));
     }
 
+    [Theory]
+    [InlineData(280, ManeuverKind.ChooseLanes, "走右侧车道")]
+    [InlineData(280.01, ManeuverKind.ChooseLanes, "走右侧车道")]
+    [InlineData(340, ManeuverKind.ChooseLanes, "走右侧车道")]
+    [InlineData(340, ManeuverKind.TurnLeft, "左转，走左侧车道")]
+    public void CombinationKeepsFollowingLaneWordingBeyondTwoHundredMeters(
+        double nextAlong, ManeuverKind kind, string laneInstruction)
+    {
+        var first = Turn("first", ManeuverKind.TurnRight, 100, nextAlong - 40);
+        var second = Turn("next", kind, nextAlong, nextAlong + 40) with
+            { JunctionLaneInstruction = laneInstruction };
+        var plan = new NavigationEventPlanner().Build("s", Now, 0, [first, second], true, false, false, new(),
+            confirmedRouteEndAlong: nextAlong + 40, routeEndKnown: true);
+        Assert.Equal(NavigationPrompts.Then("右转", kind, nextAlong - 100, laneInstruction), Execution(plan).Text);
+        Assert.Contains(plan.Triggers, trigger => trigger.EventId.StartsWith("next@", StringComparison.Ordinal)
+            && trigger.Kind == SpeechTriggerKind.Execution && trigger.Text == laneInstruction);
+    }
+
     [Fact]
     public void AConfirmedTollBoundaryCanExcludeAnOrdinaryCombination()
     {
@@ -257,8 +275,8 @@ public sealed class ThenBoundaryTests
     {
         double next = 100 + startToStart;
         var plan = Plan(next - 30, next);
-        Assert.Equal("向右前方行驶。", Execution(plan).Text);
-        Assert.Equal("向右前方行驶。", Assert.Single(plan.Triggers, t => t.Kind == SpeechTriggerKind.Execution
+        Assert.Equal("向右前方行驶", Execution(plan).Text);
+        Assert.Equal("向右前方行驶", Assert.Single(plan.Triggers, t => t.Kind == SpeechTriggerKind.Execution
             && t.EventId.StartsWith("next@")).Text);
     }
 }

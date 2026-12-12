@@ -140,7 +140,7 @@ public sealed class ComponentManeuverProjectionTests
             {JunctionId="target",EndDistanceMeters=540,UseJunctionOrdinal=true};
         var plan=new LinkEts2Nav.Core.Guidance.NavigationEventPlanner().Build("s",DateTimeOffset.UtcNow,0,
             [..passage.Actions,target],true,false,false,new());
-        Assert.Equal("两百米后，右转。",Assert.Single(plan.Triggers,t=>t.Id.EndsWith(":200")).Text);
+        Assert.Equal("两百米后，右转",Assert.Single(plan.Triggers,t=>t.Id.EndsWith(":200")).Text);
         Assert.DoesNotContain(plan.Triggers,t=>t.Kind==LinkEts2Nav.Core.Guidance.SpeechTriggerKind.ActionAssist);
         var outlet=fact with{LegalExitCount=2};
         var side=outlet with{EdgeId="prefab:2A:1:3",ExitNodeUid=3,Kind=ComponentContinuityKind.Hard,
@@ -149,7 +149,7 @@ public sealed class ComponentManeuverProjectionTests
         Assert.Single(fork.Actions);
         var counted=new LinkEts2Nav.Core.Guidance.NavigationEventPlanner().Build("s",DateTimeOffset.UtcNow,0,
             [..fork.Actions,target],true,false,false,new());
-        Assert.Equal("两百米后，在第二个路口右转。",Assert.Single(counted.Triggers,t=>t.Id.EndsWith(":200")).Text);
+        Assert.Equal("两百米后，在第二个路口右转",Assert.Single(counted.Triggers,t=>t.Id.EndsWith(":200")).Text);
     }
     [Theory]
     [InlineData(ComponentContinuityKind.Hard)]

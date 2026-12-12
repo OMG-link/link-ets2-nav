@@ -15,10 +15,6 @@ sealed record PackEntry(string Text, string File, string Sha256)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Composed { get; init; }
-    // A recording can still play in full when its optional origin metadata cannot be
-    // interpreted. Preserve this restriction if a later generation copies the recording.
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    public bool ExactOnly { get; init; }
     // Absent inherits the manifest profile. Empty means an unknown recording origin.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? VoiceProfile { get; init; }
@@ -75,6 +71,7 @@ internal static class SpeechPackFormat
         string? model = OptionalString(root, "Model", ref packMetadataValid);
         string? voice = OptionalString(root, "Voice", ref packMetadataValid);
         string? profile = OptionalString(root, "ApiProfile", ref packMetadataValid);
+        if (!packMetadataValid) throw new InvalidDataException("Invalid speech pack metadata field type.");
         foreach (var item in items.EnumerateArray())
         {
             token.ThrowIfCancellationRequested();
@@ -84,15 +81,13 @@ internal static class SpeechPackFormat
                 string text = RequiredString(item, "Text");
                 if (text.Length > 2048 || seen.Contains(text))
                     throw new InvalidDataException("Invalid or duplicate speech pack text.");
-                bool entryMetadataValid = packMetadataValid;
+                bool entryMetadataValid = true;
                 string? voiceProfile = OptionalString(item, "VoiceProfile", ref entryMetadataValid);
                 bool composed = OptionalFlag(item, "Composed", ref entryMetadataValid);
-                bool exactOnly = OptionalFlag(item, "ExactOnly", ref entryMetadataValid);
-                if (!entryMetadataValid) rejectEntry?.Invoke();
+                if (!entryMetadataValid) throw new InvalidDataException("Invalid speech pack entry metadata field type.");
                 entries.Add(new(text, RequiredString(item, "File"), RequiredString(item, "Sha256"))
                 {
-                    Composed = composed, ExactOnly = exactOnly || !entryMetadataValid,
-                    VoiceProfile = entryMetadataValid ? voiceProfile : ""
+                    Composed = composed, VoiceProfile = voiceProfile
                 });
                 seen.Add(text);
             }
@@ -100,8 +95,7 @@ internal static class SpeechPackFormat
         }
         // Early fixed packs omitted model and voice. They can be played as whole recordings;
         // composition still requires an explicitly shared voice.
-        return new(1, packMetadataValid ? model ?? "" : "", packMetadataValid ? voice ?? "" : "", entries.ToArray())
-            { ApiProfile = packMetadataValid ? profile : null };
+        return new(1, model ?? "", voice ?? "", entries.ToArray()) { ApiProfile = profile };
     }
 
     private static string RequiredString(JsonElement item, string name) =>

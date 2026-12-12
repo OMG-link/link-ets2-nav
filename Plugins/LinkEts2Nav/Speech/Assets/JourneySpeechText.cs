@@ -23,6 +23,7 @@ internal sealed record JourneySpeechText(string Heading, string DistanceNumber, 
 
     internal static JourneySpeechText? Parse(string text)
     {
+        if (!text.EndsWith('。')) text += "。";
         string? heading = text.StartsWith(Start, StringComparison.Ordinal) ? Start :
             text.StartsWith(Replan, StringComparison.Ordinal) ? Replan : null;
         if (heading is null || !text.AsSpan(heading.Length).StartsWith(DistancePrefix, StringComparison.Ordinal) ||

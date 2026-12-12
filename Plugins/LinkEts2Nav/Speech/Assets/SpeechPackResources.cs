@@ -9,10 +9,14 @@ namespace LinkEts2Nav.Runtime;
 internal sealed record SpeechPackResources(string Directory, string? Id,
     IReadOnlyDictionary<string,string> Fixed, IReadOnlyDictionary<string,string> Names)
 {
+    internal IReadOnlySet<string> Navigation { get; init; } = FrozenSet<string>.Empty;
     private static readonly string[] Parts = ["", "CityNames", "Navigation", "Journey"];
 
     internal static SpeechPackResources Empty(string cache) => new(Path.Combine(cache, "empty-" + Guid.NewGuid().ToString("N")),
         null, FrozenDictionary<string,string>.Empty, FrozenDictionary<string,string>.Empty);
+
+    internal static SpeechPackResources ValidateSource(string directory, CancellationToken token)
+        => Read(directory, null, token).Resources;
 
     internal static (SpeechPackResources Source, SpeechPackResources Snapshot) Capture(
         string directory, string cache, CancellationToken token = default)
@@ -26,15 +30,7 @@ internal sealed record SpeechPackResources(string Directory, string? Id,
         if (expectedDigest is not null && digest != expectedDigest)
             throw new InvalidDataException($"The source speech pack changed after selection: {directory}");
         System.IO.Directory.CreateDirectory(cache);
-        foreach (string candidate in System.IO.Directory.EnumerateDirectories(cache, digest + "*"))
-        {
-            try
-            {
-                string id = Path.GetFileName(candidate);
-                if (ContentId(id) == digest) return (source, Load(cache, id, token));
-            }
-            catch (Exception error) when (SpeechPackFormat.IsReadFailure(error)) { }
-        }
+        if (FindSnapshot(cache, digest, token) is { } existing) return (source, existing);
 
         string stage = Path.Combine(cache, "new-" + Guid.NewGuid().ToString("N"));
         try
@@ -66,7 +62,7 @@ internal sealed record SpeechPackResources(string Directory, string? Id,
                 System.IO.Directory.Move(stage, destinationDirectory);
             }
             return (source, new(destinationDirectory, id, Rebase(verified.Fixed, destinationDirectory),
-                Rebase(verified.Names, Path.Combine(destinationDirectory, "CityNames"))));
+                Rebase(verified.Names, Path.Combine(destinationDirectory, "CityNames"))) { Navigation = verified.Navigation });
         }
         finally
         {
@@ -86,7 +82,11 @@ internal sealed record SpeechPackResources(string Directory, string? Id,
         try { return Load(cache, id, token); }
         catch (Exception snapshotError) when (SpeechPackFormat.IsReadFailure(snapshotError))
         {
-            try { return Capture(source, cache, token, ContentId(id)).Snapshot; }
+            try
+            {
+                string digest = ContentId(id);
+                return FindSnapshot(cache, digest, token, id) ?? Capture(source, cache, token, digest).Snapshot;
+            }
             catch (Exception rebuildError) when (SpeechPackFormat.IsReadFailure(rebuildError))
             {
                 throw new InvalidDataException(
@@ -94,6 +94,22 @@ internal sealed record SpeechPackResources(string Directory, string? Id,
                     rebuildError);
             }
         }
+    }
+
+    private static SpeechPackResources? FindSnapshot(string cache, string digest, CancellationToken token, string? excludedId = null)
+    {
+        if (!System.IO.Directory.Exists(cache)) return null;
+        foreach (string candidate in System.IO.Directory.EnumerateDirectories(cache, digest + "*"))
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                string id = Path.GetFileName(candidate);
+                if (id != excludedId && ContentId(id) == digest) return Load(cache, id, token);
+            }
+            catch (Exception error) when (SpeechPackFormat.IsReadFailure(error)) { }
+        }
+        return null;
     }
 
     private static string ContentId(string id)
@@ -167,6 +183,9 @@ internal sealed record SpeechPackResources(string Directory, string? Id,
                 manifest.Entries.Where(e => e.Composed).Select(e => e.Text).ToFrozenSet(StringComparer.Ordinal));
             if (part == "CityNames") namesFiles = manifest.Entries.ToFrozenDictionary(e => e.Text, e => Path.Combine(location, e.File), StringComparer.Ordinal);
         }
-        return (new(directory, digest, fixedFiles, namesFiles), manifests);
+        var navigation = manifests.Where(entry => entry.Part == "Navigation")
+            .SelectMany(entry => entry.Manifest.Entries).Where(entry => !entry.Composed)
+            .Select(entry => entry.Text).ToFrozenSet(StringComparer.Ordinal);
+        return (new(directory, digest, fixedFiles, namesFiles) { Navigation = navigation }, manifests);
     }
 }

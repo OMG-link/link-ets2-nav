@@ -51,7 +51,7 @@ internal sealed class SpeechRouteSimulation : IAsyncDisposable
                 {
                     foreach (var cue in cues)
                     {
-                        if (cue.Content?.Template is not { } use || use.Resolve().OfType<MoreSpeechValues.CustomInstruction>().Any())
+                        if (cue.Content?.Template is not { } use || use.Descendants().OfType<MoreSpeechValues.CustomInstruction>().Any())
                             throw new InvalidDataException("Simulated announcement has no template: " + cue.Text);
                         var key = (cue.Text, use);
                         counts[key] = checked(counts.GetValueOrDefault(key) + 1);

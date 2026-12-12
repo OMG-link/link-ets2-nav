@@ -29,7 +29,7 @@ public static class SpeechFragmentPlan
             var text = new JourneySpeechText(trip.Heading, trip.DistanceNumber, trip.Kilometers, trip.Minutes);
             Add("journey-heading", trip.Heading, true);
             Add("journey-distance", text.DistanceClause);
-            Add("journey-duration", text.TimeClause);
+            Add("journey-duration", utterance.Text.EndsWith('。') ? text.TimeClause : text.TimeClause[..^1]);
         }
         else if (utterance.Content?.Camera is {} camera)
         {
@@ -41,7 +41,7 @@ public static class SpeechFragmentPlan
                 carrier = carrier[unit.Length..];
             }
             Add(camera.SpeedNumber is null ? "camera-end" : "camera-middle", carrier, true);
-            Add("camera-speed", camera.SpeedNumber is {} speed ? speed + "。" : null);
+            Add("camera-speed", camera.SpeedNumber is {} speed ? speed + (utterance.Text.EndsWith('。') ? "。" : "") : null);
         }
         else if (utterance.Content?.Names is {} names)
         {

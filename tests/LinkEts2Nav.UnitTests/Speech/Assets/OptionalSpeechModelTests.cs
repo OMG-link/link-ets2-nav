@@ -109,14 +109,6 @@ public sealed class OptionalSpeechModelTests
                 Assert.Contains(messages, m => m.Contains("model file is missing or empty") && m.Contains("voices.bin"));
             }
 
-            // A new recording for a previously unavailable sentence must become playable after switching packs.
-            string replacement = Path.Combine(host, "replacement");
-            WritePack(replacement, (unknown, 5));
-            await settings.SaveAsync(replacement, token);
-            Assert.True(await resources.ApplyPendingAsync(queue));
-            Assert.False(queue.IsUnavailable(unknown));
-            playback.Notify("test", new("new-recording", unknown));
-            Assert.Equal(new byte[] { 5, 0 }, PcmAudio.Read(await player.Next(token)));
             playback.ThrowIfFaulted();
 
             void ProbeRead() { using var file = File.OpenRead(modelPath); }
@@ -147,7 +139,7 @@ public sealed class OptionalSpeechModelTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task RecordingPreferenceSurvivesPackSwitchAndAnUncoveredCueDoesNotStopPlayback(bool preparedOnly)
+    public async Task RecordingPreferenceSurvivesRestartAndAnUncoveredCueDoesNotStopPlayback(bool preparedOnly)
     {
         string host = Directory.CreateTempSubdirectory("nav-recording-mode-").FullName;
         try
@@ -183,10 +175,10 @@ public sealed class OptionalSpeechModelTests
             string replacement = Path.Combine(host, "replacement");
             WritePack(replacement, (missing, 8));
             await settings.SaveAsync(replacement, token);
-            Assert.True(await resources.ApplyPendingAsync(queue));
-            playback.Notify("test", new("recorded", missing));
-            Assert.Equal(new byte[] { 8, 0 }, PcmAudio.Read(await player.Next(token)));
-            var afterSwitch = await Assert.ThrowsAsync<SpeechUnavailableException>(() => resources.SynthesizeAsync(first, token));
+            Assert.Equal(Path.Combine(host, "pack"), settings.ActiveDirectory);
+            await using var restarted = new ReloadableSpeech(SpeechOptions.Load(host), new(host));
+            Assert.Equal(new byte[] { 8, 0 }, PcmAudio.Read(await restarted.SynthesizeAsync(missing, token)));
+            var afterSwitch = await Assert.ThrowsAsync<SpeechUnavailableException>(() => restarted.SynthesizeAsync(first, token));
             Assert.Equal(reason, afterSwitch.Reason);
             Assert.Equal(preparedOnly, SpeechOptions.Load(host).PreparedSpeechOnly);
             playback.ThrowIfFaulted();

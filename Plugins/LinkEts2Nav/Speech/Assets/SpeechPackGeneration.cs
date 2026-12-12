@@ -106,7 +106,7 @@ public sealed class SpeechPackGeneration
                     if (reservedDirectory is { } reserved && UsesDirectory(resolved, reserved))
                         throw new SpeechPackDirectoryReservedException();
             }
-            return await settings.SelectAsync(directory, token);
+            return await settings.SaveAsync(directory, token);
         }
         finally { selectionWriter.Release(); }
     }
@@ -148,13 +148,13 @@ public sealed class SpeechPackGeneration
                 lock (gate)
                 {
                     applying = true;
-                    status = status with { Message = "正在校验并应用语音包。" };
+                    status = status with { Message = "正在校验并保存语音包选择。" };
                 }
-                await settings.SelectAsync(Path.GetRelativePath(host, output));
+                await settings.SaveAsync(Path.GetRelativePath(host, output));
             }
             finally { selectionWriter.Release(); }
             applied = output; phase = SpeechPackGenerationPhase.Succeeded;
-            message = "已生成并选用语音包。";
+            message = "已生成并选用语音包，重启导航插件后生效。";
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {

@@ -51,7 +51,7 @@ internal static class SpeechV1Audit
                     {
                         foreach (var cue in cues)
                         {
-                            if (cue.Content?.Template is not { } template || template.Resolve().OfType<MoreSpeechValues.CustomInstruction>().Any())
+                            if (cue.Content?.Template is not { } template || template.Descendants().OfType<MoreSpeechValues.CustomInstruction>().Any())
                             {
                                 missing.Add(cue.Text);
                                 continue;

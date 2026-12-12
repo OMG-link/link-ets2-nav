@@ -93,12 +93,12 @@ public sealed class RoundaboutNavigationTests
     {
         var now=DateTimeOffset.UtcNow;var policy=new NavigationInstructionPolicy();
         var exit=new NavigationManeuver("exit",ManeuverKind.ExitRoundabout,150,"in","out"){ExecutionOnly=true,EndDistanceMeters=180};
-        Assert.Equal(new[]{"驶出环岛。"},policy.Plan(exit,"s",now,now,true));
+        Assert.Equal(new[]{"驶出环岛"},policy.Plan(exit,"s",now,now,true));
         Assert.Empty(policy.Update(exit,"s",now,now,true));
         now=now.AddSeconds(1);exit=exit with{DistanceMeters=100,EndDistanceMeters=130};
         Assert.Empty(policy.Update(exit,"s",now,now,true));
         now=now.AddSeconds(1);exit=exit with{DistanceMeters=20,EndDistanceMeters=50};
-        Assert.Equal("驶出环岛。",Assert.Single(policy.Update(exit,"s",now,now,true)));
+        Assert.Equal("驶出环岛",Assert.Single(policy.Update(exit,"s",now,now,true)));
         Assert.Empty(policy.Update(exit,"s",now,now,true));
     }
     [Fact]
@@ -219,7 +219,7 @@ public sealed class RoundaboutNavigationTests
             {EndDistanceMeters=range.EndMeters+160};
         var plan=new NavigationEventPlanner().Build("s",DateTimeOffset.UtcNow,0,[action,next],true,false,false,new(),
             initialBoundaryAlong:range.EndMeters);
-        Assert.Contains(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Execution&&t.AlongMeters<range.EndMeters&&t.Text=="驶出环岛。");
+        Assert.Contains(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Execution&&t.AlongMeters<range.EndMeters&&t.Text=="驶出环岛");
         Assert.All(plan.Triggers.Where(t=>t.EventId.StartsWith("next",StringComparison.Ordinal)),
             t=>Assert.True(t.AlongMeters>=range.EndMeters));
     }
@@ -258,7 +258,7 @@ public sealed class RoundaboutNavigationTests
             new("exit",ManeuverKind.ExitRoundabout,300,"in","out")
                 {JunctionId="ring",EndDistanceMeters=350,SpeechSequenceId="ring",SpeechSequenceStartDistanceMeters=200,SpeechSequenceOrder=2,ExecutionOnly=true}];
         var plan=policy.PlanSequence(actions,"s",now,now,true);
-        Assert.Contains("驶出环岛。",plan);
+        Assert.Contains("驶出环岛",plan);
         Assert.DoesNotContain(plan,t=>t.Contains("米后，从此出口"));
     }
 
@@ -279,13 +279,13 @@ public sealed class RoundaboutNavigationTests
         var now=DateTimeOffset.UtcNow;var policy=new NavigationInstructionPolicy();
         var target=new NavigationManeuver("enter",ManeuverKind.EnterRoundabout,500,"in","out")
             {EndDistanceMeters=700,Instruction="进入环岛",NearInstruction="进入环岛，请从第三出口驶出"};
-        Assert.Equal("五百米后，进入环岛。",Assert.Single(policy.Update(target,"s",now,now,true)));
+        Assert.Equal("五百米后，进入环岛",Assert.Single(policy.Update(target,"s",now,now,true)));
         now=now.AddSeconds(1);target=target with{DistanceMeters=200};
-        Assert.Equal("两百米后，进入环岛。",Assert.Single(policy.Update(target,"s",now,now,true)));
+        Assert.Equal("两百米后，进入环岛",Assert.Single(policy.Update(target,"s",now,now,true)));
         now=now.AddSeconds(1);target=target with{DistanceMeters=100};
-        Assert.Equal("一百米后，进入环岛，请从第三出口驶出。",Assert.Single(policy.Update(target,"s",now,now,true)));
+        Assert.Equal("一百米后，进入环岛，请从第三出口驶出",Assert.Single(policy.Update(target,"s",now,now,true)));
         now=now.AddSeconds(1);target=target with{DistanceMeters=20};
-        Assert.Equal("进入环岛，请从第三出口驶出。",Assert.Single(policy.Update(target,"s",now,now,true)));
+        Assert.Equal("进入环岛，请从第三出口驶出",Assert.Single(policy.Update(target,"s",now,now,true)));
     }
     [Fact]
     public void EveryDepartureGetsItsOwnIndependentTwentyMeterCue()
@@ -295,8 +295,8 @@ public sealed class RoundaboutNavigationTests
         var range=FixtureRange(edge,[50,100,150]);
         var before=Detect([edge],[range]);
         var plan=policy.PlanSequence(before,"s",now,now,true);
-        Assert.Contains("经过第一出口。",plan);Assert.Contains("经过第二出口。",plan);Assert.Contains("驶出环岛。",plan);
-        foreach(var (along,text) in new[]{(30,"经过第一出口。"),(80,"经过第二出口。"),(130,"驶出环岛。")})
+        Assert.Contains("经过第一出口",plan);Assert.Contains("经过第二出口",plan);Assert.Contains("驶出环岛",plan);
+        foreach(var (along,text) in new[]{(30,"经过第一出口"),(80,"经过第二出口"),(130,"驶出环岛")})
         {
             now=now.AddSeconds(1);var actions=Detect([edge],[range],along);
             Assert.Equal(20,actions[0].DistanceMeters);

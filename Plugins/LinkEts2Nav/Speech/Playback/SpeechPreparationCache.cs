@@ -23,8 +23,6 @@ public interface ISpeechPreparationSynthesizer : ISpeechSynthesizer
     Task<PreparedSpeechAudio> PrepareAsync(SpeechUtterance utterance, CancellationToken cancellationToken);
 }
 
-internal sealed class SpeechResourcesChangedException : Exception;
-
 /// <summary>Shared text/audio cache with independent plans. Synthesis completion never plays audio.</summary>
 public sealed class SpeechPreparationCache : IAsyncDisposable
 {
@@ -240,11 +238,6 @@ public sealed class SpeechPreparationCache : IAsyncDisposable
                             ? await service.PrepareAsync(utterance, stop.Token)
                             : new(await synthesizer.SynthesizeAsync(utterance.Text, stop.Token),utterance.Text,
                                 SpeechAudioSource.LocalSynthesis,(synthesizer as ISpeechSynthesisDiagnostics)?.LastCacheHit);
-                    }
-                    catch (SpeechResourcesChangedException)
-                    {
-                        usage?.Prepared(utterance.Text,preparation.Elapsed.TotalMilliseconds,null,cancelled:true);
-                        continue;
                     }
                     catch (OperationCanceledException) when (stop.IsCancellationRequested)
                     {

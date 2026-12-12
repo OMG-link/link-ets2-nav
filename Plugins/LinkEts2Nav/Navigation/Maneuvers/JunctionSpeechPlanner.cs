@@ -20,7 +20,7 @@ internal static class JunctionSpeechPlanner
         {
             var site=sites[i];
             if(!SameSideExit(site,targetSide))continue;
-            string text="直行通过第"+NavigationPrompts.Number(i+1)+"个路口。";
+            string text="直行通过第"+NavigationPrompts.Number(i+1)+"个路口";
             if(Passage(actionId,site,countAlong,text,enabled,strict,published) is {} speech)yield return speech;
         }
     }
@@ -30,7 +30,7 @@ internal static class JunctionSpeechPlanner
         IReadOnlyDictionary<string,SpeechSequence> published)
     {
         foreach(var site in sites)
-            if(SameSideExit(site,targetSide)&&Passage(actionId,site,earliest,"直行通过当前路口。",enabled,strict,published) is {} speech)yield return speech;
+            if(SameSideExit(site,targetSide)&&Passage(actionId,site,earliest,Spoken.CurrentJunction.Wording,enabled,strict,published) is {} speech)yield return speech;
     }
 
     private static bool SameSideExit(JunctionSpeechSite site,NavigationSide targetSide)
@@ -78,12 +78,13 @@ internal static class JunctionSpeechPlanner
     {
         if(chain.Count<3||chain[^3].EndAlong is not {} end)return null;
         string id="straight-chain:"+chain[0].Id;
-        const string text="注意在前方多个路口保持直行。";
+        var utterance = SpeechTemplates.MultipleJunctions.Instance.Create();
+        string text = utterance.Text;
         double point=chain[0].Along-200;
         // This one-time summary belongs to its fixed 200m point; discovering
         // the third member later does not turn it into an immediate reminder.
         SpeechTrigger[] triggers=chain[2].DiscoveredAlong>point||previousAction&&(previousEnd is null||previousEnd>point)?[]:
-            [new(id+":overview",id,SpeechTriggerKind.ActionAssist,point,text){Content=SpeechTemplates.MultipleJunctions.Instance.Create().Content,Enabled=enabled,StrictCrossing=previousAction&&previousEnd==point}];
+            [new(id+":overview",id,SpeechTriggerKind.ActionAssist,point,text){Content=utterance.Content,Enabled=enabled,StrictCrossing=previousAction&&previousEnd==point}];
         return new(id,new RouteSpeechEnd(end),[new(id,chain[0].Along,text)],triggers);
     }
 }

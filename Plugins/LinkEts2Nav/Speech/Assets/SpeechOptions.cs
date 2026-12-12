@@ -34,6 +34,7 @@ public sealed class SpeechOptions
             var document = JsonNode.Parse(File.ReadAllText(path)) as JsonObject
                 ?? throw new InvalidDataException("Speech configuration must be an object.");
             document.Remove("workerPath");
+            document.Remove("selectedPack");
             value = document.Deserialize<SpeechOptions>(new JsonSerializerOptions
             {
                 PropertyNamingPolicy = JsonNamingPolicy.CamelCase,

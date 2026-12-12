@@ -12,7 +12,7 @@ public sealed class LaneEnvironmentPreviewTests
     {
         var p=new NavigationEventPlanner();var s=new SpeechTriggerScheduler();var t=new GuidanceTimeline();
         var plan=p.Build("s",Now,0,[Lane(700)],true,false,false,s);t.Publish(plan);
-        Assert.Equal(new[]{"五百米后，车道合并，建议提前走左侧车道。","两百米后，车道合并，建议提前走左侧车道。"},s.Prepare(t,Now));
+        Assert.Equal(new[]{"五百米后，车道合并，建议提前走左侧车道","两百米后，车道合并，建议提前走左侧车道"},s.Prepare(t,Now));
         Assert.All(plan.Triggers,c=>Assert.Equal(SpeechTriggerKind.Advance,c.Kind));
         Assert.Equal(700,Assert.Single(plan.Sequences).EndAlongMeters);
         t.Publish(p.Build("s",Now,200,[Lane(500)],true,false,false,s));
@@ -26,7 +26,7 @@ public sealed class LaneEnvironmentPreviewTests
     public void AFirstLaneWarningAtFourHundredFiftyRetainsTheTwoHundredStage()
     {
         var plan=new NavigationEventPlanner().Build("s",Now,0,[Lane(450)],true,false,false,new());
-        Assert.Equal(new[]{"四百五十米后，车道合并，建议提前走左侧车道。","两百米后，车道合并，建议提前走左侧车道。"},plan.Triggers.Select(t=>t.Text));
+        Assert.Equal(new[]{"四百五十米后，车道合并，建议提前走左侧车道","两百米后，车道合并，建议提前走左侧车道"},plan.Triggers.Select(t=>t.Text));
     }
     [Fact]
     public void SameKindLaneEventsWaitForTheEarlierMergeAndDoNotChangeTheNavigationBriefing()

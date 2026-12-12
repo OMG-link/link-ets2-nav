@@ -12,6 +12,7 @@ namespace LinkEts2Nav.Map;
 public sealed class CityEntryEventBuilder(Action<string>? log=null, Func<PlaceSpeechValue, bool>? canSpeakName=null)
 {
     public const string Kind="city-entry";
+    internal Action<SpeechUtterance>? ValidateSpeech { private get; init; }
     private sealed record Landmark(string SignId,string RoadId,ulong From,ulong To,
         double Along,Vector3 Position,float? Side,string? CityName,int Visit)
     {
@@ -118,7 +119,13 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null, Func<PlaceSp
             if(sign.Along>=playerAlongMeters)
             {
                 string? cityName = sign.CityName is {} name && canSpeakName?.Invoke(new SpeechValues.CityName(name)) != false ? name : null;
-                SpeechUtterance Cue(int meters) => Utterance(meters, cityName, sign.CityName);
+                var wording = new Dictionary<int, SpeechUtterance>();
+                SpeechUtterance Cue(int meters)
+                {
+                    if (!wording.TryGetValue(meters, out var cue))
+                        wording[meters] = cue = PlaceNameSpeech.Request(Utterance(meters, cityName, sign.CityName), ValidateSpeech);
+                    return cue;
+                }
                 result.Add(new(id,Kind,sign.Along,sign.Along,meters=>Cue(meters).Text) { Speech = meters => Cue(meters).Content });
             }
         }

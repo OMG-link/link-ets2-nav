@@ -65,7 +65,18 @@ internal sealed class NavigationSpeechTransitions
         double spokenDistance = following.Along - current.Along;
         if (afterExit is not (>= 0 and < CombinationRange) || available is not (>= 0 and < CombinationRange)
             || spokenDistance is not (> 0 and < 10_000)) return main;
-        var tail = NavigationSpeechStages.Execution(following.Maneuver);
+        var next = following.Maneuver;
+        if (following.Along - NavigationSpeechStages.ExecutionPoint(current) > NavigationSpeechStages.JunctionLaneDistance)
+        {
+            if (next.Kind == ManeuverKind.ChooseLanes) return main;
+            if (next.JunctionLaneInstruction is { } lanes)
+                next = next with
+                {
+                    JunctionLaneInstruction = null, NearInstruction = null,
+                    ExecutionInstruction = next.ExecutionInstruction == lanes ? null : next.ExecutionInstruction
+                };
+        }
+        var tail = NavigationSpeechStages.Execution(next);
         return NavigationPrompts.Then(main, following.Maneuver.Kind, spokenDistance, tail);
     }
 }

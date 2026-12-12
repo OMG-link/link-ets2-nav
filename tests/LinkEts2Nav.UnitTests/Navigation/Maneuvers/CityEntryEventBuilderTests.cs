@@ -91,6 +91,24 @@ public sealed class CityEntryEventBuilderTests
         Assert.Equal(available, entry.Text(500).Contains(name, StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void SynchronousNameFailureKeepsCityDistanceAndUsesOneDecisionForTextAndContent()
+    {
+        var requests = new List<SpeechUtterance>();
+        var builder = new CityEntryEventBuilder
+        {
+            ValidateSpeech = attempt =>
+            {
+                requests.Add(attempt);
+                throw new SpeechUnavailableException(SpeechUnavailableReason.NameUnavailable, "City name unavailable.");
+            }
+        };
+        var entry = Assert.Single(builder.Build([Road], 0, Data(Sign("entry", 600) with { CityName = "Tree-ET" })));
+        Assert.Equal("五百米后，进入城区，请注意减速慢行", entry.Text(500));
+        Assert.Equal("CityAtDistance", entry.Speech!(500)!.Template!.TemplateId);
+        Assert.Contains("Tree-ET", Assert.Single(requests).Text);
+    }
+
     [Fact] public void SignPositionIsTheEventAndEndWithOrdinaryFiveHundredTwoHundredProfile()
     {
         var e=Assert.Single(Events(Data(Sign("entry",600))));

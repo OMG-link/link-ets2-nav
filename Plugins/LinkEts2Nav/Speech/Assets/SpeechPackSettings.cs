@@ -4,13 +4,10 @@ using LinkEts2Nav.Runtime.SpeechFiles;
 
 namespace LinkEts2Nav.Runtime;
 
-public sealed record SpeechPackSelection(long Revision,string Directory,
+public sealed record SpeechPackSelection(string Directory,
     IReadOnlyDictionary<string,string> Fixed,IReadOnlyDictionary<string,string> Names)
 {
     internal SpeechPackResources? Resources { get; init; }
-    internal string? ConfiguredDirectory { get; init; }
-    internal CancellationToken Token { get; init; }
-    internal TaskCompletionSource<Exception?> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 }
 public sealed record SpeechPackSettingView(string ConfiguredDirectory,string ResolvedDirectory,string? ActiveDirectory);
 internal sealed record AppliedSpeechPack(string SourceDirectory, string SnapshotId);
@@ -21,14 +18,12 @@ public sealed class SpeechPackSettings(string hostDirectory)
     public static SpeechPackSettings Current {get;}=new(AppContext.BaseDirectory);
     private const string DefaultDirectory="Assets/LinkEts2Nav/SpeechPack";
     private readonly object applicationGate = new();
-    private bool runtimeAttached;
     private SpeechPackSelection? pending;
     private string? active;
-    private long revision;
     internal string ResourceCache => Path.Combine(hostDirectory,"Cache","LinkEts2Nav","SpeechResources");
     private string ConfigFile=>Path.Combine(hostDirectory,"Settings","LinkEts2Nav.Speech.json");
-    public SpeechPackSelection? Pending=>Volatile.Read(ref pending);
     internal string? ActiveDirectory => Volatile.Read(ref active);
+    internal SpeechPackSelection? Pending => Volatile.Read(ref pending);
     public void MarkActive(string? directory)=>Volatile.Write(ref active,directory);
     public SpeechPackSettingView Read()
     {
@@ -38,61 +33,22 @@ public sealed class SpeechPackSettings(string hostDirectory)
 
     private string ResolveDirectory(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path, hostDirectory));
 
-    public Task<SpeechPackSelection> SaveAsync(string directory,CancellationToken token=default)
-        => SaveAsync(directory, waitForApplication: false, token);
-
-    internal Task<SpeechPackSelection> SelectAsync(string directory,CancellationToken token=default)
-        => SaveAsync(directory, waitForApplication: true, token);
-
-    private async Task<SpeechPackSelection> SaveAsync(string directory, bool waitForApplication, CancellationToken token)
+    public async Task<SpeechPackSelection> SaveAsync(string directory, CancellationToken token = default)
     {
-        if(string.IsNullOrWhiteSpace(directory)||directory.Any(char.IsControl))throw new ArgumentException("A prepared speech pack directory is required.");
-        directory=directory.Trim();
-        string resolved=ResolveDirectory(directory);
-        // Full checks run away from the UI dispatcher, before touching the old settings.
-        var (validated,resources)=await Task.Run(()=>SpeechPackResources.Capture(resolved,ResourceCache,token),token);
-        SpeechPackSelection selection;
+        if (string.IsNullOrWhiteSpace(directory) || directory.Any(char.IsControl))
+            throw new ArgumentException("A prepared speech pack directory is required.");
+        directory = directory.Trim();
+        string resolved = ResolveDirectory(directory);
+        var (validated, resources) = await Task.Run(() => SpeechPackResources.Capture(resolved, ResourceCache, token), token);
         lock (applicationGate)
         {
-            token.ThrowIfCancellationRequested();
-            selection = new(++revision, resolved, validated.Fixed, validated.Names)
-            { Resources = resources, ConfiguredDirectory = directory, Token = token };
-            if (!waitForApplication)
-            {
-                var original = ReadDocument();
-                original.Node["packDirectory"] = directory;
-                WriteDocument(original, token);
-            }
-            else if (!runtimeAttached)
-            {
-                // With no playback session, there is no live worker to replace.
-                WriteApplied(resolved, resources, directory, token);
-                selection.Completion.SetResult(null);
-            }
-            pending?.Completion.TrySetResult(new IOException("A newer speech pack selection superseded this one."));
-            Volatile.Write(ref pending,selection);
-        }
-        if (waitForApplication && await selection.Completion.Task is {} error)
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
-        return selection;
-    }
-
-    internal long AttachRuntime()
-    {
-        lock (applicationGate)
-        {
-            runtimeAttached = true;
-            return pending?.Revision ?? 0;
-        }
-    }
-
-    internal void DetachRuntime()
-    {
-        lock (applicationGate)
-        {
-            runtimeAttached = false;
-            pending?.Completion.TrySetResult(new OperationCanceledException("Navigation stopped; speech pack selection was cancelled."));
-            MarkActive(null);
+            var original = ReadDocument();
+            original.Node["packDirectory"] = directory;
+            original.Node["selectedPack"] = JsonSerializer.SerializeToNode(new AppliedSpeechPack(resolved, resources.Id!));
+            WriteDocument(original, token);
+            var selection = new SpeechPackSelection(resolved, validated.Fixed, validated.Names) { Resources = resources };
+            Volatile.Write(ref pending, selection);
+            return selection;
         }
     }
 
@@ -102,8 +58,24 @@ public sealed class SpeechPackSettings(string hostDirectory)
         string source = ResolveDirectory(configuredDirectory);
         try
         {
-            var applied = ReadApplied();
+            var node = ReadDocument().Node;
+            var selected = ReadRecord(node, "selectedPack");
             var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (selected is not null && string.Equals(source, ResolveDirectory(selected.SourceDirectory), comparison))
+            {
+                try { return (source, SpeechPackResources.LoadSelection(source, ResourceCache, selected.SnapshotId, default), false); }
+                catch (Exception error) when (SpeechPackFormat.IsReadFailure(error))
+                {
+                    log?.Invoke($"Could not use the selected speech snapshot {selected.SnapshotId}: {error.Message}");
+                    var previous = ReadRecord(node, "appliedPack");
+                    if (previous is not null && string.Equals(source, ResolveDirectory(previous.SourceDirectory), comparison))
+                        try { return (source, SpeechPackResources.Load(ResourceCache, previous.SnapshotId), true); }
+                        catch (Exception previousError) when (SpeechPackFormat.IsReadFailure(previousError))
+                        { log?.Invoke($"Could not restore the last applied speech snapshot {previous.SnapshotId}: {previousError.Message}"); }
+                    return (source, SpeechPackResources.Empty(ResourceCache), false);
+                }
+            }
+            var applied = ReadRecord(node, "appliedPack");
             if (applied is not null && string.Equals(source, ResolveDirectory(applied.SourceDirectory), comparison))
             {
                 try { return (source, SpeechPackResources.Load(ResourceCache, applied.SnapshotId), true); }
@@ -122,10 +94,9 @@ public sealed class SpeechPackSettings(string hostDirectory)
         }
     }
 
-    private AppliedSpeechPack? ReadApplied()
+    private static AppliedSpeechPack? ReadRecord(JsonObject node, string key)
     {
-        var node = ReadDocument().Node;
-        if (!node.TryGetPropertyValue("appliedPack", out var applied)) return null;
+        if (!node.TryGetPropertyValue(key, out var applied)) return null;
         var record = applied?.Deserialize<AppliedSpeechPack>();
         if (record is not { SourceDirectory.Length: > 0, SnapshotId.Length: > 0 } ||
             string.IsNullOrWhiteSpace(record.SourceDirectory))
@@ -135,29 +106,19 @@ public sealed class SpeechPackSettings(string hostDirectory)
 
     internal void RecordStartup(string source, SpeechPackResources resources)
     {
-        lock (applicationGate) WriteApplied(source, resources, null, default);
-    }
-
-    internal void Commit(SpeechPackSelection selection, SpeechPackResources resources, CancellationToken token, Action install)
-    {
         lock (applicationGate)
         {
-            if (!ReferenceEquals(pending, selection)) throw new IOException("A newer speech pack selection superseded this one.");
-            WriteApplied(selection.Directory, resources, selection.ConfiguredDirectory, token);
-            install();
-            MarkActive(selection.Directory);
-            selection.Completion.TrySetResult(null);
+            var original = ReadDocument();
+            var record = new AppliedSpeechPack(ResolveDirectory(source), resources.Id ??
+                throw new InvalidOperationException("A validated speech snapshot is required."));
+            original.Node["appliedPack"] = JsonSerializer.SerializeToNode(record);
+            var selected = ReadRecord(original.Node, "selectedPack");
+            if (selected is not null && string.Equals(selected.SourceDirectory, source,
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+                && selected.SnapshotId.Split('-')[0] == record.SnapshotId.Split('-')[0])
+                original.Node.Remove("selectedPack");
+            WriteDocument(original, default);
         }
-    }
-
-    private void WriteApplied(string source, SpeechPackResources resources, string? configured, CancellationToken token)
-    {
-        var record = new AppliedSpeechPack(ResolveDirectory(source), resources.Id ??
-            throw new InvalidOperationException("A validated speech snapshot is required."));
-        var original = ReadDocument();
-        original.Node["appliedPack"] = JsonSerializer.SerializeToNode(record);
-        if (configured is not null) original.Node["packDirectory"] = configured;
-        WriteDocument(original, token);
     }
 
     private void WriteDocument((JsonObject Node, string? Text) original, CancellationToken token)

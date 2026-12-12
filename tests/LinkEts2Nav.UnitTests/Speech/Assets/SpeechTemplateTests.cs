@@ -17,6 +17,78 @@ public sealed class SpeechTemplateTests : IDisposable
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task MissingFixedReferencesAreSynthesizedAroundARecordedName()
+    {
+        var company = new Wire.SpeechValues.CompanyName("Tree-ET");
+        var cue = Wire.SpeechTemplates.NamedDestinationNearby.Instance.Create(company);
+        string folder = Path.Combine(root, "pack"), cache = Path.Combine(root, "cache");
+        await Build(folder, [company.AudioKey], 42);
+        Directory.CreateDirectory(cache);
+        string local = Path.Combine(cache, "local.wav");
+        PcmAudio.Write(local, [1, 0]);
+        var requests = new List<string>();
+        var pack = new SpeechPack(folder, cache);
+        var audio = pack.Render(cue, text =>
+        {
+            requests.Add(text);
+            return (local, false);
+        }, preparedOnly: false, canSpeak: _ => false);
+        Assert.Equal(Wire.SpeechAudioSource.Hybrid, audio.Source);
+        Assert.Equal(cue.Text, audio.SpokenText);
+        Assert.Contains((byte)42, PcmAudio.Read(audio.Path));
+        Assert.NotEmpty(requests);
+        Assert.All(requests, text => Assert.DoesNotContain("Tree-ET", text));
+    }
+
+    [Fact]
+    public async Task NamedPreparationRejectsSynchronouslyButAnExactRecordingCanWin()
+    {
+        var cue = Core.SpeechTemplates.NamedDestinationNearby.Instance.Create(new Core.SpeechValues.CompanyName("Tree-ET"));
+        string folder = Path.Combine(root, "pack");
+        await Build(folder, ["other"], 1);
+        var settings = new Runtime.SpeechPackSettings(root);
+        await using (var speech = new Runtime.ReloadableSpeech(new() { PackDirectory = folder, PreparedSpeechOnly = true }, settings))
+        {
+            var error = Record.Exception(() => { _ = speech.PrepareAsync(cue, Token); });
+            Assert.Equal(Runtime.SpeechUnavailableReason.NameUnavailable, Assert.IsType<Runtime.SpeechUnavailableException>(error).Reason);
+            await Build(folder, [cue.Text], 2);
+            await settings.SaveAsync(folder, Token);
+        }
+        await using var restarted = new Runtime.ReloadableSpeech(new()
+        {
+            PackDirectory = folder, PreparedSpeechOnly = true, WorkerPath = typeof(SpeechPack).Assembly.Location,
+            CacheDirectory = Path.Combine(root, "cache")
+        }, settings);
+        Assert.Equal(Core.SpeechAudioSource.Recording, (await restarted.PrepareAsync(cue, Token)).Source);
+    }
+
+    [Fact]
+    public async Task CachePublicationRetriesAWindowsReaderConflict()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "The sharing violation is Windows-specific.");
+        string destination = Path.Combine(root, "old.wav"), source = Path.Combine(root, "new.wav");
+        await File.WriteAllTextAsync(destination, "old", Token);
+        await File.WriteAllTextAsync(source, "new", Token);
+        Task replacement;
+        using (var reader = new FileStream(destination, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Assert.True(Record.Exception(() => File.Move(source, destination, overwrite: true))
+                is IOException or UnauthorizedAccessException);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            replacement = Task.Run(() =>
+            {
+                started.SetResult();
+                KokoroSynthesis.PublishCacheFile(source, destination);
+            }, Token);
+            await started.Task.WaitAsync(Token);
+            await Task.Delay(45, Token);
+            Assert.False(replacement.IsCompleted);
+        }
+        await replacement.WaitAsync(Token);
+        Assert.Equal("new", await File.ReadAllTextAsync(destination, Token));
+    }
+
+    [Fact]
     public void BothCatalogsDiscoverTemplatesAndFixedTextInTheSameOrder()
     {
         Assert.Equal(Core.SpeechCatalog.Templates.Select(t => (t.Id, t.Example)),

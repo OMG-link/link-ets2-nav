@@ -9,7 +9,6 @@ public sealed record SpeechPreparationRequest(string Id, SpeechUtterance Utteran
     bool Waiting, int Priority, double? ExpectedInMeters, long Order)
 {
     public double? ExpectedAtAlongMeters { get; init; }
-    internal long? ResourceVersion { get; init; }
 }
 
 public sealed record PreparedSpeechAudio(string File, string SpokenText, SpeechAudioSource Source, bool? CacheHit = null);
@@ -23,8 +22,6 @@ public interface ISpeechPreparationSynthesizer : ISpeechSynthesizer
 {
     Task<PreparedSpeechAudio> PrepareAsync(SpeechUtterance utterance, CancellationToken cancellationToken);
 }
-
-internal sealed class SpeechResourcesChangedException : Exception;
 
 /// <summary>Shared text/audio cache with independent plans. Synthesis completion never plays audio.</summary>
 public sealed class SpeechPreparationCache : IAsyncDisposable
@@ -46,7 +43,6 @@ public sealed class SpeechPreparationCache : IAsyncDisposable
     private readonly SpeechUsageCollector? usage;
     public event Action? CacheChanged;
     public bool IsStopped => stop.IsCancellationRequested;
-    internal long ResourceVersion { get { lock (gate) return audioVersion; } }
 
     public SpeechPreparationCache(ISpeechSynthesizer synthesizer, Action<string> play,
         Action<string>? log = null, CancellationToken cancellationToken = default,
@@ -150,8 +146,7 @@ public sealed class SpeechPreparationCache : IAsyncDisposable
     {
         ThrowIfFaulted();
         lock (gate)
-            return plans.TryGetValue(channel,out var requests)&&requests.Any(request=>request.Id==id&&request.Utterance==wordingVersion
-                && (request.ResourceVersion is null || request.ResourceVersion == audioVersion))
+            return plans.TryGetValue(channel,out var requests)&&requests.Any(request=>request.Id==id&&request.Utterance==wordingVersion)
                 ? Result(wordingVersion)
                 : new(null,null,audioVersion){Current=false};
     }
@@ -184,9 +179,9 @@ public sealed class SpeechPreparationCache : IAsyncDisposable
         return synthesizer is ISpeechPreparationSynthesizer && utterance.HasYardName ? null : file;
     }
 
-    internal Task? StartPlayback(long requestedVersion, SpeechPreparationResult result, Func<Task> start)
+    internal Task? StartPlayback(SpeechPreparationResult result, Func<Task> start)
     {
-        lock (gate) return result.Current && requestedVersion == audioVersion && result.ResourceVersion == audioVersion ? start() : null;
+        lock (gate) return result.Current&&result.ResourceVersion==audioVersion?start():null;
     }
 
     public bool IsReady(string text) => GetResult(new(text)).Audio is not null;
@@ -210,7 +205,6 @@ public sealed class SpeechPreparationCache : IAsyncDisposable
     }
 
     private SpeechUtterance? NextUtterance() => plans.Values.SelectMany(plan => plan)
-        .Where(request => request.ResourceVersion is null || request.ResourceVersion == audioVersion)
         .OrderByDescending(request => request.Waiting)
         .ThenBy(request => request.Waiting ? request.Priority : 0)
         .ThenBy(request => request.Waiting ? 0 : request.ExpectedInMeters ?? double.PositiveInfinity)
@@ -244,11 +238,6 @@ public sealed class SpeechPreparationCache : IAsyncDisposable
                             ? await service.PrepareAsync(utterance, stop.Token)
                             : new(await synthesizer.SynthesizeAsync(utterance.Text, stop.Token),utterance.Text,
                                 SpeechAudioSource.LocalSynthesis,(synthesizer as ISpeechSynthesisDiagnostics)?.LastCacheHit);
-                    }
-                    catch (SpeechResourcesChangedException)
-                    {
-                        usage?.Prepared(utterance.Text,preparation.Elapsed.TotalMilliseconds,null,cancelled:true);
-                        continue;
                     }
                     catch (OperationCanceledException) when (stop.IsCancellationRequested)
                     {

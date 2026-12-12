@@ -83,8 +83,8 @@ public sealed class SpeechNameIndexTests : IDisposable
         string temporary = Path.Combine(cache, key + ".tmp");
         File.WriteAllText(temporary, JsonSerializer.Serialize(new KokoroSpeechData.CacheEntry(
             key, model.Fingerprint, text, "zf_067", 36, correctHash ? HostPackFormat.HashFile(temporaryWave) : "invalid")));
-        File.Move(temporaryWave, file, overwrite: true);
-        File.Move(temporary, Path.ChangeExtension(file, ".json"), overwrite: true);
+        KokoroSynthesis.PublishCacheFile(temporaryWave, file);
+        KokoroSynthesis.PublishCacheFile(temporary, Path.ChangeExtension(file, ".json"));
         return file;
     }
 

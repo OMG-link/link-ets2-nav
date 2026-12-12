@@ -8,16 +8,6 @@ public sealed class GuidanceTimeline
     private GuidanceSourcePlan? finalizedNavigation;
     public IReadOnlyList<GuidanceSourcePlan> Sources=>sources.Values.OrderBy(p=>p.Source,StringComparer.Ordinal).ToArray();
 
-    internal void RefreshSpeechWording(Func<SpeechUtterance, SpeechUtterance> select)
-    {
-        GuidanceSourcePlan Refresh(GuidanceSourcePlan plan) => plan with
-        {
-            Sequences = plan.Sequences.Select(sequence => sequence.RewordPlaceNames(select)).ToArray()
-        };
-        foreach (string source in sources.Keys.ToArray()) sources[source] = Refresh(sources[source]);
-        if (finalizedNavigation is not null) finalizedNavigation = Refresh(finalizedNavigation);
-    }
-
     public void Publish(GuidanceSourcePlan plan)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(plan.Source);

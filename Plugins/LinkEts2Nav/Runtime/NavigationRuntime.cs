@@ -18,7 +18,7 @@ public sealed record NavigationDiagnostic(string State, NavigationManeuver? Next
 
 /// <summary>Collects route events for the shared coordinator. Standalone callers only prepare and inspect due text; they never play audio.</summary>
 public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
-    Action<string>? log = null,GuidanceCoordinator? guidance=null, WarningPipeline? warnings=null, Func<PlaceSpeechValue, bool>? canSpeakName=null) : IDisposable
+    Action<string>? log = null,GuidanceCoordinator? guidance=null, WarningPipeline? warnings=null, Func<PlaceSpeechValue, bool>? canSpeakName=null, Action<SpeechUtterance>? validateSpeech=null) : IDisposable
 {
     private readonly WarningPipeline cameraWarnings = warnings ?? new(guidance: guidance);
     private readonly Dictionary<int,(RouteComponent Source,RouteReferenceStructure Reference)> references=[];
@@ -38,17 +38,6 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
     private string? cameraCoordinateFrame;
     internal int RouteLocationCount { get; private set; }
     internal int ReferenceProjectionCount { get; private set; }
-    internal void RefreshSpeechWording()
-    {
-        SpeechUtterance Select(SpeechUtterance cue) => PlaceNameSpeech.Refresh(cue, canSpeakName);
-        eventPlanner.RefreshSpeechWording(Select, canSpeakName);
-        Coordinator.RefreshSpeechWording(Select);
-        foreach (var key in handedOffActions.Keys.ToArray())
-            handedOffActions[key] = PlaceNameSpeech.SelectDestination(handedOffActions[key], canSpeakName);
-        structures.Clear();
-        citySignData = null;
-    }
-
     internal int CameraStructureBuildCount => cameraWarnings.StructureBuildCount;
     internal CameraRouteQuery? CameraQuery => cameraWarnings.CurrentQuery;
     internal RouteReferenceProjection? ReferenceProjection => projection;
@@ -72,14 +61,14 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
     /// <summary>Reword future named events without resetting progress or consumed triggers.</summary>
     internal GuidanceCoordinator Coordinator { get; } = guidance ?? GuidanceCoordinator.ForAnalysis(speech);
     private string? planningSession;
-    private readonly NavigationEventPlanner eventPlanner=new();
+    private readonly NavigationEventPlanner eventPlanner=new() { ValidateSpeech = validateSpeech };
     private double? speechResumeAlong;
     private readonly Dictionary<(string Id,long Ordinal),NavigationManeuver> handedOffActions=[];
     internal IReadOnlyList<string> HandedOffSpeechActionIds { get; private set; }=[];
     private readonly NavigationRouteProgress progress=new();
     private readonly EnvironmentPreviewPlanner cityPlanner=new();
     private readonly EnvironmentPreviewPlanner narrowPlanner=new();
-    private readonly CityEntryEventBuilder cityEntries=new(log, canSpeakName);
+    private readonly CityEntryEventBuilder cityEntries=new(log, canSpeakName) { ValidateSpeech = validateSpeech };
     private RoadTrafficRuleData? citySignData;
     private IReadOnlyList<RouteEdge>? cityRoute;
     private string? citySession;

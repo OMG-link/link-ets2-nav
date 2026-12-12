@@ -67,6 +67,8 @@ public sealed record SpeechTemplateUse(string TemplateId, string Arguments)
         NestedSpeech nested => nested.Use.Audio(),
         FixedSpeechText fixedText => new SpeechAudioNode(fixedText.Text, fixedText.AudioKey,
             Template.Variable[index] || Template.IsSingleFixed || fixedText.LeadingPause ? null : Template.ClipKey(index), PauseBefore: fixedText.LeadingPause, Fixed: true),
+        SpeechValues.CompanyName company => new SpeechAudioNode(company.Text, company.AudioKey, Name: company),
+        SpeechValues.CityName city => new SpeechAudioNode(city.Text, city.AudioKey, Name: city),
         VariableSpeech word => new SpeechAudioNode(word.Text, word.AudioKey),
         SpeechComma => new SpeechAudioNode("", null, PauseBefore: true),
         EmptySpeech => new SpeechAudioNode("", null),
@@ -94,8 +96,9 @@ public sealed record SpeechTemplateUse(string TemplateId, string Arguments)
 }
 
 internal sealed record SpeechAudioNode(string Text, string? Key, string? SlotKey = null,
-    IReadOnlyList<SpeechAudioNode>? Children = null, bool PauseBefore = false, bool Fixed = false)
+    IReadOnlyList<SpeechAudioNode>? Children = null, bool PauseBefore = false, bool Fixed = false, PlaceSpeechValue? Name = null)
 {
+    internal bool ContainsName => Name is not null || Children?.Any(child => child.ContainsName) == true;
     internal IEnumerable<SpeechAudioNode> Queries()
     {
         if (Key is not null) yield return this;

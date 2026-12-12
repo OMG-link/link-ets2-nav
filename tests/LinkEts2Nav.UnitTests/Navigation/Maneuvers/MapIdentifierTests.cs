@@ -54,7 +54,7 @@ public sealed partial class MapIdentifierTests
 
     [Trait("Group", "Maneuvers")]
     [Fact]
-    public void ResourceRefreshRewordsAConfirmedDestinationWithoutChangingItsPublication()
+    public void NamedDestinationIsAttemptedSynchronouslyBeforeTheGenericCueIsPublished()
     {
         var now = DateTimeOffset.UnixEpoch.AddDays(1);
         var map = new TruckLib.ScsMap.Map();
@@ -66,23 +66,16 @@ public sealed partial class MapIdentifierTests
         GameDataSnapshot Data(double z) => new(new(0, 0, z, .5, 0, 380, true, false, 1, now), route, RouteAvailability.Available, "s", true)
             { NavigationRoute = NavigationRouteState.Empty.Accept(route) };
         var guidance = new GuidanceCoordinator();
-        bool available = false;
-        using var runtime = new NavigationRuntime(guidance: guidance, canSpeakName: _ => available);
-        SpeechTrigger Execution() => Assert.Single(guidance.Timeline.Sources.Single(source => source.Source == "navigation").Triggers,
-            trigger => trigger.Kind == SpeechTriggerKind.Execution);
+        var attempts = new List<SpeechUtterance>();
+        using var runtime = new NavigationRuntime(guidance: guidance, validateSpeech: utterance =>
+        {
+            attempts.Add(utterance);
+            throw new SpeechUnavailableException(SpeechUnavailableReason.NameUnavailable, "Tree-ET cannot be synthesized.");
+        });
         runtime.Process(Data(50), nearby, now);
-        var generic = Execution();
-        Assert.DoesNotContain("Tree-ET", generic.Text);
-        available = true;
-        runtime.RefreshSpeechWording();
-        var named = Execution();
-        Assert.Contains("Tree-ET", named.Text);
-        Assert.Equal(generic.Id, named.Id);
-        Assert.Equal(generic.AlongMeters, named.AlongMeters);
-        runtime.Process(Data(70), nearby, now);
-        Assert.Equal(named.Text, Execution().Text);
-        available = false;
-        runtime.RefreshSpeechWording();
-        Assert.Equal(generic.Text, Execution().Text);
+        Assert.Contains("Tree-ET", Assert.Single(attempts).Text);
+        var trigger = Assert.Single(guidance.Timeline.Sources.Single(source => source.Source == "navigation").Triggers,
+            trigger => trigger.Kind == SpeechTriggerKind.Execution);
+        Assert.Equal(NavigationPrompts.Execute(ManeuverKind.Destination), trigger.Text);
     }
 }

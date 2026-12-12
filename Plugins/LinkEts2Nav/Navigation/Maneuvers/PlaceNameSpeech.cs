@@ -29,6 +29,20 @@ internal static class PlaceNameSpeech
         return cue with { Content = cue.Content! with { Names = names, PlaceName = new(raw, Company: false) } };
     }
 
+    internal static SpeechUtterance Request(SpeechUtterance named, Action<SpeechUtterance>? validate)
+    {
+        if (named.Content?.PlaceName is null || validate is null) return named;
+        try
+        {
+            validate(named);
+            return named;
+        }
+        catch (Runtime.SpeechUnavailableException error) when (error.Reason == Runtime.SpeechUnavailableReason.NameUnavailable)
+        {
+            return Refresh(named, _ => false);
+        }
+    }
+
     internal static SpeechUtterance Refresh(SpeechUtterance cue, Func<PlaceSpeechValue, bool>? canSpeak)
     {
         if (cue.Content is not { PlaceName: { } name, Template: { } template }) return cue;

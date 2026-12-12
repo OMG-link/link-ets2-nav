@@ -82,7 +82,7 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
 
         var content=utterance.Content;
         if (content?.Template is { } use)
-            return RenderTemplate(utterance, use, pack, local);
+            return RenderTemplate(utterance, use, pack, local, canSpeak);
         if (directory is not null && RenderV1Fragments(utterance) is {} v1)
             return Audio(v1, SpeechAudioSource.RecordedFragments);
         var printed=content?.Journey is {} estimate
@@ -153,7 +153,7 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
     internal const int TemplateCommaMilliseconds = 150;
 
     private Rendered RenderTemplate(SpeechUtterance utterance, SpeechTemplateUse use, PackManifest? root,
-        Func<string, (string Path, bool CacheHit)> local)
+        Func<string, (string Path, bool CacheHit)> local, Func<string, bool>? canSpeak)
     {
         var tree = use.Audio();
         if (tree.Text != utterance.Text) throw new InvalidDataException("Wording does not match its speech template.");
@@ -169,8 +169,14 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
         {
             if (Read(node) is {} recording) return (recording.Samples, recording.Source, null);
             if (node.Children is null)
-                return node.Key is null ? ([], SpeechAudioSource.RecordedFragments, null) : Synthesize(node.Text);
-            if (node.Children.Any(child => child.Fixed && Read(child) is null)) return Synthesize(node.Text, isRoot);
+            {
+                if (node.Key is null) return ([], SpeechAudioSource.RecordedFragments, null);
+                if (node.Name is not null && canSpeak?.Invoke(node.Text) == false)
+                    throw new SpeechNameUnavailableException(node.Text);
+                return Synthesize(node.Text);
+            }
+            if (!node.ContainsName && node.Children.Any(child => child.Fixed && Read(child) is null))
+                return Synthesize(node.Text, isRoot);
 
             using var joined = new MemoryStream();
             bool pause = false, synthesized = false, recorded = false;
@@ -201,7 +207,7 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
         {
             if (node.SlotKey is {} slot && ReadTemplateClip(scoped, navigation, slot) is {} clip)
                 return (clip, SpeechAudioSource.Recording);
-            if (node.Key is null || directory is null || root?.Entries.SingleOrDefault(entry => entry.Text == node.Key) is not {} entry)
+            if (node.Key is null || directory is null || root?.Entries.SingleOrDefault(entry => entry.Text == node.Key && (node.Name is null || !entry.Composed)) is not {} entry)
                 return null;
             try { return (ReadVerified(entry, directory), entry.Composed ? SpeechAudioSource.RecordedFragments : SpeechAudioSource.Recording); }
             catch (Exception error) when (SpeechPackFormat.IsReadFailure(error)) { return null; }

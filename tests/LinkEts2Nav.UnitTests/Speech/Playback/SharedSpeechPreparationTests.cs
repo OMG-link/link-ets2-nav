@@ -29,11 +29,10 @@ public sealed partial class SharedSpeechPreparationTests : IDisposable
     private sealed class Player : IGuidanceAudioPlayer
     {
         public Channel<string> Heard { get; }=Channel.CreateUnbounded<string>();
-        public Func<string, CancellationToken, Task>? Finish { get; init; }
         public Task PlayAsync(string file,CancellationToken token)
         {
             Heard.Writer.TryWrite(Path.GetFileNameWithoutExtension(file));
-            return Finish?.Invoke(file,token) ?? Task.CompletedTask;
+            return Task.CompletedTask;
         }
         public Task<string> Next()=>Heard.Reader.ReadAsync(Token).AsTask().WaitAsync(TimeSpan.FromSeconds(5),Token);
     }
@@ -351,50 +350,13 @@ public sealed partial class SharedSpeechPreparationTests : IDisposable
 
         playback.ApplyBatch(GuidanceTestSeries.Due(new("route","second-event","second-trigger",0,0,"second")),true);
         var retiring=await worker.Next();
-        long oldVersion = queue.ResourceVersion;
-        var oldAudio = queue.GetResult(new SpeechUtterance("first"));
         queue.ReplacePreparedAudio(new Dictionary<string,string>{["first"]=Clip("new-first"),["second"]=Clip("new-second")},()=>{});
-        var newAudio = queue.GetResult(new SpeechUtterance("second"));
-        Assert.Null(queue.StartPlayback(oldVersion, newAudio, () => throw new InvalidOperationException("Old wording started.")));
-        Assert.Null(queue.StartPlayback(queue.ResourceVersion, oldAudio, () => throw new InvalidOperationException("Old audio started.")));
-        Assert.False(player.Heard.Reader.TryRead(out _));
-        Complete(retiring,"old-second");
-        playback.RefreshResources(cue => cue);
         Assert.Equal("new-second",await player.Next());
+        Complete(retiring,"old-second");
         Assert.Equal("second-trigger",await played.Reader.ReadAsync(Token).AsTask().WaitAsync(TimeSpan.FromSeconds(5),Token));
         playback.ApplyBatch(first,true);
         Assert.Empty(playback.Pending);
         Assert.False(player.Heard.Reader.TryRead(out _));
-    }
-
-    [Trait("Group", "GuidancePlayback")]
-    [Fact]
-    public async Task AStartedCueFinishesWhileTheWaitingCueIsRewordedForTheNewResources()
-    {
-        var playing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        string underway = Clip("underway");
-        var player = new Player { Finish = (file, token) => file == underway ? playing.Task.WaitAsync(token) : Task.CompletedTask };
-        var worker = new Worker();
-        await using var queue = new SpeechPreparationCache(worker, _ => {}, preGenerated:
-            new Dictionary<string, string> { ["first"] = underway });
-        await using var playback = new GuidancePlaybackManager(queue, player, () => null);
-        playback.ApplyBatch(GuidanceTestSeries.Due(new("route", "first-event", "first-trigger", 0, 0, "first")), true);
-        Assert.Equal("underway", await player.Next());
-        var generic = PlaceNameSpeech.City(null, null, "Paris");
-        var named = PlaceNameSpeech.Refresh(generic, _ => true);
-        playback.ApplyBatch(GuidanceTestSeries.Due(new("city-entry", "second-event", "second-trigger", 0, 0, generic.Text)
-            { Content = generic.Content }), true);
-        var stale = await worker.Next();
-
-        queue.ReplacePreparedAudio(new Dictionary<string, string> { [generic.Text] = Clip("wrong-version"), [named.Text] = Clip("named") }, () => {});
-        Complete(stale, "late");
-        playback.RefreshResources(cue => PlaceNameSpeech.Refresh(cue, _ => true));
-        Assert.Equal(named.Text, Assert.Single(playback.Pending).Text);
-        Assert.Empty(playback.RecentPlayback);
-        Assert.False(player.Heard.Reader.TryRead(out _));
-        playing.SetResult();
-        Assert.Equal("named", await player.Next());
-        Assert.True(Assert.Single(playback.RecentPlayback, receipt => receipt.TriggerId == "first-trigger").Completed);
     }
 
     public void Dispose()=>Directory.Delete(directory,true);

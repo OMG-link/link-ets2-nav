@@ -26,26 +26,16 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         string saved = File.ReadAllText(Config);
         File.Delete(original);
 
-        if (restart)
+        if (!restart)
         {
-            await queue.DisposeAsync();
-            var messages = new List<string>();
-            await using var recovered = Start(new(root), source, messages.Add);
-            AssertRecovered(recovered);
-            Assert.Contains(messages, message => message.Contains(Path.GetFileName(original)));
+            await settings.SaveAsync(source, Token);
+            Assert.Equal(original, speech.Fixed[Cue]);
         }
-        else
-        {
-            await using (queue)
-            {
-                var selection = settings.SelectAsync(source, Token);
-                await WaitForPending(settings, selection);
-                Assert.True(await speech.ApplyPreparedSelectionAsync(queue, Token));
-                await selection;
-                AssertRecovered(speech);
-                Assert.True(queue.IsReady(Cue));
-            }
-        }
+        await queue.DisposeAsync();
+        var messages = new List<string>();
+        await using var recovered = Start(new(root), source, messages.Add);
+        AssertRecovered(recovered);
+        if (restart) Assert.Contains(messages, message => message.Contains(Path.GetFileName(original)));
 
         void AssertRecovered(ReloadableSpeech recovered)
         {
@@ -92,26 +82,15 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         string source = await Pack("source", 1);
         var settings = new SpeechPackSettings(root);
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
-        var candidate = new Local();
-        int workers = 0;
-        var speech = new ReloadableSpeech(new() { PackDirectory = source }, settings, create: _ =>
-        {
-            if (++workers == 1) return new Local();
-            cancel.Cancel();
-            return candidate;
-        });
-        await using (var queue = new SpeechPreparationCache(speech, _ => { }, preGenerated: speech.Fixed))
+        await using (var speech = Start(settings, source))
         {
             string applied = File.ReadAllText(Config);
             await Pack("source", 2);
-            var selection = settings.SelectAsync(source, cancel.Token);
-            await WaitForPending(settings, selection);
-            Assert.False(await speech.ApplyPreparedSelectionAsync(queue, Token));
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => selection);
-            Assert.True(candidate.Disposed);
+            cancel.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => settings.SaveAsync(source, cancel.Token));
             Assert.Equal(applied, File.ReadAllText(Config));
             Assert.Equal(new byte[] { 1, 0 }, PcmAudio.Read(speech.Fixed[Cue]));
-            File.Delete(Path.Combine(source, "manifest.json")); // An interrupted source update.
+            File.Delete(Path.Combine(source, "manifest.json"));
         }
 
         string spelling = OperatingSystem.IsWindows() ? "SOURCE" : "source";
@@ -175,47 +154,30 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
     [InlineData(true, false)]
     [InlineData(true, true)]
     [InlineData(false, true)]
-    public async Task HotSwitchPinsTheValidatedPackContent(bool damageSnapshot, bool changeSource)
+    public async Task RestartUsesTheValidatedSelection(bool damageSnapshot, bool changeSource)
     {
-        await Pack("original", 1);
-        string updated = await Pack("updated", 2);
-        string journey = Path.Combine("updated", "Journey");
-        await Pack(journey, 3);
-        SetConfiguredDirectory("original");
+        string source = await Pack("source", 1);
         var settings = new SpeechPackSettings(root);
-        var speech = StartFromConfiguration(settings);
-        string oldConfig = File.ReadAllText(Config);
-        await using (var queue = new SpeechPreparationCache(speech, _ => { }, preGenerated: speech.Fixed))
+        var log = new List<string>();
+        await using (var active = Start(settings, source))
         {
-            var selection = settings.SelectAsync(updated, Token);
-            await WaitForPending(settings, selection);
-            var snapshot = settings.Pending!.Resources!;
-            string candidateWav = Path.Combine(snapshot.Directory, "Journey", SpeechPack.FileName(Cue));
-            if (damageSnapshot) File.Delete(candidateWav);
+            await Pack("source", 2);
+            string journey = Path.Combine("source", "Journey");
+            await Pack(journey, 3);
+            var snapshot = (await settings.SaveAsync(source, Token)).Resources!;
+            if (damageSnapshot) File.Delete(Path.Combine(snapshot.Directory, "Journey", SpeechPack.FileName(Cue)));
             if (changeSource) await Pack(journey, 4);
-
-            if (damageSnapshot && changeSource)
-            {
-                Assert.False(await speech.ApplyPreparedSelectionAsync(queue, Token));
-                var error = await Assert.ThrowsAsync<InvalidDataException>(() => selection);
-                Assert.Contains("Could not rebuild", error.Message);
-                Assert.Contains("source speech pack changed after selection", error.Message);
-                Assert.Equal(oldConfig, File.ReadAllText(Config));
-                Assert.Equal(new byte[] { 1, 0 }, PcmAudio.Read(queue.GetResult(new(Cue)).Audio!.File));
-            }
-            else
-            {
-                Assert.True(await speech.ApplyPreparedSelectionAsync(queue, Token));
-                await selection;
-                var appliedDirectory = Path.GetDirectoryName(speech.Fixed[Cue])!;
-                if (damageSnapshot) Assert.NotEqual(snapshot.Directory, appliedDirectory);
-                var appliedJourney = PreGeneratedSpeech.Load(Path.Combine(appliedDirectory, "Journey"));
-                Assert.Equal(new byte[] { 3, 0 }, PcmAudio.Read(appliedJourney[Cue]));
-                Assert.Equal(new byte[] { 2, 0 }, PcmAudio.Read(queue.GetResult(new(Cue)).Audio!.File));
-            }
+            Assert.Equal(new byte[] { 1, 0 }, PcmAudio.Read(active.Fixed[Cue]));
         }
-        await using var restarted = StartFromConfiguration(new(root));
+        await using var restarted = StartFromConfiguration(new(root), log.Add);
         Assert.Equal(new byte[] { damageSnapshot && changeSource ? (byte)1 : (byte)2, 0 }, PcmAudio.Read(restarted.Fixed[Cue]));
+        if (damageSnapshot && changeSource)
+            Assert.Contains(log, message => message.Contains("source speech pack changed after selection"));
+        else
+        {
+            var journey = PreGeneratedSpeech.Load(Path.Combine(Path.GetDirectoryName(restarted.Fixed[Cue])!, "Journey"));
+            Assert.Equal(new byte[] { 3, 0 }, PcmAudio.Read(journey[Cue]));
+        }
     }
 
     [Fact]
@@ -227,10 +189,9 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         var speech = Start(settings, original);
         await using (var queue = new SpeechPreparationCache(speech, _ => { }, preGenerated: speech.Fixed))
         {
-            var selection = settings.SelectAsync(updated, Token);
-            await WaitForPending(settings, selection);
-            Assert.True(await speech.ApplyPreparedSelectionAsync(queue, Token));
-            await selection;
+            await settings.SaveAsync(updated, Token);
+            Assert.Equal(original, settings.ActiveDirectory);
+            Assert.Equal(new byte[] { 1, 0 }, PcmAudio.Read(speech.Fixed[Cue]));
         }
         File.Delete(Path.Combine(updated, "manifest.json"));
         File.Delete(Path.Combine(original, "manifest.json"));
@@ -241,28 +202,6 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         await using var restarted = new ReloadableSpeech(options, restartedSettings, create: _ => new Local());
         Assert.Equal(updated, restartedSettings.Read().ActiveDirectory);
         Assert.Equal(new byte[] { 2, 0 }, PcmAudio.Read(restarted.Fixed[Cue]));
-    }
-
-    [Fact]
-    public async Task FailedCandidateLeavesTheOldWorkerAndApplicationRecordInUse()
-    {
-        string source = await Pack("source", 1);
-        string updated = await Pack("updated", 2);
-        var settings = new SpeechPackSettings(root);
-        var originalWorker = new Local();
-        int workers = 0;
-        var speech = new ReloadableSpeech(new() { PackDirectory = source }, settings, create: _ =>
-            ++workers == 1 ? originalWorker : throw new IOException("candidate could not be opened"));
-        await using var queue = new SpeechPreparationCache(speech, _ => { }, preGenerated: speech.Fixed);
-        string applied = File.ReadAllText(Config);
-        var selection = settings.SelectAsync(updated, Token);
-        await WaitForPending(settings, selection);
-        Assert.False(await speech.ApplyPreparedSelectionAsync(queue, Token));
-        var error = await Assert.ThrowsAsync<IOException>(() => selection);
-        Assert.Contains("candidate could not be opened", error.Message);
-        Assert.Equal(applied, File.ReadAllText(Config));
-        Assert.False(originalWorker.Disposed);
-        Assert.Equal(new byte[] { 1, 0 }, PcmAudio.Read(speech.Fixed[Cue]));
     }
 
     [Fact]
@@ -324,17 +263,6 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(path, "manifest.json"), System.Text.Json.JsonSerializer.Serialize(
             new PackManifest(1, "model", "voice", [new(Cue, file, SpeechPack.Hash(wav))])), Token);
         return path;
-    }
-
-    private static async Task WaitForPending(SpeechPackSettings settings, Task selection)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(5));
-        while (settings.Pending is null)
-        {
-            if (selection.IsCompleted) await selection;
-            await Task.Delay(5, timeout.Token);
-        }
     }
 
     private sealed class Local : ISpeechSynthesizer

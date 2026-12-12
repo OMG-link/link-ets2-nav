@@ -240,6 +240,22 @@ public sealed class ThenBoundaryTests
         Assert.Equal(expected,ExecutionAt(450));
     }
 
+    [Theory]
+    [InlineData(280, true)]
+    [InlineData(280.01, false)]
+    [InlineData(340, false)]
+    public void CombinedLaneSelectionRequiresAtMostTwoHundredMetersFromExecution(double nextAlong, bool combines)
+    {
+        var first = Turn("first", ManeuverKind.TurnRight, 100, nextAlong - 40);
+        var second = Turn("next", ManeuverKind.ChooseLanes, nextAlong, nextAlong + 40) with
+            { JunctionLaneInstruction = "走右侧车道" };
+        var plan = new NavigationEventPlanner().Build("s", Now, 0, [first, second], true, false, false, new(),
+            confirmedRouteEndAlong: nextAlong + 40, routeEndKnown: true);
+        Assert.Equal(combines, Execution(plan).Text.Contains("然后", StringComparison.Ordinal));
+        Assert.Contains(plan.Triggers, trigger => trigger.EventId.StartsWith("next@", StringComparison.Ordinal)
+            && trigger.Kind == SpeechTriggerKind.Execution && trigger.Text == "走右侧车道");
+    }
+
     [Fact]
     public void AConfirmedTollBoundaryCanExcludeAnOrdinaryCombination()
     {

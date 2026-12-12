@@ -306,12 +306,6 @@ public sealed class GuidanceCoordinator
     }
     internal void BeginFrame() => playback?.BeginUpdate();
 
-    internal void RefreshSpeechWording(Func<SpeechUtterance, SpeechUtterance> select)
-    {
-        Timeline.RefreshSpeechWording(select);
-        playback?.RefreshResources(select);
-    }
-
     internal bool IsJourneyEndFrame(GameDataSnapshot data) =>
         journeyEndedAt is { } ended && ended == data.Vehicle?.ReceivedAt;
 
@@ -359,7 +353,7 @@ public sealed class GuidanceCoordinator
             string id=PreparationId(point.Source,trigger.Id);
             double along=trigger.Window?.StartAlongMeters??trigger.AlongMeters;
             requests.Add(new(id,new(trigger.Text,trigger.Content),false,trigger.Priority,point.Distance,requests.Count)
-                {ExpectedAtAlongMeters=along,ResourceVersion=cache.ResourceVersion});
+                {ExpectedAtAlongMeters=along});
         }
         return requests;
     }

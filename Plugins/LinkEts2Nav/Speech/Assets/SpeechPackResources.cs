@@ -9,6 +9,7 @@ namespace LinkEts2Nav.Runtime;
 internal sealed record SpeechPackResources(string Directory, string? Id,
     IReadOnlyDictionary<string,string> Fixed, IReadOnlyDictionary<string,string> Names)
 {
+    internal IReadOnlySet<string> Navigation { get; init; } = FrozenSet<string>.Empty;
     private static readonly string[] Parts = ["", "CityNames", "Navigation", "Journey"];
 
     internal static SpeechPackResources Empty(string cache) => new(Path.Combine(cache, "empty-" + Guid.NewGuid().ToString("N")),
@@ -66,7 +67,7 @@ internal sealed record SpeechPackResources(string Directory, string? Id,
                 System.IO.Directory.Move(stage, destinationDirectory);
             }
             return (source, new(destinationDirectory, id, Rebase(verified.Fixed, destinationDirectory),
-                Rebase(verified.Names, Path.Combine(destinationDirectory, "CityNames"))));
+                Rebase(verified.Names, Path.Combine(destinationDirectory, "CityNames"))) { Navigation = verified.Navigation });
         }
         finally
         {
@@ -167,6 +168,9 @@ internal sealed record SpeechPackResources(string Directory, string? Id,
                 manifest.Entries.Where(e => e.Composed).Select(e => e.Text).ToFrozenSet(StringComparer.Ordinal));
             if (part == "CityNames") namesFiles = manifest.Entries.ToFrozenDictionary(e => e.Text, e => Path.Combine(location, e.File), StringComparer.Ordinal);
         }
-        return (new(directory, digest, fixedFiles, namesFiles), manifests);
+        var navigation = manifests.Where(entry => entry.Part == "Navigation")
+            .SelectMany(entry => entry.Manifest.Entries).Where(entry => !entry.Composed)
+            .Select(entry => entry.Text).ToFrozenSet(StringComparer.Ordinal);
+        return (new(directory, digest, fixedFiles, namesFiles) { Navigation = navigation }, manifests);
     }
 }

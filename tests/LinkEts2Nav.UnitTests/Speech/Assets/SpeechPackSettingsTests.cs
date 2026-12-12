@@ -94,34 +94,6 @@ public sealed class SpeechPackSettingsTests:IDisposable
         Assert.False(SpeechOptions.Load(root).Enabled);
     }
     [Fact]
-    public async Task HotSwapPreservesQueuePlansAndNamesReferenceWithoutUsingOldInFlightResult()
-    {
-        string old=await Pack("old");string next=await Pack("new");await Pack(Path.Combine("new","CityNames"),"Paris");
-        var service=new SpeechPackSettings(root);var workers=new List<ControlledSynth>();
-        var resources=new ReloadableSpeech(new(){Enabled=true,PackDirectory=old,CacheDirectory=root},service,
-            create:_=>{var synth=new ControlledSynth();workers.Add(synth);return synth;});
-        await using var queue=new SpeechPreparationCache(resources,_=>{},preGenerated:resources.Fixed);
-        queue.UpdatePlan("navigation",["等待合成"]);
-        await workers[0].Started.Task.WaitAsync(TimeSpan.FromSeconds(3),TestContext.Current.CancellationToken);
-        var nameReference=resources.Names;
-        await service.SaveAsync(next,TestContext.Current.CancellationToken);Assert.True(await resources.ApplyPreparedSelectionAsync(queue));
-        Assert.DoesNotContain("Paris",nameReference);Assert.Contains("Paris",resources.Names);
-        workers[0].Finish.TrySetResult(Path.Combine(root,"stale.wav"));
-        await workers[1].Started.Task.WaitAsync(TimeSpan.FromSeconds(3),TestContext.Current.CancellationToken);
-        await workers[0].Disposed.Task.WaitAsync(TimeSpan.FromSeconds(3),TestContext.Current.CancellationToken);
-        Assert.False(queue.IsReady("等待合成"));queue.ThrowIfFaulted();
-        Assert.True(queue.IsReady("左转。"));Assert.Equal(next,service.Read().ActiveDirectory);
-        workers[1].Finish.TrySetResult(Path.Combine(root,"new.wav"));
-    }
-    private sealed class ControlledSynth:ISpeechSynthesizer
-    {
-        public TaskCompletionSource Started {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public TaskCompletionSource<string> Finish {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public TaskCompletionSource Disposed {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Task<string> SynthesizeAsync(string text,CancellationToken token){Started.TrySetResult();return Finish.Task.WaitAsync(token);}
-        public ValueTask DisposeAsync(){Disposed.SetResult();return ValueTask.CompletedTask;}
-    }
-    [Fact]
     public async Task DeveloperPageLinksBackToPlayerNavigationAndKeepsStatisticsExport()
     {
         await using var services=new ServiceCollection().AddLogging().BuildServiceProvider();

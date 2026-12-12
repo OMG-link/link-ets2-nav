@@ -17,7 +17,6 @@ public sealed record QueuedGuidanceSpeech(string Source,string EventId,string Tr
     public SpeechContent? Content { get; init; }
     internal SpeechUtterance Utterance => new(Text,Content);
     internal bool IsJourneyReplan { get; init; }
-    internal long ResourceVersion { get; init; }
     public bool IsNotification { get; init; }
     public string? Stage {get;init;}
     public string? EventDescription {get;init;}
@@ -130,7 +129,6 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
     private void EnqueueLocked(QueuedGuidanceSpeech speech)
     {
         if(stop.IsCancellationRequested||speech.Text.Length==0||coverage.IsFinished(speech)||coverage.IsSpoken(speech.Source,speech.TriggerId))return;
-        speech = speech with { ResourceVersion = cache?.ResourceVersion ?? 0 };
         var key=(speech.Source,speech.SequenceId);
         if(latest.TryGetValue(key,out var previous)&&speech.SequenceOrder<previous.SequenceOrder)return;
         if(pending.TryGetValue(key,out var existing)&&existing.Speech.TriggerId==speech.TriggerId)
@@ -163,25 +161,6 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
             }
         }
         PreparePending();Wake();
-    }
-
-    internal void RefreshResources(Func<SpeechUtterance, SpeechUtterance> select)
-    {
-        lock (gate)
-        {
-            long version = cache?.ResourceVersion ?? 0;
-            foreach (var (key, previous) in latest.ToArray())
-            {
-                var cue = select(previous.Utterance);
-                var revised = previous with { Text = cue.Text, Content = cue.Content, ResourceVersion = version };
-                latest[key] = revised;
-                if (!pending.TryGetValue(key, out var item)) continue;
-                if (item.Speech.Utterance != cue) usage?.Reworded(cue.Text);
-                pending[key] = (revised, item.Order, item.EnqueuedAt);
-            }
-        }
-        PreparePending();
-        Wake();
     }
     // Route replacement explicitly withdraws affected events; normal map windows do not erase queued audio.
     public void Withdraw(string source,IEnumerable<string> eventIds)
@@ -247,8 +226,7 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
             foreach(var item in pending.Values)
             {
                 var speech=item.Speech;
-                requests.Add(new(RequestId(speech),speech.Utterance,true,speech.Priority,null,item.Order)
-                    { ResourceVersion = speech.ResourceVersion });
+                requests.Add(new(RequestId(speech),speech.Utterance,true,speech.Priority,null,item.Order));
             }
             cache.UpdateRequests(PreparationChannel,requests,
                 planned is null?null:GuidanceCoordinator.PreparationChannel,planned);
@@ -262,7 +240,6 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
         foreach(var item in pending.Values.OrderBy(p=>p.Speech.Priority).ThenBy(p=>p.Order))
         {
             var speech=item.Speech;
-            if (cache is not null && speech.ResourceVersion != cache.ResourceVersion) continue;
             var result=cache?.GetResult(PreparationChannel,RequestId(speech),speech.Utterance)??new(null,SpeechUnavailableReason.Disabled,0);
             if(!result.Current)continue;
             var audio=result.Audio;
@@ -276,7 +253,7 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
             // Defer synchronous implementations' exceptions to the playback loop's normal recovery.
             async Task Start() => await player.PlayAsync(file,stop.Token).ConfigureAwait(false);
             double waited=Stopwatch.GetElapsedTime(item.EnqueuedAt).TotalMilliseconds;
-            var playing=cache is null?Start():cache.StartPlayback(speech.ResourceVersion,result,Start);
+            var playing=cache is null?Start():cache.StartPlayback(result,Start);
             if(playing is null){Wake();return null;}
             if(speech.IsJourneyReplan)lastReplanStarted=clock.GetTimestamp();
             pending.Remove((speech.Source,speech.SequenceId));

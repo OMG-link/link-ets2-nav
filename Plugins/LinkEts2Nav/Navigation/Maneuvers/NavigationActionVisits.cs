@@ -34,12 +34,6 @@ internal sealed class NavigationActionVisits
     private readonly Dictionary<string,NavigationActionVisit> actions = new(StringComparer.Ordinal);
     private string? frame;
 
-    internal void RefreshDestination(Func<PlaceSpeechValue, bool>? canSpeak)
-    {
-        foreach (var visit in actions.Values)
-            visit.Maneuver = PlaceNameSpeech.SelectDestination(visit.Maneuver, canSpeak);
-    }
-
     public void Reset(string? coordinateFrame)
     {
         actions.Clear();

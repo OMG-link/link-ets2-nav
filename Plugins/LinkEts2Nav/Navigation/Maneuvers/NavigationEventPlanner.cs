@@ -31,6 +31,13 @@ public sealed class NavigationEventPlanner(string source = "navigation")
     internal bool IsFinalized(NavigationManeuver action)
         =>action.PlanningVisitOrdinal is {} ordinal&&finalizedOccurrences.Contains((action.Id,ordinal));
     internal void ResumeAfterFerry(string nextSession) => session = nextSession;
+
+    internal void RefreshSpeechWording(Func<SpeechUtterance, SpeechUtterance> select, Func<PlaceSpeechValue, bool>? canSpeak)
+    {
+        visits.RefreshDestination(canSpeak);
+        foreach (string key in publishedSequences.Keys.ToArray())
+            publishedSequences[key] = publishedSequences[key].RewordPlaceNames(select);
+    }
     public void Reset(){visits.Reset(null);environment.Reset();transitions.Reset();preparedActions.Clear();preparedPassages.Clear();straightSites.Clear();finalizedOccurrences.Clear();publishedSequences.Clear();publishedActions.Clear();session=frame=null;origin=null;continuity=null;}
 
     public GuidanceSourcePlan Build(string sessionId,DateTimeOffset observedAt,

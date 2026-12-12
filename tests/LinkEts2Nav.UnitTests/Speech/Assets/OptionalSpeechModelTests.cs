@@ -113,7 +113,7 @@ public sealed class OptionalSpeechModelTests
             string replacement = Path.Combine(host, "replacement");
             WritePack(replacement, (unknown, 5));
             await settings.SaveAsync(replacement, token);
-            Assert.True(await resources.ApplyPendingAsync(queue));
+            Assert.True(await resources.ApplyPreparedSelectionAsync(queue));
             Assert.False(queue.IsUnavailable(unknown));
             playback.Notify("test", new("new-recording", unknown));
             Assert.Equal(new byte[] { 5, 0 }, PcmAudio.Read(await player.Next(token)));
@@ -183,7 +183,7 @@ public sealed class OptionalSpeechModelTests
             string replacement = Path.Combine(host, "replacement");
             WritePack(replacement, (missing, 8));
             await settings.SaveAsync(replacement, token);
-            Assert.True(await resources.ApplyPendingAsync(queue));
+            Assert.True(await resources.ApplyPreparedSelectionAsync(queue));
             playback.Notify("test", new("recorded", missing));
             Assert.Equal(new byte[] { 8, 0 }, PcmAudio.Read(await player.Next(token)));
             var afterSwitch = await Assert.ThrowsAsync<SpeechUnavailableException>(() => resources.SynthesizeAsync(first, token));

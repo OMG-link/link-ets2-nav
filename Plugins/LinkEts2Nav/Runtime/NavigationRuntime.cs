@@ -40,9 +40,13 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
     internal int ReferenceProjectionCount { get; private set; }
     internal void RefreshSpeechWording()
     {
+        SpeechUtterance Select(SpeechUtterance cue) => PlaceNameSpeech.Refresh(cue, canSpeakName);
+        eventPlanner.RefreshSpeechWording(Select, canSpeakName);
+        Coordinator.RefreshSpeechWording(Select);
+        foreach (var key in handedOffActions.Keys.ToArray())
+            handedOffActions[key] = PlaceNameSpeech.SelectDestination(handedOffActions[key], canSpeakName);
         structures.Clear();
-        cityEntries.Reset();
-        cityFrame = null;
+        citySignData = null;
     }
 
     internal int CameraStructureBuildCount => cameraWarnings.StructureBuildCount;

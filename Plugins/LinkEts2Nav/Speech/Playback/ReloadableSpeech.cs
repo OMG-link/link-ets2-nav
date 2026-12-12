@@ -1,6 +1,5 @@
 using LinkEts2Nav.Core;
 using System.Collections.Frozen;
-using System.Collections.Concurrent;
 using LinkEts2Nav.Runtime.SpeechFiles;
 
 namespace LinkEts2Nav.Runtime;
@@ -13,8 +12,6 @@ public sealed class ReloadableSpeech:ISpeechPreparationSynthesizer,ISpeechSynthe
         public ISpeechSynthesizer Worker {get;}=worker;
         public CancellationTokenSource Stop {get;}=new();
         public TaskCompletionSource Drained {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public ConcurrentDictionary<(Type Kind, string Raw), Lazy<bool>> NameAvailability { get; } = new();
-        public Task Ready { get; init; } = Task.CompletedTask;
         public volatile bool Replaced;
         public Task? Retirement;public int Active;public bool Retiring;
     }
@@ -25,7 +22,12 @@ public sealed class ReloadableSpeech:ISpeechPreparationSynthesizer,ISpeechSynthe
     private readonly Action<string>? log;
     private readonly object gate=new();
     private Generation worker;
-    private Task<bool>? transition;
+    private sealed record Candidate(Generation Worker, SpeechPackResources Resources, IReadOnlySet<string> Names);
+    private sealed record Preparation(SpeechPackSelection Selection, Task<Candidate> Result);
+    private readonly CancellationTokenSource stop = new();
+    private readonly List<Task> retirements = [];
+    private readonly KokoroNameIndex? nameIndex;
+    private Preparation? preparation;
     private bool closed;
     private long revision;
     private IReadOnlySet<string> names;
@@ -40,6 +42,7 @@ public sealed class ReloadableSpeech:ISpeechPreparationSynthesizer,ISpeechSynthe
         try
         {
             var (source, startup, restored) = settings.Recover(options.PackDirectory, log);
+            nameIndex = KokoroNameIndex.Load(options, log);
             worker = new(this.create(WorkerOptions(startup.Directory)));
             fixedFiles = startup.Fixed;
             names = startup.Names.Keys.ToFrozenSet(StringComparer.Ordinal);
@@ -54,6 +57,8 @@ public sealed class ReloadableSpeech:ISpeechPreparationSynthesizer,ISpeechSynthe
         }
         catch
         {
+            nameIndex?.Dispose();
+            stop.Dispose();
             settings.DetachRuntime();
             throw;
         }
@@ -66,39 +71,18 @@ public sealed class ReloadableSpeech:ISpeechPreparationSynthesizer,ISpeechSynthe
         Threads=options.Threads,PackDirectory=directory
     };
 
-    internal bool CanSpeakName(PlaceSpeechValue name, CancellationToken token)
+    internal bool CanSpeakName(PlaceSpeechValue name)
     {
-        Generation selected;
+        IReadOnlyDictionary<string, string> recordings;
         lock (gate)
         {
             if (closed) return false;
-            selected = worker;
-            selected.Active++;
+            recordings = fixedFiles;
         }
-        try
-        {
-            return selected.NameAvailability.GetOrAdd((name.GetType(), name.Value), _ => new Lazy<bool>(() =>
-            {
-                if (selected.Worker is not KokoroSpeechProcess process) return false;
-                using var request = CancellationTokenSource.CreateLinkedTokenSource(token, selected.Stop.Token);
-                try
-                {
-                    selected.Ready.WaitAsync(request.Token).GetAwaiter().GetResult();
-                    return process.CanSpeakNameAsync(name, request.Token).GetAwaiter().GetResult();
-                }
-                catch (OperationCanceledException) when (selected.Replaced && !token.IsCancellationRequested) { return false; }
-                catch (Exception error) when (error is SpeechUnavailableException or IOException)
-                {
-                    log?.Invoke("Speech name query failed: " + error.Message);
-                    return false;
-                }
-            })).Value;
-        }
-        finally
-        {
-            lock (gate)
-                if (--selected.Active == 0 && selected.Retiring) selected.Drained.TrySetResult();
-        }
+        string key = name.AudioKey;
+        if (recordings.ContainsKey(key) && (recordings as SpeechRecordingFiles)?.Composed.Contains(key) != true)
+            return true;
+        return nameIndex?.CanSpeak(name.Text) == true;
     }
 
     public async Task<string> SynthesizeAsync(string text,CancellationToken token)
@@ -123,7 +107,6 @@ public sealed class ReloadableSpeech:ISpeechPreparationSynthesizer,ISpeechSynthe
         using var request=CancellationTokenSource.CreateLinkedTokenSource(token,selected.Stop.Token);
         try
         {
-            await selected.Ready.WaitAsync(request.Token).ConfigureAwait(false);
             var audio=selected.Worker is ISpeechPreparationSynthesizer service
                 ? await service.PrepareAsync(utterance,request.Token).ConfigureAwait(false)
                 : new(await selected.Worker.SynthesizeAsync(utterance.Text,request.Token).ConfigureAwait(false),
@@ -141,81 +124,95 @@ public sealed class ReloadableSpeech:ISpeechPreparationSynthesizer,ISpeechSynthe
         }
     }
 
-    public async Task<bool> ApplyPendingAsync(SpeechPreparationCache queue, CancellationToken token = default)
+    internal Task PreparePending(CancellationToken token)
     {
-        Task<bool> operation;
-        TaskCompletionSource? start = null;
         lock (gate)
         {
-            ObjectDisposedException.ThrowIf(closed,this);
-            if (transition is {} pending) operation = pending;
-            else
+            ObjectDisposedException.ThrowIf(closed, this);
+            if (preparation is not null) return preparation.Result;
+            if (settings.Pending is not { } selection || selection.Revision <= revision) return Task.CompletedTask;
+
+            var result = Task.Run(() =>
             {
-                if (settings.Pending is not {} selection || selection.Revision <= revision) return false;
-                start = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                operation = transition = SwitchAsync(worker, selection, queue, token, start.Task);
-            }
+                using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token, selection.Token, stop.Token);
+                cancellation.Token.ThrowIfCancellationRequested();
+                string id = selection.Resources?.Id ?? throw new InvalidOperationException("Pending speech pack has no validated resource version.");
+                var resources = SpeechPackResources.LoadSelection(selection.Directory, settings.ResourceCache, id, cancellation.Token);
+                var nextNames = resources.Names.Keys.ToFrozenSet(StringComparer.Ordinal);
+                cancellation.Token.ThrowIfCancellationRequested();
+                return new Candidate(new(create(WorkerOptions(resources.Directory))), resources, nextNames);
+            });
+            preparation = new(selection, result);
+            return result;
         }
-        start?.SetResult();
-        try { return await operation.ConfigureAwait(false); }
-        finally { lock (gate) if (ReferenceEquals(transition, operation)) transition = null; }
     }
 
-    private async Task<bool> SwitchAsync(Generation previous, SpeechPackSelection selection, SpeechPreparationCache queue,
-        CancellationToken token, Task start)
+    // Called only by the navigation loop at its resource switch point.
+    public bool ApplyPending(SpeechPreparationCache queue, CancellationToken token = default)
     {
-        await start.ConfigureAwait(false);
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token, selection.Token);
-        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Generation? next = null;
-        bool installed = false;
-        bool preparing = true;
+        for (int i = retirements.Count - 1; i >= 0; i--)
+        {
+            if (!retirements[i].IsCompleted) continue;
+            Task completed = retirements[i];
+            retirements.RemoveAt(i);
+            completed.GetAwaiter().GetResult();
+        }
+
+        Preparation pending;
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(closed, this);
+            if (preparation is not { Result.IsCompleted: true } ready)
+            {
+                PreparePending(token);
+                return false;
+            }
+            pending = ready;
+            preparation = null;
+            revision = pending.Selection.Revision;
+        }
+        var selection = pending.Selection;
+        Candidate? candidate = null;
+        Generation? previous = null;
+        bool committing = false;
         try
         {
-            cancellation.Token.ThrowIfCancellationRequested();
-            string id = selection.Resources?.Id ?? throw new InvalidOperationException("Pending speech pack has no validated resource version.");
-            var resources = SpeechPackResources.LoadSelection(selection.Directory, settings.ResourceCache, id, cancellation.Token);
-            next = new Generation(create(WorkerOptions(resources.Directory))) { Ready = ready.Task };
-            var nextNames = resources.Names.Keys.ToFrozenSet(StringComparer.Ordinal);
-            preparing = false;
-            queue.ReplacePreparedAudio(resources.Fixed, () =>
+            candidate = pending.Result.GetAwaiter().GetResult();
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token, selection.Token, stop.Token);
+            queue.ReplacePreparedAudio(candidate.Resources.Fixed, () =>
             {
                 lock (gate)
                 {
-                    preparing = true;
+                    committing = true;
                     if (closed) throw new OperationCanceledException("Navigation stopped; speech pack selection was cancelled.");
-                    settings.Commit(selection, resources, cancellation.Token, () =>
+                    settings.Commit(selection, candidate.Resources, cancellation.Token, () =>
                     {
+                        previous = worker;
                         previous.Replaced = true;
-                        worker = next;
-                        fixedFiles = resources.Fixed;
-                        names = nextNames;
-                        installed = true;
+                        worker = candidate.Worker;
+                        fixedFiles = candidate.Resources.Fixed;
+                        names = candidate.Names;
                     });
                 }
             });
+            return true;
         }
         catch (Exception error)
         {
             selection.Completion.TrySetResult(error);
-            if (installed || !preparing ||
-                (!SpeechPackFormat.IsReadFailure(error) && error is not OperationCanceledException)) throw;
+            if (previous is not null ||
+                (!SpeechPackFormat.IsReadFailure(error) && error is not OperationCanceledException) ||
+                (candidate is not null && !committing)) throw;
             log?.Invoke($"Could not switch to speech pack {selection.Directory}: {error.Message}");
             return false;
         }
         finally
         {
-            lock (gate) revision = selection.Revision;
-            if (installed)
-            {
-                try { await Retire(previous).ConfigureAwait(false); }
-                finally { ready.TrySetResult(); }
-            }
-            else if (next is not null) await Retire(next).ConfigureAwait(false);
+            if (previous is not null) retirements.Add(Retire(previous));
+            else if (candidate is not null) retirements.Add(Retire(candidate.Worker));
         }
-        queue.ThrowIfFaulted();
-        return true;
     }
+
     private Task Retire(Generation generation)
     {
         lock(gate)
@@ -241,14 +238,34 @@ public sealed class ReloadableSpeech:ISpeechPreparationSynthesizer,ISpeechSynthe
     }
     public async ValueTask DisposeAsync()
     {
-        Task<bool>? pending;
-        lock(gate){closed=true;pending=transition;}
-        try{if(pending is not null)await pending.ConfigureAwait(false);}
+        Preparation? pending;
+        lock (gate)
+        {
+            closed = true;
+            pending = preparation;
+        }
+        stop.Cancel();
+        try
+        {
+            if (pending is not null)
+            {
+                try { retirements.Add(Retire((await pending.Result.ConfigureAwait(false)).Worker)); }
+                catch (Exception error) when (SpeechPackFormat.IsReadFailure(error) || error is OperationCanceledException)
+                {
+                    pending.Selection.Completion.TrySetResult(error);
+                }
+            }
+        }
         finally
         {
-            Generation current;lock(gate)current=worker;
-            try{await Retire(current).ConfigureAwait(false);}
-            finally{settings.DetachRuntime();}
+            retirements.Add(Retire(worker));
+            try { await Task.WhenAll(retirements).ConfigureAwait(false); }
+            finally
+            {
+                nameIndex?.Dispose();
+                stop.Dispose();
+                settings.DetachRuntime();
+            }
         }
     }
 }

@@ -40,7 +40,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
             {
                 var selection = settings.SelectAsync(source, Token);
                 await WaitForPending(settings, selection);
-                Assert.True(await speech.ApplyPendingAsync(queue, Token));
+                Assert.True(await speech.ApplyPreparedSelectionAsync(queue, Token));
                 await selection;
                 AssertRecovered(speech);
                 Assert.True(queue.IsReady(Cue));
@@ -106,7 +106,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
             await Pack("source", 2);
             var selection = settings.SelectAsync(source, cancel.Token);
             await WaitForPending(settings, selection);
-            Assert.False(await speech.ApplyPendingAsync(queue, Token));
+            Assert.False(await speech.ApplyPreparedSelectionAsync(queue, Token));
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => selection);
             Assert.True(candidate.Disposed);
             Assert.Equal(applied, File.ReadAllText(Config));
@@ -196,7 +196,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
 
             if (damageSnapshot && changeSource)
             {
-                Assert.False(await speech.ApplyPendingAsync(queue, Token));
+                Assert.False(await speech.ApplyPreparedSelectionAsync(queue, Token));
                 var error = await Assert.ThrowsAsync<InvalidDataException>(() => selection);
                 Assert.Contains("Could not rebuild", error.Message);
                 Assert.Contains("source speech pack changed after selection", error.Message);
@@ -205,7 +205,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
             }
             else
             {
-                Assert.True(await speech.ApplyPendingAsync(queue, Token));
+                Assert.True(await speech.ApplyPreparedSelectionAsync(queue, Token));
                 await selection;
                 var appliedDirectory = Path.GetDirectoryName(speech.Fixed[Cue])!;
                 if (damageSnapshot) Assert.NotEqual(snapshot.Directory, appliedDirectory);
@@ -229,7 +229,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         {
             var selection = settings.SelectAsync(updated, Token);
             await WaitForPending(settings, selection);
-            Assert.True(await speech.ApplyPendingAsync(queue, Token));
+            Assert.True(await speech.ApplyPreparedSelectionAsync(queue, Token));
             await selection;
         }
         File.Delete(Path.Combine(updated, "manifest.json"));
@@ -257,7 +257,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         string applied = File.ReadAllText(Config);
         var selection = settings.SelectAsync(updated, Token);
         await WaitForPending(settings, selection);
-        Assert.False(await speech.ApplyPendingAsync(queue, Token));
+        Assert.False(await speech.ApplyPreparedSelectionAsync(queue, Token));
         var error = await Assert.ThrowsAsync<IOException>(() => selection);
         Assert.Contains("candidate could not be opened", error.Message);
         Assert.Equal(applied, File.ReadAllText(Config));

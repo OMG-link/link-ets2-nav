@@ -118,17 +118,8 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null, Func<PlaceSp
             if(sign.Along>=playerAlongMeters)
             {
                 string? cityName = sign.CityName is {} name && canSpeakName?.Invoke(new SpeechValues.CityName(name)) != false ? name : null;
-                result.Add(new(id,Kind,sign.Along,sign.Along,meters=>Text(meters,cityName))
-                {
-                    Speech = meters =>
-                    {
-                        var cue = Utterance(meters, cityName);
-                        if (cityName is not { } selectedName) return cue.Content;
-                        var names = NamedSpeechWording.Bind(cue.Text, "进入", selectedName, "城区，请注意减速慢行",
-                            "进入城区，请注意减速慢行", allowRecordedFallback: meters < 50)?.Names;
-                        return cue.Content! with { Names = names };
-                    }
-                });
+                SpeechUtterance Cue(int meters) => Utterance(meters, cityName, sign.CityName);
+                result.Add(new(id,Kind,sign.Along,sign.Along,meters=>Cue(meters).Text) { Speech = meters => Cue(meters).Content });
             }
         }
         if(removed.Count>0)removed=removed.Except(result.Select(e=>e.Id),StringComparer.Ordinal).ToArray();
@@ -178,16 +169,10 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null, Func<PlaceSp
     }
     public static string Text(int meters, string? cityName = null) => Utterance(meters, cityName).Text;
 
-    private static SpeechUtterance Utterance(int meters, string? cityName)
+    private static SpeechUtterance Utterance(int meters, string? cityName, string? raw = null)
     {
-        if (meters < 50)
-        {
-            return cityName is null ? SpeechTemplates.CitySoon.Instance.Create() :
-                SpeechTemplates.NamedCitySoon.Instance.Create(new SpeechValues.CityName(cityName));
-        }
-        var distance = new SpeechValues.MeterAdvance(NavigationPrompts.Distance(meters, round: false)[..^1]);
-        return cityName is null ? SpeechTemplates.CityAtDistance.Instance.Create(distance) :
-            SpeechTemplates.NamedCityAtDistance.Instance.Create(distance, new SpeechValues.CityName(cityName));
+        var distance = meters < 50 ? null : new SpeechValues.MeterAdvance(NavigationPrompts.Distance(meters, round: false)[..^1]);
+        return PlaceNameSpeech.City(distance, cityName, raw);
     }
 
     // Parallel boards can describe the same directed cross-section. Physical

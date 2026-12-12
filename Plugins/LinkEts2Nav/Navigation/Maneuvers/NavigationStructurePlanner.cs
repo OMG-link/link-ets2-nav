@@ -146,11 +146,11 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null,Action
         if(route is RouteComponent destinationRoute&&hasDestination&&starts[^1]<limit&&starts[^1]<=confirmedUntil+.0001
             &&NavigationDestination.Find(sdkRoute,destinationRoute,starts[^1],0) is {} destination)
         {
-            if(nearby.Companies.AtTerminal(route[^1].EndNodeUid) is {DisplayName:{} name}
-                && canSpeakName?.Invoke(new SpeechValues.CompanyName(name)) != false)
+            if (nearby.Companies.AtTerminal(route[^1].EndNodeUid) is { DisplayName: { } name })
             {
-                destination=destination with{DestinationCompanyName=name,ExecutionInstruction="到达"+name+"货场附近，本次导航结束"};
-                log?.Invoke("Resolved the route endpoint's company yard name from prefab ownership: "+name);
+                destination = PlaceNameSpeech.SelectDestination(destination with { DestinationCompanyCandidate = name }, canSpeakName);
+                if (destination.DestinationCompanyName is not null)
+                    log?.Invoke("Resolved the route endpoint's company yard name from prefab ownership: " + name);
             }
             upcoming=upcoming.Append(destination).OrderBy(m=>m.DistanceMeters).ToArray();
         }

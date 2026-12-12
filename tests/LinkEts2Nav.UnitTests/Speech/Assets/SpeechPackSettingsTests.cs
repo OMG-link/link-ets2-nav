@@ -104,10 +104,11 @@ public sealed class SpeechPackSettingsTests:IDisposable
         queue.UpdatePlan("navigation",["等待合成"]);
         await workers[0].Started.Task.WaitAsync(TimeSpan.FromSeconds(3),TestContext.Current.CancellationToken);
         var nameReference=resources.Names;
-        await service.SaveAsync(next,TestContext.Current.CancellationToken);Assert.True(await resources.ApplyPendingAsync(queue));
-        Assert.True(workers[0].Disposed);Assert.DoesNotContain("Paris",nameReference);Assert.Contains("Paris",resources.Names);
+        await service.SaveAsync(next,TestContext.Current.CancellationToken);Assert.True(await resources.ApplyPreparedSelectionAsync(queue));
+        Assert.DoesNotContain("Paris",nameReference);Assert.Contains("Paris",resources.Names);
         workers[0].Finish.TrySetResult(Path.Combine(root,"stale.wav"));
         await workers[1].Started.Task.WaitAsync(TimeSpan.FromSeconds(3),TestContext.Current.CancellationToken);
+        await workers[0].Disposed.Task.WaitAsync(TimeSpan.FromSeconds(3),TestContext.Current.CancellationToken);
         Assert.False(queue.IsReady("等待合成"));queue.ThrowIfFaulted();
         Assert.True(queue.IsReady("左转。"));Assert.Equal(next,service.Read().ActiveDirectory);
         workers[1].Finish.TrySetResult(Path.Combine(root,"new.wav"));
@@ -116,9 +117,9 @@ public sealed class SpeechPackSettingsTests:IDisposable
     {
         public TaskCompletionSource Started {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<string> Finish {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public bool Disposed;
+        public TaskCompletionSource Disposed {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<string> SynthesizeAsync(string text,CancellationToken token){Started.TrySetResult();return Finish.Task.WaitAsync(token);}
-        public ValueTask DisposeAsync(){Disposed=true;return ValueTask.CompletedTask;}
+        public ValueTask DisposeAsync(){Disposed.SetResult();return ValueTask.CompletedTask;}
     }
     [Fact]
     public async Task DeveloperPageLinksBackToPlayerNavigationAndKeepsStatisticsExport()

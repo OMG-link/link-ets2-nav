@@ -54,7 +54,7 @@ public static class NavigationPrompts
         int meters = (int)(Math.Floor(distanceMeters / 10) * 10);
         SpeechPart distance = meters > 20 ? new SpeechValues.MeterDistance(Number(meters))
             : next == ManeuverKind.Destination ? EmptySpeech.Instance : Spoken.Immediately.Instance;
-        return SpeechTemplates.Transition.Instance.Create(first.Content!.Template!.AsPart(), distance, second.Content!.Template!.AsPart());
+        return Guidance.PlaceNameSpeech.Transition(first.Content!.Template!.AsPart(), distance, second);
     }
 
     public static string Immediate(ManeuverKind kind, string? instruction = null)

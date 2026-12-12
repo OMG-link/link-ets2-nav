@@ -205,30 +205,6 @@ public sealed class SpeechTemplateTests : IDisposable
             pack.Render(cue, _ => throw new InvalidOperationException(), true).Source);
     }
 
-    [Fact]
-    public async Task NameAvailabilityIsASeparateWorkerRequest()
-    {
-        var name = new Core.SpeechValues.CompanyName("IKEA");
-        var distance = new Core.SpeechValues.MeterAdvance("两百");
-        var generic = Core.NavigationSpeechTemplates.DestinationAtDistance.Instance.Create(distance);
-        var named = Core.NavigationSpeechTemplates.NamedDestinationAtDistance.Instance.Create(distance, name);
-        string folder = Path.Combine(root, "runtime-pack");
-        await Build(folder, [generic.Text, named.Text], 4);
-        await using var process = new Runtime.KokoroSpeechProcess(new()
-        {
-            PreparedSpeechOnly = true,
-            WorkerPath = typeof(SpeechPack).Assembly.Location,
-            CacheDirectory = Path.Combine(root, "runtime-cache"),
-            PackDirectory = folder
-        });
-
-        Assert.False(await process.CanSpeakNameAsync(name, Token));
-        Assert.Equal(generic.Text, (await process.PrepareAsync(generic, Token)).SpokenText);
-        await Build(folder, [generic.Text, named.Text, name.AudioKey], 5);
-        Assert.True(await process.CanSpeakNameAsync(name, Token));
-        Assert.Equal(named.Text, (await process.PrepareAsync(named, Token)).SpokenText);
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -338,7 +314,7 @@ public sealed class SpeechTemplateTests : IDisposable
             ModelDirectory = model, WorkerPath = typeof(SpeechPack).Assembly.Location, CacheDirectory = cache, PackDirectory = pack
         });
         await using var queue = new Runtime.SpeechPreparationCache(navigation, _ => { });
-        Assert.False(await navigation.CanSpeakNameAsync(new Core.SpeechValues.CompanyName("qzxvv"), Token));
+        Assert.False(local.CanSpeak(new Core.SpeechValues.CompanyName("qzxvv").Text));
         var selected = NavigationAudioWording.Bind(generic);
         Assert.Equal(generic, (await navigation.PrepareAsync(selected, Token)).SpokenText);
         using var report = await Replay(

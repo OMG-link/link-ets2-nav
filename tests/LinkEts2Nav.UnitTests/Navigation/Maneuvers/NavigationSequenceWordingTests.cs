@@ -57,6 +57,20 @@ public sealed class NavigationSequenceWordingTests
         Assert.Contains(template.Descendants(), part => part is MoreSpeechValues.LaneCountLeft { Value: "三" });
         Assert.Equal(2, template.Descendants().OfType<Spoken.LookAround>().Count());
     }
+
+    [Fact]
+    public void ResourceRefreshPreservesTheFirstActionAndDistanceInACombinedArrival()
+    {
+        var first = M("first", ManeuverKind.TurnRight, 100) with { ExecutionInstruction = "右转，走右侧车道" };
+        var second = M("second", ManeuverKind.Destination, 140) with
+            { DestinationCompanyCandidate = "Tree-ET", EndDistanceMeters = 140 };
+        var initial = NavigationPrompts.Then(NavigationSpeechStages.Execution(first), second.Kind, 40,
+            NavigationSpeechStages.Execution(second));
+        var refreshed = PlaceNameSpeech.Refresh(initial, _ => true);
+        Assert.Equal("右转，走右侧车道，然后四十米到达Tree-ET货场附近，本次导航结束", refreshed.Text);
+        Assert.Equal(initial.Content!.Template!.Resolve()[0].Text, refreshed.Content!.Template!.Resolve()[0].Text);
+        Assert.Equal(initial, PlaceNameSpeech.Refresh(refreshed, _ => false));
+    }
     [Theory]
     [InlineData(16, "左转，然后立即右转", "左转，然后到达目的地附近，导航结束")]
     [InlineData(20, "左转，然后立即右转", "左转，然后到达目的地附近，导航结束")]

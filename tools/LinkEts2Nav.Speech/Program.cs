@@ -55,11 +55,6 @@ try
                 throw new InvalidDataException("Request id must contain 1-128 printable characters.");
             if (string.IsNullOrWhiteSpace(request.Text) || request.Text.Length > 2048)
                 throw new InvalidDataException("Text must contain 1-2048 characters.");
-            if (request.NameKind is { } kind)
-            {
-                Write(new Response(id, null, false, null, NameAvailable: preparation.CanSpeakName(kind, request.Text)));
-                continue;
-            }
             string text = request.Structured ? request.Text : request.Text.Trim().Normalize(NormalizationForm.FormC);
             var content = request.Structured ? request.Content : SpeechPack.LegacyContent(text);
             var result = preparation.Prepare(new(text, content));
@@ -98,12 +93,11 @@ void Write(Response response)
     Console.Out.Flush();
 }
 
-internal sealed record Request(string Id, string Text, bool Structured=false, SpeechContent? Content=null, string? NameKind=null);
+internal sealed record Request(string Id, string Text, bool Structured=false, SpeechContent? Content=null);
 internal sealed record Response(string? Id, string? Path, bool CacheHit, string? Error,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MissingModelResource = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? ModelResourceUnreadable = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PreparedSpeechUnavailable = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SpokenText = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SpeechAudioSource? AudioSource = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? NameUnavailable = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? NameAvailable = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? NameUnavailable = null);

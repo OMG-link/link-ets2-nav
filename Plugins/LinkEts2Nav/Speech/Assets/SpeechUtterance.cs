@@ -10,13 +10,32 @@ public sealed record SpeechUtterance(string Text, SpeechContent? Content = null)
     internal bool HasYardName => Content?.Names?.YardNames().Any() == true ||
         Content?.Template?.Descendants().Any(part => part is SpeechValues.CompanyName) == true;
 
-    internal SpeechUtterance AudioKey => Content?.Journey is {} journey
-        ? this with{Content=Content with{Journey=journey with{WorldMeters=0,RealSeconds=0}}}
-        : this;
+    internal SpeechUtterance AudioKey
+    {
+        get
+        {
+            var content = Content;
+            if (content?.Journey is { } journey)
+                content = content with { Journey = journey with { WorldMeters = 0, RealSeconds = 0 } };
+#if !SPEECH_PACK_TOOL
+            if (content?.PlaceName is not null) content = content with { PlaceName = null };
+#endif
+            return ReferenceEquals(Content, content) ? this : this with { Content = content };
+        }
+    }
 }
 
 public sealed record SpeechContent(NamedSpeech? Names = null, JourneySpeech? Journey = null, CameraSpeech? Camera = null,
-    SpeechTemplateUse? Template = null);
+    SpeechTemplateUse? Template = null)
+{
+#if !SPEECH_PACK_TOOL
+    internal PlaceNameWording? PlaceName { get; init; }
+#endif
+}
+
+#if !SPEECH_PACK_TOOL
+internal sealed record PlaceNameWording(string Raw, bool Company);
+#endif
 
 public sealed record NamedSpeech(string Prefix, string First, string Suffix, string GenericText,
     string? Bridge = null, string? Second = null)

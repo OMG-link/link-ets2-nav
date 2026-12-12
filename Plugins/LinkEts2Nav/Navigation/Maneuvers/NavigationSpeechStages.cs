@@ -57,7 +57,10 @@ internal static class NavigationSpeechStages
     {
         string? instruction = maneuver.ExecutionInstruction ?? Instruction(maneuver, 0);
         string text = NavigationPrompts.Execute(maneuver.Kind, instruction);
-        return NavigationAudioWording.Bind(text, Content(maneuver, text), instruction);
+        var cue = NavigationAudioWording.Bind(text, Content(maneuver, text), instruction);
+        return maneuver.DestinationCompanyCandidate is { } name
+            ? cue with { Content = cue.Content! with { PlaceName = new(name, Company: true) } }
+            : cue;
     }
 
     private static SpeechUtterance AtDistance(NavigationManeuver maneuver, int meters, int ordinal, string? instruction)

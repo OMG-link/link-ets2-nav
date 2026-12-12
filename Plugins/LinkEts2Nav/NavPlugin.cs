@@ -147,7 +147,7 @@ public sealed class NavPlugin : Plugin
         var guidance=new GuidanceCoordinator(speech?.PreparationCache,playback,message=>logOutput.Event(message,DateTimeOffset.UtcNow));
         var navigation = new NavigationRuntime(speech?.PreparationCache,
             message => logOutput.Event(message, DateTimeOffset.UtcNow),guidance,
-            canSpeakName: name => speechResources?.CanSpeakName(name, token) == true);
+            canSpeakName: name => speechResources?.CanSpeakName(name) == true);
         var signalOptions=TrafficLightReminderOptions.Load(AppContext.BaseDirectory);
         var trafficLightReminder=new TrafficLightReminderRuntime(guidance,signalOptions);
         void Publish(NavDiagnosticSnapshot snapshot, bool isWarning = false)
@@ -215,10 +215,10 @@ public sealed class NavPlugin : Plugin
                 playback.ThrowIfFaulted();
                 motionTrace?.ThrowIfFaulted();
                 speechUsage.ThrowIfFaulted();
-                if(speechResources is not null&&await speechResources.ApplyPendingAsync(speech!.PreparationCache, token))
+                if(speechResources is not null&&speechResources.ApplyPending(speech!.PreparationCache, token))
                 {
                     navigation.RefreshSpeechWording();
-                    logOutput.Event("Switched prepared speech pack: "+SpeechPackSettings.Current.Read().ActiveDirectory,DateTimeOffset.UtcNow);
+                    logOutput.Event("Switched prepared speech pack: "+SpeechPackSettings.Current.ActiveDirectory,DateTimeOffset.UtcNow);
                 }
                 var data = source.Capture();
                 var now = DateTimeOffset.UtcNow;

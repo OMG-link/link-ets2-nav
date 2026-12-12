@@ -1,5 +1,6 @@
 using LinkEts2Nav.Core;
 using System.Collections.Frozen;
+using System.Collections.Concurrent;
 using LinkEts2Nav.Runtime.SpeechFiles;
 
 namespace LinkEts2Nav.Runtime;
@@ -12,6 +13,7 @@ public sealed class ReloadableSpeech:ISpeechPreparationSynthesizer,ISpeechSynthe
         public ISpeechSynthesizer Worker {get;}=worker;
         public CancellationTokenSource Stop {get;}=new();
         public TaskCompletionSource Drained {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ConcurrentDictionary<(Type Kind, string Raw), Lazy<bool>> NameAvailability { get; } = new();
         public Task Ready { get; init; } = Task.CompletedTask;
         public volatile bool Replaced;
         public Task? Retirement;public int Active;public bool Retiring;
@@ -63,6 +65,41 @@ public sealed class ReloadableSpeech:ISpeechPreparationSynthesizer,ISpeechSynthe
         WorkerPath=options.WorkerPath,CacheDirectory=options.CacheDirectory,Voice=options.Voice,
         Threads=options.Threads,PackDirectory=directory
     };
+
+    internal bool CanSpeakName(PlaceSpeechValue name, CancellationToken token)
+    {
+        Generation selected;
+        lock (gate)
+        {
+            if (closed) return false;
+            selected = worker;
+            selected.Active++;
+        }
+        try
+        {
+            return selected.NameAvailability.GetOrAdd((name.GetType(), name.Value), _ => new Lazy<bool>(() =>
+            {
+                if (selected.Worker is not KokoroSpeechProcess process) return false;
+                using var request = CancellationTokenSource.CreateLinkedTokenSource(token, selected.Stop.Token);
+                try
+                {
+                    selected.Ready.WaitAsync(request.Token).GetAwaiter().GetResult();
+                    return process.CanSpeakNameAsync(name, request.Token).GetAwaiter().GetResult();
+                }
+                catch (OperationCanceledException) when (selected.Replaced && !token.IsCancellationRequested) { return false; }
+                catch (Exception error) when (error is SpeechUnavailableException or IOException)
+                {
+                    log?.Invoke("Speech name query failed: " + error.Message);
+                    return false;
+                }
+            })).Value;
+        }
+        finally
+        {
+            lock (gate)
+                if (--selected.Active == 0 && selected.Retiring) selected.Drained.TrySetResult();
+        }
+    }
 
     public async Task<string> SynthesizeAsync(string text,CancellationToken token)
     {

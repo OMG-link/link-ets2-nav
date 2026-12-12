@@ -191,7 +191,7 @@ public sealed class TrafficLightReminderPolicy
 
 public sealed class TrafficLightReminderRuntime
 {
-    public const string Text = Core.Spoken.GreenLight.Wording + "。";
+    public const string Text = Core.Spoken.GreenLight.Wording;
     public const string Source="traffic-light";
     internal static readonly Core.SpeechUtterance Cue = Core.SpeechTemplates.GreenLight.Instance.Create();
     private readonly TrafficSignalBinder binder=new();

@@ -68,7 +68,7 @@ public sealed class LaneInstructionFormatterTests
         var action=Assert.Single(result.Actions);
         Assert.Equal("车道合并，建议提前走右侧两车道",action.Instruction);
         foreach(int distance in new[]{500,200})
-            Assert.Equal((distance==500?"五百":"两百")+"米后，车道合并，建议提前走右侧两车道。",
+            Assert.Equal((distance==500?"五百":"两百")+"米后，车道合并，建议提前走右侧两车道",
                 NavigationPrompts.AtDistance(action.Kind,distance,0,action.Instruction));
     }
 }

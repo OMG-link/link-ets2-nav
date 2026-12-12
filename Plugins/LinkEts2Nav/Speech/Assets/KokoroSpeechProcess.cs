@@ -32,24 +32,27 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparat
     private long nextId;
     private bool hasResponded;
 
+    private readonly SemaphoreSlim requests = new(1);
+
     public async Task<string> SynthesizeAsync(string text,CancellationToken cancellationToken)
-        => (await SendAsync(new(text),false,cancellationToken).ConfigureAwait(false)).File;
+        => (await SendAsync(new(text), false, cancellationToken).ConfigureAwait(false)).Audio!.File;
 
     public async Task<PreparedSpeechAudio> PrepareAsync(SpeechUtterance utterance, CancellationToken cancellationToken)
+        => (await SendAsync(utterance, true, cancellationToken).ConfigureAwait(false)).Audio!;
+
+    internal async Task<bool> CanSpeakNameAsync(PlaceSpeechValue name, CancellationToken cancellationToken)
+        => (await SendAsync(new(name.Value), false, cancellationToken, name.GetType().Name).ConfigureAwait(false)).NameAvailable;
+
+    private async Task<(PreparedSpeechAudio? Audio, bool NameAvailable)> SendAsync(SpeechUtterance utterance,
+        bool structured, CancellationToken cancellationToken, string? nameKind = null)
     {
-        try
-        {
-            return await SendAsync(utterance, true, cancellationToken).ConfigureAwait(false);
-        }
-        catch (SpeechUnavailableException ex) when (ex.Reason == SpeechUnavailableReason.NameUnavailable &&
-            utterance.Content?.TemplateFallback is { } fallback)
-        {
-            var generic = new SpeechUtterance(fallback.Template.Render(fallback.Resolve()), new(Template: fallback));
-            return await SendAsync(generic, true, cancellationToken).ConfigureAwait(false);
-        }
+        await requests.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try { return await ExchangeAsync(utterance, structured, cancellationToken, nameKind).ConfigureAwait(false); }
+        finally { requests.Release(); }
     }
 
-    private async Task<PreparedSpeechAudio> SendAsync(SpeechUtterance utterance,bool structured,CancellationToken cancellationToken)
+    private async Task<(PreparedSpeechAudio? Audio, bool NameAvailable)> ExchangeAsync(SpeechUtterance utterance,
+        bool structured, CancellationToken cancellationToken, string? nameKind)
     {
         LastCacheHit=null;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -65,7 +68,7 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparat
             try
             {
                 await process!.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { id, text=utterance.Text, structured, content=utterance.Content,
-                    checkNames = utterance.Content?.TemplateFallback is not null }, JsonSerializerOptions.Web).AsMemory(), deadline.Token);
+                    nameKind }, JsonSerializerOptions.Web).AsMemory(), deadline.Token);
                 await process.StandardInput.FlushAsync(deadline.Token);
                 line = await process.StandardOutput.ReadLineAsync(deadline.Token);
             }
@@ -111,6 +114,13 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparat
                 }
                 throw new IOException(error.GetString());
             }
+            if (nameKind is not null)
+            {
+                if (!root.TryGetProperty("nameAvailable", out var available) || available.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    throw new IOException("The speech worker returned no name availability result.");
+                completed = true;
+                return (null, available.GetBoolean());
+            }
             string path = Path.GetFullPath(root.GetProperty("path").GetString() ?? throw new IOException("No speech file."));
             if(root.TryGetProperty("cacheHit",out var hit)&&hit.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 LastCacheHit=hit.GetBoolean();
@@ -129,7 +139,7 @@ public sealed class KokoroSpeechProcess(SpeechOptions options) : ISpeechPreparat
                 && (!audioSource.TryGetInt32(out int value)||!Enum.IsDefined(source=(SpeechAudioSource)value)))
                 throw new IOException("Speech worker returned an unknown audio source.");
             completed=true;
-            return new(path,spoken,source,LastCacheHit);
+            return (new(path,spoken,source,LastCacheHit), false);
         }
         finally
         {

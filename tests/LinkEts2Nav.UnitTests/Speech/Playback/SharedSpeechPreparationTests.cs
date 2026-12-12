@@ -189,8 +189,8 @@ public sealed partial class SharedSpeechPreparationTests : IDisposable
         Assert.False(player.Heard.Reader.TryRead(out _));
     }
 
-    private const string Turn = "左转。";
-    private const string TurnThenDestination = "左转，然后到达目的地。";
+    private const string Turn = "左转";
+    private const string TurnThenDestination = "左转，然后到达目的地附近，导航结束";
     private static readonly DateTimeOffset SampleTime = DateTimeOffset.UnixEpoch;
     private static readonly GameDataSnapshot Frame = new(new(0,0,0,0,12,1000,true,false,1,SampleTime),
         RouteSnapshot.Parse([], SampleTime), RouteAvailability.None, "session", true);
@@ -243,7 +243,7 @@ public sealed partial class SharedSpeechPreparationTests : IDisposable
         Assert.Equal("waiting-marker",await player.Next());
         Assert.Equal(text,Assert.Single(playback.Pending).Text);
 
-        const string revisedText="请在路口左转。";
+        const string revisedText="请在路口左转";
         if(outcome=="expired")Tick(31);
         else if(outcome=="withdrawn")playback.Withdraw("navigation",["turn"]);
         else if(outcome=="reworded")

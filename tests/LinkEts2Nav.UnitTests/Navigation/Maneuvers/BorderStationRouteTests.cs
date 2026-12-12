@@ -123,7 +123,7 @@ public sealed class BorderStationRouteTests
         Assert.Equal(NavigationPrompts.BorderApproachText,Assert.Single(plan.Triggers,
             t=>t.EventId==entry.EventId&&t.Kind==SpeechTriggerKind.Execution).Text);
         Assert.Contains(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Execution&&t.Text.Contains("然后五十米到达边检站"));
-        Assert.Contains(NavigationPrompts.AtDistance(ManeuverKind.ApproachBorderStation,500),
+        Assert.Contains(NavigationPrompts.AtDistance(ManeuverKind.ApproachBorderStation,500) + "。",
             LinkEts2Nav.Speech.SpeechPack.DefaultTexts());
         var next=Assert.Single(actions,a=>a.Kind==ManeuverKind.TurnRight);
         Assert.Equal(850,next.FirstAlong);

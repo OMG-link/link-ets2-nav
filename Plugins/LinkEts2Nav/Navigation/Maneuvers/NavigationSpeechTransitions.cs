@@ -54,9 +54,7 @@ internal sealed class NavigationSpeechTransitions
     private static SpeechUtterance Execution(NavigationActionVisit current,NavigationActionVisit? following)
     {
         var m=current.Maneuver;
-        string? instruction = m.ExecutionInstruction ?? NavigationSpeechStages.Instruction(m, 0);
-        string text = NavigationPrompts.Execute(m.Kind, instruction);
-        var main = NavigationAudioWording.Bind(text, NavigationSpeechStages.Content(m, text, allowRecordedFallback: true), instruction);
+        var main = NavigationSpeechStages.Execution(m);
         if(!CanCombineAfter(m))return main;
         if(following is null||following.Maneuver.AnnouncementMode!=NavigationAnnouncementMode.Normal
             ||following.Maneuver.SdkPassageEnd is not null||following.Maneuver.ExecutionOnly||following.Maneuver.JunctionId==m.JunctionId)return main;
@@ -67,31 +65,7 @@ internal sealed class NavigationSpeechTransitions
         double spokenDistance = following.Along - current.Along;
         if (afterExit is not (>= 0 and < CombinationRange) || available is not (>= 0 and < CombinationRange)
             || spokenDistance is not (> 0 and < 10_000)) return main;
-        string? nextInstruction=following.Maneuver.Kind==ManeuverKind.Destination&&following.Maneuver.DestinationCompanyName is {} company
-            ?"到达"+company+"货场":following.Maneuver.Instruction;
-        if(following.Maneuver.JunctionLaneInstruction is {} lanes)
-        {
-            double executionPoint=NavigationSpeechStages.ExecutionPoint(current);
-            if(following.Along-executionPoint<=NavigationSpeechStages.JunctionLaneDistance)nextInstruction=lanes;
-            else if(following.Maneuver.Kind==ManeuverKind.ChooseLanes)return main;
-        }
-        string combined=NavigationPrompts.Then(text,following.Maneuver.Kind,spokenDistance,nextInstruction);
-        var head=NavigationSpeechStages.Content(m,combined);
-        var tail=NavigationSpeechStages.Content(following.Maneuver,combined);
-        var content=head??tail;
-        if(head?.Names is {} first&&tail?.Names is {} second)
-        {
-            int start=first.Prefix.Length+first.First.Length+(first.Bridge?.Length??0)+(first.Second?.Length??0);
-            if(second.Prefix.Length>=start)
-            {
-                string generic=NavigationSpeechStages.Content(following.Maneuver,first.GenericText)?.Names?.GenericText??first.GenericText;
-                content=new(Names:first with
-                {
-                    Suffix="",GenericText=generic,
-                    Following=second with{Prefix=second.Prefix[start..]}
-                });
-            }
-        }
-        return NavigationAudioWording.Bind(combined, content, instruction, nextInstruction);
+        var tail = NavigationSpeechStages.Execution(following.Maneuver);
+        return NavigationPrompts.Then(main, following.Maneuver.Kind, spokenDistance, tail);
     }
 }

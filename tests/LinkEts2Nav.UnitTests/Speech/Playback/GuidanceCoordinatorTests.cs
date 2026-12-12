@@ -38,10 +38,10 @@ public sealed partial class GuidanceCoordinatorTests
             return new(new(100000,10000,-100000,.5,0,9000,true,false,(ulong)(seconds+1),time),route,RouteAvailability.Available,"off-route",true);
         }
         coordinator.Observe(At(0,false),Now);
-        Assert.Equal("准备出发，全程三百米，大约需要一分钟。",Assert.Single(queued).Text);
+        Assert.Equal("准备出发，全程三百米，大约需要一分钟",Assert.Single(queued).Text);
         coordinator.Observe(At(1,true),Now.AddSeconds(1));
         Assert.Equal(2,queued.Count);
-        Assert.Equal("重新规划路线，全程三百米，大约需要一分钟。",queued[1].Text);
+        Assert.Equal("重新规划路线，全程三百米，大约需要一分钟",queued[1].Text);
     }
 
     [Trait("Group", "GuidancePlayback")]
@@ -59,10 +59,10 @@ public sealed partial class GuidanceCoordinatorTests
         }
         coordinator.Observe(DataAt(0),Now);Assert.Empty(queued);
         available=new(2100,61,null);coordinator.Observe(DataAt(1),Now.AddSeconds(1));
-        Assert.Equal("准备出发，全程二点一公里，大约需要两分钟。",Assert.Single(queued).Text);
+        Assert.Equal("准备出发，全程二点一公里，大约需要两分钟",Assert.Single(queued).Text);
         coordinator.Observe(DataAt(2),Now.AddSeconds(2));Assert.Equal(2,calls);
         coordinator.Observe(DataAt(3,[1,4,5]),Now.AddSeconds(3));
-        Assert.Equal("重新规划路线，全程二点一公里，大约需要两分钟。",queued.Last().Text);
+        Assert.Equal("重新规划路线，全程二点一公里，大约需要两分钟",queued.Last().Text);
         Assert.Equal(3,calls);
     }
 
@@ -133,10 +133,10 @@ public sealed partial class GuidanceCoordinatorTests
     public void NotificationsUseSessionScopedIdentityWithoutPublishingASpatialSeries()
     {
         var coordinator=new GuidanceCoordinator();var queued=new List<QueuedGuidanceSpeech>();coordinator.Queued+=queued.Add;
-        coordinator.Notify("journey","s",new("start","导航开始。"));
-        coordinator.Notify("journey","s",new("start","导航开始。"));
+        coordinator.Notify("journey","s",new("start","导航开始"));
+        coordinator.Notify("journey","s",new("start","导航开始"));
         Assert.True(Assert.Single(queued).IsNotification);Assert.Empty(coordinator.Timeline.Sources);
-        coordinator.Notify("journey","next-session",new("start","导航开始。"));
+        coordinator.Notify("journey","next-session",new("start","导航开始"));
         Assert.Equal(2,queued.Count);
     }
 
@@ -174,7 +174,7 @@ public sealed partial class GuidanceCoordinatorTests
         c.PublishLandmarks(snapshot,Plans(400),cameraPlayerAlong:200,cameraFrame:"camera",observations:Cameras);c.Tick(Data(),Now);
         Assert.Single(queued);Assert.Contains(c.Timeline.Sources.Single(s=>s.Source=="landmarks").Triggers,t=>t.Id.EndsWith(":200"));
         c.PublishLandmarks(snapshot,Plans(200),cameraPlayerAlong:400,cameraFrame:"camera",observations:Cameras);c.Tick(Data(),Now);
-        Assert.Equal("两百米处，有测速照相。",queued[^1].Text);Assert.Equal(2,queued.Count);
+        Assert.Equal("两百米处，有测速照相",queued[^1].Text);Assert.Equal(2,queued.Count);
     }
     private static readonly DateTimeOffset Now=DateTimeOffset.Parse("2026-11-11T00:00:00Z");
     private static readonly CameraObservation[] Cameras=new[]{"unknown","known","detour","camera"}
@@ -191,8 +191,8 @@ public sealed partial class GuidanceCoordinatorTests
             [new("unknown",500,300,WarningDistanceKind.Euclidean,0){Kind=CameraWarningKind.UncalibratedProximity},
              new("known",500,450,WarningDistanceKind.Road,0)],observations:Cameras);
         c.Tick(Data(),Now);
-        Assert.Contains(queued,q=>q.EventId.Contains("unknown")&&q.Text==PlannedSpeechAnnouncer.UncalibratedText);
-        Assert.Contains(queued,q=>q.EventId.Contains("known:Calibrated")&&q.Text=="四百五十米处，有测速照相。");
+        Assert.Contains(queued,q=>q.EventId.Contains("unknown")&&q.Text==SpeechTemplates.CameraUncalibrated.Instance.Create().Text);
+        Assert.Contains(queued,q=>q.EventId.Contains("known:Calibrated")&&q.Text=="四百五十米处，有测速照相");
         Assert.DoesNotContain(queued,q=>q.Text.Contains("零米"));
     }
     [Trait("Group", "GuidancePlayback")]
@@ -209,7 +209,7 @@ public sealed partial class GuidanceCoordinatorTests
             [new("detour",500,100,WarningDistanceKind.Euclidean,0),
              new("detour",200,100,WarningDistanceKind.Euclidean,250)],observations:Cameras);
         c.Tick(Data(),Now);
-        Assert.Equal("一百米处，有测速照相。",Assert.Single(queued).Text);
+        Assert.Equal("一百米处，有测速照相",Assert.Single(queued).Text);
         Assert.Single(c.Timeline.Sources[0].Triggers);
     }
     private sealed class PlaybackClock : TimeProvider
@@ -296,10 +296,10 @@ public sealed partial class GuidanceCoordinatorTests
     {
         var c=new GuidanceCoordinator();var queued=new List<QueuedGuidanceSpeech>();c.Queued+=queued.Add;
         c.Publish(new("navigation","s",0,true,Now,[GuidanceTestSeries.Route("turn",50,[new("turn",20,"turn")],
-            [new("execute","turn",SpeechTriggerKind.Execution,0,"左转。"){Priority=0}])]));
+            [new("execute","turn",SpeechTriggerKind.Execution,0,"左转"){Priority=0}])]));
         c.PublishLandmarks(new("s",true,true,Now,[]),[new("camera",200,200,WarningDistanceKind.Road,0)],observations:Cameras);
         c.Tick(Data(),Now);Assert.Equal(2,queued.Count);
-        Assert.Equal(0,Assert.Single(queued,q=>q.Text=="左转。").Priority);
+        Assert.Equal(0,Assert.Single(queued,q=>q.Text=="左转").Priority);
         Assert.Equal(10,Assert.Single(queued,q=>q.EventId.StartsWith("landmark:")).Priority);
     }
 }

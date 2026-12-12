@@ -43,12 +43,12 @@ public sealed class StructuralStraightGuidanceTests
         Assert.Contains(plan.Events,e=>e.Id.StartsWith("straight@"));
         Assert.DoesNotContain(plan.Triggers,t=>t.EventId.StartsWith("straight@"));
         Assert.Equal(130,Assert.Single(plan.Triggers,t=>t.Id.StartsWith("last@")&&t.Kind==SpeechTriggerKind.Overview).AlongMeters);
-        Assert.Equal("左转，然后八十米左转。",Assert.Single(plan.Triggers,t=>t.Id.StartsWith("first@")&&t.Kind==SpeechTriggerKind.Execution).Text);
+        Assert.Equal("左转，然后八十米左转",Assert.Single(plan.Triggers,t=>t.Id.StartsWith("first@")&&t.Kind==SpeechTriggerKind.Execution).Text);
         var timeline=new GuidanceTimeline();
         timeline.Publish(plan);
         timeline.UpdateProgress("navigation","s",131,Now,true);
         var cue=Assert.Single(scheduler.Update(timeline,Now,0),result=>result.Trigger.Kind==SpeechTriggerKind.ActionAssist);
-        Assert.Equal("直行通过当前路口。",cue.Trigger.Text);
+        Assert.Equal("直行通过当前路口",cue.Trigger.Text);
         timeline.UpdateProgress("navigation","s",181,Now,true);
         Assert.Contains(scheduler.Update(timeline,Now,0),result=>result.Sequence.Id==cue.Sequence.Id&&result.Disposition==TriggerDisposition.Ended);
     }
@@ -57,9 +57,9 @@ public sealed class StructuralStraightGuidanceTests
     {
         var plan=Plan(S("first",850),S("minor",900,true),S("ramp",950,minor:true,kind:NavigationJunctionKind.Ramp),
             S("target-straight",990) with{JunctionId="target"},A("target",1000));
-        Assert.Equal("两百米后，在第三个路口左转。",Assert.Single(plan.Triggers,t=>t.Id.StartsWith("target@")&&t.Id.EndsWith(":200")).Text);
+        Assert.Equal("两百米后，在第三个路口左转",Assert.Single(plan.Triggers,t=>t.Id.StartsWith("target@")&&t.Id.EndsWith(":200")).Text);
         var assists=Assist(plan);Assert.Equal(2,assists.Length);
-        Assert.Equal(new[]{"直行通过第一个路口。","直行通过第二个路口。"},assists.Select(t=>t.Text));
+        Assert.Equal(new[]{"直行通过第一个路口","直行通过第二个路口"},assists.Select(t=>t.Text));
         Assert.Equal(new double[]{830,930},assists.Select(t=>t.AlongMeters));
         Assert.All(assists,t=>Assert.Equal(10,t.Priority));
     }
@@ -94,13 +94,13 @@ public sealed class StructuralStraightGuidanceTests
     public void RampCountsAtTwoHundredAndEarlierJunctionGetsAnUnnumberedHelper()
     {
         var plan=Plan(S("first",600),S("second",850),A("ramp",1000,NavigationJunctionKind.Ramp));
-        Assert.Equal("五百米后，左转。",Assert.Single(plan.Triggers,t=>t.Id.StartsWith("ramp@")&&t.Id.EndsWith(":500")).Text);
-        Assert.Equal("两百米后，在第二个路口左转。",Assert.Single(plan.Triggers,t=>t.Id.StartsWith("ramp@")&&t.Id.EndsWith(":200")).Text);
-        Assert.Equal(new[]{"直行通过当前路口。","直行通过第一个路口。"},Assist(plan).Select(t=>t.Text));
+        Assert.Equal("五百米后，左转",Assert.Single(plan.Triggers,t=>t.Id.StartsWith("ramp@")&&t.Id.EndsWith(":500")).Text);
+        Assert.Equal("两百米后，在第二个路口左转",Assert.Single(plan.Triggers,t=>t.Id.StartsWith("ramp@")&&t.Id.EndsWith(":200")).Text);
+        Assert.Equal(new[]{"直行通过当前路口","直行通过第一个路口"},Assist(plan).Select(t=>t.Text));
     }
     [Theory]
-    [InlineData(150,NavigationJunctionKind.Ordinary,"一百五十米后，在第二个路口左转。")]
-    [InlineData(450,NavigationJunctionKind.Ramp,"四百五十米后，左转。")]
+    [InlineData(150,NavigationJunctionKind.Ordinary,"一百五十米后，在第二个路口左转")]
+    [InlineData(450,NavigationJunctionKind.Ramp,"四百五十米后，左转")]
     public void InitialPreviewInsideTheCountingRangeIncludesTheOrdinal(double distance,NavigationJunctionKind kind,string expected)
     {
         var plan=Plan(S("s",50),A("target",distance,kind));
@@ -111,7 +111,7 @@ public sealed class StructuralStraightGuidanceTests
     {
         var ferry=A("port",1000) with{Kind=ManeuverKind.BoardFerry,Instruction="进入码头",NearInstruction="进入码头，按导航方向乘坐轮渡"};
         var plan=Plan(S("junction",850),ferry);
-        Assert.Equal("两百米后，进入码头。",Assert.Single(plan.Triggers,t=>t.Id.StartsWith("port@")&&t.Id.EndsWith(":200")).Text);
+        Assert.Equal("两百米后，进入码头",Assert.Single(plan.Triggers,t=>t.Id.StartsWith("port@")&&t.Id.EndsWith(":200")).Text);
         Assert.Empty(Assist(plan));
         Assert.DoesNotContain(plan.Triggers,t=>t.Text.Contains("个路口进入码头"));
     }
@@ -123,44 +123,44 @@ public sealed class StructuralStraightGuidanceTests
         var helper=Assert.Single(plan.Sequences,s=>s.Id.Contains(":through:"));Assert.Equal(40,helper.EndAlongMeters);
     }
     [Theory]
-    [InlineData(300,"三百米后，在第二个路口左转。",false)]
-    [InlineData(350,"三百五十米后，左转。",true)]
-    [InlineData(400,"四百米后，左转。",true)]
+    [InlineData(300,"三百米后，在第二个路口左转",false)]
+    [InlineData(350,"三百五十米后，左转",true)]
+    [InlineData(400,"四百米后，左转",true)]
     public void TheEffectiveFirstStageOwnsJunctionCounting(double distance,string overview,bool futureCount)
     {
         var plan=Plan(S("s",distance-50),A("target",distance));
         Assert.Equal(overview,Assert.Single(plan.Triggers,t=>t.Id.StartsWith("target@")&&t.Kind==SpeechTriggerKind.Overview).Text);
         Assert.Equal(futureCount,plan.Triggers.Any(t=>t.Id.StartsWith("target@")&&t.Id.EndsWith(":200")));
-        Assert.Equal("直行通过第一个路口。",Assert.Single(Assist(plan)).Text);
+        Assert.Equal("直行通过第一个路口",Assert.Single(Assist(plan)).Text);
     }
     [Fact]
     public void AnAdvancedCountStageNumbersTheWholeIntervalFromItsActualFirstPoint()
     {
         var plan=Plan(S("early",50),S("late",200),A("target",300));
-        Assert.Equal("三百米后，在第三个路口左转。",Assert.Single(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Overview).Text);
-        Assert.Equal(new[]{"直行通过第一个路口。","直行通过第二个路口。"},Assist(plan).Select(t=>t.Text));
+        Assert.Equal("三百米后，在第三个路口左转",Assert.Single(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Overview).Text);
+        Assert.Equal(new[]{"直行通过第一个路口","直行通过第二个路口"},Assist(plan).Select(t=>t.Text));
         Assert.Equal(2,plan.Sequences.Count(s=>s.Id.Contains(":through:")));
     }
     [Fact]
     public void AnAdvancedFiveHundredStageStartsUnnumberedPassagesAtItsActualFirstPoint()
     {
         var plan=Plan(S("early",50),S("late",500),A("target",600));
-        Assert.Equal(new[]{"直行通过当前路口。","直行通过第一个路口。"},Assist(plan).Select(t=>t.Text));
+        Assert.Equal(new[]{"直行通过当前路口","直行通过第一个路口"},Assist(plan).Select(t=>t.Text));
     }
     [Fact]
     public void AFirstHundredStageDoesNotInventAnUnannouncedOrdinal()
     {
         var plan=Plan(S("early",50),A("target",120));
-        Assert.Equal("一百米后，左转。",Assert.Single(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Overview).Text);
-        Assert.Equal("直行通过当前路口。",Assert.Single(Assist(plan)).Text);
+        Assert.Equal("一百米后，左转",Assert.Single(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Overview).Text);
+        Assert.Equal("直行通过当前路口",Assert.Single(Assist(plan)).Text);
     }
     [Fact]
     public void RoundaboutOmitsTheJunctionOrdinalAndRetainsTheExitNumberAtTheNearStage()
     {
         var ring=A("ring",500) with{Kind=ManeuverKind.EnterRoundabout,UseJunctionOrdinal=false,Instruction="进入环岛",NearInstruction="进入环岛，请从第二出口驶出"};
         var plan=Plan(S("s",400),ring);
-        Assert.Equal("两百米后，进入环岛。",Assert.Single(plan.Triggers,t=>t.Id.StartsWith("ring@")&&t.Id.EndsWith(":200")).Text);
-        Assert.Equal("一百米后，进入环岛，请从第二出口驶出。",Assert.Single(plan.Triggers,t=>t.Id.StartsWith("ring@")&&t.Id.EndsWith(":100")).Text);
+        Assert.Equal("两百米后，进入环岛",Assert.Single(plan.Triggers,t=>t.Id.StartsWith("ring@")&&t.Id.EndsWith(":200")).Text);
+        Assert.Equal("一百米后，进入环岛，请从第二出口驶出",Assert.Single(plan.Triggers,t=>t.Id.StartsWith("ring@")&&t.Id.EndsWith(":100")).Text);
         Assert.Empty(Assist(plan));
     }
 
@@ -177,8 +177,8 @@ public sealed class StructuralStraightGuidanceTests
         var target = A("action", 200) with { Kind = kind, Instruction = instruction, UseJunctionOrdinal = useOrdinal };
         var first = Plan(S("before", 100), target);
         var later = Plan(S("before", 400), target with { DistanceMeters = 500, EndDistanceMeters = 530 });
-        Assert.Equal("两百米后，" + expected + "。", Assert.Single(first.Triggers, t => t.Kind == SpeechTriggerKind.Overview).Text);
-        Assert.Equal("两百米后，" + expected + "。", Assert.Single(later.Triggers, t => t.Id.EndsWith(":200")).Text);
+        Assert.Equal("两百米后，" + expected + "", Assert.Single(first.Triggers, t => t.Kind == SpeechTriggerKind.Overview).Text);
+        Assert.Equal("两百米后，" + expected + "", Assert.Single(later.Triggers, t => t.Id.EndsWith(":200")).Text);
     }
     [Theory]
     [InlineData(3,330)][InlineData(4,430)][InlineData(5,530)]
@@ -186,7 +186,7 @@ public sealed class StructuralStraightGuidanceTests
     {
         var plan=Plan(Enumerable.Range(0,count).Select(i=>S("s"+i,300+i*100)).ToArray());
         var trigger=Assert.Single(Assist(plan));Assert.Equal(100,trigger.AlongMeters);
-        Assert.Equal("注意在前方多个路口保持直行。",trigger.Text);
+        Assert.Equal("注意在前方多个路口保持直行",trigger.Text);
         Assert.Equal(end,Assert.Single(plan.Sequences,s=>s.Id.StartsWith("straight-chain:")).EndAlongMeters);
     }
     [Theory]
@@ -225,7 +225,7 @@ public sealed class StructuralStraightGuidanceTests
     {
         var plan=Plan(S("a",320),S("b",380),S("c",440),A("turn",500));
         Assert.Equal(4,Assist(plan).Length);
-        Assert.Contains(plan.Triggers,t=>t.Id.EndsWith(":200")&&t.Text=="两百米后，在第四个路口左转。");
+        Assert.Contains(plan.Triggers,t=>t.Id.EndsWith(":200")&&t.Text=="两百米后，在第四个路口左转");
         Assert.Single(plan.Sequences,s=>s.Id.StartsWith("straight-chain:"));
     }
     [Fact]
@@ -284,7 +284,7 @@ public sealed class StructuralStraightGuidanceTests
         guidance.Tick(Frame(),Now);
         Assert.Contains(dense,playback.Pending);
         var left=Assert.Single(playback.Pending,item=>item.TriggerId.StartsWith("turn@")&&item.TriggerId.EndsWith(":200"));
-        Assert.Equal("两百米后，在第四个路口左转。",left.Text);
+        Assert.Equal("两百米后，在第四个路口左转",left.Text);
 
         guidance.UpdateProgress("navigation","s",471,Now,true);
         guidance.Tick(Frame(),Now);
@@ -354,8 +354,8 @@ public sealed class StructuralStraightGuidanceTests
         t.Publish(p with{PlayerAlongMeters=131});Assert.Contains(scheduler.Update(t,Now,0),r=>r.Event.Id.Contains(":through:")&&r.Disposition==TriggerDisposition.Ended);
     }
     [Theory]
-    [InlineData(1000,"一公里后，左转。")][InlineData(2000,"沿当前道路，继续行驶两公里。")]
-    [InlineData(2050,"沿当前道路，继续行驶两公里。")]
+    [InlineData(1000,"一公里后，左转")][InlineData(2000,"沿当前道路，继续行驶两公里")]
+    [InlineData(2050,"沿当前道路，继续行驶两公里")]
     public void OnlyDistancesOverOneKilometerUseContinueDistance(double distance,string expected)
         =>Assert.Equal(expected,Assert.Single(Plan(A("target",distance)).Triggers,t=>t.Kind==SpeechTriggerKind.Overview).Text);
     [Fact]
@@ -375,7 +375,7 @@ public sealed class StructuralStraightGuidanceTests
         double site=numbered?850:600;
         var plan=Plan(S("s",site),A("target",1000));
         var helper=Assert.Single(Assist(plan));Assert.NotNull(helper.Window);
-        Assert.Equal(numbered?"直行通过第一个路口。":"直行通过当前路口。",helper.Text);
+        Assert.Equal(numbered?"直行通过第一个路口":"直行通过当前路口",helper.Text);
         Assert.Equal(site-20,helper.AlongMeters);
         var series=Assert.Single(plan.Sequences,s=>s.Id.Contains(":through:"));Assert.Equal(site+30,series.EndAlongMeters);
         var timeline=new GuidanceTimeline();var scheduler=new SpeechTriggerScheduler();
@@ -402,8 +402,8 @@ public sealed class StructuralStraightGuidanceTests
     public void EarlyPassagesStayUnnumberedAndCanAlsoFormADenseSummary()
     {
         var plan=Plan(S("a",510),S("b",600),S("c",700),S("d",850),A("target",1000));
-        Assert.Equal("两百米后，在第二个路口左转。",Assert.Single(plan.Triggers,t=>t.Id.EndsWith(":200")).Text);
-        Assert.Equal(new[]{"直行通过当前路口。","直行通过当前路口。","直行通过当前路口。","直行通过第一个路口。"},Assist(plan).Where(t=>!t.Id.StartsWith("straight-chain:")).Select(t=>t.Text));
+        Assert.Equal("两百米后，在第二个路口左转",Assert.Single(plan.Triggers,t=>t.Id.EndsWith(":200")).Text);
+        Assert.Equal(new[]{"直行通过当前路口","直行通过当前路口","直行通过当前路口","直行通过第一个路口"},Assist(plan).Where(t=>!t.Id.StartsWith("straight-chain:")).Select(t=>t.Text));
         Assert.Single(plan.Sequences,s=>s.Id.StartsWith("straight-chain:"));
     }
 
@@ -411,8 +411,8 @@ public sealed class StructuralStraightGuidanceTests
     public void InitialPreviewBetweenTwoHundredAndFiveHundredDoesNotMoveOrdinalAnnouncementForward()
     {
         var plan=Plan(S("early",50),S("counted",300),A("target",450,NavigationJunctionKind.Ramp));
-        Assert.Equal("四百五十米后，左转。",Assert.Single(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Overview).Text);
-        Assert.Equal("两百米后，在第二个路口左转。",Assert.Single(plan.Triggers,t=>t.Id.EndsWith(":200")).Text);
+        Assert.Equal("四百五十米后，左转",Assert.Single(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Overview).Text);
+        Assert.Equal("两百米后，在第二个路口左转",Assert.Single(plan.Triggers,t=>t.Id.EndsWith(":200")).Text);
     }
 
     [Fact]
@@ -429,11 +429,11 @@ public sealed class StructuralStraightGuidanceTests
     {
         var planner=new NavigationEventPlanner();var scheduler=new SpeechTriggerScheduler();var timeline=new GuidanceTimeline();
         var first=planner.Build("s",Now,0,[S("s",600),A("target",1000)],true,false,false,scheduler,"frame");
-        var original=Assert.Single(Assist(first));Assert.Equal("直行通过当前路口。",original.Text);
+        var original=Assert.Single(Assist(first));Assert.Equal("直行通过当前路口",original.Text);
         timeline.Publish(first with{PlayerAlongMeters=580});
         Assert.Contains(scheduler.Update(timeline,Now,0),r=>r.Trigger.Id==original.Id&&r.Disposition==TriggerDisposition.Queued);
         var refined=planner.Build("s",Now,580,[S("s",20),A("target",170)],true,false,false,scheduler,"frame");
-        var updated=Assert.Single(Assist(refined));Assert.Equal(original.Id,updated.Id);Assert.Equal("直行通过第一个路口。",updated.Text);
+        var updated=Assert.Single(Assist(refined));Assert.Equal(original.Id,updated.Id);Assert.Equal("直行通过第一个路口",updated.Text);
         timeline.Publish(refined);
         Assert.DoesNotContain(scheduler.Update(timeline,Now,0),r=>r.Trigger.Id==original.Id&&r.Disposition==TriggerDisposition.Queued);
     }
@@ -442,7 +442,7 @@ public sealed class StructuralStraightGuidanceTests
     public void EarlyBandChoosesTheJunctionButDoesNotDelayItsCueUntilTheBandEntrance()
     {
         var helper=Assert.Single(Assist(Plan(S("s",500),A("target",1000))));
-        Assert.Equal("直行通过当前路口。",helper.Text);
+        Assert.Equal("直行通过当前路口",helper.Text);
         Assert.Equal(480,helper.AlongMeters);Assert.Equal(0,helper.Window!.StartAlongMeters);
     }
 }

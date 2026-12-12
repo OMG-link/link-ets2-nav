@@ -166,7 +166,7 @@ internal sealed class PackGenerationTarget
     private static bool Hash(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
 
     private static bool ValidClip(PackEntry entry, ContextClipProvenance clip, int samples) =>
-        !entry.Composed && !entry.ExactOnly && entry.VoiceProfile != "" &&
+        !entry.Composed && entry.VoiceProfile != "" &&
         !string.IsNullOrWhiteSpace(clip.Model) && !string.IsNullOrWhiteSpace(clip.Voice) &&
         Hash(clip.RecordingPlanId) && Hash(clip.SourcePcmSha256) &&
         (clip.WavSha256 is null || string.Equals(clip.WavSha256, entry.Sha256, StringComparison.OrdinalIgnoreCase)) &&

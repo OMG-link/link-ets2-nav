@@ -70,6 +70,6 @@ public partial class JunctionLaneLayoutTests
             [action with { DistanceMeters = 200, EntryDistanceMeters = 200, EndDistanceMeters = action.EndDistanceMeters - 300 }],
             true, false, false, scheduler));
         Assert.Contains(scheduler.Update(timeline, now, 0), report => report.Disposition == TriggerDisposition.Queued
-            && report.Trigger.Text == "两百米后，直行，走左侧车道。");
+            && report.Trigger.Text == "两百米后，直行，走左侧车道");
     }
 }

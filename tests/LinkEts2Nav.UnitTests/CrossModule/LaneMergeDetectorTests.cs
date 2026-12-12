@@ -29,7 +29,7 @@ public sealed partial class LaneMergeDetectorTests
         Assert.Contains(first.LaneMerges,m=>m.Kind==LaneMergeKind.LaneReduction);
         Assert.Equal(ManeuverKind.Destination,first.Next?.Kind);
         Assert.Contains(first.Upcoming,m=>m.AnnouncementMode==NavigationAnnouncementMode.DistancePreview);
-        Assert.Contains(spoken,s=>s.Contains("车道合并，建议提前走左侧车道。"));
+        Assert.Contains(spoken,s=>s.Contains("车道合并，建议提前走左侧车道"));
         runtime.Process(Data(1,10,now.AddSeconds(1)),nearby,now.AddSeconds(1));
         var after=runtime.Process(Data(0,-20,now.AddSeconds(2)),nearby,now.AddSeconds(2));
         Assert.DoesNotContain(after.LaneMerges,m=>m.PrefabUid==42);

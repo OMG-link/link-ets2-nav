@@ -100,22 +100,24 @@ public sealed class V1SpeechGeneration
         if (finished) throw new InvalidOperationException("Speech sampling has finished.");
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(repetitions);
         foreach (var job in TemplateSpeechJobs.Dynamic(text, use))
-            Count(job, repetitions);
+            Count(job, repetitions, includeFixed: true);
     }
 
     private bool PlanTemplateHeat(CancellationToken token)
     {
-        var ranked = heat.Values.OrderByDescending(candidate => candidate.Heat);
-        selection = Select(fixedJobs.Select(job => new Candidate(job, 0)).Concat(ranked).ToArray(), token, out bool fixedOverflow);
-        var dynamic = selection.Where(item => item.Heat > 0).ToArray();
+        var ranked = heat.Values.Where(candidate => !fixedKeys.Contains(Key(candidate.Job))).OrderByDescending(candidate => candidate.Heat);
+        selection = Select(fixedJobs.Select(job => new Candidate(job, 0)).Concat(ranked).ToArray(), token, out bool fixedOverflow)
+            .Select(row => fixedKeys.Contains(Key(row.Job)) && heat.TryGetValue(Key(row.Job), out var counted)
+                ? row with { Heat = counted.Heat } : row).ToArray();
+        var dynamic = selection.Where(item => !fixedKeys.Contains(Key(item.Job))).ToArray();
         long? minimum = dynamic.Length == 0 ? null : dynamic[^1].Heat;
-        return minimum >= 3 || fixedOverflow || (minimum is null && heat.Count > 0);
+        return minimum >= 3 || fixedOverflow || (minimum is null && ranked.Any());
     }
 
-    private void Count(V1SpeechJob job, long repetitions = 1)
+    private void Count(V1SpeechJob job, long repetitions = 1, bool includeFixed = false)
     {
         string key = Key(job);
-        if (fixedKeys.Contains(key)) return;
+        if (!includeFixed && fixedKeys.Contains(key)) return;
         heat[key] = heat.TryGetValue(key, out var prior)
             ? prior with { Heat = checked(prior.Heat + repetitions) }
             : new(job, repetitions);
@@ -147,7 +149,7 @@ public sealed class V1SpeechGeneration
     private void FinishTemplateBatch(CancellationToken token)
     {
         finished = PlanTemplateHeat(token);
-        var dynamic = selection.Where(item => item.Heat > 0).ToArray();
+        var dynamic = selection.Where(item => !fixedKeys.Contains(Key(item.Job))).ToArray();
         batches.Add(new(batchSize, routes, dynamic.Length == 0 ? null : dynamic[^1].Heat, dynamic.Length));
         if (!finished) batchSize = checked(batchSize * 2);
     }

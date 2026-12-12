@@ -20,7 +20,7 @@ public sealed class ThenBoundaryTests
     public void EarlyExecutionUsesRealEndForEligibilityButRealActionGapForSpokenDistance()
     {
         var plan=Plan(200.174428606,282.274874294);
-        Assert.Equal("向右前方行驶，然后一百八十米向右前方行驶。",Execution(plan).Text);
+        Assert.Equal("向右前方行驶，然后一百八十米向右前方行驶",Execution(plan).Text);
         Assert.Equal(200.174428606,Assert.Single(plan.Triggers,t=>t.Kind==SpeechTriggerKind.Overview&&t.EventId.StartsWith("next@")).AlongMeters);
     }
     [Theory]
@@ -31,8 +31,8 @@ public sealed class ThenBoundaryTests
         =>Assert.Equal(joined,Execution(Plan(250,250+available)).Text.Contains("然后"));
 
     [Theory]
-    [InlineData(99.9, "向右前方行驶，然后一百九十米向右前方行驶。")]
-    [InlineData(100, "向右前方行驶。")]
+    [InlineData(99.9, "向右前方行驶，然后一百九十米向右前方行驶")]
+    [InlineData(100, "向右前方行驶")]
     public void LateDiscoveryRetainsItsFirstBriefingButCannotBridgeADistantExit(double afterExit, string expected)
     {
         var planner=new NavigationEventPlanner();var scheduler=new SpeechTriggerScheduler();
@@ -111,7 +111,7 @@ public sealed class ThenBoundaryTests
         string Execution(GuidanceSourcePlan current)=>Assert.Single(current.Triggers,
             trigger=>trigger.EventId.StartsWith("b@")&&trigger.Kind==SpeechTriggerKind.Execution).Text;
         var execution=Execution(plan);
-        Assert.Equal("左转，然后八十米右转。",execution);
+        Assert.Equal("左转，然后八十米右转",execution);
         Assert.Equal(240,plan.NavigationResumeAlong);
         Assert.Equal(!sideEvidencePending,plan.Triggers.Any(trigger=>trigger.Kind==SpeechTriggerKind.ActionAssist));
         Assert.DoesNotContain(plan.ActionPlanning,action=>action.EventId.StartsWith("c@"));
@@ -129,7 +129,7 @@ public sealed class ThenBoundaryTests
         timeline.UpdateProgress("navigation","s",191,Now,true);
         var cue=Assert.Single(scheduler.Update(timeline,Now,0),result=>result.Trigger.Kind==SpeechTriggerKind.ActionAssist);
         Assert.Equal(TriggerDisposition.Queued,cue.Disposition);
-        Assert.Equal("直行通过当前路口。",cue.Trigger.Text);
+        Assert.Equal("直行通过当前路口",cue.Trigger.Text);
         timeline.UpdateProgress("navigation","s",226,Now,true);
         Assert.Contains(scheduler.Update(timeline,Now,0),result=>result.Sequence.Id==cue.Sequence.Id&&result.Disposition==TriggerDisposition.Ended);
     }
@@ -257,8 +257,8 @@ public sealed class ThenBoundaryTests
     {
         double next = 100 + startToStart;
         var plan = Plan(next - 30, next);
-        Assert.Equal("向右前方行驶。", Execution(plan).Text);
-        Assert.Equal("向右前方行驶。", Assert.Single(plan.Triggers, t => t.Kind == SpeechTriggerKind.Execution
+        Assert.Equal("向右前方行驶", Execution(plan).Text);
+        Assert.Equal("向右前方行驶", Assert.Single(plan.Triggers, t => t.Kind == SpeechTriggerKind.Execution
             && t.EventId.StartsWith("next@")).Text);
     }
 }

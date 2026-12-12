@@ -55,7 +55,7 @@ public sealed partial class NavigationRuntimeTests
         {
             var data=Data(scene.Route,z);runtime.Process(data,nearby,Now);guidance.Tick(data,Now);
         }
-        Assert.Equal(new[]{"五百米后，进入窄路，请减速观察。","两百米后，进入窄路，请减速观察。"},
+        Assert.Equal(new[]{"五百米后，进入窄路，请减速观察","两百米后，进入窄路，请减速观察"},
             queued.Where(q=>q.Source==NarrowRoadEventBuilder.Kind).Select(q=>q.Text));
     }
 
@@ -76,8 +76,8 @@ public sealed partial class NavigationRuntimeTests
         var runtime=new NavigationRuntime(guidance:coordinator);
         void Step(float z){var data=Data(route,z);runtime.Process(data,scene,Now);coordinator.Tick(data,Now);}
         Step(0);Assert.DoesNotContain(queued,q=>q.Source==CityEntryEventBuilder.Kind);
-        Step(100);Assert.Equal("五百米后，进入城区，请注意减速慢行。",Assert.Single(queued,q=>q.Source==CityEntryEventBuilder.Kind).Text);
-        Step(400);Assert.Equal("两百米后，进入城区，请注意减速慢行。",queued.Last(q=>q.Source==CityEntryEventBuilder.Kind).Text);
+        Step(100);Assert.Equal("五百米后，进入城区，请注意减速慢行",Assert.Single(queued,q=>q.Source==CityEntryEventBuilder.Kind).Text);
+        Step(400);Assert.Equal("两百米后，进入城区，请注意减速慢行",queued.Last(q=>q.Source==CityEntryEventBuilder.Kind).Text);
         Assert.Single(playback.Pending,p=>p.Source==CityEntryEventBuilder.Kind);
         Step(601);Assert.DoesNotContain(playback.Pending,p=>p.Source==CityEntryEventBuilder.Kind);
         Assert.Equal(2,queued.Count(q=>q.Source==CityEntryEventBuilder.Kind));
@@ -182,12 +182,12 @@ public sealed partial class NavigationRuntimeTests
         {
             Assert.NotNull(first.Next);Assert.Equal(30,first.Next.DistanceMeters,1);
             // At 20 m/s, the two-second cue is already due 30 m before the exit.
-            Assert.Equal("右转。",first.LastSpoken);Assert.Equal(1,calls);
+            Assert.Equal("右转",first.LastSpoken);Assert.Equal(1,calls);
             var prefix=new RoadPathSource(scene.Map.Map,scene.Map.PrefabPaths).GetRouteEntry(route,0)!.Route;
             double prefixWorldLength=prefix.Sum(e=>e.Points.Zip(e.Points.Skip(1)).Sum(p=>(double)Vector3.Distance(p.First,p.Second)));
             Assert.Equal(prefixWorldLength+30,Assert.Single(first.Upcoming,m=>m.Kind==ManeuverKind.Destination).DistanceMeters,1);
             var near=data with{Vehicle=data.Vehicle! with{Z=680}};
-            Assert.Equal("右转。",runtime.Process(near,nearby,Now).LastSpoken);Assert.Equal(1,calls);
+            Assert.Equal("右转",runtime.Process(near,nearby,Now).LastSpoken);Assert.Equal(1,calls);
             runtime.Process(near,nearby,Now);Assert.Equal(1,calls);
         }
         else Assert.Null(first.Next);
@@ -224,12 +224,12 @@ public sealed partial class NavigationRuntimeTests
         if(startInside)
         {
             Assert.False(first.DeferredUntilJunctionExit);
-            Assert.Contains(queued,q=>q.Text=="四百五十米后，右转。");
+            Assert.Contains(queued,q=>q.Text=="四百五十米后，右转");
             return;
         }
         Step(650);Step(680);var inside=Step(710);
-        Assert.Contains(queued,q=>q.Text=="五百米后，右转。");
-        Assert.DoesNotContain(queued,q=>q.Text=="直行。");
+        Assert.Contains(queued,q=>q.Text=="五百米后，右转");
+        Assert.DoesNotContain(queued,q=>q.Text=="直行");
         if(hasChoice)Assert.Contains(first.Upcoming,m=>m.Kind==ManeuverKind.Straight);
     }
 
@@ -396,7 +396,7 @@ public sealed partial class NavigationRuntimeTests
         var scene=Scene();string file=Path.GetTempFileName();int directPlayback=0;
         try
         {
-            const string text="五十米后，右转。";
+            const string text="五十米后，右转";
             var synth = new DelayedSynth();
             await using var queue=new SpeechPreparationCache(synth,_=>directPlayback++,
                 preGenerated:initiallyReady ? new Dictionary<string,string>{{text,file}} : null);
@@ -439,8 +439,8 @@ public sealed partial class NavigationRuntimeTests
         runtime.Process(Data(scene.Route,651,speed:speed),scene.Map,Now);
         runtime.Process(Data(scene.Route,680,speed:speed),scene.Map,Now);
         Assert.Equal(expected,calls);
-        Assert.Contains(logs,l=>l.Contains("Navigation instruction: 右转。"));
-        Assert.Equal(speed<60/3.6,logs.Any(l=>l.Contains("Navigation instruction: 五十米后，右转。")));
+        Assert.Contains(logs,l=>l.Contains("Navigation instruction: 右转"));
+        Assert.Equal(speed<60/3.6,logs.Any(l=>l.Contains("Navigation instruction: 五十米后，右转")));
     }
 
     [Trait("Group", "CrossModule")]
@@ -460,8 +460,8 @@ public sealed partial class NavigationRuntimeTests
         runtime.Process(Data(scene.Route,680),scene.Map,Now);
         runtime.Process(Data(scene.Route,690),scene.Map,Now);
         Assert.Equal(3,calls);
-        Assert.Contains(logs,l=>l.Contains("Navigation instruction: 六百米后，右转。"));
-        Assert.Contains(logs,l=>l.Contains("Navigation instruction: 右转。"));
+        Assert.Contains(logs,l=>l.Contains("Navigation instruction: 六百米后，右转"));
+        Assert.Contains(logs,l=>l.Contains("Navigation instruction: 右转"));
     }
 
 }

@@ -29,7 +29,7 @@ public sealed class StraightPassageSideTests
         var plan=Plan(Straight("opposite",600,other),Straight("same",700,side),Target(kind));
         var helper=Assert.Single(Passages(plan));
         Assert.Contains("same@",helper.Id);
-        Assert.Equal("直行通过当前路口。",helper.Text);
+        Assert.Equal("直行通过当前路口",helper.Text);
     }
 
     [Theory]
@@ -70,8 +70,8 @@ public sealed class StraightPassageSideTests
     {
         var plan=Plan(Straight("left",850,NavigationSide.Left),Straight("right",900,NavigationSide.Right),
             Straight("both",950,NavigationSide.Left|NavigationSide.Right),Target(ManeuverKind.TurnRight) with{UseJunctionOrdinal=true});
-        Assert.Equal("两百米后，在第四个路口右转。",Assert.Single(plan.Triggers,t=>t.Id.EndsWith(":200")).Text);
-        Assert.Equal(new[]{"直行通过第二个路口。","直行通过第三个路口。"},Passages(plan).Select(t=>t.Text));
+        Assert.Equal("两百米后，在第四个路口右转",Assert.Single(plan.Triggers,t=>t.Id.EndsWith(":200")).Text);
+        Assert.Equal(new[]{"直行通过第二个路口","直行通过第三个路口"},Passages(plan).Select(t=>t.Text));
     }
 
     [Fact]
@@ -84,7 +84,7 @@ public sealed class StraightPassageSideTests
         var plan=Plan(Straight("a",300,NavigationSide.None),Straight("b",400,NavigationSide.None),
             Straight("c",500,NavigationSide.None),Target(ManeuverKind.EnterRoundabout) with{DistanceMeters=2000,EndDistanceMeters=2030});
         Assert.Empty(Passages(plan));
-        Assert.Contains(plan.Triggers,t=>t.Text=="注意在前方多个路口保持直行。");
+        Assert.Contains(plan.Triggers,t=>t.Text=="注意在前方多个路口保持直行");
     }
 
     private static Vector3 P(float x,float z)=>new(x,0,z);

@@ -18,7 +18,7 @@ public sealed record NavigationDiagnostic(string State, NavigationManeuver? Next
 
 /// <summary>Collects route events for the shared coordinator. Standalone callers only prepare and inspect due text; they never play audio.</summary>
 public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
-    Action<string>? log = null,GuidanceCoordinator? guidance=null, WarningPipeline? warnings=null) : IDisposable
+    Action<string>? log = null,GuidanceCoordinator? guidance=null, WarningPipeline? warnings=null, Func<PlaceSpeechValue, bool>? canSpeakName=null) : IDisposable
 {
     private readonly WarningPipeline cameraWarnings = warnings ?? new(guidance: guidance);
     private readonly Dictionary<int,(RouteComponent Source,RouteReferenceStructure Reference)> references=[];
@@ -38,10 +38,17 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
     private string? cameraCoordinateFrame;
     internal int RouteLocationCount { get; private set; }
     internal int ReferenceProjectionCount { get; private set; }
+    internal void RefreshSpeechWording()
+    {
+        structures.Clear();
+        cityEntries.Reset();
+        cityFrame = null;
+    }
+
     internal int CameraStructureBuildCount => cameraWarnings.StructureBuildCount;
     internal CameraRouteQuery? CameraQuery => cameraWarnings.CurrentQuery;
     internal RouteReferenceProjection? ReferenceProjection => projection;
-    private readonly NavigationStructurePlanner structurePlanner = new(log);
+    private readonly NavigationStructurePlanner structurePlanner = new(log, canSpeakName: canSpeakName);
     private readonly HashSet<SdkTransportPassage> transportPassages=[];
     private RouteSnapshot? transportRoute;
     private FerryJourneyIndex? transportIndex;
@@ -68,7 +75,7 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
     private readonly NavigationRouteProgress progress=new();
     private readonly EnvironmentPreviewPlanner cityPlanner=new();
     private readonly EnvironmentPreviewPlanner narrowPlanner=new();
-    private readonly CityEntryEventBuilder cityEntries=new(log);
+    private readonly CityEntryEventBuilder cityEntries=new(log, canSpeakName);
     private RoadTrafficRuleData? citySignData;
     private IReadOnlyList<RouteEdge>? cityRoute;
     private string? citySession;

@@ -35,7 +35,7 @@ public sealed class RoundaboutSeriesTests
         timeline.Publish(plan);scheduler.Update(timeline,Now,0);
         timeline.Publish(p.Build("s",Now,780,Visit(780).Where(m=>m.DistanceMeters>=0).ToArray(),true,false,false,scheduler));
         var result=scheduler.Update(timeline,Now,0);
-        Assert.Equal("驶出环岛。",Assert.Single(result,r=>r.Disposition==TriggerDisposition.Queued).Trigger.Text);
+        Assert.Equal("驶出环岛",Assert.Single(result,r=>r.Disposition==TriggerDisposition.Queued).Trigger.Text);
         Assert.Contains(result,r=>r.Trigger.Kind==SpeechTriggerKind.Execution&&r.Trigger.SequenceOrder==0&&r.Disposition==TriggerDisposition.Superseded);
         timeline.Publish(p.Build("s",Now,801,[],true,false,false,scheduler));
         Assert.Single(scheduler.Update(timeline,Now,0),r=>r.Disposition==TriggerDisposition.Ended);

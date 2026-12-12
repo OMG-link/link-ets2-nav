@@ -46,12 +46,18 @@ internal static class NavigationSpeechStages
             // A preceding action can leave no part of this action's interval
             // available. Its normal end still closes the series; do not cue it late.
             if(state.EndAlong is {} finish&&(executionAlong>finish||executionAlong==finish&&strict))return;
-            string? executionInstruction = m.ExecutionInstruction ?? Instruction(m, 0);
-            string execution = NavigationPrompts.Execute(m.Kind, executionInstruction);
-            triggers.Add(new(state.Id+":execute",state.Id,SpeechTriggerKind.Execution,executionAlong,execution)
-                {Content=NavigationAudioWording.Bind(execution, Content(m, execution), executionInstruction).Content,Enabled=active,StrictCrossing=strict,Silent=silent,Priority=0,SequenceOrder=m.ExecutionOnly?m.SpeechSequenceOrder:0,
+            var execution = Execution(m);
+            triggers.Add(new(state.Id+":execute",state.Id,SpeechTriggerKind.Execution,executionAlong,execution.Text)
+                {Content=execution.Content,Enabled=active,StrictCrossing=strict,Silent=silent,Priority=0,SequenceOrder=m.ExecutionOnly?m.SpeechSequenceOrder:0,
                     Window=new(start,ExecutionDue,state.BriefingStrict)});
         }
+    }
+
+    internal static SpeechUtterance Execution(NavigationManeuver maneuver)
+    {
+        string? instruction = maneuver.ExecutionInstruction ?? Instruction(maneuver, 0);
+        string text = NavigationPrompts.Execute(maneuver.Kind, instruction);
+        return NavigationAudioWording.Bind(text, Content(maneuver, text), instruction);
     }
 
     private static SpeechUtterance AtDistance(NavigationManeuver maneuver, int meters, int ordinal, string? instruction)

@@ -40,7 +40,7 @@ public sealed class JourneySpeechPackTests : IDisposable
         await using var worker = new KokoroSpeechProcess(SpeechOptions.Load(root));
         var token = TestContext.Current.CancellationToken;
         var utterance = NavigationJourneyPrompts.Utterance(NavigationJourneyNoticeKind.Start, 1200, 100);
-        Assert.Equal(Example, utterance.Text);
+        Assert.Equal(Example.TrimEnd('。'), utterance.Text);
         var legacy = utterance with { Content = utterance.Content! with { Template = null } };
         string first = (await worker.PrepareAsync(legacy, token)).File;
         Assert.StartsWith("journey-", Path.GetFileName(first));
@@ -170,7 +170,7 @@ public sealed class JourneySpeechPackTests : IDisposable
         var entries = WriteBase();
         const string distance = "全程三点七公里，", duration = "大约需要97531分钟。";
         string prompt = NavigationJourneyPrompts.Format(NavigationJourneyNoticeKind.Start, 3700, 97531 * 60d);
-        Assert.Equal("准备出发，" + distance + duration, prompt);
+        Assert.Equal("准备出发，" + distance + duration.TrimEnd('。'), prompt);
         string spokenDuration = JourneySpeechText.Parse(prompt)!.TimeClause;
         var good = Write(Journey, missingTime ? distance : spokenDuration, 70);
         Save(Journey, [.. entries, good]);

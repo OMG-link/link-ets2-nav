@@ -55,7 +55,7 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
             if(directory is not null&&File.Exists(Path.Combine(directory,"manifest.json")))
             {
                 pack=SpeechPackFormat.ReadManifest(Path.Combine(directory,"manifest.json"));
-                if(pack.Entries.SingleOrDefault(entry=>entry.Text==text&&(!asFragment||!entry.ExactOnly)) is {} exact)
+                if(pack.Entries.SingleOrDefault(entry=>entry.Text==text) is {} exact)
                 {
                     using var source=File.OpenRead(SpeechPackFormat.EntryPath(directory,exact));
                     SpeechPackFormat.Verify(source,exact.Sha256);
@@ -82,12 +82,12 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
 
         var content=utterance.Content;
         if (content?.Template is { } use)
-            return RenderTemplate(utterance, use, pack, local, canSpeak);
+            return RenderTemplate(utterance, use, pack, local);
         if (directory is not null && RenderV1Fragments(utterance) is {} v1)
             return Audio(v1, SpeechAudioSource.RecordedFragments);
         var printed=content?.Journey is {} estimate
             ?new JourneySpeechText(estimate.Heading,estimate.DistanceNumber,estimate.Kilometers,estimate.Minutes):null;
-        if(printed is not null&&text!=printed.Heading+printed.DistanceClause+printed.TimeClause)
+        if(printed is not null&&text.TrimEnd('。')!=(printed.Heading+printed.DistanceClause+printed.TimeClause).TrimEnd('。'))
             throw new InvalidDataException("Journey wording does not match its preparation clauses.");
         var journey=printed is null?null:printed with
         {
@@ -117,7 +117,7 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
             byte[]? carrier=null;
             try
             {
-                if(pack.Entries.SingleOrDefault(entry=>entry.Text==camera.Carrier&&!entry.ExactOnly) is {} clip)
+                if(pack.Entries.SingleOrDefault(entry=>entry.Text==camera.Carrier) is {} clip)
                     carrier=ReadVerified(clip,directory);
             }
             catch(Exception error) when(SpeechPackFormat.IsReadFailure(error))
@@ -137,80 +137,81 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
             =>new(sample.Path,sample.CacheHit,text,source);
     }
 
+    internal bool CanSpeakName(PlaceSpeechValue name, Func<string, bool> canSpeak)
+    {
+        PackManifest? pack = null;
+        if (directory is not null)
+            try { pack = SpeechPackFormat.ReadManifest(Path.Combine(directory, "manifest.json")); }
+            catch (Exception error) when (SpeechPackFormat.IsReadFailure(error)) { }
+        return ReadTemplateClip(pack, directory, name.AudioKey) is not null || canSpeak(name.Text);
+    }
+
     private PlaceSpeechValue? FindUnavailableName(IEnumerable<PlaceSpeechValue> names, PackManifest? pack, Func<string, bool> canSpeak)
-        => names.FirstOrDefault(name =>
-            ReadTemplateClip(pack, directory, name.AudioKey) is null && !canSpeak(name.Text));
+        => names.FirstOrDefault(name => ReadTemplateClip(pack, directory, name.AudioKey) is null && !canSpeak(name.Text));
 
     // PCM16 at 24 kHz, with one silent interval for each template comma.
     internal const int TemplateCommaMilliseconds = 150;
 
     private Rendered RenderTemplate(SpeechUtterance utterance, SpeechTemplateUse use, PackManifest? root,
-        Func<string, (string Path, bool CacheHit)> local, Func<string, bool>? canSpeak)
+        Func<string, (string Path, bool CacheHit)> local)
     {
-        var template = use.Template;
-        var parts = use.Resolve();
-        if (template.Render(parts) != utterance.Text) throw new InvalidDataException("Wording does not match its speech template.");
-        if (canSpeak is not null && FindUnavailableName(parts.OfType<PlaceSpeechValue>(), root, canSpeak) is { } unavailable)
-            throw new SpeechNameUnavailableException(unavailable.Text);
-
+        var tree = use.Audio();
+        if (tree.Text != utterance.Text) throw new InvalidDataException("Wording does not match its speech template.");
         string? navigation = directory is null ? null : Path.Combine(directory, NavigationSpeechPack.DirectoryName);
         var scoped = navigation is null ? null : NavigationSpeechPack.Read(navigation);
-        var samples = new byte[]?[parts.Count];
-        for (int i = 0; i < parts.Count; i++)
+        var rendered = Render(tree, isRoot: true);
+        if (rendered.File is {} file)
+            return new(file.Path, file.CacheHit, tree.Text, rendered.Source);
+        var result = NavigationSpeechPack.Save(cacheDirectory, "template", rendered.Samples);
+        return new(result.Path, result.CacheHit, tree.Text, rendered.Source);
+
+        (byte[] Samples, SpeechAudioSource Source, (string Path, bool CacheHit)? File) Render(SpeechAudioNode node, bool isRoot = false)
         {
-            if (parts[i] is not FixedSpeechText fixedText) continue;
-            samples[i] = template.IsSingleFixed ? null : template.Variable[i]
-                ? ReadTemplateClip(root, directory, fixedText.AudioKey)
-                : ReadTemplateClip(scoped, navigation, template.ClipKey(i));
-            if (samples[i] is null)
+            if (Read(node) is {} recording) return (recording.Samples, recording.Source, null);
+            if (node.Children is null)
+                return node.Key is null ? ([], SpeechAudioSource.RecordedFragments, null) : Synthesize(node.Text);
+            if (node.Children.Any(child => child.Fixed && Read(child) is null)) return Synthesize(node.Text, isRoot);
+
+            using var joined = new MemoryStream();
+            bool pause = false, synthesized = false, recorded = false;
+            foreach (var child in node.Children)
             {
-                var entire = local(utterance.Text);
-                return new(entire.Path, entire.CacheHit, utterance.Text, SpeechAudioSource.LocalSynthesis);
+                pause |= child.PauseBefore;
+                if (child.Key is null) continue;
+                var part = Render(child);
+                if (part.Source is SpeechAudioSource.LocalSynthesis or SpeechAudioSource.Hybrid) synthesized = true;
+                if (part.Source != SpeechAudioSource.LocalSynthesis) recorded = true;
+                if (pause && !NavigationSpeechPack.CompletePause(joined, part.Samples, 24 * TemplateCommaMilliseconds)
+                    || !NavigationSpeechPack.Append(joined, part.Samples))
+                    throw new InvalidDataException("Speech template audio exceeds the WAV size limit.");
+                pause = false;
             }
+            return (joined.ToArray(), synthesized
+                ? recorded ? SpeechAudioSource.Hybrid : SpeechAudioSource.LocalSynthesis
+                : SpeechAudioSource.RecordedFragments, null);
         }
 
-        bool synthesized = false, pause = false;
-        using var joined = new MemoryStream();
-        for (int i = 0; i < parts.Count; i++)
+        (byte[] Samples, SpeechAudioSource Source, (string Path, bool CacheHit)? File) Synthesize(string text, bool isRoot = false)
         {
-            byte[] audio;
-            switch (parts[i])
-            {
-                case SpeechComma:
-                    pause = true;
-                    continue;
-                case VariableSpeech value:
-                    var recording = ReadTemplateClip(root, directory, value.AudioKey);
-                    if (recording is null)
-                    {
-                        synthesized = true;
-                        recording = PcmAudio.Read(local(value.Text).Path);
-                    }
-                    audio = recording;
-                    break;
-                case FixedSpeechText:
-                    audio = samples[i]!;
-                    break;
-                default:
-                    throw new InvalidDataException("Unrecognized speech template part.");
-            }
-            if (pause && !NavigationSpeechPack.CompletePause(joined, audio, 24 * TemplateCommaMilliseconds) ||
-                !NavigationSpeechPack.Append(joined, audio))
-                throw new InvalidDataException("Speech template audio exceeds the WAV size limit.");
-            pause = false;
+            var file = local(text);
+            return (isRoot ? [] : PcmAudio.Read(file.Path), SpeechAudioSource.LocalSynthesis, isRoot ? file : null);
         }
 
-        var result = NavigationSpeechPack.Save(cacheDirectory, "template", joined.ToArray());
-        var source = synthesized
-            ? parts.Count > 1 ? SpeechAudioSource.Hybrid : SpeechAudioSource.LocalSynthesis
-            : SpeechAudioSource.RecordedFragments;
-        return new(result.Path, result.CacheHit, utterance.Text, source);
+        (byte[] Samples, SpeechAudioSource Source)? Read(SpeechAudioNode node)
+        {
+            if (node.SlotKey is {} slot && ReadTemplateClip(scoped, navigation, slot) is {} clip)
+                return (clip, SpeechAudioSource.Recording);
+            if (node.Key is null || directory is null || root?.Entries.SingleOrDefault(entry => entry.Text == node.Key) is not {} entry)
+                return null;
+            try { return (ReadVerified(entry, directory), entry.Composed ? SpeechAudioSource.RecordedFragments : SpeechAudioSource.Recording); }
+            catch (Exception error) when (SpeechPackFormat.IsReadFailure(error)) { return null; }
+        }
     }
 
     private static byte[]? ReadTemplateClip(PackManifest? manifest, string? folder, string key)
     {
         if (folder is null || manifest?.Entries.SingleOrDefault(entry =>
-            entry.Text == key && !entry.ExactOnly && !entry.Composed) is not { } found) return null;
+            entry.Text == key && !entry.Composed) is not { } found) return null;
         try { return ReadVerified(found, folder); }
         catch (Exception error) when (SpeechPackFormat.IsReadFailure(error)) { return null; }
     }
@@ -264,7 +265,7 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
             pack=SpeechPackFormat.ReadManifest(manifest,SpeechPackFormat.MaximumNameEntries,SpeechPackFormat.MaximumNameManifestBytes);
             foreach(string name in nameKeys)
             {
-                if(pack.Entries.SingleOrDefault(entry=>entry.Text==name&&!entry.ExactOnly) is not {} clip)break;
+                if(pack.Entries.SingleOrDefault(entry=>entry.Text==name) is not {} clip)break;
                 namesInVoice &= NavigationSpeechPack.InVoice(clip,pack);
                 recordings.Add(name,ReadVerified(clip,nameDirectory));
             }
@@ -306,7 +307,7 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
         string? source = null;
         foreach (var part in parts)
         {
-            if (pack.Entries.SingleOrDefault(entry => entry.Text == part.Key && !entry.ExactOnly && !entry.Composed && entry.VoiceProfile != "") is not {} entry)
+            if (pack.Entries.SingleOrDefault(entry => entry.Text == part.Key && !entry.Composed && entry.VoiceProfile != "") is not {} entry)
                 return null;
             try
             {
@@ -328,7 +329,7 @@ public sealed class SpeechPack(string? directory, string cacheDirectory)
             int start=trip.Heading.Length+JourneySpeechText.DistancePrefix.Length;
             int end=text.IndexOf(trip.DistanceUnit,start,StringComparison.Ordinal);
             int time=end+trip.DistanceUnit.Length+JourneySpeechText.TimePrefix.Length;
-            return new(Journey:new(trip.Heading,text[start..end],trip.Kilometers,text[time..^JourneySpeechText.TimeSuffix.Length],0,0));
+            return new(Journey:new(trip.Heading,text[start..end],trip.Kilometers,text[time..^(JourneySpeechText.TimeSuffix.Length - (text.EndsWith('。') ? 0 : 1))],0,0));
         }
         Match Match(string pattern)=>Regex.Match(text,pattern,RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
         var company=Match(@"^(?<prefix>(?:.*，然后)?.*?)到达(?<name>[^

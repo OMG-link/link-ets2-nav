@@ -17,7 +17,7 @@ public sealed class NarrowRoadTests
         var scheduler=new SpeechTriggerScheduler();
         var plan=new EnvironmentPreviewPlanner().Build(NarrowRoadEventBuilder.Kind,0,[e],scheduler,true);
         Assert.Equal(new[]{100d,400d},plan.Triggers.Select(t=>t.AlongMeters));
-        Assert.Equal(new[]{"五百米后，进入窄路，请减速观察。","两百米后，进入窄路，请减速观察。"},plan.Triggers.Select(t=>t.Text));
+        Assert.Equal(new[]{"五百米后，进入窄路，请减速观察","两百米后，进入窄路，请减速观察"},plan.Triggers.Select(t=>t.Text));
         Assert.Equal(650,Assert.IsType<RouteSpeechEnd>(Assert.Single(plan.Sequences).End).AlongMeters);
     }
     [Fact]
@@ -34,7 +34,7 @@ public sealed class NarrowRoadTests
     {
         var e=Assert.Single(NarrowRoadEventBuilder.Build([Approach,First,Second],Data()));
         var plan=new EnvironmentPreviewPlanner().Build("narrow",327,[e],new SpeechTriggerScheduler(),true);
-        Assert.Equal("两百五十米后，进入窄路，请减速观察。",Assert.Single(plan.Triggers).Text);
+        Assert.Equal("两百五十米后，进入窄路，请减速观察",Assert.Single(plan.Triggers).Text);
     }
     [Fact]
     public void ReverseTraversalAlsoSeesOneContiguousSection()

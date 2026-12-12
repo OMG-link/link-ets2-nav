@@ -15,13 +15,15 @@ public abstract class SpeechPart
 
 public abstract class FixedSpeechText : SpeechPart
 {
-    protected FixedSpeechText(string text)
+    protected FixedSpeechText(string text, bool leadingPause = false)
     {
-        SpeechTemplate.ValidatePart(text);
+        SpeechTemplate.ValidatePart(leadingPause ? text[1..] : text);
         Text = text;
+        LeadingPause = leadingPause;
     }
 
     public sealed override string Text { get; }
+    internal bool LeadingPause { get; }
     public string Id => GetType().Name;
     public string AudioKey => "v2/fixed/" + Id + "/" + Text;
 }
@@ -58,21 +60,72 @@ public sealed class SpeechComma : SpeechPart
 public sealed record SpeechTemplateUse(string TemplateId, string Arguments)
 {
     [JsonIgnore]
+    public string Text => Template.Render(Resolve());
+
+    internal SpeechAudioNode Audio() => new(Text, Text, Children: Resolve().Select((part, index) => part switch
+    {
+        NestedSpeech nested => nested.Use.Audio(),
+        FixedSpeechText fixedText => new SpeechAudioNode(fixedText.Text, fixedText.AudioKey,
+            Template.Variable[index] || Template.IsSingleFixed || fixedText.LeadingPause ? null : Template.ClipKey(index), PauseBefore: fixedText.LeadingPause, Fixed: true),
+        VariableSpeech word => new SpeechAudioNode(word.Text, word.AudioKey),
+        SpeechComma => new SpeechAudioNode("", null, PauseBefore: true),
+        EmptySpeech => new SpeechAudioNode("", null),
+        _ => throw new InvalidDataException($"Unknown speech part {part.GetType().Name}.")
+    }).ToArray());
+
+    public SpeechPart AsPart() => new NestedSpeech(this);
+
+    internal SpeechUtterance Utterance() => new(Text, new(Template: this));
+
+    [JsonIgnore]
     public SpeechTemplate Template => SpeechCatalog.Template(TemplateId);
+
+    internal IEnumerable<SpeechPart> Descendants()
+    {
+        foreach (var part in Resolve())
+        {
+            yield return part;
+            if (part is NestedSpeech nested)
+                foreach (var child in nested.Use.Descendants()) yield return child;
+        }
+    }
 
     public IReadOnlyList<SpeechPart> Resolve() => Template.Resolve(Arguments);
 }
 
+internal sealed record SpeechAudioNode(string Text, string? Key, string? SlotKey = null,
+    IReadOnlyList<SpeechAudioNode>? Children = null, bool PauseBefore = false, bool Fixed = false)
+{
+    internal IEnumerable<SpeechAudioNode> Queries()
+    {
+        if (Key is not null) yield return this;
+        if (Children is not null)
+            foreach (var child in Children)
+                foreach (var item in child.Queries()) yield return item;
+    }
+}
+
+internal sealed class NestedSpeech(SpeechTemplateUse use) : SpeechPart
+{
+    internal SpeechTemplateUse Use { get; } = use;
+    public override string Text => Use.Text;
+}
+
+internal sealed class EmptySpeech : SpeechPart
+{
+    internal static EmptySpeech Instance { get; } = new();
+    public override string Text => "";
+}
+
 public abstract class SpeechTemplate
 {
-    protected SpeechTemplate(SpeechPart[] parts, bool[] variable, string end = "。")
+    protected SpeechTemplate(SpeechPart[] parts, bool[] variable)
     {
         if (parts.Length == 0 || parts.Length != variable.Length || parts.Where((part, index) =>
             part is SpeechComma && variable[index] || part is VariableSpeech && !variable[index]).Any())
             throw new ArgumentException("Invalid speech template parts and variable positions.");
         Parts = Array.AsReadOnly((SpeechPart[])parts.Clone());
         Variable = Array.AsReadOnly((bool[])variable.Clone());
-        End = end;
     }
 
     internal virtual bool AllowsAlternativePart(int index) => false;
@@ -80,30 +133,38 @@ public abstract class SpeechTemplate
     public string Id => GetType().Name;
     public ReadOnlyCollection<SpeechPart> Parts { get; }
     public ReadOnlyCollection<bool> Variable { get; }
-    public string End { get; }
     public string Example => Render(Parts);
     public bool IsSingleFixed => Parts.Count == 1 && !Variable[0] && Parts[0] is FixedSpeechText;
     public bool IsDynamic => Variable.Contains(true);
     public string ClipKey(int index) => "v2/template/" + Id + "/" + index + "/" + Parts[index].Text;
-    public string Render(IEnumerable<SpeechPart> parts) => string.Concat(parts.Select(part => part.Text)) + End;
+    public string Render(IEnumerable<SpeechPart> parts) => string.Concat(parts.Select(part => part.Text));
 
-    public SpeechUtterance Create(params SpeechPart[] replacements)
+    public SpeechUtterance Create(params SpeechPart[] replacements) => CreateUse(replacements).Utterance();
+
+    internal SpeechTemplateUse CreateUse(params SpeechPart[] replacements)
     {
         if (replacements.Length != Variable.Count(marked => marked))
             throw new ArgumentException("Wrong number of speech template arguments.", nameof(replacements));
-        var values = new List<string>(replacements.Length);
+        var values = new List<object>(replacements.Length);
         int next = 0;
-        var parts = Parts.Select((part, index) =>
+        for (int index = 0; index < Parts.Count; index++)
         {
-            if (!Variable[index]) return part;
+            if (!Variable[index]) continue;
+            var part = Parts[index];
             var replacement = replacements[next++];
             switch (part, replacement)
             {
+                case (_, NestedSpeech nested) when part is NestedSpeech || AllowsAlternativePart(index):
+                    using (var children = JsonDocument.Parse(nested.Use.Arguments))
+                        values.Add(new { nested.Use.TemplateId, Arguments = children.RootElement.Clone() });
+                    break;
+                case (_, EmptySpeech) when AllowsAlternativePart(index):
+                    values.Add("empty\0");
+                    break;
                 case (_, VariableSpeech alternative) when AllowsAlternativePart(index):
                     values.Add(alternative.GetType().Name + "\0" + alternative.Value);
                     break;
-                case (_, FixedSpeechText fixedText) when (part is FixedSpeechText || AllowsAlternativePart(index)) &&
-                    ReferenceEquals(SpeechCatalog.Fixed(fixedText.Id), fixedText):
+                case (_, FixedSpeechText fixedText) when part is FixedSpeechText || AllowsAlternativePart(index):
                     values.Add(fixedText.Id);
                     break;
                 case (VariableSpeech example, VariableSpeech value) when example.GetType() == value.GetType():
@@ -112,21 +173,28 @@ public abstract class SpeechTemplate
                 default:
                     throw new ArgumentException($"Invalid replacement for {Id} position {index}.", nameof(replacements));
             }
-            return replacement;
-        }).ToArray();
-        return new(Render(parts), new(Template: new(Id, JsonSerializer.Serialize(values))));
+        }
+        return new(Id, JsonSerializer.Serialize(values));
     }
 
     internal IReadOnlyList<SpeechPart> Resolve(string serialized)
     {
-        var values = JsonSerializer.Deserialize<string[]>(serialized);
-        if (values is null || values.Length != Variable.Count(marked => marked) || values.Any(value => value is null))
+        using var document = JsonDocument.Parse(serialized);
+        var values = document.RootElement;
+        if (values.ValueKind != JsonValueKind.Array || values.GetArrayLength() != Variable.Count(marked => marked))
             throw new InvalidDataException($"Invalid arguments for speech template {Id}.");
         int next = 0;
         return Parts.Select((part, index) =>
         {
             if (!Variable[index]) return part;
-            string value = values[next++];
+            var argument = values[next++];
+            if (argument.ValueKind == JsonValueKind.Object && (part is NestedSpeech || AllowsAlternativePart(index))
+                && argument.TryGetProperty("TemplateId", out var id) && id.ValueKind == JsonValueKind.String
+                && argument.TryGetProperty("Arguments", out var children) && children.ValueKind == JsonValueKind.Array)
+                return new NestedSpeech(new(id.GetString()!, children.GetRawText()));
+            if (argument.ValueKind != JsonValueKind.String || part is NestedSpeech)
+                throw new InvalidDataException($"Invalid argument for {Id} position {index}.");
+            string value = argument.GetString()!;
             if (AllowsAlternativePart(index)) return SpeechCatalog.ResolvePart(value);
             return part switch
             {
@@ -139,7 +207,7 @@ public abstract class SpeechTemplate
 
     internal static void ValidatePart(string text)
     {
-        if (string.IsNullOrWhiteSpace(text) || text.Any(c => c is ',' or '，' or '。' || char.IsControl(c)))
+        if (string.IsNullOrWhiteSpace(text) || text[^1] is '.' or '!' or '?' or '！' or '？' or '；' || text.Any(c => c is ',' or '，' or '。' || char.IsControl(c)))
             throw new ArgumentException("Speech parts must be nonempty and free of commas, sentence punctuation and control characters.");
     }
 }
@@ -162,6 +230,7 @@ public static partial class SpeechCatalog
     {
         int separator = key.IndexOf('\0');
         if (separator < 0) return Fixed(key);
+        if (key == "empty\0") return EmptySpeech.Instance;
         var prototype = Values.SingleOrDefault(value => value.GetType().Name == key[..separator])
             ?? throw new InvalidDataException($"Unknown variable speech part {key[..separator]}.");
         return prototype.WithValue(key[(separator + 1)..]);

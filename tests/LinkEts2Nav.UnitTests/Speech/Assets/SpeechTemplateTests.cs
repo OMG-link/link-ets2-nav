@@ -1,6 +1,7 @@
 extern alias SpeechTool;
 
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using LinkEts2Nav.Core.Guidance;
 using LinkEts2Nav.Speech;
 using Core = LinkEts2Nav.Core;
@@ -39,8 +40,6 @@ public sealed class SpeechTemplateTests : IDisposable
         var legacy = Core.NamedSpeechWording.Bind(text, "到达", "IKEA", "货场", "到达目的地");
         var destination = NavigationAudioWording.Bind(text, legacy);
         Assert.Contains(destination.Content!.Template!.Resolve(), part => part.Text == "IKEA货场");
-        var generic = destination.Content.TemplateFallback!;
-        Assert.Equal("两百米后，到达目的地。", generic.Template.Render(generic.Resolve()));
     }
 
     [Theory]
@@ -58,7 +57,7 @@ public sealed class SpeechTemplateTests : IDisposable
         Assert.True(toll.Template.Variable[^1]);
         var parts = toll.Resolve();
         Assert.Same(Core.Spoken.Toll.Instance, parts[^1]);
-        Assert.Equal(expected, toll.Template.Render(parts));
+        Assert.Equal(expected.TrimEnd('。'), toll.Template.Render(parts));
 
         var recorded = Assert.Single(TemplateSpeechJobs.Catalog(), job => job.Text.Contains("收费站", StringComparison.Ordinal));
         Assert.Equal(Wire.Spoken.Toll.Instance.AudioKey, recorded.Key);
@@ -196,39 +195,102 @@ public sealed class SpeechTemplateTests : IDisposable
         string packFolder = Path.Combine(root, "pack");
         var pack = new SpeechPack(packFolder, Path.Combine(root, "cache"));
         string? checkedText = null;
-        (string Path, bool CacheHit) Local(string text) => ("local.wav", false);
-        Assert.Throws<SpeechNameUnavailableException>(() =>
-            pack.Render(cue, Local, false, canSpeak: text => { checkedText = text; return false; }));
-        Assert.Equal("巴黎城区", checkedText);
-        Assert.Equal(Wire.SpeechAudioSource.LocalSynthesis,
-            pack.Render(cue, Local, false, canSpeak: text => text == value.Text).Source);
+        Assert.False(pack.CanSpeakName(value, text => { checkedText = text; return false; }));
+        Assert.Equal(value.Text, checkedText);
+        Assert.True(pack.CanSpeakName(value, text => text == value.Text));
         await Build(packFolder, [value.AudioKey], 2);
-        Assert.Equal(Wire.SpeechAudioSource.LocalSynthesis,
-            pack.Render(cue, Local, false, canSpeak: _ => throw new InvalidOperationException()).Source);
+        Assert.True(pack.CanSpeakName(value, _ => throw new InvalidOperationException()));
         await Build(packFolder, [cue.Text], 3);
         Assert.Equal(Wire.SpeechAudioSource.Recording,
-            pack.Render(cue, Local, false, canSpeak: _ => throw new InvalidOperationException()).Source);
+            pack.Render(cue, _ => throw new InvalidOperationException(), true).Source);
     }
 
     [Fact]
-    public async Task RuntimeSelectsTheUnnamedTemplateWithTheOriginalDistanceWhenNameIsUnavailable()
+    public async Task NameAvailabilityIsASeparateWorkerRequest()
     {
-        const string text = "两百米后，到达IKEA货场。";
-        const string fallback = "两百米后，到达目的地。";
-        var cue = NavigationAudioWording.Bind(text, Core.NamedSpeechWording.Bind(text, "到达", "IKEA", "货场", "到达目的地"));
+        var name = new Core.SpeechValues.CompanyName("IKEA");
+        var distance = new Core.SpeechValues.MeterAdvance("两百");
+        var generic = Core.NavigationSpeechTemplates.DestinationAtDistance.Instance.Create(distance);
+        var named = Core.NavigationSpeechTemplates.NamedDestinationAtDistance.Instance.Create(distance, name);
         string folder = Path.Combine(root, "runtime-pack");
-        await Build(folder, [fallback, text], 4);
-        var options = new Runtime.SpeechOptions
+        await Build(folder, [generic.Text, named.Text], 4);
+        await using var process = new Runtime.KokoroSpeechProcess(new()
         {
             PreparedSpeechOnly = true,
             WorkerPath = typeof(SpeechPack).Assembly.Location,
             CacheDirectory = Path.Combine(root, "runtime-cache"),
             PackDirectory = folder
-        };
-        await using var process = new Runtime.KokoroSpeechProcess(options);
-        Assert.Equal(text, (await process.PrepareAsync(cue, Token)).SpokenText);
-        await Build(folder, [fallback], 5);
-        Assert.Equal(fallback, (await process.PrepareAsync(cue, Token)).SpokenText);
+        });
+
+        Assert.False(await process.CanSpeakNameAsync(name, Token));
+        Assert.Equal(generic.Text, (await process.PrepareAsync(generic, Token)).SpokenText);
+        await Build(folder, [generic.Text, named.Text, name.AudioKey], 5);
+        Assert.True(await process.CanSpeakNameAsync(name, Token));
+        Assert.Equal(named.Text, (await process.PrepareAsync(named, Token)).SpokenText);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NestedTemplatesRoundTripAndPreferRecordingsAtEveryDepth(bool legacyFlag)
+    {
+        var left = Wire.SpeechTemplates.Action.Instance.Create(Wire.Spoken.Left.Instance);
+        var company = new Wire.SpeechValues.CompanyName("Tree-ET");
+        var right = Wire.SpeechTemplates.NamedDestination.Instance.Create(company);
+        var distance = new Wire.SpeechValues.MeterDistance("四十");
+        var then = Wire.SpeechTemplates.Transition.Instance.Create(left.Content!.Template!.AsPart(), distance, right.Content!.Template!.AsPart());
+        Wire.SpeechUtterance Wrap(Wire.SpeechUtterance cue) => Wire.NavigationSpeechTemplates.TwoClauses.Instance.Create(
+            cue.Content!.Template!.AsPart(), Wire.Spoken.LookAround.Instance);
+        var outer = Wrap(Wrap(then));
+        var transferred = JsonSerializer.Deserialize<Wire.SpeechUtterance>(JsonSerializer.Serialize(outer))!;
+        Assert.Equal(outer, transferred);
+        Assert.DoesNotContain(transferred.Text, text => text == '。');
+        Assert.Contains(transferred.Content!.Template!.Descendants(), part => part is Wire.SpeechValues.CompanyName { Value: "Tree-ET" });
+        var heat = TemplateSpeechJobs.Dynamic(transferred.Text, transferred.Content.Template).Select(job => job.Key).ToArray();
+        Assert.Equal(transferred.Text, heat[0]);
+        Assert.Contains(then.Text, heat);
+        Assert.Contains(company.AudioKey, heat);
+        Assert.Contains(Wire.Spoken.ThenSeparator.Instance.AudioKey, heat);
+
+        var folder = Path.Combine(root, "nested");
+        var pack = new SpeechPack(folder, Path.Combine(root, "nested-cache"));
+        (string Path, bool CacheHit) Forbidden(string text) => throw new InvalidOperationException(text);
+        async Task WriteRecordings(string[] keys, byte sample)
+        {
+            await Build(folder, keys, sample);
+            if (!legacyFlag) return;
+            string path = Path.Combine(folder, "manifest.json");
+            var manifest = JsonNode.Parse(await File.ReadAllTextAsync(path, Token))!;
+            foreach (var entry in manifest["Entries"]!.AsArray()) entry!["ExactOnly"] = true;
+            await File.WriteAllTextAsync(path, manifest.ToJsonString(), Token);
+        }
+
+        await WriteRecordings([transferred.Text], 1);
+        Assert.Equal(Wire.SpeechAudioSource.Recording, pack.Render(transferred, Forbidden, true).Source);
+        var reused = await SpeechPackBuilder.BuildAsync(folder, "test", "voice", [transferred.Text],
+            (text, _) => throw new InvalidOperationException(text), cancellationToken: Token);
+        Assert.Equal(transferred.Text, Assert.Single(reused.Entries).Text);
+        await WriteRecordings([then.Text, Wire.Spoken.LookAround.Instance.AudioKey], 2);
+        var nested = PcmAudio.Read(pack.Render(transferred, Forbidden, true).Path);
+        Assert.Equal(6 + 96 * SpeechPack.TemplateCommaMilliseconds, nested.Length);
+        await WriteRecordings([left.Text, Wire.Spoken.Arrive.Instance.AudioKey, company.AudioKey, distance.AudioKey,
+            Wire.Spoken.ThenSeparator.Instance.AudioKey, Wire.Spoken.LookAround.Instance.AudioKey], 3);
+        var fragments = PcmAudio.Read(pack.Render(transferred, Forbidden, true).Path);
+        Assert.Equal(14 + 144 * SpeechPack.TemplateCommaMilliseconds, fragments.Length);
+
+        var twice = Wire.SpeechTemplates.Transition.Instance.Create(left.Content.Template.AsPart(), distance, left.Content.Template.AsPart());
+        var repeated = TemplateSpeechJobs.Dynamic(twice.Text, twice.Content!.Template!).Select(job => job.Key).ToArray();
+        Assert.Equal(2, repeated.Count(key => key == left.Text));
+        Assert.Equal(2, repeated.Count(key => key == Wire.Spoken.Left.Instance.AudioKey));
+        var separator = TemplateSpeechJobs.Catalog().Single(job => job.Key == Wire.Spoken.ThenSeparator.Instance.AudioKey);
+        var planner = new V1SpeechGeneration(1, 1000, root, "test", "voice", true, [separator],
+            target: PackGenerationTarget.Empty(), templateMode: true);
+        planner.AddTemplateBatch(new(100, [new(twice.Text, twice.Content.Template!, 3)]), Token);
+        var selection = planner.Report().Selection;
+        Assert.Equal(separator.Key, selection[0].Job.Key);
+        Assert.Equal(3, selection[0].Heat);
+        Assert.Equal(6, Assert.Single(selection, entry => entry.Job.Key == left.Text).Heat);
+        Assert.Equal(selection.Skip(1).Select(entry => entry.Heat).OrderDescending(), selection.Skip(1).Select(entry => entry.Heat));
     }
 
     [Fact]
@@ -248,13 +310,13 @@ public sealed class SpeechTemplateTests : IDisposable
     }
 
     [Fact]
-    public async Task ReplayCommandScoresEachOriginalCueAndSharesTheYardNameCheckWithNavigation()
+    public async Task ReplayCommandScoresTheTemplateSelectedBeforePlayback()
     {
         string model = Environment.GetEnvironmentVariable("ETS2NAV_TEST_KOKORO_MODEL") ?? "";
         Assert.SkipUnless(Directory.Exists(model), "Set ETS2NAV_TEST_KOKORO_MODEL to a local Kokoro model directory.");
 
         const string recorded = "右转。", assembled = "重新规划路线。", cached = "请注意前方道路。";
-        const string generic = "两百米后，到达目的地。";
+        const string generic = "两百米后，到达目的地";
         var hybrid = Wire.SpeechTemplates.ActionAtDistance.Instance.Create(
             new Wire.SpeechValues.MeterAdvance("两百五十"), Wire.Spoken.Left.Instance);
         var yard = Core.SpeechTemplates.NamedDestination.Instance.Create(new Core.SpeechValues.CompanyName("qzxvv"));
@@ -276,25 +338,25 @@ public sealed class SpeechTemplateTests : IDisposable
             ModelDirectory = model, WorkerPath = typeof(SpeechPack).Assembly.Location, CacheDirectory = cache, PackDirectory = pack
         });
         await using var queue = new Runtime.SpeechPreparationCache(navigation, _ => { });
-        Assert.Equal(generic, (await navigation.PrepareAsync(named, Token)).SpokenText);
+        Assert.False(await navigation.CanSpeakNameAsync(new Core.SpeechValues.CompanyName("qzxvv"), Token));
+        var selected = NavigationAudioWording.Bind(generic);
+        Assert.Equal(generic, (await navigation.PrepareAsync(selected, Token)).SpokenText);
         using var report = await Replay(
             (recorded, null), (assembled, null), (hybrid.Text, hybrid.Content), (cached, null),
-            (named.Text, named.Content), (hybrid.Text, hybrid.Content));
+            (selected.Text, selected.Content), (hybrid.Text, hybrid.Content));
         var replay = report.RootElement;
         Assert.Equal(6, replay.GetProperty("total").GetInt32());
         var counts = replay.GetProperty("counts");
         Assert.Equal(4, counts.EnumerateObject().Count());
-        Assert.Equal(1, counts.GetProperty("recording").GetInt32());
+        Assert.Equal(2, counts.GetProperty("recording").GetInt32());
         Assert.Equal(3, counts.GetProperty("assembly").GetInt32());
         Assert.Equal(1, counts.GetProperty("tts").GetInt32());
-        Assert.Equal(1, counts.GetProperty("failure").GetInt32());
+        Assert.Equal(0, counts.GetProperty("failure").GetInt32());
         var rows = replay.GetProperty("played").EnumerateArray().ToArray();
-        Assert.Equal(new[] { "recording", "assembly", "assembly", "tts", "failure", "assembly" },
+        Assert.Equal(new[] { "recording", "assembly", "assembly", "tts", "recording", "assembly" },
             rows.Select(row => row.GetProperty("category").GetString()));
-        Assert.Equal("NameUnavailable", rows[4].GetProperty("failureReason").GetString());
-        Assert.False(rows[4].GetProperty("playable").GetBoolean());
-        Assert.Equal(named.Text, rows[4].GetProperty("original").GetProperty("Text").GetString());
-        Assert.All(rows.Where((_, i) => i != 4), row =>
+        Assert.Equal(generic, rows[4].GetProperty("original").GetProperty("Text").GetString());
+        Assert.All(rows, row =>
         {
             Assert.True(row.GetProperty("playable").GetBoolean());
             Assert.Equal(JsonValueKind.Null, row.GetProperty("failureReason").ValueKind);

@@ -24,6 +24,11 @@ internal sealed class SpeechPreparation(WorkerOptions options) : IDisposable
 
     private (string Path, bool CacheHit) Local(string text) => (synthesis ??= new(options)).Generate(text);
 
+    internal bool CanSpeakName(string kind, string raw)
+        => SpeechCatalog.ResolvePart(kind + "\0" + raw) is PlaceSpeechValue name
+            ? pack.CanSpeakName(name, CanSpeak)
+            : throw new InvalidDataException("The requested speech value is not a place name.");
+
     private bool CanSpeak(string text)
     {
         if (options.PreparedSpeechOnly) return false;

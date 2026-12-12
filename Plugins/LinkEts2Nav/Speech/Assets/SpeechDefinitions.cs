@@ -386,6 +386,18 @@ internal static class Spoken
         private LookAround() : base(Wording) { }
     }
 
+    internal sealed class ThenSeparator : FixedSpeechText
+    {
+        internal static ThenSeparator Instance { get; } = new();
+        private ThenSeparator() : base("，然后", leadingPause: true) { }
+    }
+
+    internal sealed class Immediately : FixedSpeechText
+    {
+        internal static Immediately Instance { get; } = new();
+        private Immediately() : base("立即") { }
+    }
+
     internal sealed class Then : FixedSpeechText
     {
         internal const string Wording = "然后";
@@ -512,7 +524,7 @@ internal static class SpeechTemplates
         internal static WeakSignal Instance { get; } = new();
         private WeakSignal() : base(
             [Spoken.WeakSignal.Instance, SpeechComma.Instance, Spoken.PositionUpdatesDelayed.Instance],
-            [false, false, false], end: "") { }
+            [false, false, false]) { }
     }
 
     internal sealed class CurrentJunction : SpeechTemplate
@@ -577,6 +589,17 @@ internal static class SpeechTemplates
         private ActionAtKilometers() : base(
             [new SpeechValues.KilometerAdvance("一"), SpeechComma.Instance, Spoken.Left.Instance],
             [true, false, true]) { }
+    }
+
+    internal sealed class Transition : SpeechTemplate
+    {
+        internal static Transition Instance { get; } = new();
+        private Transition() : base(
+            [Action.Instance.CreateUse(Spoken.Left.Instance).AsPart(), Spoken.ThenSeparator.Instance,
+                new SpeechValues.MeterDistance("四十"), Action.Instance.CreateUse(Spoken.Right.Instance).AsPart()],
+            [true, false, true, true]) { }
+
+        internal override bool AllowsAlternativePart(int index) => index == 2;
     }
 
     internal sealed class ActionThen : SpeechTemplate

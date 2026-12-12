@@ -5,8 +5,8 @@ namespace LinkEts2Nav.Core;
 public static class NavigationPrompts
 {
     public const int MaximumPreviewDistanceMeters=1000;
-    public const string TollApproachText = Spoken.Toll.Wording + "。";
-    public const string BorderApproachText = Spoken.BorderStation.Wording + "。";
+    public const string TollApproachText = Spoken.Toll.Wording;
+    public const string BorderApproachText = Spoken.BorderStation.Wording;
     public static string Action(ManeuverKind kind) => kind switch
     {
         ManeuverKind.TurnLeft => Spoken.Left.Wording, ManeuverKind.TurnRight => Spoken.Right.Wording,
@@ -32,34 +32,38 @@ public static class NavigationPrompts
     {
         if (meters is < 50 or > 2000 || meters % 50 != 0)
             throw new ArgumentOutOfRangeException(nameof(meters));
-        return Distance(meters, round: false) + "后，" + JunctionAction(kind, instruction, ordinal) + "。";
+        return Distance(meters, round: false) + "后，" + JunctionAction(kind, instruction, ordinal);
     }
 
     public static string Execute(ManeuverKind kind, string? instruction = null)
         => kind switch
         {
-            ManeuverKind.Destination => (instruction ?? "到达目的地附近，导航结束") + "。",
+            ManeuverKind.Destination => (instruction ?? "到达目的地附近，导航结束"),
             ManeuverKind.ApproachTollGate when instruction is null => TollApproachText,
             ManeuverKind.ApproachBorderStation when instruction is null => BorderApproachText,
-            _ => (instruction ?? Action(kind)) + "。"
+            _ => (instruction ?? Action(kind))
         };
 
-    /// <summary>Announces a second nearby action relative to the action being executed.</summary>
     public static string Then(string first, ManeuverKind next, double distanceMeters, string? instruction = null)
+        => Then(Guidance.NavigationAudioWording.Bind(first, instructions: [first]), next, distanceMeters,
+            Guidance.NavigationAudioWording.Bind(Execute(next, instruction), instructions: [instruction])).Text;
+
+    internal static SpeechUtterance Then(SpeechUtterance first, ManeuverKind next, double distanceMeters, SpeechUtterance second)
     {
         if (!double.IsFinite(distanceMeters) || distanceMeters < 0) throw new ArgumentOutOfRangeException(nameof(distanceMeters));
-        int meters=(int)(Math.Floor(distanceMeters/10)*10);
-        string prefix=meters<=20 ? (next==ManeuverKind.Destination ? "" : "立即") : Number(meters)+"米";
-        return first.TrimEnd('。') + "，然后" + prefix + (instruction ?? Action(next)) + "。";
+        int meters = (int)(Math.Floor(distanceMeters / 10) * 10);
+        SpeechPart distance = meters > 20 ? new SpeechValues.MeterDistance(Number(meters))
+            : next == ManeuverKind.Destination ? EmptySpeech.Instance : Spoken.Immediately.Instance;
+        return SpeechTemplates.Transition.Instance.Create(first.Content!.Template!.AsPart(), distance, second.Content!.Template!.AsPart());
     }
 
     public static string Immediate(ManeuverKind kind, string? instruction = null)
         => kind switch
         {
-            ManeuverKind.Straight => "保持直行。",
+            ManeuverKind.Straight => "保持直行",
             ManeuverKind.ApproachTollGate when instruction is null => TollApproachText,
             ManeuverKind.ApproachBorderStation when instruction is null => BorderApproachText,
-            _ => "即将" + (instruction ?? Action(kind)) + "。"
+            _ => "即将" + (instruction ?? Action(kind))
         };
 
     // Zero ordinal means topology could not prove how many physical intersections lie ahead.
@@ -70,7 +74,7 @@ public static class NavigationPrompts
         int meters = (int)RoundDistance(distance);
         if (!CanUseJunctionOrdinal(kind)) junctionOrdinal = 0;
         if (meters < 50 && junctionOrdinal <= 1) return Immediate(kind,instruction);
-        return (meters >= 50 ? Distance(meters,round:false) + "后，" : "") + JunctionAction(kind, instruction, junctionOrdinal) + "。";
+        return (meters >= 50 ? Distance(meters,round:false) + "后，" : "") + JunctionAction(kind, instruction, junctionOrdinal);
     }
 
     public static string Continue(double distance) => ContinueUtterance(distance).Text;

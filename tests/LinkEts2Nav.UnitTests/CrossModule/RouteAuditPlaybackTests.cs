@@ -27,7 +27,7 @@ public sealed class RouteAuditPlaybackTests
         var token = TestContext.Current.CancellationToken;
         try
         {
-            const string whole = "左转。", composed = "五百米后，右转。";
+            const string whole = "左转", composed = "五百米后，右转";
             string pack = Path.Combine(root, "pack");
             var manifest = await SpeechPackBuilder.BuildAsync(pack, "model", "voice", [whole, composed],
                 (_, _) => Task.FromResult(new byte[] { 1, 0 }), cancellationToken: token);

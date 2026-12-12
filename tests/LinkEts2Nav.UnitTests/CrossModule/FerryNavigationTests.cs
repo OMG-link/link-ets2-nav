@@ -34,7 +34,7 @@ public sealed partial class FerryNavigationTests
 
         var entrance=Frame(0,1200,1,scene.Route.Nodes);
         string boardingTrigger=Assert.Single(played,item=>item.EventId.StartsWith("ferry:",StringComparison.Ordinal)).TriggerId;
-        Assert.Equal("\u8fdb\u5165\u7801\u5934\u3002",coordinator.LastQueued("navigation"));
+        Assert.Equal("\u8fdb\u5165\u7801\u5934",coordinator.LastQueued("navigation"));
         Assert.False(coordinator.Scheduler.IsConsumed("navigation",SpeechSequence.EndTriggerId(boarding.Id)));
 
         var exit=Frame(10000,100+afterExit,2,scene.Route.Nodes.Skip(4));
@@ -51,7 +51,7 @@ public sealed partial class FerryNavigationTests
 
         Frame(10000,980,3,scene.Route.Nodes.Skip(4));
         Assert.Single(played,item=>item.EventId.StartsWith("ferry:",StringComparison.Ordinal));
-        Assert.Contains(played,item=>item.Text=="\u5230\u8fbe\u76ee\u7684\u5730\u9644\u8fd1\uff0c\u5bfc\u822a\u7ed3\u675f\u3002");
+        Assert.Contains(played,item=>item.Text=="\u5230\u8fbe\u76ee\u7684\u5730\u9644\u8fd1\uff0c\u5bfc\u822a\u7ed3\u675f");
         return;
 
         GameDataSnapshot Frame(double x,double z,int second,IEnumerable<RouteNode> nodes)

@@ -241,19 +241,21 @@ public sealed class ThenBoundaryTests
     }
 
     [Theory]
-    [InlineData(280, true)]
-    [InlineData(280.01, false)]
-    [InlineData(340, false)]
-    public void CombinedLaneSelectionRequiresAtMostTwoHundredMetersFromExecution(double nextAlong, bool combines)
+    [InlineData(280, ManeuverKind.ChooseLanes, "走右侧车道")]
+    [InlineData(280.01, ManeuverKind.ChooseLanes, "走右侧车道")]
+    [InlineData(340, ManeuverKind.ChooseLanes, "走右侧车道")]
+    [InlineData(340, ManeuverKind.TurnLeft, "左转，走左侧车道")]
+    public void CombinationKeepsFollowingLaneWordingBeyondTwoHundredMeters(
+        double nextAlong, ManeuverKind kind, string laneInstruction)
     {
         var first = Turn("first", ManeuverKind.TurnRight, 100, nextAlong - 40);
-        var second = Turn("next", ManeuverKind.ChooseLanes, nextAlong, nextAlong + 40) with
-            { JunctionLaneInstruction = "走右侧车道" };
+        var second = Turn("next", kind, nextAlong, nextAlong + 40) with
+            { JunctionLaneInstruction = laneInstruction };
         var plan = new NavigationEventPlanner().Build("s", Now, 0, [first, second], true, false, false, new(),
             confirmedRouteEndAlong: nextAlong + 40, routeEndKnown: true);
-        Assert.Equal(combines, Execution(plan).Text.Contains("然后", StringComparison.Ordinal));
+        Assert.Equal(NavigationPrompts.Then("右转", kind, nextAlong - 100, laneInstruction), Execution(plan).Text);
         Assert.Contains(plan.Triggers, trigger => trigger.EventId.StartsWith("next@", StringComparison.Ordinal)
-            && trigger.Kind == SpeechTriggerKind.Execution && trigger.Text == "走右侧车道");
+            && trigger.Kind == SpeechTriggerKind.Execution && trigger.Text == laneInstruction);
     }
 
     [Fact]

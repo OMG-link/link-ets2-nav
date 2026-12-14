@@ -7,6 +7,8 @@
 - [审查](docs/agents/review.md)
 - [质量监督](docs/agents/quality-oversight.md)
 
+四个角色均须遵守[模块边界](docs/rules-manual/module-boundaries.md)及其他[人工规则](docs/rules-manual/)。发现规则冲突或无法满足验收要求时，须及时向开发者说明原因和影响。**修改、放宽人工规则或临时破例，均须事先征得开发者同意。**
+
 **Agent 之间的沟通（包括对子 Agent 的委派）只描述要解决的问题和预期结果。解决方式由接收方决定。**
 
 **负责上下文压缩的 Agent 必须在摘要中明确记录当前会话 Agent 的角色身份。会话恢复后继续沿用该身份。**

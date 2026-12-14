@@ -46,7 +46,7 @@ public sealed class NativeMergeGuidanceTests
         var first=Path(a,0);var second=Path(b,1);
         var edge=new RouteEdge("prefab:000000000000002A:000000000000000A:0000000000000014",10,20,first.Points){LanePaths=[first,second]};
         var road=new RouteEdge("road:up",5,10,[new(-600,0,0),Vector3.Zero]);
-        var plan=new LaneNavigationPlan([new(edge.Id,second,0)],[],true,null);
+        var plan=new LaneNavigationPlan([new(edge.Id,second,0)]);
         var observations=new LaneMergeDetector().Find([edge],[road,edge],plan);
         Assert.Contains(observations,m=>m.Kind==LaneMergeKind.LaneReduction);
         Assert.All(observations,m=>Assert.Null(m.ParallelDistanceMeters));

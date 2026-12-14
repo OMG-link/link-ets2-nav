@@ -55,23 +55,5 @@ public sealed class LateWarningTests : IDisposable
         Assert.Throws<InvalidDataException>(()=>SpeechPackResources.ValidateSource(root, TestContext.Current.CancellationToken).Fixed);
     }
 
-    [Fact]
-    public void RoadEndpointProximityDoesNotStealPositionStillInsideJunction()
-    {
-        var map = new TruckLib.ScsMap.Map();
-        var incoming = Road.Add(map, new(0,0,0), new(0,0,200), default);
-        var outgoing = Road.Add(map, new(0,0,240), new(0,0,800), default);
-        RouteEdge junction = new("prefab:test:0:1", incoming.ForwardNode.Uid, outgoing.Node.Uid,
-            [new(0,0,200), new(0,0,240)]);
-        var source = new RoadPathSource(map, [junction]);
-        var none = RouteSnapshot.Parse([], DateTimeOffset.UtcNow);
-        var camera = new MonitoredCamera("camera", new(0,0,700), Vector3.UnitZ);
-        foreach (float z in new[] { 229f, 234f, 238f, 239f, 240f, 241f, 246f })
-        {
-            var match = new DirectedPathMatcher().Match(new(3.5f,0,z), Vector3.UnitZ, camera, source.FindLocalPassages(new(3.5f,0,z), Vector3.UnitZ), false);
-            Assert.Equal(CameraApproach.UnavoidableAhead, match.Approach);
-            Assert.Equal(700-z, match.RoadDistanceMeters!.Value, 2);
-        }
-    }
     public void Dispose() { if (Directory.Exists(root)) Directory.Delete(root, true); }
 }

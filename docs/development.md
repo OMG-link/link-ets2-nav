@@ -79,9 +79,9 @@ README 面向玩家，保留功能、安装、使用和限制说明。开发指�
 .\scripts\dev.ps1 -Action Test -TestScope Unit
 .\scripts\dev.ps1 -Action Test -TestScope Integration
 # Rebuild and run a specific test after restore.
-.\scripts\dev.ps1 -Action Test -TestScope Unit -NoRestore -TestFilter 'FullyQualifiedName~JunctionNavigationTests|FullyQualifiedName~NavigationInstructionPolicyTests'
+.\scripts\dev.ps1 -Action Test -TestScope Unit -NoRestore -TestFilter 'FullyQualifiedName~NavigationManeuverTests|FullyQualifiedName~SpeechSequenceLifecycleTests'
 # Rerun the same configuration after a successful build.
-.\scripts\dev.ps1 -Action Test -TestScope Unit -NoBuild -TestFilter 'FullyQualifiedName~NavigationInstructionPolicyTests'
+.\scripts\dev.ps1 -Action Test -TestScope Unit -NoBuild -TestFilter 'FullyQualifiedName~SpeechSequenceLifecycleTests'
 # Run both projects without a group or case filter.
 .\scripts\dev.ps1 -Action Test -TestScope All
 ```
@@ -274,7 +274,7 @@ dotnet $probe replay guidance --input $replay --from-frame 9500 --to-frame 9520
 `guidance` 按帧返回录制的规划与播报证据。用 `Actions` 中的动作和系列身份追踪入口、动作点、出口、首报规则及档位，再根据 `Upcoming`、`LatestTriggers` 和 `Pending` 核对准备、调度与待播。用 `Playback.Sequence` 合并连续帧重复携带的播放结果。语音正常完成时 `SpokenText` 记录实际文案，失败或只播放替代提示音时该字段为空。旧回放的数据取决于其录制版本。
 
 - `route-ingress` 保存原始 SDK 节点及采集时间。测试入口 `ReplayFixtureDriver.ParseRoutes` 调用实际的 `RouteSnapshot.Parse`，由断言判断哪些节点应保留。
-- `speed-limit` 用 `--camera-id` 选择录制时已校准的测速点。生成时按录制区块重建车辆到探头的局部路径，保存几何、标牌投影、道路类别、交通区和限速规则。它默认使用录制时的安装目录及回放旁的 `game-log.txt`，可用 `--game-path` 和 `--game-log` 指定位置。导出需要能核对构建版本和修订号的 ETS2 Windows 安装，以及挂载签名相符的档案和模组。测试入口 `ReplayFixtureDriver.ResolveSpeedLimits` 用夹具重建地图查询数据，调用实际的 `SpeedLimitResolver.ResolveOnPath`。
+- `speed-limit` 用 `--camera-id` 选择录制时已校准的测速点。生成时按录制区块重建车辆到探头的局部路径，保存几何、标牌投影、道路类别、交通区和限速规则。它默认使用录制时的安装目录及回放旁的 `game-log.txt`，可用 `--game-path` 和 `--game-log` 指定位置。导出需要能核对构建版本和修订号的 ETS2 Windows 安装，以及挂载签名相符的档案和模组。测试入口 `ReplayFixtureDriver.ResolveSpeedLimits` 用夹具重建地图查询数据，调用实际的 `SpeedLimitResolver.ResolveCameraEvent`。
 
 以下是仓库中两条回归测试的来源和生成命令。将 `$speedReplay` 指向宿主保存的对应回放。输出路径需为新文件。
 

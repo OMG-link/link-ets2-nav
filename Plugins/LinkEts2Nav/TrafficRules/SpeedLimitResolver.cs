@@ -12,7 +12,6 @@ public sealed class SpeedLimitResolver
     private readonly record struct RoutePoint(int Visit,double Along,Vector3 Position);
     private readonly RoadTrafficRuleData data;
     private readonly RoadPathSource paths;
-    private readonly DirectedPathMatcher matcher=new();
     private readonly Func<RouteEdge,MapQueryIssue>? missingProjection;
     public SpeedLimitResolver(RoadTrafficRuleData data,RoadPathSource paths,Func<RouteEdge,MapQueryIssue>? missingProjection=null)
     {
@@ -21,52 +20,13 @@ public sealed class SpeedLimitResolver
         this.data=data.SignProjections is not null||data.Error is not null?data:
             ProjectedSignBuilder.Build(data,paths.GetNavigationGraph().Where(e=>e.Id.StartsWith("prefab:")).ToArray());
     }
-    public SpeedLimitResult ResolveOnPath(Vector3 position,Vector3 heading,double? currentSdkKph,
-        MonitoredCamera camera,IReadOnlyList<RouteEdge> route)
-    {
-        if(data.Error is not null)return Unavailable(data.Error,MapQueryFailureKind.DefinitionUnavailable,camera.MonitoringPosition);
-        if(route.Count==0||route.Zip(route.Skip(1)).Any(p=>p.First.EndNodeUid!=p.Second.StartNodeUid))
-            // The SDK cache may contain distant gaps. Keep their own query
-            // anchors; never relabel every cached gap as this camera's demand.
-            return Unavailable("The route to the camera is discontinuous",MapQueryFailureKind.UnresolvedReference,camera.MonitoringPosition);
-        var original = route;
-        var projections = data.SignProjections!;
-        var player = matcher.MatchVisit(position, heading, original);
-        var monitor = matcher.MatchVisit(camera.MonitoringPosition, camera.TravelDirection, original);
-        if (player is null || monitor is null || monitor.Value.Along < player.Value.Along - .01)
-            return Unavailable("The vehicle or camera did not match the same forward path",
-                MapQueryFailureKind.Ambiguous, camera.MonitoringPosition);
-
-        bool fixedRoute = projections.FixedStations || original.Any(edge => projections.TryReference(edge, out _));
-        double? start = player.Value.Along, goal = monitor.Value.Along;
-        if (fixedRoute)
-        {
-            if (monitor.Value.Visit < player.Value.Visit)
-                return Unavailable("The camera visit precedes the vehicle visit",
-                    MapQueryFailureKind.Ambiguous, camera.MonitoringPosition);
-            for (int i = player.Value.Visit; i <= monitor.Value.Visit; i++)
-                if (!projections.TryReference(original[i], out _))
-                    return Unavailable("Sign projections for the route section have not loaded",
-                        MapQueryFailureKind.DefinitionUnavailable, camera.MonitoringPosition, missingProjection?.Invoke(original[i]));
-
-            route = original.Select(projections.ReferenceOrOriginal).ToArray();
-            start = RouteGeometry.ProjectStation(route, player.Value.Visit, position);
-            goal = RouteGeometry.ProjectStation(route, monitor.Value.Visit, camera.MonitoringPosition);
-            if (start is null || goal is null || goal < start - .01)
-                return Unavailable("The vehicle or camera did not project onto the forward sign reference path",
-                    MapQueryFailureKind.Ambiguous, camera.MonitoringPosition);
-        }
-        return ResolveBetween(position, currentSdkKph, camera, original, route, start!.Value, goal!.Value,
-            fixedRoute ? player.Value.Visit : null, fixedRoute ? monitor.Value.Visit : null);
-    }
-
     internal SpeedLimitResult ResolveCameraEvent(GameDataSnapshot game, RouteReferenceProjection player, CameraRouteEvent target)
     {
         var camera = new MonitoredCamera(target.Camera.Id, target.ActionPoint.Position, target.Camera.TravelDirection);
         if (data.Error is not null)
             return Unavailable(data.Error, MapQueryFailureKind.DefinitionUnavailable, camera.MonitoringPosition);
         var path = player.Structure.Route;
-        return ResolveBetween(player.VehiclePosition, game.Vehicle?.CurrentSpeedLimitKph, camera, path, path,
+        return ResolveBetween(player.VehiclePosition, game.Vehicle?.CurrentSpeedLimitKph, camera, path,
             player.Along, target.Along, player.Visit, target.Visit, player.Structure.Starts);
     }
 
@@ -78,54 +38,45 @@ public sealed class SpeedLimitResolver
     }
 
     private SpeedLimitResult ResolveBetween(Vector3 position, double? currentSdkKph, MonitoredCamera camera,
-        IReadOnlyList<RouteEdge> original, IReadOnlyList<RouteEdge> route, double start, double goal,
-        int? firstVisit, int? lastVisit, IReadOnlyList<double>? sharedStarts = null)
+        IReadOnlyList<RouteEdge> route, double start, double goal,
+        int firstVisit, int lastVisit, IReadOnlyList<double> sharedStarts)
     {
         var projections = data.SignProjections!;
         int? temporary=currentSdkKph is >0 and <=300?(int)Math.Round(currentSdkKph.Value):null;
         bool unknown=temporary is null;bool? urban=null,motorway=null;
         string reason=temporary.HasValue?"Initialized from the current SDK speed limit":"No initial speed limit is available";
-        int first = sharedStarts is null ? 0 : firstVisit!.Value;
-        double offset=sharedStarts?[first]??0;RoutePoint target=default;RoutePoint? source=null;bool reachedPlayer=false;string? lastSign=null;
-        for(int visit=first;visit<route.Count;visit++)
+        double offset=sharedStarts[firstVisit];RoutePoint target=default;RoutePoint? source=null;string? lastSign=null;
+        for(int visit=firstVisit;visit<route.Count&&visit<=lastVisit;visit++)
         {
             var road=route[visit];
-            double length=sharedStarts is null ? RouteGeometry.Length(road) : sharedStarts[visit+1]-offset;
-            if(lastVisit is int end ? visit > end : offset > goal + .01) break;
-            if(firstVisit is int begin ? visit >= begin : offset + length >= start - .01)
+            double length=sharedStarts[visit+1]-offset;
+            if(visit==firstVisit)source=new(visit,Math.Max(0,start-offset),position);
+            if(!projections.Contains(road))return Unavailable("Sign projections for the route section have not loaded",
+                MapQueryFailureKind.DefinitionUnavailable,camera.MonitoringPosition,missingProjection?.Invoke(road));
+            bool fixedStation = projections.TryReference(road, out _);
+            RouteEdge? sampledRoad = null;
+            var signs = projections.OnReference(road);
+            var events = signs.Select(sign => (Sign: sign,
+                At: fixedStation || road.ObservedLane is not null ? sign.AlongMeters :
+                    SpeedLimitGeometry.Nearest(sign.Position,
+                        sampledRoad ??= road with { Points = SampledGeometry.Expand(road.Points) })?.Along))
+                .Where(item => item.At.HasValue).OrderBy(item => item.At).ThenBy(item => item.Sign.SignId, StringComparer.Ordinal);
+            foreach(var item in events)
             {
-                if(!reachedPlayer)
-                {
-                    reachedPlayer=true;
-                    source=new(visit,Math.Max(0,start-offset),position);
-                }
-                if(!projections.Contains(original[visit]))return Unavailable("Sign projections for the route section have not loaded",
-                    MapQueryFailureKind.DefinitionUnavailable,camera.MonitoringPosition,missingProjection?.Invoke(road));
-                bool fixedStation = projections.TryReference(original[visit], out _);
-                RouteEdge? sampledRoad = null;
-                var signs = sharedStarts is null ? projections.On(original[visit]) : projections.OnReference(road);
-                var events = signs.Select(sign => (Sign: sign,
-                    At: fixedStation || road.ObservedLane is not null ? sign.AlongMeters :
-                        SpeedLimitGeometry.Nearest(sign.Position,
-                            sampledRoad ??= road with { Points = SampledGeometry.Expand(road.Points) })?.Along))
-                    .Where(item => item.At.HasValue).OrderBy(item => item.At).ThenBy(item => item.Sign.SignId, StringComparer.Ordinal);
-                foreach(var item in events)
-                {
-                    double at=offset+item.At!.Value;
-                    bool outside = fixedStation
-                        ? at + StationPrecision < start || at + StationPrecision >= goal
-                        : at <= start + .01 || at > goal + .01;
-                    if(outside||lastSign==item.Sign.SignId)continue;
-                    lastSign=item.Sign.SignId;var action=item.Sign.Action;
-                    if(action.Unsupported){unknown=true;reason="Route sign is unverified: "+lastSign;continue;}
-                    // There is one active temporary value, not a stack. One reset clears it all.
-                    if(action.Reset){temporary=null;unknown=false;}
-                    if((action.Urban.HasValue&&action.Urban!=urban)||(action.Motorway.HasValue&&action.Motorway!=motorway))source=null;
-                    if(action.Urban.HasValue)urban=action.Urban;
-                    if(action.Motorway.HasValue)motorway=action.Motorway;
-                    if(action.SetKph.HasValue){temporary=action.SetKph;unknown=false;source=new(visit,item.At.Value,item.Sign.Position);}
-                    reason=(action.Reset&&!action.SetKph.HasValue?"Limit cancellation sign ":"Route sign ")+lastSign;
-                }
+                double at=offset+item.At!.Value;
+                bool outside = fixedStation
+                    ? at + StationPrecision < start || at + StationPrecision >= goal
+                    : at <= start + .01 || at > goal + .01;
+                if(outside||lastSign==item.Sign.SignId)continue;
+                lastSign=item.Sign.SignId;var action=item.Sign.Action;
+                if(action.Unsupported){unknown=true;reason="Route sign is unverified: "+lastSign;continue;}
+                // There is one active temporary value, not a stack. One reset clears it all.
+                if(action.Reset){temporary=null;unknown=false;}
+                if((action.Urban.HasValue&&action.Urban!=urban)||(action.Motorway.HasValue&&action.Motorway!=motorway))source=null;
+                if(action.Urban.HasValue)urban=action.Urban;
+                if(action.Motorway.HasValue)motorway=action.Motorway;
+                if(action.SetKph.HasValue){temporary=action.SetKph;unknown=false;source=new(visit,item.At.Value,item.Sign.Position);}
+                reason=(action.Reset&&!action.SetKph.HasValue?"Limit cancellation sign ":"Route sign ")+lastSign;
             }
             target=new(visit,Math.Clamp(goal-offset,0,length),camera.MonitoringPosition);offset+=length;
         }

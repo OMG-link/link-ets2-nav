@@ -40,56 +40,6 @@ public sealed partial class NativeLaneSeamTests
 
     [Trait("Group", "Lanes")]
     [Fact]
-    public void ANewMapWindowRetriesTheExactMissingItem()
-    {
-        var fixture = Straight();
-        var incomplete = Window([fixture.First, fixture.Second], missing: 2);
-        var pending = Index(incomplete, [fixture.First, fixture.Second]);
-        var issue = Assert.IsType<MissingMapObjects>(pending.Get(20).Issue);
-        Assert.Equal(new MapObjectKey(MapObjectKind.Item, 2), Assert.Single(issue.Keys));
-        var before = Path(1, 10, 20, 0, 0, 0, 0, Vector3.Zero, new(10, 1, 0), pending);
-        var after = Path(2, 20, 30, 1, 0, 1, 0, new(10, 1, 0), new(20, 2, 0), pending);
-        Assert.Equal(issue.Keys, Assert.IsType<MissingMapObjects>(
-            new LaneRoutePlanner().Build([Edge(before), Edge(after)]).MapIssue).Keys);
-
-        var ready = Index(Window([fixture.First, fixture.Second]), [fixture.First, fixture.Second]);
-        Assert.Null(ready.Get(20).Issue);
-        Assert.Equal(new NativeLanePair(1, 0, 2, 1), ready.Get(20).Value!.Pairs[0]);
-        Assert.True(new LaneRoutePlanner().Build([Edge(before with { LaneSeams = ready }),
-            Edge(after with { LaneSeams = ready })]).Complete);
-        Assert.Same(issue, pending.Get(20).Issue);
-    }
-
-    [Trait("Group", "Lanes")]
-    [Fact]
-    public void RouteConfirmationUsesTheNativeSeamEvenWhenLocalReferencesDisagree()
-    {
-        var fixture=Straight();
-        var sources=new[]{fixture.First,fixture.Second};
-        var map=Window(sources);
-        var seams=Index(map,sources);
-        var shortLane=Path(1,10,20,0,0,0,0,new(0,0,-2),new(10,0,-2),seams);
-        var compatible=Path(1,10,20,1,1,1,1,new(0,0,2),new(10,0,2),seams) with{LengthMeters=12};
-        var next=Path(2,20,30,0,0,0,0,new(10,0,2),new(20,0,2),seams);
-        var first=Edge(shortLane) with{LanePaths=[shortLane,compatible]};
-        var second=Edge(next);
-        var nearby=new NearbyMapSnapshot(map,[],[],[]){PrefabPaths=[first,second]};
-        var route=RouteSnapshot.Parse([new(10,20,2),new(20,10,1),new(30,0,0)],DateTimeOffset.UnixEpoch);
-        using var allowed=new RoadPathSource(nearby,confirmInOrder:true);
-        var passage=Assert.Single(allowed.GetRouteComponents(route, 0));
-        Assert.Equal(2,passage.Count);
-        var reference=RouteReferenceStructure.Reference(nearby,passage[0]);
-        Assert.Same(shortLane,reference.ReferenceLane);
-        Assert.False(LaneRouteConnections.Between(shortLane,next,adjacent:true).Possible);
-        Assert.True(LaneRouteConnections.Between(compatible,next,adjacent:true).Possible);
-        using var disallowed=new RoadPathSource(nearby with{PrefabPaths=[Edge(shortLane),second]},confirmInOrder:true);
-        Assert.Single(Assert.Single(disallowed.GetRouteComponents(route, 0)));
-        Assert.Equal([0,1],disallowed.CheckedSdkPassages);
-        Assert.Equal(MapQueryFailureKind.UnresolvedReference,Assert.IsType<MapQueryFailure>(Assert.Single(disallowed.MapIssues)).Kind);
-    }
-
-    [Trait("Group", "Lanes")]
-    [Fact]
     public void SourceTracingRemapsBothLanesAcrossTheDirectInterface()
     {
         var fixture = Straight();
@@ -105,45 +55,6 @@ public sealed partial class NativeLaneSeamTests
         Assert.Equal(LaneMergeKind.Ramp, result.Kind);
         Assert.Equal(10UL, result.EndingEntrance);
         Assert.Equal(11UL, result.MainEntrance);
-    }
-
-    [Trait("Group", "Lanes")]
-    [Fact]
-    public void ForwardComponentAndAuxiliaryLaneGroupsUseTheSameReorderedSeam()
-    {
-        var fixture = Straight(30);
-        var sources = new[] { fixture.First, fixture.Second };
-        var seams = Index(Window(sources), sources);
-        var synthetic = ComponentContinuityTests.Soft(0);
-        var downstream = synthetic[3] with
-        {
-            StartNodeUid = 30,
-            LanePaths = synthetic.Skip(3).SelectMany(edge => edge.LanePaths).Select(path => path with
-                { EntryNodeUid = 30, EntryLane = 1 - path.EntryLane, EntryOrder = 1 - path.EntryOrder, LaneSeams = seams }).ToArray()
-        };
-        var edges = synthetic.Take(2).Select(edge => edge with
-        {
-            LanePaths = edge.LanePaths.Select(path => path with { LaneSeams = seams }).ToArray()
-        }).Append(downstream).ToArray();
-        var graph = new NativeLaneGraph(edges);
-        var component = ComponentContinuityIndex.Build(graph,cancellationToken: TestContext.Current.CancellationToken).ForEntry(edges[1].Id)!;
-        Assert.Equal(ComponentContinuityKind.Soft, component.Kind);
-        Assert.Equal(downstream.Id, component.IntervalEnd!.EdgeId);
-        var corridor = Assert.Single(AuxiliaryLaneIndex.Build(graph,TestContext.Current.CancellationToken).Corridors, c => c.Origin.Id == edges[1].Id);
-        var terminal = Assert.Single(corridor.Terminals, t => t.Merges);
-        Assert.Equal([0], terminal.SideOrders);
-        Assert.Equal([1], terminal.MainOrders);
-
-        foreach (var lane in fixture.Second.Descriptor.NavCurves) lane.StartPosition += new Vector3(0, 2, 0);
-        var empty = Index(Window(sources), sources);
-        var ended = new NativeLaneGraph(edges.Select(edge => edge with
-        {
-            LanePaths = edge.LanePaths.Select(path => path with { LaneSeams = empty }).ToArray()
-        }).ToArray());
-        var atSeam = ComponentContinuityIndex.Build(ended,cancellationToken: TestContext.Current.CancellationToken).ForEntry(edges[1].Id)!;
-        Assert.Equal(ComponentContinuityKind.Natural, atSeam.Kind);
-        Assert.Null(atSeam.Issue);
-        Assert.Empty(AuxiliaryLaneIndex.Build(ended,TestContext.Current.CancellationToken).Corridors);
     }
 
     [Trait("Group", "Lanes")]

@@ -41,30 +41,6 @@ public sealed class StraightPassageSideTests
     public void TargetsWithoutADirectionHaveNoIndividualPassageReminders(ManeuverKind kind)
         =>Assert.Empty(Passages(Plan(Straight("both",850,NavigationSide.Left|NavigationSide.Right),Target(kind))));
 
-    [Theory]
-    [InlineData(2,NavigationSide.Left)]
-    [InlineData(3,NavigationSide.Right)]
-    public void LaneSelectionUsesTheStructuredSideAlreadyChosenByForkWording(ulong exit,NavigationSide side)
-    {
-        var fork=new RoadForkInfo(1,4,[new(2,ForkSignal.None,[0,1],[0,1],[],true),new(3,ForkSignal.None,[2,3],[2,3],[],true)]);
-        var choice=RoadForkRules.Decide(fork,exit);
-        Assert.Equal(side,choice.Side);
-        Assert.StartsWith(side==NavigationSide.Left?"分岔口靠左":"分岔口靠右",choice.Text);
-        var other=side==NavigationSide.Left?NavigationSide.Right:NavigationSide.Left;
-        var plan=Plan(Straight("opposite",600,other),Straight("same",700,side),Target(ManeuverKind.ChooseLanes) with{ForkInstruction=choice});
-        Assert.Contains("same@",Assert.Single(Passages(plan)).Id);
-    }
-
-    [Fact]
-    public void MultipleNearbyOutletSelectionHasNoDirectionalPassageReminders()
-    {
-        var fork=new RoadForkInfo(1,4,[new(2,ForkSignal.None,[0],[0],[],true),new(3,ForkSignal.None,[1],[1],[],true),new(4,ForkSignal.None,[2],[2],[],true)]);
-        var choice=RoadForkRules.Decide(fork,2);
-        Assert.Equal(NavigationSide.None,choice.Side);
-        Assert.StartsWith("有多个相近出口",choice.Text);
-        Assert.Empty(Passages(Plan(Straight("both",850,NavigationSide.Left|NavigationSide.Right),Target(ManeuverKind.ChooseLanes) with{ForkInstruction=choice})));
-    }
-
     [Fact]
     public void FilteringRemindersDoesNotRenumberTheJunctions()
     {

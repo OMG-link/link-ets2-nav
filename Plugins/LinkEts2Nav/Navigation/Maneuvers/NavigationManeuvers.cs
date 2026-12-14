@@ -97,7 +97,7 @@ public sealed class NavigationManeuverDetector
     public IReadOnlyList<RoadForkDiagnostic> ForkDiagnostics { get; private set; }=[];
     public IReadOnlyList<NavigationUnresolvedSpan> UnresolvedSpans { get; private set; }=[];
     internal IReadOnlyList<(int Visit,NavigationManeuver Action)> VisitActions { get; private set; }=[];
-    internal IReadOnlyList<(int Visit,NavigationUnresolvedSpan Span,bool Ordinary)> VisitUnresolved { get; private set; }=[];
+    internal IReadOnlyList<(int Visit,NavigationUnresolvedSpan Span)> VisitUnresolved { get; private set; }=[];
     internal IReadOnlyList<RoutePlanningDiagnostic> VisitFailures { get; private set; }=[];
     internal IReadOnlyList<(int Visit,MapQueryIssue Issue)> VisitIssues { get; private set; }=[];
     internal IReadOnlyDictionary<int,SpecialStructurePassage> PlannedStations { get; private set; }=new Dictionary<int,SpecialStructurePassage>();
@@ -157,7 +157,7 @@ public sealed class NavigationManeuverDetector
         ArgumentNullException.ThrowIfNull(graph);
         var result = new List<NavigationManeuver>();
         var visitActions=new List<(int,NavigationManeuver)>();VisitActions=visitActions;
-        var visitUnresolved=new List<(int,NavigationUnresolvedSpan,bool)>();VisitUnresolved=visitUnresolved;
+        var visitUnresolved=new List<(int,NavigationUnresolvedSpan)>();VisitUnresolved=visitUnresolved;
         var visitIssues=new List<(int,MapQueryIssue)>();VisitIssues=visitIssues;
         var plannedStations=new Dictionary<int,SpecialStructurePassage>();PlannedStations=plannedStations;
         var plannedRoundabouts=new Dictionary<int,RoundaboutRouteRange>();PlannedRoundabouts=plannedRoundabouts;
@@ -248,7 +248,7 @@ public sealed class NavigationManeuverDetector
             var laneMerges=current.JunctionLaneDependency is null&&current.LanePaths.Count>0?planMerges?.Invoke(i)??[]:[];
             if(laneMerges.Any(merge=>merge.Origin?.MapIssue is MissingMapObjects))
             {
-                AddUnresolved(new(offset,end){NeedsMapObjects=true},ordinary:false);
+                AddUnresolved(new(offset,end){NeedsMapObjects=true});
                 confirmedUntil=referenceStarts[^1];
                 break;
             }
@@ -260,7 +260,7 @@ public sealed class NavigationManeuverDetector
             {
                 hasUnresolvedJoin=true;
                 firstUnresolvedJoinAlong=Math.Min(firstUnresolvedJoinAlong,span.StartMeters);
-                AddUnresolved(span,ordinary:false);
+                AddUnresolved(span);
             }
             foreach(var failure in Components.VisitFailures.Skip(failureCount))
             {
@@ -525,10 +525,10 @@ public sealed class NavigationManeuverDetector
             AddUnresolved(new(start,end));
         }
 
-        void AddUnresolved(NavigationUnresolvedSpan span,bool ordinary=true)
+        void AddUnresolved(NavigationUnresolvedSpan span)
         {
             unresolvedSpans.Add(span);
-            visitUnresolved.Add((visit,span,ordinary));
+            visitUnresolved.Add((visit,span));
         }
 
         void AddAction(NavigationManeuver action,bool recordConstruction=true)

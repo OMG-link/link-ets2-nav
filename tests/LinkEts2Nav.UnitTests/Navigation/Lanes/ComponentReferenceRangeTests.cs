@@ -151,48 +151,6 @@ public sealed class ComponentReferenceRangeTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void PendingRoundaboutStopsPlanningUntilTheComponentIsClassified(bool isRoundabout)
-    {
-        var initial=Initial();
-        var ending=Ending(bothDie:true)[0];
-        var after=new RouteEdge("road:after",50,60,[new(260,0,0),new(950,0,0)]);
-        var route=new RouteComponent([initial.Side,initial.Graph[2],ending,after],[(0,1),(1,2),(2,3),(3,4)],5);
-        var sdk=RouteSnapshot.Parse([new(20,1000,60),new(30,900,50),new(40,850,40),
-            new(50,690,30),new(60,0,0)],DateTimeOffset.UnixEpoch);
-        var dependency=new MissingMapObjects([new(MapObjectKind.Item,42)],"Missing roundabout joint.");
-        var window=new NearbyMapSnapshot(new(),[],[],[])
-        {
-            PrefabPaths=initial.Graph.Concat([ending,after]).ToArray(),
-            PendingRoundabouts=new Dictionary<ulong,IReadOnlyList<PendingRoundaboutBoundary>>{{2,[new(50,dependency)]}}
-        };
-        window=window with{NativeGraph=new(window.PrefabPaths,[],window.TraceStructures())};
-        var planner=new NavigationStructurePlanner();
-        using var firstSource=new RoadPathSource(window);
-        var first=planner.Build(route,sdk,window,firstSource,null,route.SourceNodeIndices);
-        Assert.Equal(0,first.FirstPendingVisit);
-        Assert.Empty(first.Actions);
-        Assert.Equal([0],first.RebuiltVisits);
-        Assert.Equal(dependency.Keys,Assert.Single(first.Dependencies).Issue.Keys);
-        Assert.Equal(dependency.Keys,Assert.IsType<MissingMapObjects>(Assert.Single(firstSource.MapIssues)).Keys);
-
-        // Use the confirmed structure as the boundary evidence for the trace.
-        // This fixture does not supply a navigable roundabout visit on its SDK route.
-        var ready=window with{PendingRoundabouts=new Dictionary<ulong,IReadOnlyList<PendingRoundaboutBoundary>>()};
-        var rings=isRoundabout?new Dictionary<ulong,RoundaboutStructure>{{2,new("ring",[2],[],[],0,[])}}:[];
-        var laneGraph=new NativeLaneGraph(ready.PrefabPaths,[],new(new HashSet<ulong>(),new HashSet<ulong>(),
-            rings,ready.PendingRoundabouts));
-        ready=ready with{NativeGraph=laneGraph};
-        using var source=new RoadPathSource(ready);
-        var resumed=planner.Build(route,sdk,ready,source,null,route.SourceNodeIndices,previous:first,firstChangedVisit:2);
-        var fresh=new NavigationStructurePlanner().Build(route,sdk,ready,source,null,route.SourceNodeIndices);
-        Assert.Equal(fresh.Actions,resumed.Actions);
-        Assert.Null(resumed.FirstPendingVisit);
-        Assert.Contains(resumed.Actions,action=>action.Kind==ManeuverKind.Destination);
-    }
-
-    [Theory]
     [InlineData(ManeuverKind.ApproachTollGate)]
     [InlineData(ManeuverKind.ApproachBorderStation)]
     [InlineData(ManeuverKind.EnterRoundabout)]

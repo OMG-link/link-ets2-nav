@@ -11,52 +11,6 @@ namespace LinkEts2Nav.UnitTests;
 [Trait("Group", "Lanes")]
 public sealed class StaticLaneRouteTests
 {
-    private static RouteEdge[] Join()
-    {
-        NativeLaneCurve C(int i,Vector3 a,Vector3 b,int[] next,int[] previous)=>new(i,a,b,b-a,b-a,next,previous);
-        var native=new NativeLaneGeometry(42,[C(0,Vector3.Zero,new(90,0,0),[2],[]),
-            C(1,new(0,0,30),new(90,0,0),[2],[]),C(2,new(90,0,0),new(100,0,0),[],[0,1])])
-            {InputCurveIndices=[0,1],OutputCurveIndices=[2]};
-        RouteEdge Edge(int curve,ulong start)
-        {
-            Vector3[] points=[native.Curves[curve].Start,new(90,0,0),new(100,0,0)];
-            var lane=new PrefabLanePath(42,start,30,0,0,0,0,1,1,[curve,2],points,new LanePolyline(points).Length)
-                {NativeGeometry=native,CurveStartPointIndices=[0,1]};
-            return new($"prefab:2A:{start}:30",start,30,points)
-                {LanePaths=[lane],JoinPriority=new(10,[],[],8,"prepared main")};
-        }
-        return [Edge(0,10),Edge(1,20)];
-    }
-
-    [Fact]
-    public void CompleteLanePlanKeepsTheOriginOfAnActionThatExtendsDownstream()
-    {
-        var group=Join();var road=new RouteEdge("road",30,40,[new(100,0,0),new(200,0,0)]);
-        var lane=new PrefabLanePath(77,40,50,0,0,0,0,1,1,[0],[new(200,0,0),new(300,0,0)],100);
-        var tail=new RouteEdge("prefab:4D:0:1",40,50,lane.Points){LanePaths=[lane]};
-        RouteEdge[] route=[group[1],road,tail];
-        var selected=new LaneRoutePlanner().Build(route);
-        Assert.True(selected.Complete);
-        Assert.Equal(new[]{0,2},selected.Sections.Select(s=>s.SourceVisitIndex));
-        var projected=new ComponentManeuverPlanner().Build(route,[..group,road,tail],selected);
-        Assert.NotEmpty(projected[0]);
-    }
-
-    [Fact]
-    public void AMarkedRingLeavesEarlierRawVisitSelectionsIntact()
-    {
-        var group=Join();var road=new RouteEdge("road",30,40,[new(100,0,0),new(200,0,0)]);
-        var lane=new PrefabLanePath(77,40,50,0,0,0,0,1,1,[0],[new(200,0,0),new(300,0,0)],100);
-        var ringEdge=new RouteEdge("prefab:4D:0:1",40,50,lane.Points){LanePaths=[lane]};
-        RouteEdge[] route=[group[1],road,ringEdge];
-        var selected=new LaneRoutePlanner().Build(route);
-        var range=new RoundaboutRouteRange("ring",2,3,RouteGeometry.Length(group[1])+100,RouteGeometry.Length(group[1])+200,[]);
-        var projected=new ComponentManeuverPlanner().Build(route,[..group,road,ringEdge],selected,
-            excludeVisit:range.ContainsVisit);
-        Assert.NotEmpty(projected[0]);Assert.False(projected.ContainsKey(2));
-        Assert.Same(ringEdge,route[2]);
-    }
-
     [Fact]
     public void ActualPositionAndLaneOnlyChangeProgressNotTheLanePlanOrActions()
     {

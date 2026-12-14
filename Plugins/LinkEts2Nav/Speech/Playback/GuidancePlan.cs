@@ -120,8 +120,6 @@ public sealed class SpeechSequence
     internal SpeechSequence RewordPlaceNames(Func<SpeechUtterance, SpeechUtterance> select)
         => Triggers.Any(trigger => trigger.Content?.PlaceName is not null)
             ? MapTriggers(trigger => trigger.RewordPlaceName(select)) : this;
-    public SpeechSequence FilterTriggers(Func<SpeechTrigger,bool> predicate)
-        =>new(Id,End,Events,Triggers.Where(predicate).ToArray(),Ended);
     public static string EndTriggerId(string id) => "sequence-end:"+id;
 }
 

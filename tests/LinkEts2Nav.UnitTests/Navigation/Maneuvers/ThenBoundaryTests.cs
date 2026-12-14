@@ -134,46 +134,6 @@ public sealed class ThenBoundaryTests
         Assert.Contains(scheduler.Update(timeline,Now,0),result=>result.Sequence.Id==cue.Sequence.Id&&result.Disposition==TriggerDisposition.Ended);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ContinueFinalizesAWaitingPlanFromOnlyNewEvidence(bool nextActionPublished)
-    {
-        var a=Turn("a",ManeuverKind.TurnRight,200,220) with{UseJunctionOrdinal=true};
-        var straight=Turn("straight",ManeuverKind.Straight,130,140) with{StraightExitSides=NavigationSide.Right};
-        var b=Turn("b",ManeuverKind.TurnLeft,340,360);
-        var c=Turn("c",ManeuverKind.TurnRight,410,425);
-        var planner=new NavigationEventPlanner();
-        var scheduler=new SpeechTriggerScheduler();
-        var initial=planner.Build("session",Now,0,[straight,a,b],true,false,false,scheduler,"frame",
-            sdkRouteGeneration:1,confirmedRouteEndAlong:390);
-        var original=Assert.Single(initial.Sequences,sequence=>sequence.Id.StartsWith("a@")&&!sequence.Id.Contains(":through:"));
-        var assist=Assert.Single(initial.Sequences,sequence=>sequence.Id.Contains(":through:"));
-        Assert.Equal(340,initial.NavigationResumeAlong);
-        Assert.DoesNotContain(initial.ActionPlanning,action=>action.EventId.StartsWith("b@"));
-
-        GuidanceSourcePlan Continue(NavigationManeuver[] delta,double end)
-            =>planner.Continue(planner.ConfirmIncrement("session",0,delta,scheduler,"frame",null,1,[],[],end,false),
-                "session",Now,0,true,false,scheduler,"frame",null,null,[],end);
-        var shorter=Continue([],115);
-        Assert.Empty(planner.RebuiltSpeechActionIds);
-        Assert.Same(original,Assert.Single(shorter.Sequences,sequence=>sequence.Id==original.Id));
-        Assert.Same(assist,Assert.Single(shorter.Sequences,sequence=>sequence.Id==assist.Id));
-        var stillWaiting=Continue([b],450);
-        Assert.Equal(340,stillWaiting.NavigationResumeAlong);
-        Assert.DoesNotContain(stillWaiting.Events,item=>item.Id.StartsWith("b@"));
-        // Advancing the boundary alone cannot resurrect a discarded candidate.
-        Assert.DoesNotContain(Continue([],460).Events,item=>item.Id.StartsWith("b@"));
-
-        var ready=nextActionPublished?Continue([b,c],425):Continue([b],460);
-        Assert.Same(original,Assert.Single(ready.Sequences,sequence=>sequence.Id==original.Id));
-        Assert.Same(assist,Assert.Single(ready.Sequences,sequence=>sequence.Id==assist.Id));
-        var execution=Assert.Single(ready.Triggers,trigger=>trigger.EventId.StartsWith("b@")&&trigger.Kind==SpeechTriggerKind.Execution);
-        string single=NavigationPrompts.Execute(b.Kind);
-        Assert.Equal(nextActionPublished?NavigationPrompts.Then(single,c.Kind,70):single,execution.Text);
-        Assert.StartsWith("b@",Assert.Single(planner.RebuiltSpeechActionIds));
-    }
-
     [Fact]
     public void AReadyLaterActionCannotPassAnEarlierIncompletePlan()
     {

@@ -12,9 +12,8 @@ internal sealed record NavigationStructurePlan(IReadOnlyList<RouteEdge> Route,
     internal IReadOnlyList<(int Visit,NavigationManeuver Action)> NativeActions { get; init; }=[];
     internal IReadOnlyList<(int Visit,MissingMapObjects Issue)> Dependencies { get; init; }=[];
     internal int? FirstPendingVisit { get; init; }
-    internal IReadOnlyList<int> RebuiltVisits { get; init; }=[];
     internal IReadOnlyDictionary<int,ConfirmedSilentMerge> SilentMerges { get; init; }=new Dictionary<int,ConfirmedSilentMerge>();
-    internal IReadOnlyList<(int Visit,NavigationUnresolvedSpan Span,bool Ordinary)> VisitUnresolved { get; init; }=[];
+    internal IReadOnlyList<(int Visit,NavigationUnresolvedSpan Span)> VisitUnresolved { get; init; }=[];
     internal IReadOnlyList<RoutePlanningDiagnostic> Failures { get; init; }=[];
     internal MissingMapObjects? DestinationWait { get; init; }
     public IReadOnlyList<RoundaboutRouteRange> RoundaboutRanges {get;init;}=[];
@@ -131,7 +130,7 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null,Action
         int destinationWaitVisit=detector.PlannedRoundabouts.Values.FirstOrDefault(range=>range.EndsInside&&range.AwaitingExit)?.StartVisitIndex
             ??route.Count-1;
         if(ownershipIssue is not null)
-            visitUnresolved.Add((destinationWaitVisit,new(starts[^1],starts[^1]){NeedsMapObjects=true},false));
+            visitUnresolved.Add((destinationWaitVisit,new(starts[^1],starts[^1]){NeedsMapObjects=true}));
         var pendingAction=visitUnresolved.OrderBy(item=>item.Span.StartMeters).FirstOrDefault();
         double limit=pendingAction.Span?.StartMeters??double.PositiveInfinity;
         bool BeforeWait(NavigationManeuver action)=>action.DistanceMeters<limit
@@ -202,7 +201,6 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null,Action
             SpecialRanges=(previous?.SpecialRanges.Where(special=>special.Range.StartVisitIndex<route.Count
                 &&!Rebuilt(special.Range.StartVisitIndex))??[])
                 .Concat(detector.PlannedStations.Values).OrderBy(special=>special.Range.StartVisitIndex).ToArray(),
-            RebuiltVisits=Enumerable.Range(0,pendingAction.Span is null?route.Count:pendingAction.Visit+1).Where(Rebuilt).ToArray(),
             FirstPendingVisit=pendingAction.Span is null?null:pendingAction.Visit,VisitUnresolved=visitUnresolved,
             Failures=failures,DestinationWait=ownershipIssue,
             SilentMerges=(previous?.SilentMerges.Where(item=>item.Key<route.Count&&!Rebuilt(item.Key))??[])

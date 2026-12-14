@@ -28,19 +28,6 @@ public static class RouteGeometry
         return length;
     }
 
-    internal static double? ProjectStation(IReadOnlyList<RouteEdge> references, int visit, Vector3 position)
-    {
-        if ((uint)visit >= (uint)references.Count) return null;
-        double prefix = 0;
-        for (int i = 0; i < visit; i++)
-        {
-            if (references[i].EndNodeUid != references[i + 1].StartNodeUid) return null;
-            prefix += Length(references[i]);
-        }
-
-        return ProjectOnEdge(references[visit], position) is { } point ? prefix + point.Along : null;
-    }
-
     internal static (double Along, int Segment, double Fraction)? ProjectOnEdge(RouteEdge reference, Vector3 position)
     {
         double along = 0;

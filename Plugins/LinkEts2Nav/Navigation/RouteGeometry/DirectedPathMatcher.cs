@@ -102,35 +102,6 @@ public sealed class DirectedPathMatcher
         _minimumDirectionDot = minimumDirectionDot;
     }
 
-    public CameraCandidate Match(Vector3 vehiclePosition, Vector3 vehicleDirection,
-        MonitoredCamera camera, IReadOnlyList<RouteEdge> orderedForwardRoads,
-        bool hasNavigationRoute)
-    {
-        ArgumentNullException.ThrowIfNull(camera);
-        ArgumentNullException.ThrowIfNull(orderedForwardRoads);
-        var directDistance = Vector3.Distance(vehiclePosition, camera.MonitoringPosition);
-        CameraCandidate Unknown(string reason) => new(camera.Id, CameraApproach.Unknown, directDistance) { MatchFailure = reason };
-        if (!Finite(vehiclePosition) || !Finite(camera.MonitoringPosition)
-            || !TryNormalizeHorizontal(vehicleDirection, out var vehicleHeading)
-            || !TryNormalizeHorizontal(camera.TravelDirection, out var cameraHeading))
-            return Unknown("The vehicle or monitoring point has an invalid position or heading");
-
-        var segments = BuildSegments(orderedForwardRoads);
-        if (segments is null)
-            return Unknown("The unavoidable path has disconnected nodes or invalid geometry");
-        var player = Project(vehiclePosition, vehicleHeading, segments);
-        var monitor = Project(camera.MonitoringPosition, cameraHeading, segments);
-        if (player is null) return Unknown("The vehicle projection onto the unavoidable path is ambiguous");
-        if (monitor is null) return Unknown("The monitoring point projection onto the unavoidable path is ambiguous");
-
-        var alongDistance = monitor.Value.AlongDistance - player.Value.AlongDistance;
-        return new CameraCandidate(camera.Id,
-            alongDistance > 0
-                ? hasNavigationRoute ? CameraApproach.RouteAhead : CameraApproach.UnavoidableAhead
-                : CameraApproach.Behind,
-            directDistance, alongDistance);
-    }
-
     /// <summary>Returns an unambiguous forward-oriented arc coordinate on a continuous path.</summary>
     public double? ProjectDistance(Vector3 position, Vector3 direction, IReadOnlyList<RouteEdge> path,int firstVisitIndex=0)
         => MatchVisit(position, direction, path, firstVisitIndex)?.Along;

@@ -11,8 +11,6 @@ public sealed class NavigationEventPlanner(string source = "navigation")
     private Dictionary<string,PreparedPassages> preparedPassages=new(StringComparer.Ordinal);
     private Dictionary<string,JunctionSpeechSite> straightSites=new(StringComparer.Ordinal);
     private Dictionary<string,SpeechSequence> publishedSequences=new(StringComparer.Ordinal);
-    internal IReadOnlyList<string> RebuiltSpeechActionIds { get; private set; }=[];
-    internal IReadOnlyList<string> RebuiltPassageActionIds { get; private set; }=[];
     private sealed record StageInput(NavigationManeuver Wording,double Along,double? End,double? Briefing,bool Strict,bool Active);
     private sealed record PreparedAction(StageInput Input,int Ordinal,SpeechTrigger[] Triggers);
     private sealed record PassageInput(string PhysicalId,double Along,double Briefing,bool Strict,bool Active,
@@ -173,7 +171,6 @@ public sealed class NavigationEventPlanner(string source = "navigation")
             .Select(site=>site.Along).Distinct().Order().ToArray();
         straightSites=nextStraightSites;
         var nextPassages=new Dictionary<string,PreparedPassages>(StringComparer.Ordinal);
-        var rebuiltPassages=new List<string>();
         var auxiliaries=new List<SpeechSequence>();
         var newlyConfirmed=confirmed.Where(visit=>!Locked(visit)).ToHashSet();
         var rebuiltActions=new HashSet<string>(StringComparer.Ordinal);
@@ -244,7 +241,6 @@ public sealed class NavigationEventPlanner(string source = "navigation")
                     var numbered=passageInput.Count is {} at
                         ?JunctionSpeechPlanner.Numbered(state.Id,at,counted,passageInput.Side,active,state.BriefingStrict&&at==briefing,retained):[];
                     passages=new(passageInput,counted.Length==0?0:counted.Length+1,[..current,..numbered]);
-                    rebuiltPassages.Add(state.Id);
                 }
                 nextPassages.Add(state.Id,passages);
                 ordinal=passages.Ordinal;
@@ -267,7 +263,6 @@ public sealed class NavigationEventPlanner(string source = "navigation")
             triggers.AddRange(prepared.Triggers);
         }
         preparedPassages=nextPassages;
-        RebuiltPassageActionIds=rebuiltPassages;
         if(confirmedContinuation&&increment.ResumeAlong is null)
         {
             // Plan the final visible straight stretch now, including its future predecessor end.
@@ -341,7 +336,6 @@ public sealed class NavigationEventPlanner(string source = "navigation")
         }
         replacedSequences.ExceptWith(retained.Keys);
         publishedSequences=nextSequences.ToDictionary(sequence=>sequence.Id,StringComparer.Ordinal);
-        RebuiltSpeechActionIds=rebuiltActions.ToArray();
         if(!continuing)publishedActions.Clear();
         foreach(var visit in confirmed.Where(visit=>finalizedEvents.Contains(visit.Id)))
             publishedActions.TryAdd(visit.Id,DescribePlanning(visit));

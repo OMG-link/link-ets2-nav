@@ -15,14 +15,13 @@ public sealed class RoadPathSource:IDisposable
     private sealed record ConfirmedPassage(int Index,RouteEdge? Edge,IReadOnlyList<PrefabLanePath> Reachable,Road? Road);
     private sealed record RouteChunks(GameMap Window,IReadOnlyList<RouteComponent> Chunks,
         IReadOnlyList<MapQueryIssue> Issues,IReadOnlyList<string> Diagnostics,int Start,int BlockedAt,
-        IReadOnlyList<ConfirmedPassage> Passages,IReadOnlyList<int> Checked);
+        IReadOnlyList<ConfirmedPassage> Passages);
     private IReadOnlyList<ConfirmedPassage> confirmedPassages=[];
-    internal IReadOnlyList<int> CheckedSdkPassages { get; private set; }=[];
     private RoadPathSource? previousWindow;
     private MapRetryContext? windowContext;
     internal void InheritRoute(RoadPathSource? previous)=>previousWindow=previous?.cachedNodes is not null?previous:null;
     private RouteChunks CaptureRouteChunks(IReadOnlyList<string> diagnostics)=>new(sourceMap,cachedChunks,mapIssues.ToArray(),
-        diagnostics,cachedStart,blockedAt,confirmedPassages,CheckedSdkPassages);
+        diagnostics,cachedStart,blockedAt,confirmedPassages);
     private readonly IMapRetryScheduler? retries;
     private readonly FerryJourneyIndex? ferries;
     private readonly bool confirmInOrder;
@@ -41,12 +40,9 @@ public sealed class RoadPathSource:IDisposable
     private readonly Road[] roads;
     private readonly Func<Road,bool,bool?>? playerAccess;
     private readonly Func<Road,double?>? roadHalfWidth;
-    internal Func<Road,bool,IReadOnlyList<bool?>?>? RoadLaneAccess { private get; init; }
-    private AnchoredRoadLanes? anchoredLanes;
     private readonly Dictionary<(ulong, ulong), RouteEdge> junctionLinks = new();
     private readonly DirectedPathMatcher matcher = new();
     private readonly IReadOnlyList<RouteEdge> prefabGeometry;
-    private PrefabLanePositionIndex? prefabPositions;
     private readonly Action<string>? diagnosticLog;
     private readonly Func<ulong,MapQueryIssue>? missingConnection;
     private readonly Action<MapQueryIssue>? reportMapIssue;
@@ -106,7 +102,6 @@ public sealed class RoadPathSource:IDisposable
         windowContext=new(window,0);
         if(window.Data is {} dataset)
         {
-            RoadLaneAccess = dataset.TrafficDefinitions.RoadLanePlayerAccess;
             RoadNavigation = dataset.RoadNavigationForWindow;
             validateMissingPrefabPassage=(entry,exit)=>dataset.ValidateMissingPrefabPassage(window.Map,window.Companies,entry,exit);
         }
@@ -155,35 +150,15 @@ public sealed class RoadPathSource:IDisposable
         if (!links.TryAdd(key, road)) ambiguous.Add(key);
     }
 
-    /// <summary>Finds one live SDK route component and the player's coordinate on its published geometry.</summary>
-    public (RouteComponent Path, double? AlongMeters) MatchRoutePosition(
-        Vector3 position, Vector3 heading, RouteSnapshot route, int currentNodeIndex = 0)
-    {
-        var (path, along, _) = MatchRouteVisit(position, heading, route, currentNodeIndex);
-        return (path, along);
-    }
-
-    internal (RouteComponent Path, double? AlongMeters, int? Visit) MatchRouteVisit(
-        Vector3 position, Vector3 heading, RouteSnapshot route, int currentNodeIndex = 0)
-    {
-        var (path, visit) = FindRouteVisit(position, heading, route, currentNodeIndex, requirePhysicalOwnership: true);
-        return (path, visit is int found ? RouteGeometry.ProjectStation(path, found, position) : null, visit);
-    }
-
     /// <summary>Locates a visit on the stable navigation route from its current position pointer for reference-line projection.</summary>
     internal (RouteComponent Path, int? Visit) LocateRouteVisit(
         Vector3 position, Vector3 heading, RouteSnapshot route, int currentNodeIndex)
-        => FindRouteVisit(position, heading, route, currentNodeIndex, requirePhysicalOwnership: false);
-
-    private (RouteComponent Path, int? Visit) FindRouteVisit(
-        Vector3 position, Vector3 heading, RouteSnapshot route, int currentNodeIndex, bool requirePhysicalOwnership)
     {
         (RouteComponent Path, int? Visit) result = (RouteComponent.Empty, null);
         foreach (var chunk in GetRouteComponents(route,currentNodeIndex))
         {
             int firstVisit = FirstLiveVisit(chunk, currentNodeIndex);
-            if (requirePhysicalOwnership && !IsPositionOnPath(position, chunk, heading, firstVisit) ||
-                matcher.LocateVisit(position, heading, chunk, firstVisit) is not { } visit)
+            if (matcher.LocateVisit(position, heading, chunk, firstVisit) is not { } visit)
                 continue;
             if (result.Visit.HasValue) return (RouteComponent.Empty, null);
             result = (chunk, visit);
@@ -267,7 +242,6 @@ public sealed class RoadPathSource:IDisposable
         RouteStructureBuildCount++;
         cachedChunks=result.Chunks;
         confirmedPassages=result.Passages;
-        CheckedSdkPassages=result.Checked;
         foreach(var issue in result.Issues)RecordMapIssue(issue);
         foreach(var message in result.Diagnostics)diagnosticLog?.Invoke(message);
         return cachedChunks;
@@ -314,7 +288,6 @@ public sealed class RoadPathSource:IDisposable
         bool startChunk = true;
         IReadOnlyList<PrefabLanePath> reachableLanes=[];
         var passages=new List<ConfirmedPassage>();
-        var checkedPassages=new List<int>();
         if(previous is not null)cachedStart=previous.Start;
         var reusable=previous?.Passages.ToDictionary(passage=>passage.Index);
         var transportVisits=(ferries?.OnRoute(route)??[]).SelectMany(leg=>
@@ -367,7 +340,6 @@ public sealed class RoadPathSource:IDisposable
                 foreach(var issue in previous.Issues)RecordMapIssue(issue);
                 break;
             }
-            checkedPassages.Add(sdkStart);
             MapQueryIssue? laneIssue=null;
             bool proved = directed is not null && (!confirmInOrder || ConfirmLanes(directed,out laneIssue));
             if (!proved)
@@ -402,7 +374,6 @@ public sealed class RoadPathSource:IDisposable
             passages.Add(new(sdkStart,directed,reachableLanes,nativeRoad));
         }
         confirmedPassages=passages.ToArray();
-        CheckedSdkPassages=checkedPassages.ToArray();
         cachedChunks=Array.AsReadOnly(chunks.Select(chunk=>previous?.Chunks.FirstOrDefault(old=>old.Count==chunk.Roads.Count
             &&old.SourceNodeRanges.SequenceEqual(chunk.Ranges)&&old.Zip(chunk.Roads).All(pair=>ReferenceEquals(pair.First,pair.Second)))
             ??new RouteComponent(chunk.Roads,chunk.Ranges,route.Nodes.Count)).ToArray());
@@ -439,7 +410,7 @@ public sealed class RoadPathSource:IDisposable
                 if(!ReferenceEquals(prior[0].LaneSeams,seams))
                     prior=prior.Select(lane=>lane with{LaneSeams=seams}).ToArray();
             }
-            reachableLanes=edge.LanePaths.Where(to=>prior.Any(from=>LaneRouteConnections.Between(from,to,adjacent:true).Possible)).ToArray();
+            reachableLanes=edge.LanePaths.Where(to=>prior.Any(from=>LaneRouteConnections.Between(from,to).Possible)).ToArray();
             if(reachableLanes.Count>0)return true;
             issue=new MapQueryFailure(MapQueryFailureKind.UnresolvedReference,
                 $"No continuous native lane reaches SDK passage {edge.StartNodeUid:X16}/{edge.EndNodeUid:X16}.")
@@ -520,108 +491,6 @@ public sealed class RoadPathSource:IDisposable
     }
 
     public int FirstLiveVisit(RouteComponent component, int currentNodeIndex) => component.FirstLiveVisit(currentNodeIndex);
-
-    /// <summary>Uses all nearby roads so a parallel non-route road cannot borrow route geometry.</summary>
-    public bool IsPositionOnPath(Vector3 position, IReadOnlyList<RouteEdge> path)
-        => IsPositionOnPath(position, path, null, 0);
-
-    private bool IsPositionOnPath(Vector3 position, IReadOnlyList<RouteEdge> path, Vector3? heading, int firstVisit)
-    {
-        if (firstVisit >= path.Count || !float.IsFinite(position.X) || !float.IsFinite(position.Y) || !float.IsFinite(position.Z))
-            return false;
-        var nearby = RoadCandidates(position).OrderBy(candidate => candidate.Score).ToArray();
-        // A nearby clamped road endpoint is not ownership evidence inside a prefab.
-        // Apply the same finite-path projection rule used when selecting the current road.
-        var candidates = nearby.Where(p => HasProjection(position, p.Sample))
-            .Take(3).ToArray();
-        var live = path.Skip(firstVisit);
-        if (candidates.Length == 0)
-        {
-            if (live.Where(p => p.Id.StartsWith("prefab:", StringComparison.Ordinal)
-                    && (heading is null || p.LanePaths.Count == 0))
-                .Any(p => HasProjection(position, p))) return true;
-        }
-        if (OwnsOrdinaryRoad()) return true;
-        if (heading is not {} direction || !live.Any(edge => edge.LanePaths.Count > 0)) return false;
-
-        prefabPositions ??= PrefabLanePositionIndex.For(prefabGeometry);
-        var lanes = prefabPositions.Errors(position, direction, path, firstVisit, matcher);
-        // Require separate physical evidence when a permitted parallel lane also fits.
-        // The existing three-metre road-reference ambiguity band remains the fallback for
-        // roads without a measured width. Native curves sharing an actual lane count once.
-        if (!double.IsFinite(lanes.OnRoute) || lanes.OffRoute <= lanes.OnRoute + PrefabLanePositionIndex.LaneSeparation) return false;
-        foreach (var (road, sample, _) in nearby)
-        {
-            var width = sample.ReferenceHalfWidthMeters;
-            double footprint = width is > 0 && double.IsFinite(width.Value) ? width.Value : 3;
-            bool Competes(bool forward)
-            {
-                var travel = forward ? direction : -direction;
-                if (!CanUse(road, forward) || matcher.ProjectionError(position, travel, sample.Points, width) is not {} error)
-                    return false;
-                if (error <= lanes.OnRoute + PrefabLanePositionIndex.LaneSeparation) return true;
-                if (RoadLaneAccess is not null && error <= lanes.OnRoute + 2 * footprint)
-                {
-                    anchoredLanes ??= new(incidentRoads, prefabPositions, RoadLaneAccess);
-                    if (anchoredLanes.Locate(road, forward, sample.Points.Count - 1) is {} lane
-                        && matcher.ProjectionError(position, travel, lane.Midline) is {} centerError)
-                    {
-                        double nearest = centerError - lane.OffsetUncertainty;
-                        if (lane.StableCenter)
-                        {
-                            double margin = lanes.OnRoute <= PrefabLanePositionIndex.LaneSeparation
-                                ? PrefabLanePositionIndex.CoordinateResolution(position) + lanes.SamplingError
-                                : PrefabLanePositionIndex.LaneSeparation;
-                            return nearest <= lanes.OnRoute + margin;
-                        }
-                        // Differing anchors bound the possible offsets. Use that bound only when
-                        // even the nearest lane lies beyond the reference relative to the player.
-                        if (nearest > error + PrefabLanePositionIndex.LaneSeparation)
-                            return nearest <= lanes.OnRoute + PrefabLanePositionIndex.LaneSeparation;
-                    }
-                }
-                return error <= lanes.OnRoute + footprint;
-            }
-            if (Competes(true) || Competes(false)) return false;
-        }
-        return true;
-
-        bool OwnsOrdinaryRoad()
-        {
-            bool endpointsOnly = candidates.Length == 0;
-            if (endpointsOnly)
-            {
-                // The outside wedge at a simple two-road bend may have only endpoint projections.
-                candidates = nearby.Take(3).ToArray();
-                if (candidates.Length < 2) return false;
-            }
-            if (endpointsOnly || candidates.Length > 1 && candidates[1].Score - candidates[0].Score < 3)
-            {
-                if (candidates.Length > 2 && candidates[2].Score - candidates[0].Score < 3
-                    || !TryContinuousJoin(position, candidates[0].Road, candidates[1].Road, out var join))
-                    return false;
-                var first = candidates[0].Road.Uid.ToString("X16");
-                var second = candidates[1].Road.Uid.ToString("X16");
-                return live.Zip(live.Skip(1)).Any(pair =>
-                    pair.First.EndNodeUid == join && pair.Second.StartNodeUid == join
-                    && (pair.First.Id == first && pair.Second.Id == second
-                        || pair.First.Id == second && pair.Second.Id == first));
-            }
-            var selectedId = candidates[0].Road.Uid.ToString("X16");
-            return live.Any(road => StringComparer.Ordinal.Equals(road.Id, selectedId)
-                && (heading is not {} travel || matcher.ProjectionError(position, travel, road.Points, road.ReferenceHalfWidthMeters).HasValue));
-        }
-    }
-
-    private bool HasProjection(Vector3 position, RouteEdge road)
-    {
-        var points = SampledGeometry.Expand(road.Points);
-        var sampled = road with { Points = points };
-        if (RouteGeometry.ProjectOnEdge(sampled, position) is not { } nearest) return false;
-        var tangent = points[nearest.Segment + 1] - points[nearest.Segment];
-        return matcher.ProjectDistance(position, tangent, [sampled]).HasValue
-            || matcher.ProjectDistance(position, -tangent, [sampled]).HasValue;
-    }
 
     internal IReadOnlyList<RouteEdge> FindLocalPassages(Vector3 position, Vector3 heading)
     {

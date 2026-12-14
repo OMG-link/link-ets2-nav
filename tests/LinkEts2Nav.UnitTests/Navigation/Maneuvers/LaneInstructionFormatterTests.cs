@@ -10,20 +10,6 @@ namespace LinkEts2Nav.UnitTests;
 public sealed class LaneInstructionFormatterTests
 {
     [Theory]
-    [InlineData(2,new[]{0},"走左侧车道")]
-    [InlineData(2,new[]{1},"走右侧车道")]
-    [InlineData(4,new[]{0},"走最左侧车道")]
-    [InlineData(4,new[]{3},"走最右侧车道")]
-    [InlineData(4,new[]{0,1},"走左侧两车道")]
-    [InlineData(4,new[]{2,3},"走右侧两车道")]
-    [InlineData(5,new[]{0,1,2},"走左侧三车道")]
-    [InlineData(5,new[]{1,3},"走右侧第二、第四车道")]
-    public void StructuredSelectionsHaveOneSharedGrammar(int total,int[] selected,string expected)
-    {
-        Assert.Equal(expected,LaneInstructionFormatter.Selection(total,selected));
-        Assert.Equal(expected,RoadForkRules.LaneSelectionText(total,selected));
-    }
-    [Theory]
     [InlineData(2,NavigationSide.Left,1,"走左侧车道")]
     [InlineData(3,NavigationSide.Left,1,"走最左侧车道")]
     [InlineData(3,NavigationSide.Right,2,"走右侧两车道")]
@@ -60,7 +46,7 @@ public sealed class LaneInstructionFormatterTests
         left=Native(left);center=Native(center);right=Native(right);
         var edge=new RouteEdge("prefab:000000000000002A:0:1",10,20,main){LanePaths=[left,center,right]};
         var road=new RouteEdge("road",5,10,Enumerable.Range(0,651).Select(i=>new Vector3(0,0,695-i)).ToArray());
-        RouteEdge[] route=[road,edge];var lanes=new LaneNavigationPlan([new(edge.Id,left,1)],[],true,null);
+        RouteEdge[] route=[road,edge];var lanes=new LaneNavigationPlan([new(edge.Id,left,1)]);
         var paths=new RoadPathSource(new TruckLib.ScsMap.Map(),[edge],native:new NativeLaneGraph(route));
         var map=new NearbyMapSnapshot(new TruckLib.ScsMap.Map(),[],[],[]){PrefabPaths=[edge]};
         var result=new NavigationStructurePlanner().Build(route,new([],"fixture",RouteAvailability.None,DateTimeOffset.UtcNow),map,paths,lanes,Enumerable.Range(0,route.Length).ToArray());

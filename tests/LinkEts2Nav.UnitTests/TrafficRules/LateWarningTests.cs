@@ -27,10 +27,10 @@ public sealed class LateWarningTests : IDisposable
         PcmAudio.Write(path, [1, 0, 2, 0]);
         File.WriteAllText(Path.Combine(root, "manifest.json"), JsonSerializer.Serialize(
             new PackManifest(1, "model", "voice", [new(text, name, SpeechPack.Hash(File.ReadAllBytes(path)))])));
-        var preloaded = PreGeneratedSpeech.Load(root);
+        var preloaded = SpeechPackResources.ValidateSource(root, TestContext.Current.CancellationToken).Fixed;
         var synth = new Synth();
         var played = new List<string>();
-        await using var announcer = new PlannedSpeechAnnouncer(synth, played.Add, preGenerated: preloaded);
+        await using var announcer = new PlannedSpeechAnnouncer(synth, preGenerated: preloaded);
         var engine = new CameraWarningEngine();
         var now = DateTimeOffset.UtcNow;
         WarningSnapshot Snapshot(CameraApproach approach) => new("session", false, true, now,
@@ -38,7 +38,7 @@ public sealed class LateWarningTests : IDisposable
         Assert.Empty(engine.Update(Snapshot(CameraApproach.Unknown), now));
         var warning = Assert.Single(engine.Update(Snapshot(CameraApproach.UnavoidableAhead), now));
         Assert.Equal(200, warning.StageDistanceMeters);
-        Assert.True(announcer.PreparationCache.TryAnnounce(PlannedSpeechAnnouncer.Text(warning.StageDistanceMeters,warning.DistanceMeters,warning.FirstConfirmedInside200Meters,warning.SpeedLimitKph,warning.Kind)));
+        Assert.True(SpeechTestPlayback.TryStart(announcer.PreparationCache, PlannedSpeechAnnouncer.Text(warning.StageDistanceMeters,warning.DistanceMeters,warning.FirstConfirmedInside200Meters,warning.SpeedLimitKph,warning.Kind), played.Add));
         Assert.Equal(path, Assert.Single(played));
         Assert.Equal(0, synth.Calls);
         Assert.Empty(engine.Update(Snapshot(CameraApproach.UnavoidableAhead), now));
@@ -52,7 +52,7 @@ public sealed class LateWarningTests : IDisposable
         File.WriteAllText(Path.Combine(root, name), new string('x', 44));
         File.WriteAllText(Path.Combine(root, "manifest.json"), JsonSerializer.Serialize(
             new PackManifest(1, "model", "voice", [new(text, name, "invalid")])));
-        Assert.Throws<InvalidDataException>(()=>PreGeneratedSpeech.Load(root));
+        Assert.Throws<InvalidDataException>(()=>SpeechPackResources.ValidateSource(root, TestContext.Current.CancellationToken).Fixed);
     }
 
     [Fact]

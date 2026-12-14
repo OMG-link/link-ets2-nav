@@ -52,7 +52,7 @@ public sealed class BorderStationRouteTests
         var ready=new NearbyMapSnapshot(new(),[],[],[]){PrefabPaths=[..completed],BorderStations=new HashSet<ulong>{12,14,16}};
         var waiting=ready with{PrefabPaths=[before,first,gap,second,otherGap],MissingConnection=_=>issue};
         using var partialPaths=new RoadPathSource(waiting,confirmInOrder:true);
-        var prefix=Assert.Single(partialPaths.GetRouteComponents(sdk));
+        var prefix=Assert.Single(partialPaths.GetRouteComponents(sdk, 0));
         var planner=new NavigationStructurePlanner();
         var partial=planner.Build(prefix,sdk,waiting,partialPaths,null,prefix.SourceNodeIndices);
         Assert.Equal(1,partial.FirstPendingVisit);

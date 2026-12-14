@@ -61,7 +61,7 @@ public sealed class AccelerationLaneApproachTests
             new(route[1].EndNodeUid,800,40),new(route[2].EndNodeUid,0,0)],now);
         var data=new GameDataSnapshot(new(10,0,-4,.75,15,1000,true,false,1,now),sdk,RouteAvailability.Available,"native",true)
             {NavigationRoute=NavigationRouteState.Empty.Accept(sdk)};
-        var actual=new NavigationRuntime().Process(data,scene,now);
+        var actual=new NavigationRuntime().ProcessFrame(data,scene,now).Navigation!;
         Assert.Contains(actual.Upcoming,a=>a.Id==expected.Id&&a.Kind==expected.Kind);
         Assert.DoesNotContain(actual.Upcoming,a=>a.Id.StartsWith("auxiliary-merge:"));
     }

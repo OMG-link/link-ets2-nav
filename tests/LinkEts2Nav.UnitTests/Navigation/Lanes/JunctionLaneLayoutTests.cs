@@ -128,7 +128,7 @@ public partial class JunctionLaneLayoutTests
             { Junction = new(2, 2, 1), JunctionLanes = layout, NativeEntryTangent = Vector3.Zero };
         string? required = layout.Instruction(12);
         Assert.NotNull(JunctionLaneAudit.ActionFailure(required, null));
-        var action = Assert.IsType<NavigationManeuver>(new NavigationManeuverDetector().FindNext([passage], 0, [passage]));
+        var action = Assert.IsType<NavigationManeuver>(new NavigationManeuverDetector().FindSequence([passage], 0, [passage]).FirstOrDefault());
         Assert.Equal(ManeuverKind.ChooseLanes, action.Kind);
         Assert.Equal("请走右侧车道", action.JunctionLaneInstruction);
         Assert.False(action.IsMainRoadContinuation);
@@ -264,7 +264,7 @@ public partial class JunctionLaneLayoutTests
         using var source = new RoadPathSource(new(), [passage], reportMapIssue: issues.Add);
         Assert.Empty(issues);
         var route = RouteSnapshot.Parse([new(11, 25, 5), new(12, 0, 0)], DateTimeOffset.UnixEpoch);
-        var component = Assert.Single(source.GetRouteComponents(route));
+        var component = Assert.Single(source.GetRouteComponents(route, 0));
         Assert.Equal([key], Assert.IsType<MissingMapObjects>(Assert.Single(issues)).Keys);
         Assert.Empty(new NavigationManeuverDetector().FindSequence(component, 0, source.GetNavigationGraph(), out var confirmed));
         Assert.Equal(25, confirmed);

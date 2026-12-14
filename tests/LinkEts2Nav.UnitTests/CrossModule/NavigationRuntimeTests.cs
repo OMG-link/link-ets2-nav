@@ -53,7 +53,7 @@ public sealed partial class NavigationRuntimeTests
         var runtime=new NavigationRuntime(guidance:guidance);
         foreach(float z in new[]{0f,300f,600f})
         {
-            var data=Data(scene.Route,z);runtime.Process(data,nearby,Now);guidance.Tick(data,Now);
+            var data=Data(scene.Route,z);runtime.ProcessFrame(data,nearby,Now);guidance.Tick(data,Now);
         }
         Assert.Equal(new[]{"五百米后，进入窄路，请减速观察","两百米后，进入窄路，请减速观察"},
             queued.Where(q=>q.Source==NarrowRoadEventBuilder.Kind).Select(q=>q.Text));
@@ -74,7 +74,7 @@ public sealed partial class NavigationRuntimeTests
         await using var playback=new GuidancePlaybackManager(null,new CallbackPlayer(_=>{}),()=>null);
         var coordinator=new GuidanceCoordinator(playback:playback);var queued=new List<QueuedGuidanceSpeech>();coordinator.Queued+=queued.Add;
         var runtime=new NavigationRuntime(guidance:coordinator);
-        void Step(float z){var data=Data(route,z);runtime.Process(data,scene,Now);coordinator.Tick(data,Now);}
+        void Step(float z){var data=Data(route,z);runtime.ProcessFrame(data,scene,Now);coordinator.Tick(data,Now);}
         Step(0);Assert.DoesNotContain(queued,q=>q.Source==CityEntryEventBuilder.Kind);
         Step(100);Assert.Equal("五百米后，进入城区，请注意减速慢行",Assert.Single(queued,q=>q.Source==CityEntryEventBuilder.Kind).Text);
         Step(400);Assert.Equal("两百米后，进入城区，请注意减速慢行",queued.Last(q=>q.Source==CityEntryEventBuilder.Kind).Text);
@@ -91,13 +91,13 @@ public sealed partial class NavigationRuntimeTests
         var scene=Scene();var guidance=new GuidanceCoordinator();var queued=new List<QueuedGuidanceSpeech>();guidance.Queued+=queued.Add;
         var runtime=new NavigationRuntime(guidance:guidance);
         var first=Data(scene.Route,500);
-        runtime.Process(first,scene.Map,Now);
+        runtime.ProcessFrame(first,scene.Map,Now);
         Assert.Empty(queued);
         Assert.NotEmpty(guidance.Timeline.Sources.Single(p=>p.Source=="navigation").Events);
         guidance.Tick(first,Now);Assert.Single(queued);
-        var hundred=Data(scene.Route,600);runtime.Process(hundred,scene.Map,Now);guidance.Tick(hundred,Now);
+        var hundred=Data(scene.Route,600);runtime.ProcessFrame(hundred,scene.Map,Now);guidance.Tick(hundred,Now);
         Assert.Single(queued); // 72 km/h suppresses the hundred-metre point.
-        var execute=Data(scene.Route,680);runtime.Process(execute,scene.Map,Now);guidance.Tick(execute,Now);
+        var execute=Data(scene.Route,680);runtime.ProcessFrame(execute,scene.Map,Now);guidance.Tick(execute,Now);
         Assert.Equal(2,queued.Count);Assert.Equal(0,queued[^1].Priority);
     }
 
@@ -130,7 +130,7 @@ public sealed partial class NavigationRuntimeTests
         var route = RouteSnapshot.Parse([new(approach.Node.Uid, distance+2100, 100),
             new(entry, 2100, 90), new(exit, 2000, 80), new(after.ForwardNode.Uid, 0, 0)], Now);
         var lines = new List<string>(); var runtime = new NavigationRuntime(log: lines.Add);
-        var first = runtime.Process(Data(route, 0), nearby, Now);
+        var first = runtime.ProcessFrame(Data(route, 0), nearby, Now).Navigation!;
         Assert.Null(first.LastSpoken);
         Assert.DoesNotContain(first.Upcoming,action=>action.Kind==ManeuverKind.Destination);
         Assert.Equal(distance, first.ConfirmedAheadMeters!.Value, 1);
@@ -140,7 +140,7 @@ public sealed partial class NavigationRuntimeTests
         Assert.Contains(merge?"Merge scores are tied.":"Multi-port component lacks native lane geometry",failure);
         if(merge)
             Assert.Contains(lines,line=>line.StartsWith("Unresolved road fork: ABC")&&line.EndsWith("Merge scores are tied."));
-        runtime.Process(Data(route, 1), nearby, Now);
+        runtime.ProcessFrame(Data(route, 1), nearby, Now);
         Assert.DoesNotContain(lines,l=>l.StartsWith("Navigation instruction: "));
         Assert.Single(lines,l=>l.StartsWith("Route connection resolution failed"));
     }
@@ -155,7 +155,7 @@ public sealed partial class NavigationRuntimeTests
         var area=new FreeNavigationArea("later-yard",[new(20,0,650),new(40,0,650),new(40,0,690),new(20,0,690)],
             [remaining.Nodes[0].Uid]);
         var data=Data(remaining,670);data=data with{Vehicle=data.Vehicle! with{X=30},NavigationRoute=stable};
-        var result=new NavigationRuntime().Process(data,scene.Map with{FreeNavigationAreas=[area]},Now);
+        var result=new NavigationRuntime().ProcessFrame(data,scene.Map with{FreeNavigationAreas=[area]},Now).Navigation!;
         Assert.NotNull(result.Next);Assert.Equal(ManeuverKind.TurnRight,result.Next.Kind);
         Assert.Equal(Math.Sqrt(30*30+30*30),result.Next.DistanceMeters,3);
         Assert.Same(scene.Route,stable.FullRoute);Assert.Equal(1,stable.CurrentNodeIndex);
@@ -177,7 +177,7 @@ public sealed partial class NavigationRuntimeTests
         var data=Data(route,670);
         data=data with{Vehicle=data.Vehicle! with{X=inArea ? 0 : 30,HeadingTurns=towardExit ? .5 : 0}};
         int calls=0;var runtime=ObserveDiagnostics(()=>calls++);
-        var first=runtime.Process(data,nearby,Now);
+        var first=runtime.ProcessFrame(data,nearby,Now).Navigation!;
         if(expected)
         {
             Assert.NotNull(first.Next);Assert.Equal(30,first.Next.DistanceMeters,1);
@@ -187,8 +187,8 @@ public sealed partial class NavigationRuntimeTests
             double prefixWorldLength=prefix.Sum(e=>e.Points.Zip(e.Points.Skip(1)).Sum(p=>(double)Vector3.Distance(p.First,p.Second)));
             Assert.Equal(prefixWorldLength+30,Assert.Single(first.Upcoming,m=>m.Kind==ManeuverKind.Destination).DistanceMeters,1);
             var near=data with{Vehicle=data.Vehicle! with{Z=680}};
-            Assert.Equal("右转",runtime.Process(near,nearby,Now).LastSpoken);Assert.Equal(1,calls);
-            runtime.Process(near,nearby,Now);Assert.Equal(1,calls);
+            Assert.Equal("右转",runtime.ProcessFrame(near,nearby,Now).Navigation!.LastSpoken);Assert.Equal(1,calls);
+            runtime.ProcessFrame(near,nearby,Now);Assert.Equal(1,calls);
         }
         else Assert.Null(first.Next);
     }
@@ -217,7 +217,7 @@ public sealed partial class NavigationRuntimeTests
         var runtime=new NavigationRuntime(guidance:guidance);
         NavigationDiagnostic Step(float z)
         {
-            var data=Data(route,z);var result=runtime.Process(data,nearby,Now);guidance.Tick(data,Now);return result;
+            var data=Data(route,z);var result=runtime.ProcessFrame(data,nearby,Now).Navigation!;guidance.Tick(data,Now);return result;
         }
         var first=Step(startInside?710:100);
         Assert.Equal(ManeuverKind.TurnRight,first.Next!.Kind);
@@ -250,14 +250,14 @@ public sealed partial class NavigationRuntimeTests
         nodes.Add(new(nextExit.Node.Uid,400,20));nodes.Add(new(nextExit.ForwardNode.Uid,0,0));
         var route=RouteSnapshot.Parse(nodes,Now);
         int calls=0;var runtime=ObserveDiagnostics(()=>calls++);
-        runtime.Process(Data(route,680),nearby,Now);
+        runtime.ProcessFrame(Data(route,680),nearby,Now);
         Assert.Equal(1,calls);
         var inside=Data(route,725);inside=inside with{Vehicle=inside.Vehicle! with{X=-10,HeadingTurns=.25}};
-        var crossing=runtime.Process(inside,nearby,Now);
+        var crossing=runtime.ProcessFrame(inside,nearby,Now).Navigation!;
         Assert.True(crossing.DeferredUntilJunctionExit);
         Assert.Equal(1,calls);
         var outside=inside with{Vehicle=inside.Vehicle! with{X=-50,Z=730}};
-        var completed=runtime.Process(outside,nearby,Now);
+        var completed=runtime.ProcessFrame(outside,nearby,Now).Navigation!;
         Assert.False(completed.DeferredUntilJunctionExit);
         Assert.Equal(2,calls);
     }
@@ -273,13 +273,13 @@ public sealed partial class NavigationRuntimeTests
         var nearby = new NearbyMapSnapshot(map,[],[],[]);
         int calls = 0;
         var runtime = ObserveDiagnostics(()=>calls++);
-        var first = runtime.Process(Data(route,100),nearby,Now);
+        var first = runtime.ProcessFrame(Data(route,100),nearby,Now).Navigation!;
         Assert.Equal(NavigationPrompts.Continue(),first.LastSpoken);
         Assert.Null(first.Next);
         Assert.InRange(first.ConfirmedAheadMeters!.Value,3899,3901);
-        runtime.Process(Data(route,200),nearby,Now);
-        runtime.Process(Data(route,200,paused:true),nearby,Now);
-        runtime.Process(Data(route,300),nearby,Now);
+        runtime.ProcessFrame(Data(route,200),nearby,Now);
+        runtime.ProcessFrame(Data(route,200,paused:true),nearby,Now);
+        runtime.ProcessFrame(Data(route,300),nearby,Now);
         Assert.Equal(1,calls);
     }
 
@@ -299,7 +299,7 @@ public sealed partial class NavigationRuntimeTests
         // pair of already loaded disconnected roads (which is invalid input).
         var nearby=new NearbyMapSnapshot(map,[],[],[])
         {MissingConnection=_=>new MissingMapObjects([new(MapObjectKind.Item,999)],"fixture missing junction sector")};
-        var result = runtime.Process(Data(route,100),nearby,Now);
+        var result = runtime.ProcessFrame(Data(route,100),nearby,Now).Navigation!;
         Assert.Equal(NavigationPrompts.Continue(),result.LastSpoken);
         Assert.Equal(300,result.ConfirmedAheadMeters!.Value,1);
         Assert.Equal(1,calls);
@@ -312,12 +312,12 @@ public sealed partial class NavigationRuntimeTests
     {
         var scene = Scene();
         var synth=new FailedSynth();
-        var queue = new SpeechPreparationCache(synth, _ => {});
+        var queue = new SpeechPreparationCache(synth);
         int beeps = 0;
         var playback=new GuidancePlaybackManager(queue,new CallbackPlayer(_=>beeps++),()=>"beep.wav");
         var guidance=new GuidanceCoordinator(queue,playback);
         var runtime = new NavigationRuntime(queue,guidance:guidance);
-        void Step(float z){var data=Data(scene.Route,z,speed:10);guidance.Observe(data,Now);runtime.Process(data,scene.Map,Now);guidance.Tick(data,Now);}
+        void Step(float z){var data=Data(scene.Route,z,speed:10);guidance.Observe(data,Now);runtime.ProcessFrame(data,scene.Map,Now);guidance.Tick(data,Now);}
         try
         {
             Step(621);
@@ -356,7 +356,7 @@ public sealed partial class NavigationRuntimeTests
         string startFile = Path.GetTempFileName();
         try
         {
-            await using var queue = new SpeechPreparationCache(synth, played.Add,
+            await using var queue = new SpeechPreparationCache(synth,
                 preGenerated:new Dictionary<string,string>
                 {
                     {NavigationJourneyPrompts.Format(NavigationJourneyNoticeKind.Start,1000,60),startFile},
@@ -370,7 +370,7 @@ public sealed partial class NavigationRuntimeTests
                 {if(path==startFile)return;if(path=="beep.wav")beeps++;else played.Add(path);completed.TrySetResult();}),()=>"beep.wav");
             var guidance=new GuidanceCoordinator(queue,playback);
             var runtime = new NavigationRuntime(queue,guidance:guidance);
-            void Step(float z){var data=Data(scene.Route,z,speed:10);guidance.Observe(data,Now);runtime.Process(data,scene.Map,Now);guidance.Tick(data,Now);}
+            void Step(float z){var data=Data(scene.Route,z,speed:10);guidance.Observe(data,Now);runtime.ProcessFrame(data,scene.Map,Now);guidance.Tick(data,Now);}
             Step(621);
             string text = await synth.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
             Assert.Contains("右转", text);
@@ -393,12 +393,12 @@ public sealed partial class NavigationRuntimeTests
     [InlineData(false)]
     public async Task StandaloneAnalysisReportsReadySpeechOnceWithoutPlayingIt(bool initiallyReady)
     {
-        var scene=Scene();string file=Path.GetTempFileName();int directPlayback=0;
+        var scene=Scene();string file=Path.GetTempFileName();var usage=new SpeechUsageCollector();
         try
         {
             const string text="五十米后，右转";
             var synth = new DelayedSynth();
-            await using var queue=new SpeechPreparationCache(synth,_=>directPlayback++,
+            await using var queue=new SpeechPreparationCache(synth,usage:usage,
                 preGenerated:initiallyReady ? new Dictionary<string,string>{{text,file}} : null);
             var runtime=new NavigationRuntime(queue);
             var data = Data(scene.Route,621,speed:10);
@@ -411,7 +411,7 @@ public sealed partial class NavigationRuntimeTests
                 {
                     if (queue.GetResult(NavigationAudioWording.Bind(text)).Audio is not null) ready.TrySetResult();
                 };
-                Assert.Null(runtime.Process(data,scene.Map,Now).LastSpoken);
+                Assert.Null(runtime.ProcessFrame(data,scene.Map,Now).Navigation!.LastSpoken);
                 Assert.Empty(queued);
                 var preparation = runtime.Coordinator.Scheduler.Prepare(runtime.Coordinator.Timeline, Now);
                 Assert.Contains(text, preparation);
@@ -419,10 +419,10 @@ public sealed partial class NavigationRuntimeTests
                 synth.Result.SetResult(file);
                 await ready.Task.WaitAsync(TimeSpan.FromSeconds(4), TestContext.Current.CancellationToken);
             }
-            Assert.Equal(text,runtime.Process(data,scene.Map,Now).LastSpoken);
-            runtime.Process(data,scene.Map,Now);
+            Assert.Equal(text,runtime.ProcessFrame(data,scene.Map,Now).Navigation!.LastSpoken);
+            runtime.ProcessFrame(data,scene.Map,Now);
             Assert.Equal(text, Assert.Single(queued).Text);
-            Assert.Equal(0,directPlayback);
+            Assert.Equal(0,usage.Capture().Entries.Sum(entry=>entry.PlayedCount));
         }
         finally{File.Delete(file);}
     }
@@ -435,9 +435,9 @@ public sealed partial class NavigationRuntimeTests
     {
         var scene=Scene();var calls=0;var logs=new List<string>();
         var runtime=ObserveDiagnostics(()=>calls++,logs.Add);
-        runtime.Process(Data(scene.Route,621,speed:speed),scene.Map,Now);
-        runtime.Process(Data(scene.Route,651,speed:speed),scene.Map,Now);
-        runtime.Process(Data(scene.Route,680,speed:speed),scene.Map,Now);
+        runtime.ProcessFrame(Data(scene.Route,621,speed:speed),scene.Map,Now);
+        runtime.ProcessFrame(Data(scene.Route,651,speed:speed),scene.Map,Now);
+        runtime.ProcessFrame(Data(scene.Route,680,speed:speed),scene.Map,Now);
         Assert.Equal(expected,calls);
         Assert.Contains(logs,l=>l.Contains("Navigation instruction: 右转"));
         Assert.Equal(speed<60/3.6,logs.Any(l=>l.Contains("Navigation instruction: 五十米后，右转")));
@@ -450,15 +450,15 @@ public sealed partial class NavigationRuntimeTests
     {
         var scene=Scene();var calls=0;var logs=new List<string>();
         var runtime=ObserveDiagnostics(()=>calls++,logs.Add);
-        var next=runtime.Process(Data(scene.Route,100),scene.Map,Now);
+        var next=runtime.ProcessFrame(Data(scene.Route,100),scene.Map,Now).Navigation!;
         Assert.Equal(ManeuverKind.TurnRight,next.Next!.Kind);
         Assert.InRange(next.Next.DistanceMeters,599,601);
-        runtime.Process(Data(scene.Route,201),scene.Map,Now);
-        runtime.Process(Data(scene.Route,501),scene.Map,Now);
-        runtime.Process(Data(scene.Route,601),scene.Map,Now);
-        runtime.Process(Data(scene.Route,651),scene.Map,Now);
-        runtime.Process(Data(scene.Route,680),scene.Map,Now);
-        runtime.Process(Data(scene.Route,690),scene.Map,Now);
+        runtime.ProcessFrame(Data(scene.Route,201),scene.Map,Now);
+        runtime.ProcessFrame(Data(scene.Route,501),scene.Map,Now);
+        runtime.ProcessFrame(Data(scene.Route,601),scene.Map,Now);
+        runtime.ProcessFrame(Data(scene.Route,651),scene.Map,Now);
+        runtime.ProcessFrame(Data(scene.Route,680),scene.Map,Now);
+        runtime.ProcessFrame(Data(scene.Route,690),scene.Map,Now);
         Assert.Equal(3,calls);
         Assert.Contains(logs,l=>l.Contains("Navigation instruction: 六百米后，右转"));
         Assert.Contains(logs,l=>l.Contains("Navigation instruction: 右转"));

@@ -70,7 +70,7 @@ public sealed partial class NavigationRuntimeTests
     {
         var scene=Scene();var data=Data(scene.Route,500);
         data=data with{Vehicle=data.Vehicle! with{SpeedMetersPerSecond=speed}};
-        var result=new NavigationRuntime().Process(data,scene.Map,Now);
+        var result=new NavigationRuntime().ProcessFrame(data,scene.Map,Now).Navigation!;
         Assert.Equal(suspend,result.Next is null);
     }
 
@@ -83,9 +83,9 @@ public sealed partial class NavigationRuntimeTests
     {
         var scene=Scene();var calls=0;
         var runtime=ObserveDiagnostics(()=>calls++);
-        Assert.Null(runtime.Process(Data(scene.Route,500,RouteAvailability.None),scene.Map,Now).Next);
-        Assert.Null(runtime.Process(Data(scene.Route,500,paused:true),scene.Map,Now).Next);
-        Assert.Null(runtime.Process(Data(scene.Route,500,stale:true),scene.Map,Now).Next);
+        Assert.Null(runtime.ProcessFrame(Data(scene.Route,500,RouteAvailability.None),scene.Map,Now).Navigation!.Next);
+        Assert.Null(runtime.ProcessFrame(Data(scene.Route,500,paused:true),scene.Map,Now).Navigation!.Next);
+        Assert.Null(runtime.ProcessFrame(Data(scene.Route,500,stale:true),scene.Map,Now).Navigation!.Next);
         Assert.Equal(0,calls);
     }
 

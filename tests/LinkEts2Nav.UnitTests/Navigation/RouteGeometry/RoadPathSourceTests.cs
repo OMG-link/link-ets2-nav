@@ -409,14 +409,14 @@ public sealed class RoadPathSourceTests
         var other = Passage(43,3,4,8,8);
         using var source = new RoadPathSource(new GameMap(), native: new NativeLaneGraph([first,other]));
         var sdk = Route((1,50),(2,0));
-        var published = source.GetRouteComponents(sdk);
+        var published = source.GetRouteComponents(sdk, 0);
         var copy = published.ToArray();
         var component = Assert.Single(copy);
         Assert.Throws<NotSupportedException>(() => ((IList<RouteComponent>)published).Clear());
         Assert.False((object)component is IList<RouteEdge>);
         Assert.Throws<NotSupportedException>(() => ((IList<(int Start, int End)>)component.SourceNodeRanges)[0] = (1,0));
 
-        var rebuilt = Assert.Single(source.GetRouteComponents(Route((3,50),(4,0))));
+        var rebuilt = Assert.Single(source.GetRouteComponents(Route((3,50),(4,0)), 0));
         copy[0] = rebuilt;
         Assert.Same(first, Assert.Single(component));
         Assert.Equal((0,1), Assert.Single(component.SourceNodeRanges));
@@ -640,7 +640,7 @@ public sealed class RoadPathSourceTests
         var map=new GameMap();var road=AddRoad(map,Point(0),Point(500));
         var route=RouteSnapshot.Parse([new(road.ForwardNode.Uid,0,0)],Now);
         using var source=new RoadPathSource(map);
-        Assert.Empty(source.GetRouteComponents(route));Assert.Null(source.GetRouteEntry(route,0));
+        Assert.Empty(source.GetRouteComponents(route, 0));Assert.Null(source.GetRouteEntry(route,0));
     }
 
 }

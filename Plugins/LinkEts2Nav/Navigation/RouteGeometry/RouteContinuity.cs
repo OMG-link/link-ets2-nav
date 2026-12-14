@@ -44,8 +44,4 @@ public static class RouteContinuity
             : new(RouteChangeKind.TailShortened, offset);
     }
 
-    public static bool IsForwardExtension(RouteSnapshot oldRoute, RouteSnapshot newRoute) =>
-        oldRoute.Availability == RouteAvailability.Available && newRoute.Availability == RouteAvailability.Available
-        && !(oldRoute.ConfirmedGoalUid is {} oldGoal && newRoute.ConfirmedGoalUid is {} goal && oldGoal != goal)
-        && Compare(oldRoute, newRoute).Kind != RouteChangeKind.Replaced;
 }

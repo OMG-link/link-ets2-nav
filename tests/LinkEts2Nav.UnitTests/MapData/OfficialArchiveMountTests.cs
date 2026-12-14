@@ -23,7 +23,7 @@ public sealed class OfficialArchiveMountTests
             $"[fs] device {Path.Combine(root, "unofficial.scs")} mounted to scs pool."
         ]);
         Assert.Equal(new[] { dlcPath, basePath }, plan.ArchivePaths);
-        Assert.False(plan.HasMods);
+        Assert.Empty(plan.ModPaths);
     }
 
     [Fact]
@@ -38,7 +38,6 @@ public sealed class OfficialArchiveMountTests
             "[hashfs] base.scs: Unmounted."
         ]);
         Assert.Empty(plan.ArchivePaths);
-        Assert.True(plan.HasMods);
         Assert.Equal(mod, Assert.Single(plan.ModPaths));
     }
 
@@ -93,7 +92,7 @@ public sealed class OfficialArchiveMountTests
             $"[zipfs] {mod}: Unmounted."
         ]);
         Assert.Equal(winter, Assert.Single(plan.ArchivePaths));
-        Assert.False(plan.HasMods);
+        Assert.Empty(plan.ModPaths);
     }
 
     [Theory]

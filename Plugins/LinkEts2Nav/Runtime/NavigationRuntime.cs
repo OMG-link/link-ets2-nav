@@ -75,14 +75,10 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
     private string? cityFrame;
     private int cityPlanVisit = -1;
     private int cityConfirmedUntilVisit;
-    private TruckLib.ScsMap.Map? map;
     private RoadPathSource? paths;
     private string? lastSpoken, signature;
     private HashSet<string> reportedPlanningIssues = [];
     private DateTimeOffset reportedAt;
-
-    public NavigationDiagnostic Process(GameDataSnapshot data, NearbyMapSnapshot nearby, DateTimeOffset now)
-        => ProcessFrame(data, nearby, now).Navigation!;
 
     public NavDiagnosticSnapshot ProcessFrame(GameDataSnapshot data, NearbyMapSnapshot nearby, DateTimeOffset now)
     {
@@ -142,7 +138,7 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
         using var oldPaths=mapChanged?paths:null;
         if(mapChanged)
         {
-            mapIdentity=new(nearby);map=nearby.Map;
+            mapIdentity=new(nearby);
             paths=new RoadPathSource(nearby,log,confirmInOrder:true);
             paths.InheritRoute(oldPaths);
             windowEvidence=null;
@@ -529,9 +525,6 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
         reportedPlanningIssues = current;
     }
 
-    public NavigationDiagnostic Suspend(string state, DateTimeOffset now)
-        => Suspend(state, now, "Navigation suspended.");
-
     internal NavigationDiagnostic Suspend(string state, DateTimeOffset now, string diagnostic)
     {
         return SuspendNavigation(new(state, diagnostic), now);
@@ -671,7 +664,6 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
         planningSession=null;speechResumeAlong=null;handedOffActions.Clear();eventPlanner.Reset();progress.Reset();narrowPlanner.Reset();cityPlanner.Reset();cityEntries.Reset();citySession=null;cityFrame=null;
         structures.Clear();publishedStructure=null;publishedGeneration=-1;mapIdentity=null;structureFirstNodeOrdinal=0;
         reportedPlanningIssues.Clear();
-        map = null;
         paths?.Dispose();paths = null;
         lastSpoken = signature = null;
     }

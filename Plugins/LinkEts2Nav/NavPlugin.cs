@@ -1,4 +1,3 @@
-using ETS2LA.Audio;
 using ETS2LA.Backend.Events;
 using ETS2LA.Game;
 using ETS2LA.Logging;
@@ -114,8 +113,7 @@ public sealed class NavPlugin : Plugin
             ? "Prepared speech enabled, cache=" + options.CacheDirectory
             : "TTS enabled; preparing cues in trigger order, voice=" + options.Voice + ", cache=" + options.CacheDirectory,
             DateTimeOffset.UtcNow);
-        return new(resources, path => AudioHandler.Current.Queue(path),
-            message => log.Event(message, DateTimeOffset.UtcNow), token,
+        return new(resources, message => log.Event(message, DateTimeOffset.UtcNow), token,
             resources.Fixed,usage);
     }
 
@@ -157,7 +155,7 @@ public sealed class NavPlugin : Plugin
             if(snapshot.TrafficLight is null)
                 snapshot=snapshot with{TrafficLight=trafficLightReminder.Suspend(fineState,snapshot.UpdatedAt,"Waiting for map and controlled lane data")};
             snapshot = snapshot with { LatestFine = fineState.LatestFine, LatestCameraFine = fineState.LatestCameraFine,
-                FineHistory = fineState.FineHistory, DroppedFineCount = fineState.DroppedFineCount };
+                FineHistory = fineState.FineHistory };
             if (snapshot.Navigation is null)
                 snapshot = snapshot with { Navigation = navigation.Suspend("等待地图和行驶数据。", snapshot.UpdatedAt, "Waiting for map and driving data.") };
             NavDiagnostics.Publish(snapshot);
@@ -217,7 +215,6 @@ public sealed class NavPlugin : Plugin
                 speechUsage.ThrowIfFaulted();
                 var data = source.Capture();
                 var now = DateTimeOffset.UtcNow;
-                if (!data.IsVehicleUsable) speech?.ClearPlan();
                 logOutput.ReportFines(source.Store.DrainFines(), data.DroppedFineCount, now);
                 logOutput.ReportCurrentLimit(data, now);
                 var currentInstallation = currentGame();
@@ -349,7 +346,6 @@ public sealed class NavPlugin : Plugin
                     }
                     if (nearby is null)
                     {
-                        speech?.ClearPlan();
                         PlayerStatus reason = scan.Error is not null ? new("地图暂不可用：后台地图扫描失败。", "Map unavailable: " + scan.Error)
                             : vehicle.Paused ? new("游戏已暂停：正在后台预加载附近地图，预警暂挂。", "Game paused; preloading nearby map, warnings suspended.")
                             : new("正在后台准备附近地图，等待首次扫描完成。", "Preparing nearby map; waiting for the first scan.");
@@ -363,7 +359,6 @@ public sealed class NavPlugin : Plugin
                         var changedAt = DateTimeOffset.UtcNow;
                         if (hostSession.Observe(latest, changedAt, mapScanner, processJourney: false))
                             logOutput.ResetTargets(sessionChangeNotice, changedAt);
-                        speech?.ClearPlan();
                         continue;
                     }
                     token.ThrowIfCancellationRequested();

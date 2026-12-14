@@ -92,7 +92,6 @@ public sealed class NavigationManeuverDetector
 {
     internal ComponentManeuverPlanner Components {get;}=new();
     internal Func<ulong,LinkEts2Nav.Map.MapQueryIssue>? MissingConnection {get;set;}
-    internal IReadOnlyList<NavigationUnresolvedSpan> OrdinaryUnresolvedSpans=>UnresolvedSpans.Except(Components.Unresolved).ToArray();
     internal IReadOnlyDictionary<int, JunctionNoActionReason> JunctionNoActions { get; private set; } =
         new Dictionary<int, JunctionNoActionReason>();
     public IReadOnlyList<RoadForkDiagnostic> ForkDiagnostics { get; private set; }=[];
@@ -111,9 +110,6 @@ public sealed class NavigationManeuverDetector
     private Dictionary<ulong, RouteEdge[]> roadStarts = new();
     private Dictionary<(string Prefab, ulong Start), RouteEdge[][]> prefabStarts = new();
     private Dictionary<(string Prefab, ulong End), RouteEdge[]> prefabEnds = new();
-
-    public NavigationManeuver? FindNext(IReadOnlyList<RouteEdge> route, double vehicleAlong,
-        IReadOnlyList<RouteEdge> graph) => FindSequence(route, vehicleAlong, graph).FirstOrDefault();
 
     /// <summary>
     /// Known decisions in route order. An unsupported nearer choice truncates the

@@ -30,7 +30,7 @@ public sealed class SpeechPreparationCacheTests : IDisposable
         var synth=new Synth();
         var ready=Channel.CreateUnbounded<bool>();
         var played=new List<string>();
-        await using var queue=new SpeechPreparationCache(synth,played.Add);
+        await using var queue=new SpeechPreparationCache(synth);
         queue.CacheChanged+=()=>ready.Writer.TryWrite(true);
         queue.UpdatePlan("a",["first"]);
         var first=await synth.Requests.Reader.ReadAsync(TestContext.Current.CancellationToken);
@@ -44,7 +44,7 @@ public sealed class SpeechPreparationCacheTests : IDisposable
         second.Result.SetResult(path);
         await ready.Reader.ReadAsync(TestContext.Current.CancellationToken);
         Assert.Empty(played);
-        Assert.True(queue.TryAnnounce("second"));
+        Assert.True(SpeechTestPlayback.TryStart(queue, "second", played.Add));
         Assert.Equal(path,Assert.Single(played));
     }
     [Fact]
@@ -52,21 +52,21 @@ public sealed class SpeechPreparationCacheTests : IDisposable
     {
         var synth=new Synth();
         var ready=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var queue=new SpeechPreparationCache(synth,_=>{});
+        await using var queue=new SpeechPreparationCache(synth);
         queue.CacheChanged+=()=>ready.TrySetResult();
         queue.UpdatePlan("a",["shared"]);
         var request=await synth.Requests.Reader.ReadAsync(TestContext.Current.CancellationToken);
         queue.UpdatePlan("b",["shared"],1);
         request.Result.SetResult(File("shared"));
         await ready.Task.WaitAsync(TestContext.Current.CancellationToken);
-        Assert.True(queue.IsReady("shared"));
+        Assert.NotNull(queue.GetResult(new("shared")).Audio);
         Assert.False(synth.Requests.Reader.TryRead(out _));
     }
     [Fact]
     public async Task AdapterDoesNotDisposeAnExternallyOwnedQueue()
     {
         var synth=new Synth();
-        await using var queue=new SpeechPreparationCache(synth,_=>{});
+        await using var queue=new SpeechPreparationCache(synth);
         var adapter=new PlannedSpeechAnnouncer(queue);
         await adapter.DisposeAsync();
         Assert.False(queue.IsStopped);

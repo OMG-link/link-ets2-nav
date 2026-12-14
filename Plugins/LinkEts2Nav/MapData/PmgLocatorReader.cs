@@ -33,7 +33,6 @@ public static class PmgLocatorReader
 
     /// <summary>Includes named model anchors and non-camera hooks. Callers still resolve selected-part visibility.</summary>
     public static IReadOnlyList<ModelLocator> ReadAll(Stream stream)=>ReadLocators(ReadMetadata(stream),null);
-    public static IReadOnlyList<ModelLocator> ReadAll(ReadOnlySpan<byte> bytes)=>ReadLocators(bytes,null);
 
     private static byte[] ReadMetadata(Stream stream)
     {

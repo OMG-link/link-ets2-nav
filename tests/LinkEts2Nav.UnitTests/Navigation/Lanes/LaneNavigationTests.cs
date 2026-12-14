@@ -37,15 +37,15 @@ public sealed class LaneNavigationTests
         var map=new TruckLib.ScsMap.Map();
         var nearby=new NearbyMapSnapshot(map,[],[],[]){PrefabPaths=[first,second]};
         using var source=new RoadPathSource(nearby,confirmInOrder:true);
-        var proved=Assert.Single(source.GetRouteComponents(route));
-        var reference=new RouteReferenceStructure(proved.WithReferences(edge=>RouteReferenceStructure.Reference(nearby,edge)));
+        var proved=Assert.Single(source.GetRouteComponents(route, 0));
+        var reference=new RouteReferenceStructure(proved.WithReferences((edge,_)=>RouteReferenceStructure.Reference(nearby,edge)));
         Assert.Same(longLane,new LaneRoutePlanner().Build(proved).Sections[0].Path);
         Assert.Same(shortLane,reference.Lanes[0].Path);
         Assert.Same(continuation,reference.Lanes[1].Path);
         Assert.False(LaneRouteConnections.Between(reference.Lanes[0].Path,reference.Lanes[1].Path,adjacent:true).Possible);
         Assert.Equal(10,reference.Project(0,new(0,0,10))!.Along);
         using var blocked=new RoadPathSource(nearby with{PrefabPaths=[first with{LanePaths=[shortLane]},second]},confirmInOrder:true);
-        Assert.Single(Assert.Single(blocked.GetRouteComponents(route)));
+        Assert.Single(Assert.Single(blocked.GetRouteComponents(route, 0)));
         Assert.IsType<MapQueryFailure>(Assert.Single(blocked.MapIssues));
     }
 

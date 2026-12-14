@@ -1,7 +1,6 @@
 using LinkEts2Nav.Runtime;
 using LinkEts2Nav.Core;
 using System.Numerics;
-using TruckLib;
 using TruckLib.ScsMap;
 using TruckLib.Sii;
 namespace LinkEts2Nav.Map;
@@ -177,11 +176,6 @@ public sealed class FerryJourneyIndex
         return legs;
     }
 
-    public static FerryJourneyIndex Load(TruckLib.ScsMap.Map host,IFileSystem original,
-        IReadOnlyList<string>? mods=null,CancellationToken token=default)
-    {
-        return Read(GameDataManager.From(original,mods),new GameMapData(host),token);
-    }
     public static FerryJourneyIndex Load(GameDataManager data,CancellationToken token=default)
         =>Read(data,data.Map,token);
     internal static FerryJourneyIndex Read(GameDataManager fs,GameMapData map,CancellationToken token)

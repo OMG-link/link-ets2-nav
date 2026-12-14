@@ -328,7 +328,7 @@ dotnet test tests/LinkEts2Nav.UnitTests --no-restore --filter 'FullyQualifiedNam
 
 导航动作和环境事件分别规划前驱链；后者不会改变导航首条简报的位置。同次环岛的进入预告、进入执行与环内出口提示共用一个语音系列，后续出口提示可覆盖尚未播放的入环或早出口提示。系列按物理组件、入口接口和本次沿路入口位置识别，同次更改所选出口不拆分系列，再次绕回则建立新的系列。路口系列结束于所选预制件路径末端，环岛系列结束于整个组件的对外出口，测速系列结束于监测点通过事实。结束点与语音点按沿路顺序消费，严格越过结束位置后在同一原子队列批次取消该系列待播项，不使用按年龄淘汰或额外结束墓碑；已开始的片段允许播完。未知结束位置等待数据补充，不将动作开始位置当成结束位置。
 
-诊断页显示完整事件数、触发点、待播内容及最近触发结果。`motion.jsonl` 中的 `Guidance` 字段包含同一诊断。`NavigationInstructionPolicy` 为旧同步接口提供薄适配器，直接复用同一 `NavigationEventPlanner`、`GuidanceTimeline` 和 `SpeechTriggerScheduler`；仅负责将相对距离样本对齐为路线坐标、检查新鲜度和适配音频就绪回调，不另维护直行或转向的触发阶段策略。宿主生产路径始终传入统一 coordinator，由播放管理器选择音频。
+诊断页显示完整事件数、触发点、待播内容及最近触发结果。`motion.jsonl` 中的 `Guidance` 字段包含同一诊断。导航事件规划、播报时间线和触发条件分别由 `NavigationEventPlanner`、`GuidanceTimeline` 和 `SpeechTriggerScheduler` 处理。宿主通过 `NavigationRuntime.ProcessFrame` 采集导航和测速结果，由 `GuidanceCoordinator` 发布播报计划，并由 `GuidancePlaybackManager` 选择音频。语音准备测试通过 `SpeechPreparationCache.GetResult` 读取音频，播放测试使用三参数 `ApplyBatch`。启动时由 `SpeechPackSettings.Recover` 恢复已验证的语音包快照，语音包格式测试直接走 `SpeechPackResources`。
 
 ## 导航生命周期与城区提醒
 
@@ -400,7 +400,7 @@ V3 从同一进路沿程最近的原生冲突入口出发，沿对应曲线向�
 
 使用 `./scripts/audit-junction-lanes.ps1 -GamePath <ETS2 安装目录> -Output <报告.json>` 离线扫描基础地图和已挂载的官方 DLC。报告包含独立枚举的原生进路与出口、分类、合并对象、冲突入口、截面、车道顺序、可达出口及契约失败。已识别环岛单列。`hw_2-2_x_road_1_t_large.ppd` 和 `hw_2-2_x_road_1_t_large_uk.ppd` 仍正常分类和计算选道，报告逐个出口列出计算状态、可用车道和提示。无合法截面和逆扫区间内的正向合流记入这两种模型的选道诊断，已找到的合法截面继续用于运行时引导。通用地图连接契约继续执行。完成全部组合且检查均通过时，脚本返回 0。
 
-`NavigationManeuverDetector` 将全部角度分类统一为路口规则 `ClassifyJunctionAngles`：左转、右转、掉头、左右前方及直行均只在已确认交叉路口计算。普通道路节点分岔和未经确认的预制件不调用这组规则。基于车道连接结构的合并、驶出和已识别环岛仍按各自规则处理。`LaneExitApproach` 可独立从专属外侧车道及上游新增车道原生分叉生成驶出动作，不依赖被禁用的角度指引；该结构依据优先于把专属出口误当作直行的几何结果。
+`NavigationManeuverDetector` 将全部角度分类统一为路口规则 `ClassifyJunctionAngles`：左转、右转、掉头、左右前方及直行均只在已确认交叉路口计算。普通道路节点分岔和未经确认的预制件不调用这组规则。基于车道连接结构的合并、驶出和已识别环岛仍按各自规则处理。`ComponentContinuityIndex` 提供车道接续证据，`ComponentManeuverPlanner` 根据已选通路规划汇入和驶出动作。
 
 
 ## 沿路径模拟临时限速

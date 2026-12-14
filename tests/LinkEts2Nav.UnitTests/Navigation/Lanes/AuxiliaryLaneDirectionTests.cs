@@ -15,7 +15,7 @@ public sealed class AuxiliaryLaneDirectionTests
         var baseActions=AuxiliaryLaneGuidance.Apply(actions,route,lanes,index);
         var physical=new LaneMergeDetector().Find(route,index.Graph.ThroughTraffic.Edges,lanes);
         var selected=LaneContractionView.Build(route,index).Select(physical,lanes);
-        return LaneContractionGuidance.Apply(baseActions,selected);
+        return baseActions.Concat(LaneContractionGuidance.CreateActions(selected)).OrderBy(action => action.DistanceMeters).ToArray();
     }
 
     [Fact]

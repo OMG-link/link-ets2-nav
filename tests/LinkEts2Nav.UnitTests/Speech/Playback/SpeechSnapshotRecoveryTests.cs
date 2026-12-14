@@ -20,7 +20,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         string source = await Pack("source", 1);
         var settings = new SpeechPackSettings(root);
         var speech = Start(settings, source);
-        var queue = new SpeechPreparationCache(speech, _ => { }, preGenerated: speech.Fixed);
+        var queue = new SpeechPreparationCache(speech, preGenerated: speech.Fixed);
         string original = speech.Fixed[Cue];
         var oldDirectory = Path.GetDirectoryName(original)!;
         string saved = File.ReadAllText(Config);
@@ -73,7 +73,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         {
             Assert.NotEqual(original.Directory, repair.Directory);
             var verified = SpeechPackResources.Load(settings.ResourceCache, repair.Id!, Token);
-            var journey = PreGeneratedSpeech.Load(Path.Combine(verified.Directory, "Journey"));
+            var journey = SpeechPackResources.ValidateSource(Path.Combine(verified.Directory, "Journey"), TestContext.Current.CancellationToken).Fixed;
             Assert.Equal(new byte[] { 2, 0 }, PcmAudio.Read(journey[Cue]));
         }
     }
@@ -176,7 +176,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
             Assert.Contains(log, message => message.Contains("source speech pack changed after selection"));
         else
         {
-            var journey = PreGeneratedSpeech.Load(Path.Combine(Path.GetDirectoryName(restarted.Fixed[Cue])!, "Journey"));
+            var journey = SpeechPackResources.ValidateSource(Path.Combine(Path.GetDirectoryName(restarted.Fixed[Cue])!, "Journey"), TestContext.Current.CancellationToken).Fixed;
             Assert.Equal(new byte[] { 3, 0 }, PcmAudio.Read(journey[Cue]));
         }
     }
@@ -188,7 +188,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         string updated = await Pack("updated", 2);
         var settings = new SpeechPackSettings(root);
         var speech = Start(settings, original);
-        await using (var queue = new SpeechPreparationCache(speech, _ => { }, preGenerated: speech.Fixed))
+        await using (var queue = new SpeechPreparationCache(speech, preGenerated: speech.Fixed))
         {
             await settings.SaveAsync(updated, Token);
             Assert.Equal(original, settings.ActiveDirectory);
@@ -253,7 +253,7 @@ public sealed class SpeechSnapshotRecoveryTests : IDisposable
         {
             PackDirectory = source, PreparedSpeechOnly = true, WorkerPath = typeof(SpeechPack).Assembly.Location
         }, new(root));
-        await using var queue = new SpeechPreparationCache(preparedOnly, _ => { }, cancellationToken: Token, preGenerated: preparedOnly.Fixed);
+        await using var queue = new SpeechPreparationCache(preparedOnly, cancellationToken: Token, preGenerated: preparedOnly.Fixed);
         var player = new Player();
         await using var playback = new GuidancePlaybackManager(queue, player, () => "tone.wav", cancellationToken: Token);
         playback.Notify("recovery", new("cue", Cue));

@@ -32,7 +32,6 @@ public sealed partial class ComponentNavigationIntegrationTests
         var components=ComponentContinuityIndex.Build(graph);
         var snapshot=new NearbyMapSnapshot(new TruckLib.ScsMap.Map(),[],[],[])
             {PrefabPaths=graph.Edges,NativeGraph=graph,Components=components};
-        Assert.Null(snapshot.AuxiliaryLanes);
         var paths=new RoadPathSource(snapshot.Map,snapshot.PrefabPaths,native:snapshot.NativeGraph);
         Assert.Same(graph.Edges,paths.GetNavigationGraph());
         var planner=new ComponentManeuverPlanner();planner.UseIndex(graph.Edges,components);
@@ -70,11 +69,11 @@ public sealed partial class ComponentNavigationIntegrationTests
     public void StructurePlannerUsesTheSameComponentAuthorityAndTrueLifetime()
     {
         var graph=HardJoin();var route=new[]{graph[1]};var native=new NativeLaneGraph(graph);
-        var auxiliary=AuxiliaryLaneIndex.Build(native);var source=new RoadPathSource(new(),graph,native:native);
-        var scene=new NearbyMapSnapshot(new(),[],[],[]){PrefabPaths=graph,AuxiliaryLanes=auxiliary};
+        var source=new RoadPathSource(new(),graph,native:native);
+        var scene=new NearbyMapSnapshot(new(),[],[],[]){PrefabPaths=graph};
         var lanes=new LaneNavigationPlan([new(route[0].Id,route[0].LanePaths[0],0)],[],true,null);
         var sdk=new RouteSnapshot([new(20,100,1),new(30,0,0)],"test",RouteAvailability.Available,DateTimeOffset.UtcNow);
-        var plan=new NavigationStructurePlanner().Build(route,sdk,scene,source,lanes,Enumerable.Range(0,route.Length).ToArray(),auxiliary);
+        var plan=new NavigationStructurePlanner().Build(route,sdk,scene,source,lanes,Enumerable.Range(0,route.Length).ToArray());
         Assert.Single(plan.Actions,a=>a.Id.StartsWith("component:")&&a.Kind==ManeuverKind.KeepRight);
         Assert.DoesNotContain(plan.Actions,a=>a.Id.StartsWith("direct-join:")||a.Id.StartsWith("entrance-merge:"));
     }

@@ -293,15 +293,15 @@ public sealed class MapReadDeduplicationTests
             Assert.Equal(1,files.Reads[a]);
             using var first=store.Open(a);
             store.Read(fixedData);store.Read(b);store.Read(a);store.Read(c);
-            Assert.Equal(11,store.ResidentBytes);
+
             store.Read(oversized);store.Read(oversized);
-            Assert.Equal(11,store.ResidentBytes);Assert.Equal(2,files.Reads[oversized]);
+            Assert.Equal(2,files.Reads[oversized]);
             store.Read(a);store.Read(c);
             Assert.Equal(1,files.Reads[a]);Assert.Equal(1,files.Reads[c]);
             store.Read(b);Assert.Equal(2,files.Reads[b]);
             store.Read(a);Assert.Equal(2,files.Reads[a]);
             var held=new byte[4];first.ReadExactly(held);Assert.Equal(new byte[]{1,2,3,4},held);
-            store.Read(fixedData);Assert.Equal(1,files.Reads[fixedData]);Assert.Equal(11,store.ResidentBytes);
+            store.Read(fixedData);Assert.Equal(1,files.Reads[fixedData]);
             Assert.Same(failure,Assert.Throws<FileNotFoundException>(()=>store.Open(missing)));
             Assert.Equal(1,files.Reads[missing]);
         }
@@ -326,7 +326,6 @@ public sealed class MapReadDeduplicationTests
             var revisited=TruckLib.ScsMap.Map.Open("/map/mod.mbd",store,[new(0,0)]);
             Assert.True(first.MapItems.ContainsKey(road.Uid));Assert.True(revisited.MapItems.ContainsKey(road.Uid));
             Assert.Equal(2,files.Reads["/map/mod/sec+0000+0000.base"]);Assert.Equal(1,files.Reads["/map/mod.mbd"]);
-            Assert.InRange(store.ResidentBytes,0,oneSector+new FileInfo(Path.Combine(root,"map","mod.mbd")).Length);
         }
         finally{Directory.Delete(root,true);}
     }

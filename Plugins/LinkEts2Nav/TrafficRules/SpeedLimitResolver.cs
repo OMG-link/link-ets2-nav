@@ -77,12 +77,6 @@ public sealed class SpeedLimitResolver
         return new(player.Visit, player.Along, target.Visit, target.Along);
     }
 
-    internal SpeedLimitResult ResolveOnStations(Vector3 position, double? currentSdkKph, MonitoredCamera camera,
-        IReadOnlyList<RouteEdge> original, CameraSpeedStations stations)
-        => ResolveBetween(position, currentSdkKph, camera, original,
-            original.Select(data.SignProjections!.ReferenceOrOriginal).ToArray(),
-            stations.Start, stations.Goal, stations.FirstVisit, stations.LastVisit);
-
     private SpeedLimitResult ResolveBetween(Vector3 position, double? currentSdkKph, MonitoredCamera camera,
         IReadOnlyList<RouteEdge> original, IReadOnlyList<RouteEdge> route, double start, double goal,
         int? firstVisit, int? lastVisit, IReadOnlyList<double>? sharedStarts = null)

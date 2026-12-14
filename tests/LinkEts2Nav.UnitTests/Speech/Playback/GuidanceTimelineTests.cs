@@ -87,18 +87,6 @@ public sealed class GuidanceTimelineTests
         timeline.Publish(Plan(800));Assert.Equal("200",Assert.Single(scheduler.Update(timeline,Now,0)).Trigger.Text);
     }
     [Fact]
-    public void WithdrawingAnEventForgetsStagesNoLongerPresentInTheLatestPlan()
-    {
-        var timeline=new GuidanceTimeline();var scheduler=new SpeechTriggerScheduler();
-        timeline.Publish(Plan(500));scheduler.Update(timeline,Now,0);
-        timeline.Publish(Plan(800));scheduler.Update(timeline,Now,0);
-        scheduler.ForgetEvents("route",["landmark"]);
-        Assert.False(scheduler.IsConsumed("route","500"));
-        Assert.False(scheduler.IsConsumed("route","200"));
-        timeline.Publish(Plan(500));
-        Assert.Equal("500",Assert.Single(scheduler.Update(timeline,Now,0)).Trigger.Id);
-    }
-    [Fact]
     public void NewerStageSuppressesAnOlderStageCrossedInTheSameSample()
     {
         var timeline=new GuidanceTimeline();var scheduler=new SpeechTriggerScheduler();timeline.Publish(Plan(850));

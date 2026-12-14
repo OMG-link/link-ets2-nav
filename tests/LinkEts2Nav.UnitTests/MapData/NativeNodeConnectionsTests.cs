@@ -38,16 +38,16 @@ public sealed class NativeNodeConnectionsTests
         firstWindow.Nodes.Remove(second.ForwardNode.Uid);
 
         var data = new GameMapData(firstWindow);
-        Assert.Null(data.OtherConnectedItem((Node)first.Node, first).Issue);
-        Assert.Null(data.OtherConnectedItem((Node)first.Node, first).Value);
-        var missing = Assert.IsType<MissingMapObjects>(data.OtherConnectedItem((Node)first.ForwardNode, first).Issue);
+        Assert.Null(NativeNodeConnections.Other((Node)first.Node, first, data.GetItem).Issue);
+        Assert.Null(NativeNodeConnections.Other((Node)first.Node, first, data.GetItem).Value);
+        var missing = Assert.IsType<MissingMapObjects>(NativeNodeConnections.Other((Node)first.ForwardNode, first, data.GetItem).Issue);
         Assert.Equal(new MapObjectKey(MapObjectKind.Item, second.Uid), Assert.Single(missing.Keys));
 
         var secondWindow = new GameMap();
         secondWindow.MapItems.Add(second.Uid, second);
         secondWindow.Nodes.Add(second.ForwardNode.Uid, second.ForwardNode);
         data.Publish(secondWindow);
-        Assert.Same(second, data.OtherConnectedItem((Node)first.ForwardNode, first).Value);
+        Assert.Same(second, NativeNodeConnections.Other((Node)first.ForwardNode, first, data.GetItem).Value);
     }
 
     [Fact]
@@ -91,7 +91,7 @@ public sealed class NativeNodeConnectionsTests
         boundary.ForwardItem = unrelated;
         var data = new GameMapData(firstWindow);
 
-        Assert.IsType<MissingMapObjects>(data.OtherConnectedItem(boundary, road).Issue);
+        Assert.IsType<MissingMapObjects>(NativeNodeConnections.Other(boundary, road, data.GetItem).Issue);
         var error = Assert.Throws<InvalidDataException>(() => data.Publish(secondWindow));
         Assert.Contains(boundary.Uid.ToString("X16"), error.Message);
         Assert.Contains(unrelated.Uid.ToString("X16"), error.Message);
@@ -231,7 +231,7 @@ public sealed class NativeNodeConnectionsTests
         var other = Road.Add(map, new(0, 0, 20), new(20, 0, 20), default);
         var data = new GameMapData(map);
 
-        Assert.Throws<NavigationContractException>(() => data.OtherConnectedItem((Node)first.Node, other));
+        Assert.Throws<NavigationContractException>(() => NativeNodeConnections.Other((Node)first.Node, other, data.GetItem));
     }
 #endif
 }

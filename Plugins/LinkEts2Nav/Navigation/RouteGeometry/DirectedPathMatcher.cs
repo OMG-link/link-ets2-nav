@@ -152,11 +152,6 @@ public sealed class DirectedPathMatcher
             ? Project(position, heading, segments, firstVisit, locateOnly: true)?.Visit : null;
     }
 
-    internal bool Near(Vector3 position,Vector3 minimum,Vector3 maximum)
-        =>position.X>=minimum.X-_horizontalTolerance && position.X<=maximum.X+_horizontalTolerance
-            &&position.Z>=minimum.Z-_horizontalTolerance && position.Z<=maximum.Z+_horizontalTolerance
-            &&position.Y>=minimum.Y-_verticalTolerance && position.Y<=maximum.Y+_verticalTolerance;
-
     /// <summary>Closest directed, same-level projection inside the finite physical polyline.</summary>
     public double? ProjectionError(Vector3 position, Vector3 direction, IReadOnlyList<Vector3> points,
         double? referenceHalfWidthMeters=null)

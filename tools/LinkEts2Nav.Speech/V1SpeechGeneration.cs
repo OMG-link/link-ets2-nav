@@ -54,9 +54,6 @@ public sealed class V1SpeechGeneration
     private bool finished;
     private long spent;
 
-    public V1SpeechGeneration(int seed, long budget, string cache)
-        : this(seed, budget, cache, DefaultFixedJobs()) { }
-
     internal V1SpeechGeneration(int seed, long budget, string cache, IEnumerable<V1SpeechJob> fixedJobs)
         : this(seed, budget, Path.Combine(cache, QwenPackGenerator.Model, QwenPackGenerator.Voice),
             QwenPackGenerator.Model, QwenPackGenerator.Voice, true, fixedJobs) { }
@@ -302,17 +299,6 @@ public sealed class V1SpeechGeneration
 
     public V1SpeechReport Report() => new(seed, budget, batches.ToArray(), selection, selection.Sum(row => row.Units), spent)
         { IssuedRequests = issued.ToArray() };
-
-    public Task GenerateAsync(string output, string keys, CancellationToken token)
-    {
-        string? key = null;
-        return GenerateAsync(output, async (input, plan, charged, cancel) =>
-        {
-            key ??= await QwenPackGenerator.ReadKeyAsync(keys);
-            cancel.ThrowIfCancellationRequested();
-            return await QwenPackGenerator.RecordAsync(key, input, plan is not null, charged, cancel);
-        }, token);
-    }
 
     internal async Task GenerateAsync(string output, Func<string, bool, Action, CancellationToken, Task<Carrier>> synthesize,
         CancellationToken token, Action<long, int, int>? progress = null) =>

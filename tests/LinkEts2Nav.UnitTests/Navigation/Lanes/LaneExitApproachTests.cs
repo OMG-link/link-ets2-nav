@@ -20,8 +20,8 @@ public sealed class LaneExitApproachTests
         Assert.Equal(ManeuverKind.Straight,main.Kind);Assert.Equal(NavigationAnnouncementMode.Silent,main.AnnouncementMode);
         var baseActions=AuxiliaryLaneGuidance.Apply([action],route,entering,index);
         var view=LaneContractionView.Build(route,index);
-        var merged=Assert.Single(LaneContractionGuidance.Apply(baseActions,view.Select([],entering)));
-        Assert.Empty(view.Select([],entering)); // A native split is not an independently joining entrance.
+        Assert.Empty(LaneContractionGuidance.CreateActions(view.Select([],entering)));
+        var merged=Assert.Single(baseActions); // A native split is not an independently joining entrance.
         Assert.Equal(ManeuverKind.ChooseLanes,merged.Kind);
         Assert.NotEqual(NavigationAnnouncementMode.DistancePreview,merged.AnnouncementMode);
         Assert.Same(index.Corridors,index.Corridors);

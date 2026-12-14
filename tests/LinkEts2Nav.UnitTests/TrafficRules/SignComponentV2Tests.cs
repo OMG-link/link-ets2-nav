@@ -136,7 +136,7 @@ public sealed class SignComponentV2Tests
         Assert.Equal(30, LimitAt(31));
 
         var city = new CityEntryEventBuilder();
-        var initial = Assert.Single(city.Build(route, 5, projected));
+        var initial = Assert.Single(city.Build(route, 5, projected, 0, null, null, out _));
         Assert.Equal(30, initial.AlongMeters, 5);
         var progress = new RouteProgressTracker();
         _ = progress.Update("drive", route, RouteGeometry.ProjectStation(route, 1, P(30))!.Value);
@@ -145,8 +145,8 @@ public sealed class SignComponentV2Tests
         double trimmedStation = RouteGeometry.ProjectStation(trimmed, 0, P(30))!.Value;
         double canonicalStation = progress.Update("drive", trimmed, trimmedStation);
         double origin = canonicalStation - trimmedStation;
-        Assert.Equal(initial.Id, Assert.Single(city.Build(trimmed, canonicalStation, projected, origin)).Id);
-        Assert.Empty(city.Build(trimmed, canonicalStation + .01, projected, origin));
+        Assert.Equal(initial.Id, Assert.Single(city.Build(trimmed, canonicalStation, projected, origin, null, null, out _)).Id);
+        Assert.Empty(city.Build(trimmed, canonicalStation + .01, projected, origin, null, null, out _));
     }
 
     [Fact]

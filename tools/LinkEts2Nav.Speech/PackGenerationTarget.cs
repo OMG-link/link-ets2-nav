@@ -242,7 +242,6 @@ internal sealed class PackGenerationTarget
     internal bool IsComposed(string text) => whole[text].Composed;
     internal ContextClipProvenance? ClipProof(string key, string text) =>
         clips.TryGetValue(key, out var clip) && clip.Fragment?.Text == text && navigation.ContainsKey(key) ? clip : null;
-    internal bool HasClip(string key, string text) => ClipProof(key, text) is not null;
 
     internal void Complete(string generated, string model, string voice, string profile, CancellationToken token)
     {

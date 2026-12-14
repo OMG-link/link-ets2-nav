@@ -125,7 +125,7 @@ public sealed class TollApproachTests
         { PrefabPaths=[first,exit],TollStations=new HashSet<ulong>{45},MissingConnection=_=>issue };
         var completeMap=partialMap with{PrefabPaths=[first,second,exit],TollStations=new HashSet<ulong>{45,46},MissingConnection=null};
         using var partialPaths=new RoadPathSource(partialMap,confirmInOrder:true);
-        var partialRoute=Assert.Single(partialPaths.GetRouteComponents(sdk));
+        var partialRoute=Assert.Single(partialPaths.GetRouteComponents(sdk, 0));
         var planner=new NavigationStructurePlanner();
         var partial=planner.Build(partialRoute,sdk,partialMap,partialPaths,null,partialRoute.SourceNodeIndices);
         Assert.Empty(partial.Actions);
@@ -133,7 +133,7 @@ public sealed class TollApproachTests
         Assert.Equal(0,partial.ActionConfirmedUntil);
         Assert.Equal(issue.Keys,Assert.Single(partial.Dependencies).Issue.Keys);
         using var completePaths=new RoadPathSource(completeMap,confirmInOrder:true);
-        var completeRoute=Assert.Single(completePaths.GetRouteComponents(sdk));
+        var completeRoute=Assert.Single(completePaths.GetRouteComponents(sdk, 0));
         var rebuilt=planner.Build(completeRoute,sdk,completeMap,completePaths,null,completeRoute.SourceNodeIndices,
             previous:partial,firstChangedVisit:1);
         var complete=new NavigationStructurePlanner().Build(completeRoute,sdk,completeMap,completePaths,null,completeRoute.SourceNodeIndices);

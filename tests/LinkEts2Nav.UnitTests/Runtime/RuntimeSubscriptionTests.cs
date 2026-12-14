@@ -159,7 +159,7 @@ public sealed class RuntimeSubscriptionTests
         int plays = 0;
         var announcer = new Ets2LaWarningAnnouncer(() => plays++);
         Assert.Equal(0, plays);
-        announcer.Announce(new("camera", 300, LinkEts2Nav.Core.WarningDistanceKind.Road));
+        Assert.True(announcer.TryPlay());
         Assert.Equal(1, plays);
     }
 

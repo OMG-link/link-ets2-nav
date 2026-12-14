@@ -359,7 +359,6 @@ public sealed class SpeechTemplateTests : IDisposable
         {
             ModelDirectory = model, WorkerPath = typeof(SpeechPack).Assembly.Location, CacheDirectory = cache, PackDirectory = pack
         });
-        await using var queue = new Runtime.SpeechPreparationCache(navigation, _ => { });
         Assert.False(local.CanSpeak(new Core.SpeechValues.CompanyName("qzxvv").Text));
         var selected = NavigationAudioWording.Bind(generic);
         Assert.Equal(generic, (await navigation.PrepareAsync(selected, Token)).SpokenText);
@@ -388,7 +387,8 @@ public sealed class SpeechTemplateTests : IDisposable
         string wav = Path.Combine(pack, file);
         PcmAudio.Write(wav, [7, 1]);
         await SaveManifest(manifest with { Entries = [.. manifest.Entries, new(named.Text, file, SpeechPack.Hash(File.ReadAllBytes(wav)))] });
-        queue.ReplacePreparedAudio(new Dictionary<string, string> { [named.Text] = wav }, () => { });
+        var recordings = Runtime.SpeechPackResources.ValidateSource(pack, Token).Fixed;
+        await using var queue = new Runtime.SpeechPreparationCache(navigation, preGenerated: recordings);
         Assert.Null(queue.GetResult(named).Audio);
         var ready = new TaskCompletionSource<Runtime.PreparedSpeechAudio>(TaskCreationOptions.RunContinuationsAsynchronously);
         queue.CacheChanged += () =>

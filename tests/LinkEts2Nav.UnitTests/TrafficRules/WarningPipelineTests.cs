@@ -55,25 +55,15 @@ public sealed partial class WarningPipelineTests
     private static GameDataSnapshot Data(RouteSnapshot route, VehicleSnapshot? vehicle = null,
         string session = "session") => new(vehicle ?? Vehicle(), route, route.Availability, session, true);
 
-    private sealed class PlanProbe : IWarningPlanner
-    {
-        public bool Updated { get; private set; }
-        public bool Cleared { get; private set; }
-
-        public void UpdatePlan(WarningSnapshot? snapshot, IReadOnlyList<PlannedCameraWarning> plans, DateTimeOffset now) =>
-            Updated = true;
-
-        public void ClearPlan() => Cleared = true;
-    }
-
     private static void AssertWarningSuspended(VehicleSnapshot vehicle)
     {
         var map = new GameMap();
         var road = AddRoad(map, Point(0), Point(500));
-        var planner = new PlanProbe();
-        var result = new NavigationRuntime(warnings:new(planner)).ProcessFrame(Data(Route(road), vehicle), Nearby(map, Camera()), Now);
-        Assert.True(planner.Cleared);
-        Assert.False(planner.Updated);
+        var guidance = new GuidanceCoordinator();
+        guidance.Publish(new("landmarks", "session", 0, true, Now, []));
+        using var runtime = new NavigationRuntime(guidance: guidance);
+        var result = runtime.ProcessFrame(Data(Route(road), vehicle), Nearby(map, Camera()), Now);
+        Assert.False(Assert.Single(guidance.Timeline.Sources).Active);
         Assert.Null(result.LastWarning);
     }
 

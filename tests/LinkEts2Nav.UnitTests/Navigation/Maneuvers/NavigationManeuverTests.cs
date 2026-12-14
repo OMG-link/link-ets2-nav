@@ -104,7 +104,7 @@ public sealed class NavigationManeuverTests
         var entry=R("entry",1,2,P(0,0),P(0,-100));
         var chosen=R("prefab:CROSS:0:1",2,3,P(0,-100),End(through)) with{Junction=new(3,3,1),NativeEntryTangent=-Vector3.UnitZ,NativeExitTangent=-Vector3.UnitZ};
         var other=R("prefab:CROSS:0:2",2,4,P(0,-100),End(side)) with{Junction=chosen.Junction,NativeEntryTangent=-Vector3.UnitZ,NativeExitTangent=side<0?-Vector3.UnitX:Vector3.UnitX};
-        var result=Detector.FindNext([entry,chosen],0,[entry,chosen,other]);
+        var result=Detector.FindSequence([entry,chosen],0,[entry,chosen,other]).FirstOrDefault();
         Assert.Equal(ManeuverKind.Straight,result!.Kind);
     }
 
@@ -172,7 +172,7 @@ public sealed class NavigationManeuverTests
         var other = J("other", 2, 4, P(0, -100), Exit(otherAngle)) with { RoadType = otherType };
         var selectedRoad = R("selected-road", 3, 30, selected.Points[^1], selected.Points[^1] + selected.Points[^1] - selected.Points[0]) with { RoadType = selectedType };
         var otherRoad = R("other-road", 4, 40, other.Points[^1], other.Points[^1] + other.Points[^1] - other.Points[0]) with { RoadType = otherType };
-        var result = Detector.FindNext([entry, selected, selectedRoad], 0, [entry, selected, other, selectedRoad, otherRoad]);
+        var result = Detector.FindSequence([entry, selected, selectedRoad], 0, [entry, selected, other, selectedRoad, otherRoad]).FirstOrDefault();
         if(expected is null){Assert.Null(result);return;}
         Assert.Equal(expected, result!.Kind);
         Assert.Equal(continuation, result.IsMainRoadContinuation);
@@ -186,7 +186,7 @@ public sealed class NavigationManeuverTests
         var side = R("prefab:FORK:0:2", 2, 4, P(0, 0), P(30, 0)) with { Junction = new(2, 2, 1),NativeExitTangent=new(-.3f,0,-1) };
         var main = R("main", 3, 5, P(0, -30), P(30, -130)) with { RoadType = "main" };
         var ramp = R("ramp", 4, 6, P(30, 0), P(0, -100)) with { RoadType = "ramp" };
-        var result = Detector.FindNext([entry, chosen, main], 0, [entry, chosen, side, main, ramp]);
+        var result = Detector.FindSequence([entry, chosen, main], 0, [entry, chosen, side, main, ramp]).FirstOrDefault();
         Assert.Equal(ManeuverKind.Straight, result!.Kind);
         Assert.True(result.IsMainRoadContinuation);
     }
@@ -240,7 +240,7 @@ public sealed class NavigationManeuverTests
         var entry = R("entry", 1, 2, P(0, 0), P(0, -100));
         var turn = J("turn", 2, 3, P(0, -100), P(x, -100));
         var straight = J("straight", 2, 4, P(0, -100), P(0, -200));
-        var result = Detector.FindNext([entry, turn], 25, [entry, turn, straight]);
+        var result = Detector.FindSequence([entry, turn], 25, [entry, turn, straight]).FirstOrDefault();
         Assert.NotNull(result);
         Assert.Equal(expected, result.Kind);
         Assert.Equal(75, result.DistanceMeters);
@@ -263,7 +263,7 @@ public sealed class NavigationManeuverTests
         if (invalidAlternativeDirection)
             graph.Add(R("vertical-exit", 4, 8, P(40, 0), new Vector3(40, 20, 0)));
         // The other near exit has invalid curve geometry or no usable horizontal direction.
-        Assert.Null(Detector.FindNext([entry, near, middle, farTurn], 0, graph));
+        Assert.Null(Detector.FindSequence([entry, near, middle, farTurn], 0, graph).FirstOrDefault());
     }
 
     private static RouteEdge JExitAt(string id, ulong node, double angle)
@@ -288,7 +288,7 @@ public sealed class NavigationManeuverTests
         var main=ExitAt("main",3,mirror*1.7716804);
         var auxiliary=ExitAt("auxiliary",4,mirror*8.6526888);
         var selected=collector?auxiliary:main;
-        var result=Detector.FindNext([entry,selected],10,[entry,main,auxiliary]);
+        var result=Detector.FindSequence([entry,selected],10,[entry,main,auxiliary]).FirstOrDefault();
         Assert.Null(result);
     }
 
@@ -301,7 +301,7 @@ public sealed class NavigationManeuverTests
         var first=JExitAt("first",3,0);
         var second=JExitAt("second",4,4.9);
         Assert.Equal(ManeuverKind.Straight,
-            Detector.FindNext([entry,right?second:first],0,[entry,first,second])!.Kind);
+            Detector.FindSequence([entry,right?second:first],0,[entry,first,second]).FirstOrDefault()!.Kind);
     }
 
     [Fact]
@@ -312,7 +312,7 @@ public sealed class NavigationManeuverTests
         var middle=JExitAt("middle",4,3);
         var right=JExitAt("right",5,6.881);
         Assert.Equal(ManeuverKind.Straight,
-            Detector.FindNext([entry,middle],0,[entry,left,middle,right])!.Kind);
+            Detector.FindSequence([entry,middle],0,[entry,left,middle,right]).FirstOrDefault()!.Kind);
     }
 
     [Fact]
@@ -323,7 +323,7 @@ public sealed class NavigationManeuverTests
             P(0, 0), P(0, 0), new Vector3(0, 10, 0), P(0, -40));
         var side = R("prefab:BROKEN:0:2", 2, 4, P(0, 0), P(40, 0));
         var exit = R("exit", 3, 5, P(0, -40), P(0, -140));
-        Assert.Null(Detector.FindNext([entry, broken, exit], 0, [entry, broken, side, exit]));
+        Assert.Null(Detector.FindSequence([entry, broken, exit], 0, [entry, broken, side, exit]).FirstOrDefault());
     }
     [Fact]
     public void NeighboringPrefabMaySupplyAnAlternativeBranchWithoutAnExternalRoad()
@@ -372,9 +372,9 @@ public sealed class NavigationManeuverTests
         var side = J("side", 2, 4, P(0, 0), P(100, 0));
         RouteEdge[] fork = [entry, straight, side];
         RouteEdge[] forced = [entry, straight];
-        Assert.False(Detector.FindNext([entry, straight], 0, fork)!.IsMainRoadContinuation);
-        Assert.True(Detector.FindNext([entry, straight], 0, forced)!.IsMainRoadContinuation);
-        Assert.False(Detector.FindNext([entry, straight], 0, fork)!.IsMainRoadContinuation);
+        Assert.False(Detector.FindSequence([entry, straight], 0, fork).FirstOrDefault()!.IsMainRoadContinuation);
+        Assert.True(Detector.FindSequence([entry, straight], 0, forced).FirstOrDefault()!.IsMainRoadContinuation);
+        Assert.False(Detector.FindSequence([entry, straight], 0, fork).FirstOrDefault()!.IsMainRoadContinuation);
     }
 
     private static (RouteEdge[] Route, RouteEdge[] Graph) AdjacentTurns()
@@ -392,7 +392,7 @@ public sealed class NavigationManeuverTests
     }
 
     [Fact]
-    public void OrderedSequenceContainsStraightThenLeftAndFindNextRemainsCompatible()
+    public void OrderedSequenceContainsStraightThenLeft()
     {
         var entry = R("entry", 1, 2, P(0, 0), P(0, -100));
         var middle = J("middle", 2, 3, P(0, -100), P(0, -200));
@@ -404,7 +404,6 @@ public sealed class NavigationManeuverTests
         var sequence = Detector.FindSequence(route, 10, graph);
         Assert.Equal(new[] { ManeuverKind.Straight, ManeuverKind.TurnLeft }, sequence.Select(m => m.Kind));
         Assert.Equal(new[] { 90d, 190d }, sequence.Select(m => m.DistanceMeters));
-        Assert.Equal(sequence[0], Detector.FindNext(route, 10, graph));
     }
 
     [Fact]
@@ -421,7 +420,6 @@ public sealed class NavigationManeuverTests
         RouteEdge[] graph = [entry, middle, firstSide, beyond, brokenSide, farTurn, farStraight];
         var sequence = Detector.FindSequence(route, 0, graph);
         Assert.Equal(ManeuverKind.Straight, Assert.Single(sequence).Kind);
-        Assert.Equal(sequence[0], Detector.FindNext(route, 0, graph));
     }
     [Fact]
     public void InvalidNearOrdinaryForkBlocksALaterKnownTurn()
@@ -431,8 +429,8 @@ public sealed class NavigationManeuverTests
         var brokenNearExit = R("near-other", 2, 4, P(float.NaN, 0), P(100, 0));
         var farTurn = R("far-turn", 3, 5, P(0, -100), P(-100, -100));
         var farStraight = R("far-straight", 3, 6, P(0, -100), P(0, -200));
-        Assert.Null(Detector.FindNext([entry, middle, farTurn], 0,
-            [entry, middle, brokenNearExit, farTurn, farStraight]));
+        Assert.Null(Detector.FindSequence([entry, middle, farTurn], 0,
+            [entry, middle, brokenNearExit, farTurn, farStraight]).FirstOrDefault());
     }
 
     [Fact]
@@ -442,8 +440,8 @@ public sealed class NavigationManeuverTests
         var middle = R("middle", 2, 3, P(0, 0), P(-100, 0));
         var farTurn = J("far-turn", 3, 5, P(-100, 0), P(-100, -100));
         var farStraight = J("far-straight", 3, 6, P(-100, 0), P(-200, 0));
-        var result = Detector.FindNext([entry, middle, farTurn], 0,
-            [entry, middle, farTurn, farStraight]);
+        var result = Detector.FindSequence([entry, middle, farTurn], 0,
+            [entry, middle, farTurn, farStraight]).FirstOrDefault();
         Assert.NotNull(result);
         Assert.Equal("middle", result.EntryId);
         Assert.Equal(200, result.DistanceMeters);
@@ -471,7 +469,7 @@ public sealed class NavigationManeuverTests
         Assert.Equal(route.Sum(RouteGeometry.Length), confirmed, .001);
         double circularLength = circular.Points.Zip(circular.Points.Skip(1))
             .Sum(p => (double)Vector3.Distance(p.First, p.Second));
-        var after = Detector.FindNext(route, 100 + circularLength + 10, graph);
+        var after = Detector.FindSequence(route, 100 + circularLength + 10, graph).FirstOrDefault();
         Assert.Equal(ManeuverKind.TurnRight, after!.Kind);
         Assert.Equal("exit", after.EntryId);
     }
@@ -537,8 +535,8 @@ public sealed class NavigationManeuverTests
         var alternative = R("prefab:SIMPLE:0:2", 2, 4, P(0, 0), P(0, -50)) with { Junction = new(2, 2, 1) };
         var exit = R("exit", 3, 5, P(0, -40), P(-100, -40));
         var straight = R("straight", 4, 6, P(0, -50), P(0, -150));
-        var instruction = Detector.FindNext([entry, selected, exit], 0,
-            [entry, selected, alternative, exit, straight]);
+        var instruction = Detector.FindSequence([entry, selected, exit], 0,
+            [entry, selected, alternative, exit, straight]).FirstOrDefault();
         Assert.Equal(ManeuverKind.Straight, instruction!.Kind);
     }
 
@@ -548,7 +546,7 @@ public sealed class NavigationManeuverTests
         var entry = R("entry", 1, 2, P(0, 0), P(0, -100));
         var outgoing = R("outgoing", 2, 3, P(0, -100), P(0, -200));
         var reversal = R("separate-return", 2, 4, P(0, -100), P(2, 0));
-        Assert.Null(Detector.FindNext([entry, outgoing], 0, [entry, outgoing, reversal]));
+        Assert.Null(Detector.FindSequence([entry, outgoing], 0, [entry, outgoing, reversal]).FirstOrDefault());
     }
 
     [Fact]
@@ -556,7 +554,7 @@ public sealed class NavigationManeuverTests
     {
         var entry = R("entry", 1, 2, P(0, 0), P(100, 0));
         var bend = R("bend", 2, 3, P(100, 0), P(100, 100));
-        Assert.Null(Detector.FindNext([entry, bend], 0, [entry, bend]));
+        Assert.Null(Detector.FindSequence([entry, bend], 0, [entry, bend]).FirstOrDefault());
     }
 
     [Theory]
@@ -567,7 +565,7 @@ public sealed class NavigationManeuverTests
         var entry = R("entry", 1, 2, P(0, 0), P(0, -100));
         var chosen = R("prefab:CROSS:0:1", 2, 3, P(0, -100), P(x, -200)) with{Junction=new(3,3,1)};
         var other = R("prefab:CROSS:0:2", 2, 4, P(0, -100), P(-x, -200)) with{Junction=new(3,3,1)};
-        Assert.Equal(expected, Detector.FindNext([entry, chosen], 0, [entry, chosen, other])!.Kind);
+        Assert.Equal(expected, Detector.FindSequence([entry, chosen], 0, [entry, chosen, other]).FirstOrDefault()!.Kind);
     }
 
     [Theory]
@@ -579,7 +577,7 @@ public sealed class NavigationManeuverTests
         var entry=R("entry",1,2,P(0,0),P(0,-100));
         var chosen=R("prefab:FORK:0:1",2,3,P(0,-100),P(40,-200)) with{Junction=new(entries,exits,crossings)};
         var other=R("prefab:FORK:0:2",2,4,P(0,-100),P(-40,-200)) with{Junction=chosen.Junction};
-        Assert.Null(Detector.FindNext([entry,chosen],0,[entry,chosen,other]));
+        Assert.Null(Detector.FindSequence([entry,chosen],0,[entry,chosen,other]).FirstOrDefault());
     }
 
     [Fact]
@@ -588,7 +586,7 @@ public sealed class NavigationManeuverTests
         var entry = R("entry", 1, 2, P(0, 0), P(0, -100));
         var chosen = J("chosen", 2, 3, P(0, -100), P(0, -200));
         var other = J("other", 2, 4, P(0, -100), P(100, -100));
-        Assert.Equal(ManeuverKind.Straight, Detector.FindNext([entry, chosen], 0, [entry, chosen, other])!.Kind);
+        Assert.Equal(ManeuverKind.Straight, Detector.FindSequence([entry, chosen], 0, [entry, chosen, other]).FirstOrDefault()!.Kind);
     }
 
     [Fact]
@@ -600,8 +598,8 @@ public sealed class NavigationManeuverTests
         var alternative = R("prefab:ABC:0:2", 2, 4, P(0, -100), P(0, -140)) with { Junction = new(2, 2, 1) };
         var exit = R("left", 3, 5, P(-40, -140), P(-140, -140));
         var straight = R("straight", 4, 6, P(0, -140), P(0, -240));
-        var result = Detector.FindNext([entry, selected, exit], 10,
-            [entry, selected, alternative, exit, straight]);
+        var result = Detector.FindSequence([entry, selected, exit], 10,
+            [entry, selected, alternative, exit, straight]).FirstOrDefault();
         Assert.Equal(ManeuverKind.TurnLeft, result!.Kind);
         Assert.Equal(90, result.DistanceMeters);
     }
@@ -613,7 +611,7 @@ public sealed class NavigationManeuverTests
         var first = R("prefab:ABC:0:1", 2, 3, P(0, -100), P(0, -140));
         var duplicate = R("prefab:ABC:0:1", 2, 3, P(0, -100), P(1, -120), P(0, -140));
         var exit = R("exit", 3, 4, P(0, -140), P(0, -240));
-        Assert.Null(Detector.FindNext([entry, first, exit], 0, [entry, first, duplicate, exit]));
+        Assert.Null(Detector.FindSequence([entry, first, exit], 0, [entry, first, duplicate, exit]).FirstOrDefault());
     }
 
     [Fact]
@@ -622,7 +620,7 @@ public sealed class NavigationManeuverTests
         var entry = R("entry", 1, 2, P(0, 0), P(0, -100));
         var reverse = R("entry", 2, 1, P(0, -100), P(0, 0));
         var outgoing = R("outgoing", 2, 3, P(0, -100), P(0, -200));
-        Assert.Null(Detector.FindNext([entry, outgoing], 0, [entry, reverse, outgoing]));
+        Assert.Null(Detector.FindSequence([entry, outgoing], 0, [entry, reverse, outgoing]).FirstOrDefault());
     }
 
     [Fact]
@@ -633,7 +631,7 @@ public sealed class NavigationManeuverTests
         var other = R("prefab:A:0:2", 2, 4, P(0, -100), P(40, -100)) with { Junction = new(2, 2, 1) };
         var exit = R("exit", 3, 5, P(0, -140), P(0, -240));
         Assert.Equal(ManeuverKind.Straight,
-            Detector.FindNext([entry, chosen, exit], 0, [entry, chosen, other, exit])!.Kind);
+            Detector.FindSequence([entry, chosen, exit], 0, [entry, chosen, other, exit]).FirstOrDefault()!.Kind);
     }
 
     [Fact]
@@ -642,8 +640,8 @@ public sealed class NavigationManeuverTests
         var entry = R("entry", 1, 2, P(0, 0), P(0, -100));
         var gap = J("exit", 2, 3, P(0, -110), P(0, -200));
         var alternative = J("other", 2, 4, P(0, -100), P(100, -100));
-        Assert.Equal(ManeuverKind.Straight, Detector.FindNext([entry, gap], 0, [entry, gap, alternative])!.Kind);
-        Assert.Null(Detector.FindNext([entry, gap], double.NaN, [entry, gap, alternative]));
+        Assert.Equal(ManeuverKind.Straight, Detector.FindSequence([entry, gap], 0, [entry, gap, alternative]).FirstOrDefault()!.Kind);
+        Assert.Null(Detector.FindSequence([entry, gap], double.NaN, [entry, gap, alternative]).FirstOrDefault());
     }
 
     [Fact]
@@ -654,10 +652,10 @@ public sealed class NavigationManeuverTests
         var exit = J("exit", 2, 3, P(0, -100), P(100, -100));
         var other = J("other", 2, 4, P(0, -100), P(0, -200));
         var graph = new[] { prefix, entry, exit, other };
-        var first = Detector.FindNext([prefix, entry, exit], 50, graph);
-        var trimmed = Detector.FindNext([entry, exit], 0, graph);
+        var first = Detector.FindSequence([prefix, entry, exit], 50, graph).FirstOrDefault();
+        var trimmed = Detector.FindSequence([entry, exit], 0, graph).FirstOrDefault();
         Assert.Equal(first!.Id, trimmed!.Id);
-        Assert.Null(Detector.FindNext([entry, exit], 101, graph));
+        Assert.Null(Detector.FindSequence([entry, exit], 101, graph).FirstOrDefault());
     }
 
     [Fact]
@@ -666,7 +664,7 @@ public sealed class NavigationManeuverTests
         var entry = R("entry", 1, 2, P(0, 0), P(0, -100));
         var reversal = J("reversal", 2, 3, P(0, -100), P(1, 0));
         var other = J("other", 2, 4, P(0, -100), P(0, -200));
-        Assert.Equal(ManeuverKind.UTurn, Detector.FindNext([entry, reversal], 0, [entry, reversal, other])!.Kind);
+        Assert.Equal(ManeuverKind.UTurn, Detector.FindSequence([entry, reversal], 0, [entry, reversal, other]).FirstOrDefault()!.Kind);
     }
     public static IEnumerable<object?[]> JunctionAngleCases()
     {
@@ -688,7 +686,7 @@ public sealed class NavigationManeuverTests
         var entry = R("entry", 1, 2, P(0,0), P(0,-100));
         var chosen = JExitAt("chosen", 3, angle) with { Junction = junction };
         var other = JExitAt("other", 4, angle == 0 ? 90 : -angle) with { Junction = junction };
-        var result = Detector.FindNext([entry, chosen], 0, [entry, chosen, other]);
+        var result = Detector.FindSequence([entry, chosen], 0, [entry, chosen, other]).FirstOrDefault();
         if (junction?.IsJunction == true) Assert.Equal(expected, result!.Kind);
         else Assert.Null(result);
     }

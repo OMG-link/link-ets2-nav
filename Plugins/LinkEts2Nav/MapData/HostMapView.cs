@@ -9,7 +9,6 @@ public sealed class HostMapView
     private readonly Dictionary<SectorCoordinate, List<MapItem>> itemsBySector = new();
 
     internal Dictionary<Type,List<MapItem>> AllItemsByType {get;}=[];
-    internal IReadOnlyList<MapItem> ItemsIn(SectorCoordinate sector)=>itemsBySector.GetValueOrDefault(sector)??[];
     internal static IEnumerable<INode> NodesOf(MapItem item)=>item switch
     {
         Road road=>new[]{road.Node,road.ForwardNode},

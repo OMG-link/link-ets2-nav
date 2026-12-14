@@ -106,7 +106,7 @@ public sealed partial class ComponentContinuityTests
             var pose=new VehicleSnapshot(35,0,0,-.25,10,100,true,false,1,now);
             var frame=new GameDataSnapshot(pose,route,route.Availability,"s",usable);
             guidance.Observe(frame,now,processJourney:false);
-            var result=runtime.Process(frame,map,now);
+            var result=runtime.ProcessFrame(frame,map,now).Navigation!;
             guidance.Tick(frame,now);
             return result;
         }

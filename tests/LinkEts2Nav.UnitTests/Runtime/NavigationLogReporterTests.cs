@@ -92,18 +92,6 @@ public sealed class NavigationLogReporterTests
     }
 
     [Fact]
-    public void RepeatedEncountersAlwaysLogTheirActualWarningEvent()
-    {
-        var messages = new List<string>();
-        var reporter = new NavigationLogReporter(messages.Add);
-        var warning = new CameraWarning("camera-1", 300, WarningDistanceKind.Road);
-        reporter.Triggered(warning, Now);
-        reporter.Triggered(warning, Now.AddMinutes(1));
-        Assert.Equal(2, messages.Count);
-        Assert.All(messages, text => Assert.Contains("requesting warning audio playback", text));
-    }
-
-    [Fact]
     public void UnchangedScanResultsAreSummarizedWithoutLoggingEveryMovement()
     {
         var messages = new List<string>();

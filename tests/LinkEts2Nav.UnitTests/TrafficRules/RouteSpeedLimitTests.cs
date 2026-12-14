@@ -156,8 +156,8 @@ public sealed class RouteSpeedLimitTests
         Assert.Equal(P(68,farZ),entry.Position);
         Assert.Equal(farZ+68,entry.AlongMeters);
         Assert.True(index.On(farVisit)[2].Action.Unsupported);
-        Assert.Empty(new CityEntryEventBuilder().Build([nearVisit],0,data));
-        Assert.Equal(farZ+68,Assert.Single(new CityEntryEventBuilder().Build([farVisit],0,data)).AlongMeters);
+        Assert.Empty(new CityEntryEventBuilder().Build([nearVisit],0,data, 0, null, null, out _));
+        Assert.Equal(farZ+68,Assert.Single(new CityEntryEventBuilder().Build([farVisit],0,data, 0, null, null, out _)).AlongMeters);
 
         // An independently rebuilt map may reuse every numeric ID and native curve number.
         var otherSnapshot=farVisit with{ObservedLane=far with{}};
@@ -295,11 +295,6 @@ public sealed class RouteSpeedLimitTests
         Assert.Equal(30,result.Kph);Assert.Contains(TruckSpeedLimitRules.DefaultReason,result.Reason);
         data=data with{Limits=new Dictionary<string,TruckSpeedLimit>{{"test/slow_road",new(45,45,45)}}};
         Assert.Equal(45,Sim(Build(data),[Road],seed:80).Kph);
-    }
-    private sealed class SilentAnnouncer:IWarningAnnouncer
-    {
-        public List<CameraWarning> Warnings { get; }=[];
-        public void Announce(CameraWarning warning)=>Warnings.Add(warning);
     }
     [Fact]
     public void RuntimeDoesNotProduceCurrentPositionSpeedComparisons()

@@ -30,16 +30,38 @@ internal static class ReplayFixtureDriver
         var fixture = Read<SpeedReplayFixture>(file, ReplayFixture.Speed, f => f.Schema, f => f.Component);
         using var map = new RoadPathSource(new TruckLib.ScsMap.Map(), reportMapIssue: reportIssue);
         var paths = fixture.Paths.Select(path => RestorePath(path, map)).ToArray();
+        var matcher = new DirectedPathMatcher();
         foreach (var sample in fixture.Samples)
         {
-            var (resolver, path) = paths[sample.Path];
-            yield return (sample.Frame, sample.Stations is { } stations
-                ? resolver.ResolveOnStations(sample.Position, sample.SdkKph, sample.Camera, path, stations)
-                : resolver.ResolveOnPath(sample.Position, sample.Heading, sample.SdkKph, sample.Camera, path));
+            var (resolver, path, reference) = paths[sample.Path];
+            int? playerVisit = sample.Stations?.FirstVisit ?? matcher.LocateVisit(sample.Position, sample.Heading, path);
+            int? cameraVisit = sample.Stations?.LastVisit ??
+                matcher.LocateVisit(sample.Camera.MonitoringPosition, sample.Camera.TravelDirection, path);
+            var player = reference.Project(playerVisit, sample.Position);
+            var monitor = reference.Project(cameraVisit, sample.Camera.MonitoringPosition);
+            if (player is null || monitor is null)
+                throw new InvalidDataException($"Frame {sample.Frame} has no directed player or camera reference.");
+
+            double goal = monitor.Along;
+            if (sample.Stations is { } stations)
+            {
+                player = player with { SegmentAlong = stations.Start - reference.Starts[player.Visit] };
+                goal = stations.Goal;
+            }
+            var entry = new CameraCrossing(sample.Camera.MonitoringPosition, goal - reference.Starts[monitor.Visit],
+                monitor.Segment, monitor.Fraction);
+            var camera = new CameraObservation(sample.Camera.Id, entry.Position, entry.Position, sample.Camera.TravelDirection,
+                true, "", "");
+            var target = new CameraRouteEvent(monitor.Visit, reference.Route[monitor.Visit], camera,
+                entry, CameraActionPoint.AtEntry(entry), goal);
+            var vehicle = new VehicleSnapshot(sample.Position.X, sample.Position.Y, sample.Position.Z, 0, 0, 0,
+                true, false, 0, default) { CurrentSpeedLimitKph = sample.SdkKph };
+            var snapshot = new GameDataSnapshot(vehicle, RouteSnapshot.Parse([], default), RouteAvailability.Available, "replay", true);
+            yield return (sample.Frame, resolver.ResolveCameraEvent(snapshot, player, target));
         }
     }
 
-    private static (SpeedLimitResolver Resolver, RouteEdge[] Path) RestorePath(SpeedReplayPath path, RoadPathSource map)
+    private static (SpeedLimitResolver Resolver, RouteEdge[] Path, RouteReferenceStructure Reference) RestorePath(SpeedReplayPath path, RoadPathSource map)
     {
         var geometry = path.Edges.Select(edge => new RouteEdge(edge.Id, edge.Start, edge.End, edge.Points)
         {
@@ -70,6 +92,7 @@ internal static class ReplayFixtureDriver
             SignProjections = new(projections, metadata),
             RegionIndex = new(path.Regions)
         };
-        return (new(data, map), geometry);
+        var routeReference = new RouteReferenceStructure(geometry.Select(data.SignProjections.ReferenceOrOriginal).ToArray());
+        return (new(data, map), geometry, routeReference);
     }
 }

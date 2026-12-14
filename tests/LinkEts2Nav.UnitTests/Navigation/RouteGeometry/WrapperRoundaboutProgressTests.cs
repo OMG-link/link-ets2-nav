@@ -16,8 +16,8 @@ public sealed partial class WrapperRoundaboutProgressTests
         var a=new RouteEdge("prefab:1:0:1",10,12,[Vector3.Zero,new(100,0,0)]);
         var b=new RouteEdge("prefab:2:0:1",12,13,[new(100,0,0),new(200,0,0)]);
         var source=new RoadPathSource(new TruckLib.ScsMap.Map(),[a,b]);
-        var component=Assert.Single(source.GetRouteComponents(sdk));
-        Assert.Equal(new[]{0,1},source.SourceNodeIndices(component));
+        var component=Assert.Single(source.GetRouteComponents(sdk, 0));
+        Assert.Equal(new[]{0,1},component.SourceNodeIndices);
         Assert.Equal(new ulong[]{10,12,13},RouteStructureIdentity.Nodes(sdk));
     }
     [Trait("Group", "RouteGeometry")]
@@ -29,7 +29,7 @@ public sealed partial class WrapperRoundaboutProgressTests
         var back=new RouteEdge("prefab:2:0:1",12,10,[new(100,0,0),Vector3.Zero]);
         var source=new RoadPathSource(map,[pass,back]);
         var full=RouteSnapshot.Parse([new(10,300,30),new(12,200,20),new(10,100,10),new(12,0,0)],DateTimeOffset.UtcNow);
-        var chunk=Assert.Single(source.GetRouteComponents(full));var matcher=new DirectedPathMatcher();
+        var chunk=Assert.Single(source.GetRouteComponents(full, 0));var matcher=new DirectedPathMatcher();
         Assert.Equal(50,matcher.ProjectDistance(new(50,0,0),Vector3.UnitX,chunk));
         int first=source.FirstLiveVisit(chunk,2);Assert.Equal(1,first);
         Assert.Equal(250,matcher.ProjectDistance(new(50,0,0),Vector3.UnitX,chunk,first));
@@ -74,7 +74,7 @@ public sealed partial class WrapperRoundaboutProgressTests
         var a=new RouteEdge("prefab:1:0:1",10,12,[Vector3.Zero,new(100,0,0)]);
         var b=new RouteEdge("prefab:2:0:1",12,13,[new(100,0,0),new(200,0,0)]);
         var source=new RoadPathSource(new TruckLib.ScsMap.Map(),[a,b]);
-        var component=Assert.Single(source.GetRouteComponents(sdk));
+        var component=Assert.Single(source.GetRouteComponents(sdk, 0));
         Assert.Equal(3,sdk.Nodes.Count);
         Assert.Equal(0,source.FirstLiveVisit(component,1));
         int first=source.FirstLiveVisit(component,2);Assert.Equal(1,first);
@@ -90,7 +90,7 @@ public sealed partial class WrapperRoundaboutProgressTests
         var a=new RouteEdge("prefab:1:0:1",10,12,[Vector3.Zero,new(100,0,0)]);
         var b=new RouteEdge("prefab:2:0:1",12,13,[new(100,0,0),new(200,0,0)]);
         var source=new RoadPathSource(new TruckLib.ScsMap.Map(),[a,b]);
-        var component=Assert.Single(source.GetRouteComponents(sdk));
+        var component=Assert.Single(source.GetRouteComponents(sdk, 0));
         var expected=new[]{0,0,1};
         for(int raw=0;raw<sdk.Nodes.Count;raw++)Assert.Equal(expected[raw],source.FirstLiveVisit(component,raw));
     }
@@ -101,8 +101,8 @@ public sealed partial class WrapperRoundaboutProgressTests
         var a=new RouteEdge("prefab:1:0:1",10,12,[Vector3.Zero,new(100,0,0)]);
         var source=new RoadPathSource(new TruckLib.ScsMap.Map(),[a]);
         var nodes=new RouteNode[]{new(10,100,10),new(12,0,0),new(12,0,0)};
-        var original=Assert.Single(source.GetRouteComponents(RouteSnapshot.Parse(nodes,DateTimeOffset.UtcNow)));
-        var component=Assert.Single(source.GetRouteComponents(RouteSnapshot.Parse([..nodes,nodes[^1]],DateTimeOffset.UtcNow)));
+        var original=Assert.Single(source.GetRouteComponents(RouteSnapshot.Parse(nodes,DateTimeOffset.UtcNow), 0));
+        var component=Assert.Single(source.GetRouteComponents(RouteSnapshot.Parse([..nodes,nodes[^1]],DateTimeOffset.UtcNow), 0));
         Assert.Same(original,component);
         Assert.Equal(1,source.RouteStructureBuildCount);Assert.Equal(0,source.FirstLiveVisit(component,1));
     }

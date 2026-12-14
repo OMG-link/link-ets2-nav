@@ -175,8 +175,8 @@ public sealed class GameDataManagerTests
             Assert.Equal(new Vector3(2.25f, 0, 0), added.StartPosition);
             Assert.Equal(new Vector3(2.25f, 0, -15), added.EndPosition);
             Assert.Equal(15, added.Length);
-            var geometry = Assert.IsType<PrefabNavigationData>(data.GetPrefabNavigation(prefab.Uid));
-            Assert.Same(geometry, data.GetPrefabNavigation(prefab.Uid));
+            var geometry = Assert.IsType<PrefabNavigationData>(data.GetPrefabNavigation(prefab, OverrideResource, effective, effective, "native"));
+            Assert.Same(geometry, data.GetPrefabNavigation(prefab, OverrideResource, effective, effective, "native"));
             var main = geometry.Passages[(prefab.Nodes[0].Uid, prefab.Nodes[2].Uid)];
             var ramp = geometry.Passages[(prefab.Nodes[1].Uid, prefab.Nodes[2].Uid)];
             Assert.Equal(2, geometry.Passages.Count);
@@ -307,7 +307,7 @@ public sealed class GameDataManagerTests
         using var paths=new RoadPathSource(window);
         for(int attempt=0;attempt<2;attempt++)
         {
-            var exception=Assert.Throws<InvalidDataException>(()=>paths.GetRouteComponents(route));
+            var exception=Assert.Throws<InvalidDataException>(()=>paths.GetRouteComponents(route, 0));
             Assert.Contains("000000000000002A (/prefab/facility.ppd)",exception.Message);
             Assert.Contains("000000000000000A to 000000000000000B",exception.Message);
         }
@@ -321,7 +321,7 @@ public sealed class GameDataManagerTests
         var (data,window,route)=MissingPrefabPassage(ferry:ferry,company:!ferry);
         using var dataset=data;
         using var paths=new RoadPathSource(window);
-        Assert.Empty(paths.GetRouteComponents(route));
+        Assert.Empty(paths.GetRouteComponents(route, 0));
     }
 
     [Fact]
@@ -343,7 +343,7 @@ public sealed class GameDataManagerTests
         var snapshot=new NearbyMapSnapshot(window,[],[],[sector]){Data=data,Companies=companies,
             MissingConnection=uid=>data.DescribeMissingConnection(window,uid)};
         using var paths=new RoadPathSource(snapshot);
-        Assert.Empty(paths.GetRouteComponents(route));
+        Assert.Empty(paths.GetRouteComponents(route, 0));
         Assert.DoesNotContain(paths.MapIssues,issue=>issue is MissingMapObjects);
     }
 
@@ -363,7 +363,7 @@ public sealed class GameDataManagerTests
         Assert.Empty(PrefabPassageLengths.Read(prefab.Instance,access.Descriptor,10,11));
         window=window with{PrefabPaths=PrefabPathGeometry.Build(prefab.Instance,access.Descriptor)};
         using var paths=new RoadPathSource(window);
-        Assert.Empty(paths.GetRouteComponents(route));
+        Assert.Empty(paths.GetRouteComponents(route, 0));
         Assert.Contains(paths.MapIssues,i=>i is MapQueryFailure{Kind:MapQueryFailureKind.DefinitionUnavailable});
     }
 
@@ -374,7 +374,7 @@ public sealed class GameDataManagerTests
         using var dataset=data;
         window.Map.Nodes.Remove(11);
         using var paths=new RoadPathSource(window);
-        Assert.Empty(paths.GetRouteComponents(route));
+        Assert.Empty(paths.GetRouteComponents(route, 0));
         Assert.Contains(paths.MapIssues.OfType<MissingMapObjects>(),i=>i.Keys.Contains(new(MapObjectKind.Node,11)));
     }
 
@@ -416,10 +416,9 @@ public sealed class GameDataManagerTests
         Assert.All(documents,d=>Assert.Same(documents[0],d));
         Assert.Same(documents[0],data.GetSii("def\\world\\models.sii"));
         Assert.Equal("model.a",Assert.Single(documents[0].OfClass("model_def")).Name);
-        Assert.Single(documents[0].Named("model.a"));
+        Assert.Single(documents[0].Units, unit => unit.Name == "model.a");
         Assert.Equal(1,fs.Reads["/def/world/models.sii"]);
         Assert.Equal(1,fs.Reads["/def/world/shared.sui"]);
-        Assert.Equal(1,data.Statistics.SiiParses);
     }
 
     [Fact]
@@ -444,7 +443,10 @@ public sealed class GameDataManagerTests
         Assert.Same(sign,data.Map.GetItem<Sign>(sign.Uid));
         Assert.Same(road.Node,data.Map.GetNode(road.Node.Uid));
         Assert.Same(sign.Node,data.Map.GetNode(sign.Node.Uid));
-        Assert.Equal(2,data.Map.GetSector(new(1,0)).Items.Count);
+        var window = new TruckLib.ScsMap.Map();
+        data.Map.MergeInto(window, [new(1,0)]);
+        Assert.Same(road, window.MapItems[road.Uid]);
+        Assert.Same(road.ForwardNode, window.Nodes[road.ForwardNode.Uid]);
         Assert.Same(sign,Assert.Single(data.Map.GetItems<Sign>()));
         Assert.Single(native.MapItems);Assert.Single(extra.MapItems);
     }
@@ -469,17 +471,16 @@ public sealed class GameDataManagerTests
         var data=new GameDataManager(fs);
         var definition=data.World.Signs["test"];
         data.Prepare(TestContext.Current.CancellationToken);
-        long preparedParses=data.Statistics.SiiParses;
         Assert.Equal("Test Depot",data.Companies.ReadNames()["test"]);
         var native=new TruckLib.ScsMap.Map();var sign=Sign.Add(native,new(0,0,0),default);
         sign.SignTemplate="template.test";
         Assert.Equal(["Test City"],new SignTextReader(data).ReadTexts(sign));
         Assert.Equal(["Test City"],new SignTextReader(data).ReadTexts(sign));
-        Assert.Equal(preparedParses+2,data.Statistics.SiiParses);
-        Assert.Same(definition.Unit,Assert.Single(data.GetSii(definition.Resource).Named("sign.test")));
+        Assert.Same(definition.Unit,Assert.Single(data.GetSii(definition.Resource).Units, unit => unit.Name == "sign.test"));
         Assert.All(fs.Reads,p=>Assert.Equal(1,p.Value));
         data.Prepare(TestContext.Current.CancellationToken);
-        Assert.Equal(preparedParses+2,data.Statistics.SiiParses);
+        Assert.Same(definition.Unit, Assert.Single(data.GetSii(definition.Resource).Units, unit => unit.Name == "sign.test"));
+        Assert.All(fs.Reads, entry => Assert.Equal(1, entry.Value));
     }
 
     [Theory]
@@ -500,8 +501,6 @@ public sealed class GameDataManagerTests
         Assert.Same(road,data.GetItem<Road>(road.Uid));
         Assert.Same(a,Assert.Single(old));
         Assert.Equal(keepHistory?2:1,data.GetItems<Sign>().Count);
-        Assert.Equal(keepHistory?1:0,data.GetSector(new(1,0)).Items.Count);
-        Assert.Single(data.GetSector(new(2,0)).Items);
         Assert.Single(native.MapItems);
     }
 

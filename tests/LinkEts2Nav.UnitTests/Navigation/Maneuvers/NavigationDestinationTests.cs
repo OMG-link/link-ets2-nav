@@ -219,12 +219,12 @@ public sealed class NavigationDestinationTests
         var route=RouteSnapshot.Parse([new(road.Node.Uid,3800,60),new(road.ForwardNode.Uid,0,0)],Now);
         var spoken=new List<string>();var runtime=new NavigationRuntime(log:spoken.Add);var nearby=new NearbyMapSnapshot(map,[],[],[]);
         GameDataSnapshot Data(double z)=>new(new(0,0,z,.5,0,380,true,false,1,Now),route,RouteAvailability.Available,"s",true){NavigationRoute=NavigationRouteState.Empty.Accept(route)};
-        var first=runtime.Process(Data(50),nearby,Now);
+        var first=runtime.ProcessFrame(Data(50),nearby,Now).Navigation!;
         Assert.Equal(150,Assert.Single(first.Upcoming).DistanceMeters,1);
         Assert.Equal(ManeuverKind.Destination,first.Next!.Kind);
         Assert.Equal("一百五十米后，到达目的地",first.LastSpoken);
-        Assert.Equal("到达目的地附近，导航结束",runtime.Process(Data(180),nearby,Now).LastSpoken);
-        Assert.Equal("到达目的地附近，导航结束",runtime.Process(Data(181),nearby,Now).LastSpoken);
+        Assert.Equal("到达目的地附近，导航结束",runtime.ProcessFrame(Data(180),nearby,Now).Navigation!.LastSpoken);
+        Assert.Equal("到达目的地附近，导航结束",runtime.ProcessFrame(Data(181),nearby,Now).Navigation!.LastSpoken);
         Assert.Single(spoken,s=>s.StartsWith("Navigation instruction: 到达目的地附近，导航结束",StringComparison.Ordinal));
     }
 }

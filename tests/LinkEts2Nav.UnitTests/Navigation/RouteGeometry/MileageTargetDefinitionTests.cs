@@ -13,7 +13,6 @@ public sealed class MileageTargetDefinitionTests
         var expected=Assert.Single(new MileageTargetDefinitionReader(data).Read());
         Assert.Equal(expected.DefaultName,Assert.Single(new MileageTargetDefinitionReader(fs).Read()).DefaultName);
         Assert.Equal(expected.DefaultName,Assert.Single(new MileageTargetDefinitionReader(data).Read()).DefaultName);
-        Assert.Equal(1,data.Statistics.SiiParses);
         Assert.Equal(1,fs.Reads);
     }
     [Fact]

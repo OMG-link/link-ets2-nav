@@ -6,8 +6,7 @@ using NativeMap=TruckLib.ScsMap.Map;
 
 namespace LinkEts2Nav.Map;
 
-public sealed record GameMapHeader(float NormalScale,float CityScale,Vector3 StartPosition,Quaternion StartRotation,bool EuropeMapUiCorrections,ulong EditorMapId);
-public sealed record GameSectorData(SectorCoordinate Coordinate,Sector? Metadata,IReadOnlyList<MapItem> Items);
+public sealed record GameMapHeader(float NormalScale,float CityScale);
 
 /// <summary>Unified borrowed native objects; provider ownership is kept inside this projection.</summary>
 public sealed class GameMapData
@@ -48,7 +47,7 @@ public sealed class GameMapData
             hostReferenceCounts = UnresolvedItemReferenceCounts.Build(unresolvedItems);
             view=new(map);
             foreach(var group in view.AllItemsByType)baseTypes[group.Key]=group.Value;
-            Header=new(map.NormalScale,map.CityScale,map.StartPosition,map.StartRotation,map.EuropeMapUiCorrections,map.EditorMapId);
+            Header=new(map.NormalScale,map.CityScale);
         }
         Items=new OverlayDictionary<ulong,MapItem>(map?.MapItems??[],()=>extraItems);
         Nodes=new OverlayDictionary<ulong,INode>(map is null?new Dictionary<ulong,INode>():new ReadOnlyDictionary<ulong,INode>(map.Nodes),()=>extraNodes);
@@ -79,9 +78,6 @@ public sealed class GameMapData
     public INode? GetNode(ulong uid)=>Nodes.GetValueOrDefault(uid);
 
     /// <summary>Gets the opposite side of a validated native connection. Success with a null value means an open end.</summary>
-    public MapQueryResult<MapItem?> OtherConnectedItem(Node node, MapItem component)
-        => NativeNodeConnections.Other(node, component, GetItem);
-
     public IReadOnlyList<T> GetItems<T>() where T:MapItem
     {
         lock(gate)
@@ -97,15 +93,6 @@ public sealed class GameMapData
         var node=GetNode(nodeUid) as Node;
         return node is null?[]:new[]{node.BackwardItem,node.ForwardItem}.Where(i=>i is not null)
             .Select(i=>GetItem(i.Uid)).OfType<MapItem>().DistinctBy(i=>i.Uid).ToArray();
-    }
-    public GameSectorData GetSector(SectorCoordinate coordinate)
-    {
-        lock(gate)
-        {
-            var items=(view?.ItemsIn(coordinate)??[]).Concat(extraItems.Values.Where(i=>HostMapView.NodesOf(i)
-                .Any(n=>n is Node&&NativeMap.GetSectorOfCoordinate(n.Position)==coordinate))).DistinctBy(i=>i.Uid).ToArray();
-            return new(coordinate,Sectors.GetValueOrDefault(coordinate),Array.AsReadOnly(items));
-        }
     }
     internal void MergeInto(NativeMap map,IEnumerable<SectorCoordinate> sectors)=>view?.MergeInto(map,sectors);
     internal void Publish(NativeMap map, IEnumerable<ulong>? discarded = null)
@@ -130,7 +117,7 @@ public sealed class GameMapData
             }
 
             connections.Validate(map.Nodes.Values,map.MapItems.Values,NodeAt,ItemAt,retainMissingHistory:retainSupplementHistory);
-            Header??=new(map.NormalScale,map.CityScale,map.StartPosition,map.StartRotation,map.EuropeMapUiCorrections,map.EditorMapId);
+            Header??=new(map.NormalScale,map.CityScale);
             var items=(retainSupplementHistory?extraItems:ImmutableDictionary<ulong,MapItem>.Empty).ToBuilder();
             if(!retainSupplementHistory)extraReferenceCounts.Clear();
             foreach (var (uid, item) in map.MapItems)

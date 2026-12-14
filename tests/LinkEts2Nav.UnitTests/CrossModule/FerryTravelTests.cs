@@ -18,8 +18,7 @@ public sealed partial class FerryTravelTests
         var store = Store();
         await using var playback = new GuidancePlaybackManager(null,new NoAudio(),()=>null);
         var guidance = new GuidanceCoordinator(playback:playback) { JourneyEstimateProvider = _ => new(1000, 60, null) };
-        var warnings = new WarningPlans();
-        var host = new NavigationHostSession(guidance, new(guidance: guidance, warnings: new(warnings, guidance)), new(guidance, new()), store);
+        var host = new NavigationHostSession(guidance, new(guidance: guidance), new(guidance, new()), store);
         var spoken = new List<string>();
         guidance.Queued += item => spoken.Add(item.Text);
         Assert.True(host.Observe(store.Capture(Now), Now, null));
@@ -34,7 +33,6 @@ public sealed partial class FerryTravelTests
         Assert.Single(spoken);
         Assert.False(host.Observe(arrived, now, null));
         Assert.False(host.Observe(arrived, now, null));
-        Assert.Equal(changedGoal?2:1,warnings.Clears);
         string start=NavigationJourneyPrompts.Format(NavigationJourneyNoticeKind.Start,1000,60);
         Assert.Equal(changedGoal?[start,start]:new[]{start},spoken);
         Assert.Equal(start,Assert.Single(playback.Pending).Text);
@@ -49,8 +47,7 @@ public sealed partial class FerryTravelTests
         await using var scanner = new BackgroundMapScanner(cancellationToken: TestContext.Current.CancellationToken);
         await using var playback = new GuidancePlaybackManager(null, new NoAudio(), () => null, cancellationToken: TestContext.Current.CancellationToken);
         var guidance = new GuidanceCoordinator(playback: playback) { JourneyEstimateProvider = _ => new(1000, 60, null) };
-        var warnings = new WarningPlans();
-        var navigation = new NavigationRuntime(guidance: guidance, warnings: new(warnings, guidance));
+        var navigation = new NavigationRuntime(guidance: guidance);
         var host = new NavigationHostSession(guidance, navigation, new(guidance, new()), new());
         var map = new TruckLib.ScsMap.Map();
         var road = TruckLib.ScsMap.Road.Add(map, Vector3.Zero, new(0, 0, 300), default);
@@ -60,26 +57,25 @@ public sealed partial class FerryTravelTests
         var spoken = new List<string>();
         guidance.Queued += item => spoken.Add(item.Text);
         Assert.True(host.Observe(first, Now, scanner));
-        navigation.Process(first, nearby, Now);
+        navigation.ProcessFrame(first, nearby, Now);
         int built = navigation.StructureBuildCount;
         Assert.True(built > 0);
         long scope = scanner.Retries.ScopeVersion;
         Assert.NotEmpty(playback.Pending);
 
         Assert.False(host.Observe(first, Now, scanner));
-        navigation.Process(first, nearby, Now);
+        navigation.ProcessFrame(first, nearby, Now);
         Assert.Equal(scope, scanner.Retries.ScopeVersion);
         Assert.Equal(built, navigation.StructureBuildCount);
-        Assert.Equal(1, warnings.Clears);
+        Assert.Contains(guidance.Timeline.Sources, source => source.Source == "landmarks" && source.Active);
 
         var other = first with { SessionId = "teleported" };
         Assert.True(host.Observe(other, Now, scanner, processJourney: false));
         Assert.Empty(playback.Pending);
         Assert.Empty(guidance.Timeline.Sources);
         Assert.Equal(scope + 1, scanner.Retries.ScopeVersion);
-        Assert.Equal(2, warnings.Clears);
         Assert.False(host.Observe(other, Now, scanner));
-        navigation.Process(other, nearby, Now);
+        navigation.ProcessFrame(other, nearby, Now);
         Assert.Equal(built + 1, navigation.StructureBuildCount);
         Assert.Equal(2, spoken.Count(text => text.StartsWith("准备出发")));
     }
@@ -126,15 +122,14 @@ public sealed partial class FerryTravelTests
         store.SetTransportStations(Stations());
         store.UpdateTrafficSignals(new(Now, [new(1, Vector3.Zero, Quaternion.Identity, SignalPhase.Red, 1)]));
         var guidance = new GuidanceCoordinator(playback: playback) { JourneyEstimateProvider = _ => new(1000, 60, null) };
-        var warnings = new WarningPlans();
-        var navigation = new NavigationRuntime(guidance: guidance, warnings: new(warnings, guidance));
+        var navigation = new NavigationRuntime(guidance: guidance);
         var host = new NavigationHostSession(guidance, navigation, new(guidance, new()), store);
         var spoken = new List<string>();
         guidance.Queued += item => spoken.Add(item.Text);
         var before = store.Capture(Now);
         Assert.True(host.Observe(before, Now, scanner));
         var nearby = new NearbyMapSnapshot(map, [], [], []);
-        navigation.Process(before, nearby, Now);
+        navigation.ProcessFrame(before, nearby, Now);
         int built = navigation.StructureBuildCount;
         Assert.True(built > 0);
         Assert.NotEmpty(playback.Pending);
@@ -150,14 +145,13 @@ public sealed partial class FerryTravelTests
         Assert.Empty(playback.Pending);
         Assert.Empty(guidance.Timeline.Sources);
         Assert.Equal(scope + 1, scanner.Retries.ScopeVersion);
-        Assert.Equal(2, warnings.Clears);
         Assert.False(host.Observe(cleared, Now, unload ? null : scanner));
         Assert.Single(spoken);
 
         store.UpdateRoute(route);
         var fresh = store.Capture(Now);
         Assert.False(host.Observe(fresh, Now, scanner));
-        navigation.Process(fresh, nearby, Now);
+        navigation.ProcessFrame(fresh, nearby, Now);
         Assert.Equal(built + 1, navigation.StructureBuildCount);
         Assert.Equal(2, spoken.Count(text => text.StartsWith("准备出发")));
     }

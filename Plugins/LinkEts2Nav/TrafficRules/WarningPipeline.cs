@@ -6,7 +6,7 @@ using TruckLib.ScsMap;
 namespace LinkEts2Nav.Runtime;
 
 /// <summary>Connects immutable game samples to geometry matching and the pure warning policy.</summary>
-public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoordinator? guidance=null)
+public sealed class WarningPipeline(GuidanceCoordinator? guidance=null)
 {
     private readonly CameraWarningEngine engine = new();
     private readonly DirectedPathMatcher matcher=new();
@@ -35,9 +35,9 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
         CurrentQuery = null;
         if (!GuidanceCoordinator.IsPositionUsable(data,now) || data.Vehicle is not { } vehicle)
         {
-            planner?.ClearPlan();guidance?.Suspend("landmarks");
+            guidance?.Suspend("landmarks");
             return new(now, "等待有效的车辆数据；暂停或连接中断期间不预警。", route.Availability.ToString(), nearby.Cameras.Count, [], lastWarning, LatestFine: data.LatestFine, LatestCameraFine: data.LatestCameraFine,
-                FineHistory: data.FineHistory, DroppedFineCount: data.DroppedFineCount)
+                FineHistory: data.FineHistory)
                 { DiagnosticState = "Waiting for valid vehicle data; warnings are suspended while paused or disconnected." };
         }
         var position = new Vector3((float)vehicle.X, (float)vehicle.Y, (float)vehicle.Z);
@@ -191,7 +191,6 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
         }
         else
         {
-            planner?.UpdatePlan(proximitySnapshot, plans, now);
             var warnings = engine.Update(warningSnapshot, now).Concat(uncalibrated.Update(proximitySnapshot, now));
             foreach (var warning in warnings)
                 lastWarning = $"{warning.CameraId} | {warning.StageDistanceMeters:F0} m stage | actual distance {warning.DistanceMeters:F0} m | {warning.DistanceKind}";
@@ -205,7 +204,7 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
         string detail = nearby.Diagnostics.Count > 0 ? " " + nearby.Diagnostics[0] : "";
         return new(now, state.Text, route.Availability.ToString(), nearby.Cameras.Count,
             diagnostics.OrderBy(d => d.DistanceMeters).Take(30).ToArray(), lastWarning,
-            FormattableString.Invariant($"{vehicle.X:F1}, {vehicle.Y:F1}, {vehicle.Z:F1}"), data.LatestFine, data.LatestCameraFine, data.FineHistory, data.DroppedFineCount)
+            FormattableString.Invariant($"{vehicle.X:F1}, {vehicle.Y:F1}, {vehicle.Z:F1}"), data.LatestFine, data.LatestCameraFine, data.FineHistory)
             { DiagnosticState = state.Diagnostic + detail };
     }
 
@@ -221,7 +220,7 @@ public sealed class WarningPipeline(IWarningPlanner? planner = null,GuidanceCoor
         engine.Reset();activeVisits.Clear();cameraFrame=null;routeScope=null;
         cameraStructures.Clear();limitPaths=null;projectedLimits=null;routeGeneration=-1;
         uncalibrated.Reset();
-        planner?.ClearPlan();guidance?.Suspend("landmarks");
+        guidance?.Suspend("landmarks");
         speedLimits = null;
         lastWarning = null;
     }

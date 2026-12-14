@@ -7,7 +7,6 @@ internal sealed class CameraComponentAssociations(ComponentAssociationIndex pair
 {
     // Update with any change that affects the persisted camera/component pairs.
     internal const int BuildVersion = 2;
-    internal int Count => pairs.Pairs.Count;
     internal IEnumerable<CameraIdentity> Cameras(ulong component) =>
         pairs.Signs(component).Select(id => new CameraIdentity(id.Uid, id.Locator));
     internal bool ContainsSource(ulong uid) => sources.Contains(uid);

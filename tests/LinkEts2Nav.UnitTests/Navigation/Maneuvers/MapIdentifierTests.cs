@@ -35,8 +35,8 @@ public sealed partial class MapIdentifierTests
             return available;
         });
         GameDataSnapshot Data(double z)=>new(new(0,0,z,.5,0,380,true,false,1,now),route,RouteAvailability.Available,"s",true){NavigationRoute=NavigationRouteState.Empty.Accept(route)};
-        Assert.Equal("一百五十米后，到达目的地",runtime.Process(Data(50),nearby,now).LastSpoken);
-        Assert.Equal(wording,runtime.Process(Data(180),nearby,now).LastSpoken);
+        Assert.Equal("一百五十米后，到达目的地",runtime.ProcessFrame(Data(50),nearby,now).Navigation!.LastSpoken);
+        Assert.Equal(wording,runtime.ProcessFrame(Data(180),nearby,now).Navigation!.LastSpoken);
         Assert.NotEmpty(queries);
         Assert.All(queries, name => Assert.Equal("Stórmarkaður", Assert.IsType<SpeechValues.CompanyName>(name).Value));
     }
@@ -72,7 +72,7 @@ public sealed partial class MapIdentifierTests
             attempts.Add(utterance);
             throw new SpeechUnavailableException(SpeechUnavailableReason.NameUnavailable, "Tree-ET cannot be synthesized.");
         });
-        runtime.Process(Data(50), nearby, now);
+        runtime.ProcessFrame(Data(50), nearby, now);
         Assert.Contains("Tree-ET", Assert.Single(attempts).Text);
         var trigger = Assert.Single(guidance.Timeline.Sources.Single(source => source.Source == "navigation").Triggers,
             trigger => trigger.Kind == SpeechTriggerKind.Execution);

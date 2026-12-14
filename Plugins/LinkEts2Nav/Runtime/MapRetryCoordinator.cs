@@ -13,7 +13,7 @@ public sealed class MapRetryCoordinator:IMapRetryScheduler
         public required object Result;
         public required Func<object,MissingMapObjects?> Dependency;
         public long Revision=-1,LastAttempt=-1;
-        public bool Running,Finished;
+        public bool Finished;
         public HashSet<long> Subscribers=[];
     }
     private readonly Dictionary<(string,Type),Entry> entries=[];
@@ -31,17 +31,13 @@ public sealed class MapRetryCoordinator:IMapRetryScheduler
         current=new(snapshot,revision);
         foreach(var entry in entries.Values.Where(e=>!e.Finished&&e.LastAttempt!=revision&&Ready(current,e.Missing)).ToArray())
         {
-            entry.Running=true;entry.LastAttempt=revision;
-            try
-            {
-                var result=entry.Query(current);
-                if(entries.GetValueOrDefault(entry.Key)!=entry)continue;
-                entry.Result=result;entry.Revision=revision;
-                if(entry.Dependency(result) is {} missing)
-                {AssertMissing(current,missing);entry.Missing=missing;}
-                else entry.Finished=true;
-            }
-            finally{entry.Running=false;}
+            entry.LastAttempt=revision;
+            var result=entry.Query(current);
+            if(entries.GetValueOrDefault(entry.Key)!=entry)continue;
+            entry.Result=result;entry.Revision=revision;
+            if(entry.Dependency(result) is {} missing)
+            {AssertMissing(current,missing);entry.Missing=missing;}
+            else entry.Finished=true;
         }
     }
     // Each missing key is a wakeup for the whole operation. Waiting for every
@@ -78,7 +74,7 @@ public sealed class MapRetryCoordinator:IMapRetryScheduler
             bool active=Volatile.Read(ref disposed)==0&&entries.GetValueOrDefault(entry.Key)==entry&&entry.Subscribers.Contains(id);
             var result=(MapQueryResult<T>)entry.Result;
             if(!active||entry.Revision!=current?.Revision)result=MapQueryResult<T>.Unavailable(new MapQueryFailure(MapQueryFailureKind.UnresolvedReference,"Map retry lease is no longer current."));
-            return new(active,entry.Running,entry.Revision,result);
+            return new(active,entry.Revision,result);
         },()=>{Interlocked.Exchange(ref disposed,1);released.Enqueue((entry,id));});
         handle.CancelWith(token);return handle;
     }

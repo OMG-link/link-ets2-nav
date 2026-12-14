@@ -172,16 +172,16 @@ public sealed partial class NavigationStructurePlanTests
             return scene;
         }
         using var runtime=new NavigationRuntime();
-        var initial=runtime.Process(Data(route,0,Now),Publish(1,false),Now);
+        var initial=runtime.ProcessFrame(Data(route,0,Now),Publish(1,false),Now).Navigation!;
         Assert.Empty(initial.Upcoming);
         Assert.Equal([new MapObjectKey(MapObjectKind.Node,b.Uid)],Assert.Single(retries.RouteReads).Missing);
         var ready=Publish(2,true);
         Assert.Contains(retries.RouteReads,read=>read.Revision==2&&read.Missing.Count==0);
         using var source=new RoadPathSource(ready.Map,ready.PrefabPaths,confirmInOrder:true);
-        var component=Assert.Single(source.GetRouteComponents(route));
+        var component=Assert.Single(source.GetRouteComponents(route, 0));
         Assert.Equal([first.Id,second.Id],component.Select(edge=>edge.Id));
         Assert.Equal([(0,1),(1,2)],component.SourceNodeRanges);
-        var arrival=Assert.Single(runtime.Process(Data(route,0,Now),ready,Now).Upcoming,
+        var arrival=Assert.Single(runtime.ProcessFrame(Data(route,0,Now),ready,Now).Navigation!.Upcoming,
             action=>action.Kind==ManeuverKind.Destination);
         Assert.Equal(220,arrival.DistanceMeters,2);
     }
@@ -220,7 +220,7 @@ public sealed partial class NavigationStructurePlanTests
         {
             var frame=Data(stable.CurrentSnapshot,z,Now) with{NavigationRoute=stable};
             guidance.Observe(frame,Now,processJourney:false);
-            var diagnostic=runtime.Process(frame,window,Now);
+            var diagnostic=runtime.ProcessFrame(frame,window,Now).Navigation!;
             guidance.Tick(frame,Now);
             return diagnostic;
         }
@@ -247,13 +247,13 @@ public sealed partial class NavigationStructurePlanTests
     {
         var scene=Scene();var coordinator=new GuidanceCoordinator();var runtime=new NavigationRuntime(guidance:coordinator);
         var partial=scene.Scene with{PrefabPaths=[]};
-        runtime.Process(Data(scene.Route,10,Now),partial,Now);
+        runtime.ProcessFrame(Data(scene.Route,10,Now),partial,Now);
         Assert.Equal(1,runtime.StructureBuildCount);
-        runtime.Process(Data(scene.Route,20,Now),scene.Scene,Now);
+        runtime.ProcessFrame(Data(scene.Route,20,Now),scene.Scene,Now);
         Assert.Equal(2,runtime.StructureBuildCount);
-        Assert.NotNull(runtime.Process(Data(scene.Route,30,Now),scene.Scene,Now).Next);
+        Assert.NotNull(runtime.ProcessFrame(Data(scene.Route,30,Now),scene.Scene,Now).Navigation!.Next);
         Assert.Equal(2,runtime.StructureBuildCount);
-        runtime.Process(Data(scene.Route with{MayBeTruncated=true},40,Now),scene.Scene,Now);
+        runtime.ProcessFrame(Data(scene.Route with{MayBeTruncated=true},40,Now),scene.Scene,Now);
         Assert.Equal(3,runtime.StructureBuildCount);
     }
 
@@ -277,7 +277,7 @@ public sealed partial class NavigationStructurePlanTests
             var data = Data(stable.CurrentSnapshot, z, Now) with { NavigationRoute = stable };
             if (explicitObservation) host!.Observe(data, Now);
             int before = queued.Count;
-            runtime.Process(data, scene.Scene, Now);
+            runtime.ProcessFrame(data, scene.Scene, Now);
             if (host is null) return;
             Assert.Equal(before, queued.Count);
             host.Tick(data, Now);
@@ -322,7 +322,7 @@ public sealed partial class NavigationStructurePlanTests
         {
             var data=Data(stable.CurrentSnapshot,250,Now) with{NavigationRoute=stable};
             guidance.Observe(data,Now,processJourney:false);
-            runtime.Process(data,window,Now);
+            runtime.ProcessFrame(data,window,Now);
             guidance.Tick(data,Now);
             var plan=Assert.Single(guidance.Timeline.Sources,source=>source.Source=="navigation");
             return Assert.Single(plan.Sequences,sequence=>sequence.Id.StartsWith("prefab:ABC:",StringComparison.Ordinal));
@@ -400,7 +400,7 @@ public sealed partial class NavigationStructurePlanTests
         {
             var data=Data(stable.CurrentSnapshot,250,Now) with{NavigationRoute=stable};
             if(!located)data=data with{Vehicle=data.Vehicle! with{X=3000}};
-            coordinator.Observe(data,Now,processJourney:false);runtime.Process(data,scene.Scene,Now);coordinator.Tick(data,Now);
+            coordinator.Observe(data,Now,processJourney:false);runtime.ProcessFrame(data,scene.Scene,Now);coordinator.Tick(data,Now);
         }
         Step(true);var old=Assert.Single(queued,p=>p.Source=="navigation");
         if(alreadyPlayed)Assert.Equal(old,await completed.Task.WaitAsync(TimeSpan.FromSeconds(4),TestContext.Current.CancellationToken));
@@ -429,7 +429,7 @@ public sealed partial class NavigationStructurePlanTests
         {
             var data=Data(stable.CurrentSnapshot,250,Now) with{NavigationRoute=stable,RouteAvailability=stable.CurrentSnapshot.Availability};
             if(cleared)data=data with{Vehicle=data.Vehicle! with{NavigationDistanceRemainingMeters=0}};
-            coordinator.Observe(data,Now);runtime.Process(data,scene.Scene,Now);coordinator.Tick(data,Now);
+            coordinator.Observe(data,Now);runtime.ProcessFrame(data,scene.Scene,Now);coordinator.Tick(data,Now);
         }
         Step();int builds=runtime.StructureBuildCount,events=runtime.EventPlanBuildCount;
         stable=stable.Accept(RouteSnapshot.Parse([],Now));Step(true);

@@ -46,7 +46,7 @@ public sealed partial class NativeReturnPassageTests
         var onward = new RouteEdge("prefab:99:0:1", 10, 20, [new(2, 0, -40), new(42, 0, -40)]);
         using var source = new RoadPathSource(new TruckLib.ScsMap.Map(), [passage, onward]);
         var sdk = RouteSnapshot.Parse([new(10, 1000, 50), new(10, 400, 20), new(20, 0, 0)], DateTimeOffset.UnixEpoch);
-        var baseline = Assert.Single(source.GetRouteComponents(sdk));
+        var baseline = Assert.Single(source.GetRouteComponents(sdk, 0));
         var outer = source.MatchRouteVisit(new(32, 0, -5), -Vector3.UnitZ, sdk);
         Assert.Same(baseline, outer.Path);
         Assert.Equal(0, outer.Visit);
@@ -77,7 +77,7 @@ public sealed partial class NativeReturnPassageTests
         var repeated = source.MatchRouteVisit(new(2, 0, -8), -Vector3.UnitZ, sdk, 1);
         Assert.Equal(1, repeated.Visit);
         Assert.Same(first.Path, repeated.Path);
-        Assert.Equal(new[] { 0, 1 }, source.SourceNodeIndices(repeated.Path));
+        Assert.Equal(new[] { 0, 1 }, repeated.Path.SourceNodeIndices);
         Assert.Equal(48, repeated.AlongMeters!.Value, 3);
     }
 
@@ -90,8 +90,8 @@ public sealed partial class NativeReturnPassageTests
         using var source=new RoadPathSource(new TruckLib.ScsMap.Map(),[passage,distant]);
         var sdk=RouteSnapshot.Parse([new(10,600,60),new(10,500,50),new(90,400,40),
             new(91,300,30),new(10,200,20),new(10,0,0)],DateTimeOffset.UnixEpoch);
-        var components=source.GetRouteComponents(sdk);
-        Assert.Equal(3,components.Count);Assert.False(source.IsSameSdkComponent(components[0],components[2]));
+        var components=source.GetRouteComponents(sdk, 0);
+        Assert.Equal(3,components.Count);Assert.False(ReferenceEquals(components[0].SourceNodeRanges, components[2].SourceNodeRanges));
         Assert.Null(source.MatchRoutePosition(new(32,0,-5),-Vector3.UnitZ,sdk).AlongMeters);
         Assert.Null(source.GetRouteEntry(sdk,0)!.Route[0].ObservedLane);
         Assert.Null(source.GetRouteEntry(sdk,4)!.Route[0].ObservedLane);
@@ -124,7 +124,7 @@ public sealed partial class NativeReturnPassageTests
         var onward=new RouteEdge("prefab:99:0:1",10,20,[new(2,0,-40),new(42,0,-40)]);
         using var source=new RoadPathSource(new TruckLib.ScsMap.Map(),[passage,onward]);
         var sdk=RouteSnapshot.Parse([new(10,1000,50),new(10,400,20),new(20,0,0)],DateTimeOffset.UnixEpoch);
-        var baseline=Assert.Single(source.GetRouteComponents(sdk));
+        var baseline=Assert.Single(source.GetRouteComponents(sdk, 0));
         var outer=source.MatchRoutePosition(new(32,0,-5),-Vector3.UnitZ,sdk).Path;
         var inner=source.MatchRoutePosition(new(2,0,-5),-Vector3.UnitZ,sdk).Path;
         Assert.Same(outer,inner);
@@ -133,7 +133,7 @@ public sealed partial class NativeReturnPassageTests
         Assert.Same(inner,source.GetRouteEntry(sdk,0)!.Route);
 
         var shorter=RouteSnapshot.Parse([new(10,400,20),new(20,0,0)],DateTimeOffset.UnixEpoch);
-        Assert.NotSame(baseline.SourceNodeRanges,Assert.Single(source.GetRouteComponents(shorter)).SourceNodeRanges);
+        Assert.NotSame(baseline.SourceNodeRanges,Assert.Single(source.GetRouteComponents(shorter, 0)).SourceNodeRanges);
         Assert.Equal(new[]{(0,1),(1,2)},outer.SourceNodeRanges);
         Assert.Equal(1,outer.FirstLiveVisit(2));
         Assert.Equal(1,inner.FirstLiveVisit(2));
@@ -149,7 +149,7 @@ public sealed partial class NativeReturnPassageTests
         var sdk=RouteSnapshot.Parse([new(10,100,10),new(11,0,0)],DateTimeOffset.UnixEpoch);
         var vehicle=new Vector3(32,0,-5);
         using var ordinary=new RoadPathSource(window);
-        Assert.Same(ordinary.GetRouteComponents(sdk)[0],ordinary.GetRouteEntry(sdk,0)!.Route);
+        Assert.Same(ordinary.GetRouteComponents(sdk, 0)[0],ordinary.GetRouteEntry(sdk,0)!.Route);
         Assert.Equal(5,ordinary.MatchRoutePosition(vehicle,-Vector3.UnitZ,sdk).AlongMeters!.Value,3);
         using var mapped=new RoadPathSource(window with{RoadStructures=new Dictionary<ulong,RoundaboutStructure>{{42,ring}}});
         var projected=mapped.MatchRoutePosition(vehicle,-Vector3.UnitZ,sdk);
@@ -206,7 +206,7 @@ public sealed partial class NativeReturnPassageTests
         var onward=new RouteEdge("prefab:12:0:1",10,11,[Vector3.Zero,new(0,0,-20)]);
         var source=new RoadPathSource(new TruckLib.ScsMap.Map(),[approach,returning,onward]);
         var sdk=RouteSnapshot.Parse([new(9,100,10),new(10,80,8),new(10,40,4),new(11,0,0)],DateTimeOffset.UtcNow);
-        Assert.Equal(new[]{approach,returning,onward},Assert.Single(source.GetRouteComponents(sdk)));
+        Assert.Equal(new[]{approach,returning,onward},Assert.Single(source.GetRouteComponents(sdk, 0)));
         var unplanned=source.FindLocalPassages(new(0,0,5), -Vector3.UnitZ);
         Assert.Equal(new[]{approach,onward},unplanned);
     }

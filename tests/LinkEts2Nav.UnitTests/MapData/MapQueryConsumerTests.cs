@@ -68,12 +68,12 @@ public sealed class MapQueryConsumerTests
         var reported = new List<MapQueryIssue>();
         var source = new RoadPathSource(new(), missingConnection: _ => Missing(), reportMapIssue: reported.Add);
         var route = RouteSnapshot.Parse([new(10, 100, 0), new(20, 0, 0)], DateTimeOffset.UtcNow);
-        Assert.Empty(source.GetRouteComponents(route));
+        Assert.Empty(source.GetRouteComponents(route, 0));
         Assert.All(source.MapIssues, issue => Assert.Equal([Required], Assert.IsType<MissingMapObjects>(issue).Keys));
         Assert.NotEmpty(reported);
         // Cached topology is not a repeated load request on every position tick.
         int count = reported.Count;
-        source.GetRouteComponents(route);
+        source.GetRouteComponents(route, 0);
         Assert.Equal(count, reported.Count);
     }
 
@@ -97,7 +97,7 @@ public sealed class MapQueryConsumerTests
         var source=new RoadPathSource(new(),missingConnection:uid=>Missing()
             with{QueryAnchor=new(uid==10?15000:15100,0,0)});
         var route=RouteSnapshot.Parse([new(10,100,0),new(20,0,0)],DateTimeOffset.UtcNow);
-        source.GetRouteComponents(route);
+        source.GetRouteComponents(route, 0);
         Assert.NotEmpty(source.MapIssues);
         Assert.All(source.MapIssues,issue=>Assert.Equal(new Vector3(15000,0,0),issue.QueryAnchor));
     }

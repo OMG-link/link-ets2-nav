@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Threading.Channels;
+using LinkEts2Nav.Core;
 using LinkEts2Nav.Core.Guidance;
 using LinkEts2Nav.Runtime;
 
@@ -17,12 +18,12 @@ public sealed class SpeechUsageTests:IDisposable
     public async Task RepeatedNotificationRefreshCountsOneEnqueueAndOnlyCompletionCountsPlayed()
     {
         var usage=new SpeechUsageCollector();var player=new Player();
-        await using var cache=new SpeechPreparationCache(new ThrowSynth(),_=>{},preGenerated:new Dictionary<string,string>{{"准备出发",Audio("start")}},usage:usage);
+        await using var cache=new SpeechPreparationCache(new ThrowSynth(),preGenerated:new Dictionary<string,string>{{"准备出发",Audio("start")}},usage:usage);
         await using var manager=new GuidancePlaybackManager(cache,player,()=>null,usage:usage);
-        manager.SetActive(false);
+        manager.ApplyBatch([],false,null);
         for(int i=0;i<30;i++)manager.Notify("journey",new("start","准备出发"));
         Assert.Equal(1,Row(usage,"准备出发").EnqueuedCount);Assert.Equal(0,Row(usage,"准备出发").PlayedCount);
-        manager.SetActive(true);var playing=await player.Started.Reader.ReadAsync(Token).AsTask().WaitAsync(TimeSpan.FromSeconds(3),Token);
+        manager.ApplyBatch([],true,null);var playing=await player.Started.Reader.ReadAsync(Token).AsTask().WaitAsync(TimeSpan.FromSeconds(3),Token);
         Assert.Equal(0,Row(usage,"准备出发").PlayedCount);playing.Done.SetResult();
         await Until(()=>Row(usage,"准备出发").PlayedCount==1);
         Assert.Equal(1,Row(usage,"准备出发").ExactPackPlayedCount);Assert.Equal(0,Row(usage,"准备出发").PreparationCount);
@@ -31,11 +32,11 @@ public sealed class SpeechUsageTests:IDisposable
     public async Task SupersededAndWithdrawnSpeechDoesNotCountAsPlayed()
     {
         var usage=new SpeechUsageCollector();var player=new Player();
-        await using var cache=new SpeechPreparationCache(new ThrowSynth(),_=>{},preGenerated:new Dictionary<string,string>{{"500",Audio("far")},{"200",Audio("near")}},usage:usage);
+        await using var cache=new SpeechPreparationCache(new ThrowSynth(),preGenerated:new Dictionary<string,string>{{"500",Audio("far")},{"200",Audio("near")}},usage:usage);
         await using var manager=new GuidancePlaybackManager(cache,player,()=>null,usage:usage);
-        manager.SetActive(false);
-        for(int i=0;i<10;i++)manager.ApplyBatch(GuidanceTestSeries.Due(new("navigation","camera","500",-500,10,"500")),false);
-        manager.ApplyBatch(GuidanceTestSeries.Due(new("navigation","camera","200",-200,10,"200")),false);
+        manager.ApplyBatch([],false,null);
+        for(int i=0;i<10;i++)manager.ApplyBatch(GuidanceTestSeries.Due(new("navigation","camera","500",-500,10,"500")),false,null);
+        manager.ApplyBatch(GuidanceTestSeries.Due(new("navigation","camera","200",-200,10,"200")),false,null);
         Assert.Equal(1,Row(usage,"500").EnqueuedCount);Assert.Equal(1,Row(usage,"500").SupersededCount);
         manager.Withdraw("navigation",["camera"]);Assert.Equal(1,Row(usage,"200").WithdrawnCount);
         Assert.All(usage.Capture().Entries,e=>Assert.Equal(0,e.PlayedCount));
@@ -55,7 +56,7 @@ public sealed class SpeechUsageTests:IDisposable
     public async Task PreparationReportsActualWorkerCacheMetadataAndElapsedTimeWithoutCountingPlans()
     {
         var usage=new SpeechUsageCollector();var synth=new SuccessfulSynth(Audio("generated"));
-        await using var queue=new SpeechPreparationCache(synth,_=>{},usage:usage);
+        await using var queue=new SpeechPreparationCache(synth,usage:usage);
         for(int i=0;i<30;i++)queue.UpdatePlan("navigation",["两百米后，左转。"]);
         await Until(()=>usage.Capture().Entries.Count>0);
         var row=Row(usage,"两百米后，左转。");Assert.Equal(1,row.PreparationCount);Assert.Equal(1,row.WorkerCacheHitCount);
@@ -63,15 +64,15 @@ public sealed class SpeechUsageTests:IDisposable
         usage.Enqueued(Item("二百米后，左转。"));Assert.Equal(2,usage.Capture().Entries.Count);
     }
     [Fact]
-    public async Task SupersededInFlightPreparationIsCostedButNotAcceptedAsReadyAudio()
+    public async Task StoppingAnInFlightPreparationRecordsCostWithoutKeepingTheAudio()
     {
         var usage=new SpeechUsageCollector();var synth=new WaitingSynth();
-        await using var queue=new SpeechPreparationCache(synth,_=>{},usage:usage);
+        var queue=new SpeechPreparationCache(synth,usage:usage);
         queue.UpdatePlan("navigation",["左转。"]);await synth.Started.Task.WaitAsync(TimeSpan.FromSeconds(3),Token);
-        string current=Audio("current"),old=Audio("old");
-        queue.ReplacePreparedAudio(new Dictionary<string,string>{{"左转。",current}},()=>{});
-        synth.Done.SetResult(old);await Until(()=>usage.Capture().Entries.Count>0);
-        Assert.True(queue.TryGetAudio("左转。",out string file,out bool exact));Assert.Equal(current,file);Assert.True(exact);
+        var stopping=queue.DisposeAsync().AsTask();
+        synth.Done.SetResult(Audio("discarded"));
+        await stopping;
+        Assert.Null(queue.GetResult(new("左转。")).Audio);
         var row=Row(usage,"左转。");Assert.Equal(1,row.PreparationCount);Assert.Equal(1,row.PreparationCancelledCount);
         Assert.Equal(0,row.PreparationFailureCount);Assert.Equal(1,row.WorkerCacheUnknownCount);Assert.Equal(0,row.PlayedCount);
     }

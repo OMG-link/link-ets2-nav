@@ -78,19 +78,11 @@ public sealed class LaneContractionView
         return result.DistinctBy(m=>m.Id).OrderBy(m=>m.DistanceMeters).ToArray();
     }
 
-
 }
 
 /// <summary>Physical same-source reductions are environment warnings; required entrance joins are navigation actions.</summary>
 public static class LaneContractionGuidance
 {
-    public static IReadOnlyList<NavigationManeuver> Apply(IReadOnlyList<NavigationManeuver> actions,IReadOnlyList<LaneMergeObservation> merges)
-    {
-        // Generic prefab entrance roles are not physical contraction positions.
-        return actions.Where(a=>!a.Id.StartsWith("merge:",StringComparison.Ordinal))
-            .Concat(CreateActions(merges)).OrderBy(m=>m.DistanceMeters).ToArray();
-    }
-
     internal static IEnumerable<NavigationManeuver> CreateActions(IReadOnlyList<LaneMergeObservation> merges)
     {
         // Entrance/exit navigation belongs exclusively to ComponentContinuity.
@@ -111,8 +103,4 @@ public static class LaneContractionGuidance
             yield return action;
         }
     }
-    // The real exit identifies this visit even when its cue was advanced or later clamped.
-    // This tolerance only absorbs coordinate arithmetic rounding, never an approach-distance heuristic.
-    private static bool SamePassageEnd(double? actionEnd,double? joinEnd)
-        =>actionEnd is {} a&&joinEnd is {} b&&Math.Abs(a-b)<=.001;
 }

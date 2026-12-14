@@ -34,8 +34,6 @@ public sealed class AuxiliaryLaneIndex
     public IReadOnlyDictionary<NativeRoadKey,IReadOnlyList<AuxiliaryLaneCorridor>> ByRoad {get;}
     public IReadOnlyList<string> Diagnostics {get;}
     public IReadOnlyList<MapQueryIssue> MapIssues {get;private init;}=[];
-    /// <summary>Returns the existing short auxiliary interval for this exact native merge.</summary>
-    public AuxiliaryLaneCorridor? NativeMerge(LaneMergeObservation merge)=>MatchMerge(Corridors,merge);
     /// <summary>Returns a completed native parallel interval without imposing an auxiliary-length policy.</summary>
     public AuxiliaryLaneCorridor? ParallelMerge(LaneMergeObservation merge)=>MatchMerge(ParallelCorridors,merge);
     private static AuxiliaryLaneCorridor? MatchMerge(IReadOnlyList<AuxiliaryLaneCorridor> corridors,LaneMergeObservation merge)

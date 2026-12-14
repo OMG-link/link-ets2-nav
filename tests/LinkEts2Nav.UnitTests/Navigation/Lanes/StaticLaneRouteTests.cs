@@ -77,8 +77,8 @@ public sealed class StaticLaneRouteTests
             new(right.Node.Uid,570,28),new(right.ForwardNode.Uid,0,0)],now);
         GameDataSnapshot Data(double x,double z)=>new(new(x,0,z,.5,20,1000,true,false,1,now),sdk,RouteAvailability.Available,"same-session",true){NavigationRoute=NavigationRouteState.Empty.Accept(sdk)};
         var runtime=new NavigationRuntime();
-        var first=runtime.Process(Data(0,100),nearby,now);int builds=runtime.StructureBuildCount;
-        var second=runtime.Process(Data(-3.5,300),nearby,now);
+        var first=runtime.ProcessFrame(Data(0,100),nearby,now).Navigation!;int builds=runtime.StructureBuildCount;
+        var second=runtime.ProcessFrame(Data(-3.5,300),nearby,now).Navigation!;
         Assert.NotNull(first.ReferenceLanes);Assert.Same(first.ReferenceLanes,second.ReferenceLanes);
         Assert.Equal(0,Assert.Single(first.ReferenceLanes).Path.EntryOrder);
         Assert.Equal(builds,runtime.StructureBuildCount);
@@ -100,9 +100,9 @@ public sealed class StaticLaneRouteTests
             {MissingConnection=_=>new MissingMapObjects([new(MapObjectKind.Item,999)],"fixture known SDK gap")};
         GameDataSnapshot Data(double x)=>new(new(x,0,100,.5,20,1000,true,false,1,now),sdk,RouteAvailability.Available,"same-session",true){NavigationRoute=NavigationRouteState.Empty.Accept(sdk)};
         var runtime=new NavigationRuntime();
-        runtime.Process(Data(0),nearby,now);
+        runtime.ProcessFrame(Data(0),nearby,now);
         Assert.Equal(1,runtime.StructureBuildCount);
-        Assert.Null(runtime.Process(Data(1000),nearby,now).ReferenceLanes);
+        Assert.Null(runtime.ProcessFrame(Data(1000),nearby,now).Navigation!.ReferenceLanes);
         Assert.Equal(1,runtime.StructureBuildCount);
     }
 }

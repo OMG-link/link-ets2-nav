@@ -8,7 +8,7 @@ public readonly record struct AngularEdge(int From,int To,double Weight)
     internal double? CycleWeight { get; init; }
 }
 public readonly record struct AngularPort(int Node,ulong Interface);
-public sealed record DistinctPortWalkResult(bool OppositeWalk,bool NegativeCycle,int RelevantNodes,int Edges,int Entrances)
+public sealed record DistinctPortWalkResult(bool OppositeWalk,bool NegativeCycle)
 {
     public ulong? EntryInterface { get; init; }
     public ulong? ExitInterface { get; init; }
@@ -42,8 +42,8 @@ public static class DistinctPortWalk
         var ins=Reach(entries,outgoing);var outs=Reach(exits,incoming);
         var relevant=Enumerable.Range(0,count).Select(i=>ins[i].Any(a=>outs[i].Any(b=>a!=b))).ToArray();
         var active=edges.Where(e=>relevant[e.From]&&relevant[e.To]).ToArray();
-        int n=relevant.Count(v=>v);int k=entries.Select(p=>p.Interface).Distinct().Count();
-        DistinctPortWalkResult Result(bool opposite,bool cycle)=>new(opposite,cycle,n,active.Length,k);
+        int n=relevant.Count(v=>v);
+        DistinctPortWalkResult Result(bool opposite,bool cycle)=>new(opposite,cycle);
         if(n==0)return Result(false,false);
         // Every relevant negative cycle lies on an entry A -> exit B walk, A != B.
         // Repeating it defeats any finite positive prefix/suffix. Ordinary BF avoids

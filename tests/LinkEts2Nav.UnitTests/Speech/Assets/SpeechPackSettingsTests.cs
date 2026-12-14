@@ -74,7 +74,7 @@ public sealed class SpeechPackSettingsTests:IDisposable
         await File.WriteAllTextAsync(manifest, JsonSerializer.Serialize(new PackManifest(1, "m", "v", entries.ToArray())),
             TestContext.Current.CancellationToken);
         Assert.True(new FileInfo(manifest).Length > 262144);
-        Assert.Equal(entries.Count, PreGeneratedSpeech.Load(directory).Count);
+        Assert.Equal(entries.Count, SpeechPackResources.ValidateSource(directory, TestContext.Current.CancellationToken).Fixed.Count);
         var imported = await new SpeechPackSettings(root).SaveAsync(directory, TestContext.Current.CancellationToken);
         Assert.Equal(entries.Count, imported.Fixed.Count);
         Assert.Contains(entries[^1].Text, imported.Fixed.Keys);

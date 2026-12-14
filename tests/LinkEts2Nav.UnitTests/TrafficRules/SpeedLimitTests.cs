@@ -155,10 +155,10 @@ public sealed class SpeedLimitTests
         try
         {
             var played=new List<string>();
-            await using var speech=new PlannedSpeechAnnouncer(new NoSynthesis(),played.Add,
+            await using var speech=new PlannedSpeechAnnouncer(new NoSynthesis(),
                 cancellationToken:TestContext.Current.CancellationToken,
                 preGenerated:new Dictionary<string,string>{{"五百米处，有测速照相。",path}});
-            Assert.False(speech.PreparationCache.TryAnnounce(PlannedSpeechAnnouncer.Text(500,499,speedLimitKph:50)));
+            Assert.False(SpeechTestPlayback.TryStart(speech.PreparationCache, PlannedSpeechAnnouncer.Text(500,499,speedLimitKph:50), played.Add));
             Assert.Empty(played);
         }
         finally{File.Delete(path);}

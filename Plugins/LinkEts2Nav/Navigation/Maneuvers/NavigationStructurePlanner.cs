@@ -19,10 +19,7 @@ internal sealed record NavigationStructurePlan(IReadOnlyList<RouteEdge> Route,
     internal MissingMapObjects? DestinationWait { get; init; }
     public IReadOnlyList<RoundaboutRouteRange> RoundaboutRanges {get;init;}=[];
     internal IReadOnlyList<SpecialStructurePassage> SpecialRanges { get; init; }=[];
-    public AuxiliaryLaneIndex? Auxiliaries {get;init;}
-    public LaneContractionView? Contractions {get;init;}
     public IReadOnlyList<NavigationUnresolvedSpan> UnresolvedSpans {get;init;}=[];
-    public IReadOnlyList<NavigationUnresolvedSpan> OrdinaryUnresolvedSpans {get;init;}=[];
     internal double ActionConfirmedUntil=>Math.Min(ConfirmedUntil,UnresolvedAlong);
     /// <summary>Past ambiguity does not erase a later confirmed stretch. Active or future ambiguity remains a boundary.</summary>
     public double ConfirmationEndAfter(double boundary)
@@ -39,9 +36,8 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null,Action
     private IReadOnlyList<RouteEdge>? fallbackEdges;
     private NearbyMapSnapshot? fallbackSnapshot;
     private ComponentContinuityIndex? fallbackComponents;
-    internal int MergeOriginIndexBuildCount=>mergeDetector.OriginIndexBuildCount;
 
-    public NavigationStructurePlan Build(IReadOnlyList<RouteEdge> route,RouteSnapshot sdkRoute,NearbyMapSnapshot nearby,RoadPathSource paths,LaneNavigationPlan? lanes,IReadOnlyList<int> sourceNodeIndices,AuxiliaryLaneIndex? auxiliaries=null,long firstNodeOrdinal=0,
+    public NavigationStructurePlan Build(IReadOnlyList<RouteEdge> route,RouteSnapshot sdkRoute,NearbyMapSnapshot nearby,RoadPathSource paths,LaneNavigationPlan? lanes,IReadOnlyList<int> sourceNodeIndices,long firstNodeOrdinal=0,
         NavigationStructurePlan? previous=null,int firstChangedVisit=0,HashSet<int>? recheckVisits=null,IReadOnlyList<double>? referenceStarts=null)
     {
         var starts=referenceStarts??RouteGeometry.Stations(route);
@@ -195,7 +191,6 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null,Action
         if(pendingAction.Span is not null)
             visitUnresolved.RemoveAll(item=>item.Visit>pendingAction.Visit);
         var unresolved=visitUnresolved.Select(item=>item.Span).Distinct().OrderBy(span=>span.StartMeters).ToArray();
-        var ordinary=visitUnresolved.Where(item=>item.Ordinary).Select(item=>item.Span).Distinct().ToArray();
         var retainedForks=previous?.Forks.Where(fork=>route.Select((edge,visit)=>(edge,visit)).Any(item=>!Rebuilt(item.visit)
             &&item.edge.StartNodeUid==fork.EntryNode&&item.edge.EndNodeUid==fork.ExitNode))??[];
         return new NavigationStructurePlan(route,upcoming,merges.Where(merge=>merge.DistanceMeters<limit).ToArray(),retainedForks.Concat(issues).Distinct().ToArray(),confirmedUntil,
@@ -207,14 +202,13 @@ internal sealed class NavigationStructurePlanner(Action<string>? log=null,Action
             SpecialRanges=(previous?.SpecialRanges.Where(special=>special.Range.StartVisitIndex<route.Count
                 &&!Rebuilt(special.Range.StartVisitIndex))??[])
                 .Concat(detector.PlannedStations.Values).OrderBy(special=>special.Range.StartVisitIndex).ToArray(),
-            Auxiliaries=auxiliaries,
             RebuiltVisits=Enumerable.Range(0,pendingAction.Span is null?route.Count:pendingAction.Visit+1).Where(Rebuilt).ToArray(),
             FirstPendingVisit=pendingAction.Span is null?null:pendingAction.Visit,VisitUnresolved=visitUnresolved,
             Failures=failures,DestinationWait=ownershipIssue,
             SilentMerges=(previous?.SilentMerges.Where(item=>item.Key<route.Count&&!Rebuilt(item.Key))??[])
                 .Concat(detector.Components.SilentMerges)
                 .Where(item=>item.Value.Action.EndDistanceMeters<=limit).ToDictionary(),
-            UnresolvedSpans=unresolved,OrdinaryUnresolvedSpans=ordinary
+            UnresolvedSpans=unresolved
         };
 
         double Station(int visit)=>starts[visit];

@@ -225,8 +225,6 @@ public sealed class RoadPathSource:IDisposable
                 .Concat(CanUse(r,false)?new[]{Orient(r,r.ForwardNode.Uid)}:Array.Empty<RouteEdge>()))
             .Concat(junctionLinks.Values).ToArray();
     /// <summary>Build topology once per directed UID sequence. Position only selects a cached component.</summary>
-    public IReadOnlyList<RouteComponent> GetRouteComponents(RouteSnapshot route) => GetRouteComponents(route,0);
-
     internal IReadOnlyList<RouteComponent> GetRouteComponents(RouteSnapshot route,int currentNodeIndex)
     {
         var ids=RouteStructureIdentity.Nodes(route);
@@ -520,11 +518,6 @@ public sealed class RoadPathSource:IDisposable
         routeRetry?.Dispose();
         actionRetry?.Dispose();
     }
-
-    internal bool IsSameSdkComponent(RouteComponent first, RouteComponent second)
-        => ReferenceEquals(first.SourceNodeRanges, second.SourceNodeRanges);
-
-    public IReadOnlyList<int> SourceNodeIndices(RouteComponent component) => component.SourceNodeIndices;
 
     public int FirstLiveVisit(RouteComponent component, int currentNodeIndex) => component.FirstLiveVisit(currentNodeIndex);
 

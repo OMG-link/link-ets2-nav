@@ -32,9 +32,6 @@ public sealed class RouteComponent : IReadOnlyList<RouteEdge>
         SourceNodeIndices = source.SourceNodeIndices;
     }
 
-    internal RouteComponent WithReferences(Func<RouteEdge,RouteEdge> reference)
-        => new(this,edges.Select(reference).ToArray());
-
     internal RouteComponent WithReferences(Func<RouteEdge,int,RouteEdge> reference)
         => new(this,edges.Select(reference).ToArray());
 

@@ -87,7 +87,7 @@ public sealed class JourneySpeechPackTests : IDisposable
         Assert.Contains(broken ? "Could not start" : "is missing", unavailable.Message);
 
         var messages = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        await using var queue = new SpeechPreparationCache(new KokoroSpeechProcess(options), _ => { }, messages.Enqueue, token);
+        await using var queue = new SpeechPreparationCache(new KokoroSpeechProcess(options), messages.Enqueue, token);
         var preparation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         queue.CacheChanged += () => preparation.TrySetResult();
         queue.UpdatePlan("journey", [Example]);

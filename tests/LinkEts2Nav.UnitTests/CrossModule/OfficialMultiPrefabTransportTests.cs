@@ -93,7 +93,7 @@ public sealed class OfficialMultiPrefabTransportTests
         var transport=Assert.Single(index.OnRoute(snapshot));
         Assert.Equal((2,5),(transport.EntranceIndex,transport.ExitIndex));
         using var paths=new RoadPathSource(window);
-        var components=paths.GetRouteComponents(snapshot);
+        var components=paths.GetRouteComponents(snapshot, 0);
         var before=Assert.Single(components,route=>route[^1].EndNodeUid==transport.EntranceUid);
         var after=Assert.Single(components,route=>route[0].StartNodeUid==transport.ExitUid);
         var shores=new[]{Reference(before),Reference(after)};

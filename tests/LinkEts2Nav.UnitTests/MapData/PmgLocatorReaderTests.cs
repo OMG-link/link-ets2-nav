@@ -49,9 +49,9 @@ public sealed class PmgLocatorReaderTests
         var anchors=data.GetNamedModelLocators("/model/a.pmd");
         Assert.Equal("sign.city1_0",Assert.Single(anchors).Hookup);
         Assert.Same(anchors,data.GetNamedModelLocators("/model/a.pmd"));
-        Assert.Equal(1,fs.Reads);Assert.Equal(0,data.Statistics.ResidentResourceBytes);
+        Assert.Equal(1,fs.Reads);
         data.GetResource("/model/a.pmg");
-        Assert.Equal(2,fs.Reads);Assert.Equal(0,data.Statistics.ResidentResourceBytes);
+        Assert.Equal(2,fs.Reads);
     }
     private sealed class LocatorFileSystem(byte[] bytes):TruckLib.IFileSystem
     {
@@ -71,7 +71,8 @@ public sealed class PmgLocatorReaderTests
     {
         var bytes=Model("sign.city1_0");
         BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(112),new TruckLib.Token("ml2").Value);
-        var locator=Assert.Single(PmgLocatorReader.ReadAll(bytes));
+        using var stream=new MemoryStream(bytes,writable:false);
+        var locator=Assert.Single(PmgLocatorReader.ReadAll(stream));
         Assert.Equal("ml2",locator.Name);Assert.Equal("sign.city1_0",locator.Hookup);
         Assert.Equal(new Vector3(8,0,2),locator.Position);Assert.Equal(0,locator.Index);
         Assert.Empty(PmgLocatorReader.Read(bytes,Definitions));
@@ -80,7 +81,8 @@ public sealed class PmgLocatorReaderTests
     public void GenericMetadataIncludesUnhookedAnchorsButCameraReaderStillIgnoresThem()
     {
         var bytes=Model("unused");PutInt(bytes,112+40,-1);
-        Assert.Null(Assert.Single(PmgLocatorReader.ReadAll(bytes)).Hookup);
+        using var stream=new MemoryStream(bytes,writable:false);
+        Assert.Null(Assert.Single(PmgLocatorReader.ReadAll(stream)).Hookup);
         Assert.Empty(PmgLocatorReader.Read(bytes,Definitions));
     }
     [Fact]
@@ -88,7 +90,8 @@ public sealed class PmgLocatorReaderTests
     {
         var bytes=Model("flare.vehicle");PutFloat(bytes,112+8,float.NaN);
         Assert.Empty(PmgLocatorReader.Read(bytes,Definitions));
-        Assert.Throws<InvalidDataException>(()=>PmgLocatorReader.ReadAll(bytes));
+        using var stream=new MemoryStream(bytes,writable:false);
+        Assert.Throws<InvalidDataException>(()=>PmgLocatorReader.ReadAll(stream));
     }
 
     [Fact]
@@ -152,10 +155,10 @@ public sealed class PmgLocatorReaderTests
     [Fact]
     public void TypedSiiFloatAndBooleanAttributesAreAccepted()
     {
-        Assert.Equal((20f, true), MapWindowScanner.ReadDefinitionValues(20f, true));
-        Assert.Equal((20f, false), MapWindowScanner.ReadDefinitionValues("20.0", "false"));
-        Assert.Throws<InvalidDataException>(() => MapWindowScanner.ReadDefinitionValues(float.NaN, false));
-        Assert.Throws<InvalidDataException>(() => MapWindowScanner.ReadDefinitionValues(-1f, false));
+        Assert.Equal((20f, true), WorldDefinitionIndex.CameraValues(20f, true));
+        Assert.Equal((20f, false), WorldDefinitionIndex.CameraValues("20.0", "false"));
+        Assert.Throws<InvalidDataException>(() => WorldDefinitionIndex.CameraValues(float.NaN, false));
+        Assert.Throws<InvalidDataException>(() => WorldDefinitionIndex.CameraValues(-1f, false));
     }
 
     [Fact]

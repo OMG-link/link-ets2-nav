@@ -6,7 +6,7 @@ using TruckLib.HashFs;
 
 namespace LinkEts2Nav.Map;
 
-public sealed record OfficialArchivePlan(IReadOnlyList<string> ArchivePaths, bool HasMods, IReadOnlyList<string> ModPaths)
+public sealed record OfficialArchivePlan(IReadOnlyList<string> ArchivePaths, IReadOnlyList<string> ModPaths)
 {
     public int? ExpectedModCount { get; init; }
     public string ProfileMarker { get; init; } = "";
@@ -129,7 +129,7 @@ public sealed class OfficialArchiveMount : IDisposable
             }
         }
         active.Reverse();
-        return new(active.AsReadOnly(), mods.Count > 0, mods.AsReadOnly()) { ExpectedModCount = expected, ProfileMarker = header < 0 ? "" : $"{header}:{lines[header]}" };
+        return new(active.AsReadOnly(), mods.AsReadOnly()) { ExpectedModCount = expected, ProfileMarker = header < 0 ? "" : $"{header}:{lines[header]}" };
     }
 
     private static void RemoveUnmounted(List<string> paths, string unmounted)
@@ -143,7 +143,6 @@ public sealed class OfficialArchiveMount : IDisposable
         }
     }
 
-    public static bool HasRelevantOverrides(string modPath) => FindRelevantOverride(modPath) is not null;
 
     /// <summary>Returns an actual conflicting file, not just a broad directory classification.</summary>
     public static string? FindRelevantOverride(string modPath)

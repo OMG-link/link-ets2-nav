@@ -215,8 +215,8 @@ public sealed class TrafficRuleDefinitionTests
         road.Right.TrafficRule = "motorway";
         using var data = new GameDataManager(fs, map: map);
 
-        var navigation = Assert.IsType<RoadNavigationData>(data.GetRoadNavigation(road.Uid));
-        Assert.Same(navigation, data.GetRoadNavigation(road.Uid));
+        var navigation = Assert.IsType<RoadNavigationData>(data.GetRoadNavigation(road));
+        Assert.Same(navigation, data.GetRoadNavigation(road));
         Assert.Same(road, navigation.Road);
         Assert.Same(navigation.Points, navigation.Forward.Points);
         Assert.Equal(navigation.Points.Reverse(), navigation.Backward.Points);
@@ -270,7 +270,7 @@ public sealed class TrafficRuleDefinitionTests
         var map = new TruckLib.ScsMap.Map();
         var road = Road.Add(map, new(0, 0, 0), new(100, 0, 0), "un11");
         using var data = new GameDataManager(fs, map: map);
-        var navigation = data.GetRoadNavigation(road.Uid)!;
+        var navigation = data.GetRoadNavigation(road)!;
         Assert.Equal(new bool?[] { false, null, null, null }, navigation.Forward.LanePlayerAccess);
         var sampled = Assert.Single(RandomRouteSampler.RoadTraversals(navigation));
         Assert.Equal((road.Node.Uid, 1, 1), (sampled.From, sampled.Entry, sampled.Exit));
@@ -299,7 +299,7 @@ public sealed class TrafficRuleDefinitionTests
         using var data = new GameDataManager(fs, map: map);
         var step = new RandomRouteStep(road.Uid, (forward ? road.Node : road.ForwardNode).Uid,
             (forward ? road.ForwardNode : road.Node).Uid, 0, 1, 2, 2, road.Length, road, null);
-        var lane = RandomRouteAudit.RoadReplayLine(step, data.GetRoadNavigation(road.Uid)!);
+        var lane = RandomRouteAudit.RoadReplayLine(step, data.GetRoadNavigation(road)!);
 
         Assert.Equal(z, lane.At(0).Z, 3);
         Assert.Equal(z, lane.At(lane.Length).Z, 3);
@@ -319,7 +319,7 @@ public sealed class TrafficRuleDefinitionTests
         fs.Files["/def/world/road_look.sii"] = fs.Files["/def/world/road_look.sii"]
             .Replace("lane_variant: motorway lanes_left[]", "lane_variant: motorway model_variants[]: default lanes_left[]", StringComparison.Ordinal);
         using var data = new GameDataManager(fs, map: map);
-        var direction = data.GetRoadNavigation(road.Uid)!.Forward;
+        var direction = data.GetRoadNavigation(road)!.Forward;
         Assert.Equal(RoadLaneSource.ModelMismatch, direction.LaneSource);
         Assert.Null(direction.SpeedClass);
     }

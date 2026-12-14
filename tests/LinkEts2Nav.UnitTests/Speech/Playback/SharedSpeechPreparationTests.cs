@@ -50,7 +50,7 @@ public sealed partial class SharedSpeechPreparationTests : IDisposable
     public async Task PublishingUpdatedGuidanceKeepsUnchangedPreparationRequestsLive()
     {
         var worker=new Worker();
-        await using var queue=new SpeechPreparationCache(worker,_=>{},cancellationToken:Token);
+        await using var queue=new SpeechPreparationCache(worker,cancellationToken:Token);
         var guidance=new GuidanceCoordinator(queue);
         var retained=TurnTrigger(false) with{Id="retained",AlongMeters=80};
         var old=retained with{Id="changed",Text="old cue",Content=null,AlongMeters=100,SequenceOrder=1};
@@ -82,7 +82,7 @@ public sealed partial class SharedSpeechPreparationTests : IDisposable
     {
         var worker = new Worker();
         var player = new Player();
-        await using var queue = new SpeechPreparationCache(worker,_=>{});
+        await using var queue = new SpeechPreparationCache(worker);
         await using var playback = new GuidancePlaybackManager(queue,player,()=>null);
         var guidance = new GuidanceCoordinator(queue,playback);
         var trigger = TurnTrigger(false);
@@ -110,7 +110,7 @@ public sealed partial class SharedSpeechPreparationTests : IDisposable
     {
         var worker=new Worker();
         var player=new Player();
-        await using var queue=new SpeechPreparationCache(worker,_=>{});
+        await using var queue=new SpeechPreparationCache(worker);
         await using var playback=new GuidancePlaybackManager(queue,player,()=>null);
         var guidance=new GuidanceCoordinator(queue,playback);
         var point=TurnTrigger(false);
@@ -142,7 +142,7 @@ public sealed partial class SharedSpeechPreparationTests : IDisposable
     public async Task WaitingExecutionWinsOverWaitingPreviewAndSharedAudioIsPreparedOnce()
     {
         var worker=new Worker();var player=new Player();
-        await using var queue=new SpeechPreparationCache(worker,_=>{});
+        await using var queue=new SpeechPreparationCache(worker);
         await using var playback=new GuidancePlaybackManager(queue,player,()=>null);
         queue.UpdateRequests("plan",[new("early",new("already started"),false,20,30,0),
             new("later",new("background"),false,0,100,1)]);
@@ -152,7 +152,7 @@ public sealed partial class SharedSpeechPreparationTests : IDisposable
             ..GuidanceTestSeries.Due(new("road","preview","preview",0,10,"preview")),
             ..GuidanceTestSeries.Due(new("road","first","execution",0,0,"execute")),
             ..GuidanceTestSeries.Due(new("road","second","other-execution",0,0,"execute"))
-        ],true);
+        ],true,null);
         Complete(early,"early");
         var execution=await worker.Next();Assert.Equal("execute",execution.Utterance.Text);
         Complete(execution,"execution");
@@ -169,9 +169,9 @@ public sealed partial class SharedSpeechPreparationTests : IDisposable
     public async Task RewordAndWithdrawalCannotUseLateAudioFromPreviousRequestVersions()
     {
         var worker=new Worker();var player=new Player();
-        await using var queue=new SpeechPreparationCache(worker,_=>{});
+        await using var queue=new SpeechPreparationCache(worker);
         await using var playback=new GuidancePlaybackManager(queue,player,()=>null);
-        playback.ApplyBatch(GuidanceTestSeries.Due(new("camera","event","limit",0,0,"50")),true);
+        playback.ApplyBatch(GuidanceTestSeries.Due(new("camera","event","limit",0,0,"50")),true,null);
         var old=await worker.Next();
         var current=new SpeechContent(Camera:new("测速限速",null,"八十",80));
         playback.Refresh("camera",[new("limit","event",SpeechTriggerKind.Execution,0,"80"){Content=current}]);
@@ -225,7 +225,7 @@ public sealed partial class SharedSpeechPreparationTests : IDisposable
         var worker=new Worker();var player=new Player();
         var recordings=new Dictionary<string,string>{["waiting marker"]=Clip("waiting-marker")};
         if(combined)recordings[Turn]=Clip("cached-first-clause");
-        await using var queue=new SpeechPreparationCache(worker,_=>{},preGenerated:recordings);
+        await using var queue=new SpeechPreparationCache(worker,preGenerated:recordings);
         await using var playback=new GuidancePlaybackManager(queue,player,()=>"tone.wav");
         var guidance=new GuidanceCoordinator(queue,playback);
         var trigger=TurnTrigger(combined);
@@ -289,7 +289,7 @@ public sealed partial class SharedSpeechPreparationTests : IDisposable
     public async Task AnalysisOnlyReportsTheCombinationOnceTheFullWordingIsReady()
     {
         var worker=new Worker();
-        await using var queue=new SpeechPreparationCache(worker,_=>{},preGenerated:new Dictionary<string,string>
+        await using var queue=new SpeechPreparationCache(worker,preGenerated:new Dictionary<string,string>
             {[Turn]=Clip("cached-first-clause")});
         var guidance=GuidanceCoordinator.ForAnalysis(queue);
         var queued=new List<string>();
@@ -313,7 +313,7 @@ public sealed partial class SharedSpeechPreparationTests : IDisposable
     public async Task CompletionMetricsUseActualGenericWordingAndExplicitFailureReasons()
     {
         var worker=new Worker();var player=new Player();var usage=new SpeechUsageCollector();
-        await using var queue=new SpeechPreparationCache(worker,_=>{},usage:usage);
+        await using var queue=new SpeechPreparationCache(worker,usage:usage);
         await using var playback=new GuidancePlaybackManager(queue,player,()=>"tone.wav",usage:usage);
         var completed=Channel.CreateUnbounded<string>();
         playback.Played+=speech=>completed.Writer.TryWrite(speech.Text);
@@ -331,32 +331,6 @@ public sealed partial class SharedSpeechPreparationTests : IDisposable
         Assert.Equal(1,generic.RecordedFragmentPlayedCount);Assert.Equal(1,generic.WaitCount);
         Assert.Equal(SpeechUnavailableReason.MissingRecording,playback.RecentPlayback[^1].UnavailableReason);
         Assert.Equal(0,Assert.Single(usage.Capture().Entries,entry=>entry.Text=="named route").PlayedCount);
-    }
-
-    [Trait("Group", "GuidancePlayback")]
-    [Fact]
-    public async Task PackPublicationRejectsLateAudioAndDoesNotReopenConsumedTriggers()
-    {
-        var worker=new Worker();var player=new Player();
-        await using var queue=new SpeechPreparationCache(worker,_=>{},preGenerated:new Dictionary<string,string>
-            {["first"]=Clip("old-first")});
-        await using var playback=new GuidancePlaybackManager(queue,player,()=>null);
-        var played=Channel.CreateUnbounded<string>();
-        playback.Played+=speech=>played.Writer.TryWrite(speech.TriggerId);
-        var first=GuidanceTestSeries.Due(new("route","first-event","first-trigger",0,0,"first"));
-        playback.ApplyBatch(first,true);
-        Assert.Equal("old-first",await player.Next());
-        Assert.Equal("first-trigger",await played.Reader.ReadAsync(Token).AsTask().WaitAsync(TimeSpan.FromSeconds(5),Token));
-
-        playback.ApplyBatch(GuidanceTestSeries.Due(new("route","second-event","second-trigger",0,0,"second")),true);
-        var retiring=await worker.Next();
-        queue.ReplacePreparedAudio(new Dictionary<string,string>{["first"]=Clip("new-first"),["second"]=Clip("new-second")},()=>{});
-        Assert.Equal("new-second",await player.Next());
-        Complete(retiring,"old-second");
-        Assert.Equal("second-trigger",await played.Reader.ReadAsync(Token).AsTask().WaitAsync(TimeSpan.FromSeconds(5),Token));
-        playback.ApplyBatch(first,true);
-        Assert.Empty(playback.Pending);
-        Assert.False(player.Heard.Reader.TryRead(out _));
     }
 
     public void Dispose()=>Directory.Delete(directory,true);

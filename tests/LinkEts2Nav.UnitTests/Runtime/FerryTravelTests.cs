@@ -173,13 +173,6 @@ public sealed partial class FerryTravelTests
         else Assert.Null(result.Notice);
     }
 
-    private sealed class WarningPlans : IWarningPlanner
-    {
-        public int Clears { get; private set; }
-        public void ClearPlan() => Clears++;
-        public void UpdatePlan(WarningSnapshot? snapshot, IReadOnlyList<PlannedCameraWarning> plans, DateTimeOffset now) { }
-    }
-
     private sealed class NoAudio : IGuidanceAudioPlayer
     {
         public Task PlayAsync(string file, CancellationToken token) => throw new InvalidOperationException("Unexpected audio playback.");

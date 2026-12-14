@@ -25,13 +25,13 @@ public sealed partial class LaneMergeDetectorTests
             new(outgoing.Node.Uid,2000,80),new(outgoing.ForwardNode.Uid,0,0)],now);
         GameDataSnapshot Data(double x,double z,DateTimeOffset time)=>new(new(x,0,z,0,15,2100,true,false,1,time),route,RouteAvailability.Available,"s",true){NavigationRoute=NavigationRouteState.Empty.Accept(route)};
         int sounds=0;var spoken=new List<string>();var runtime=new NavigationRuntime(log:line=>{spoken.Add(line);if(line.StartsWith("Navigation instruction:",StringComparison.Ordinal))sounds++;});
-        var first=runtime.Process(Data(4.5,shortApproach?70:500,now),nearby,now);
+        var first=runtime.ProcessFrame(Data(4.5,shortApproach?70:500,now),nearby,now).Navigation!;
         Assert.Contains(first.LaneMerges,m=>m.Kind==LaneMergeKind.LaneReduction);
         Assert.Equal(ManeuverKind.Destination,first.Next?.Kind);
         Assert.Contains(first.Upcoming,m=>m.AnnouncementMode==NavigationAnnouncementMode.DistancePreview);
         Assert.Contains(spoken,s=>s.Contains("车道合并，建议提前走左侧车道"));
-        runtime.Process(Data(1,10,now.AddSeconds(1)),nearby,now.AddSeconds(1));
-        var after=runtime.Process(Data(0,-20,now.AddSeconds(2)),nearby,now.AddSeconds(2));
+        runtime.ProcessFrame(Data(1,10,now.AddSeconds(1)),nearby,now.AddSeconds(1));
+        var after=runtime.ProcessFrame(Data(0,-20,now.AddSeconds(2)),nearby,now.AddSeconds(2)).Navigation!;
         Assert.DoesNotContain(after.LaneMerges,m=>m.PrefabUid==42);
         Assert.NotNull(after.LastSpoken);
     }

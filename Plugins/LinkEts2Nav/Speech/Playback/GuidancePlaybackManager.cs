@@ -88,13 +88,8 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
         cache?.ThrowIfFaulted();
         if(worker.IsCompleted)worker.GetAwaiter().GetResult();
     }
-    public void SetActive(bool value){lock(gate)active=value;Wake();}
     /// <summary>Prevent the playback worker from starting a stale item while a sample is being planned.</summary>
     public void BeginUpdate(){lock(gate)updateHeld=true;}
-    public void ApplyBatch(IReadOnlyList<GuidanceTriggerResult> results,bool isActive)
-    {
-        ApplyBatch(results,isActive,null);
-    }
     internal void ApplyBatch(IReadOnlyList<GuidanceTriggerResult> results,bool isActive,IReadOnlyList<SpeechPreparationRequest>? planned)
     {
         lock(gate)
@@ -189,7 +184,6 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
         latest.Remove(key);
     }
 
-    public void Reset() => ResetPlan(replanning: false);
 
     internal bool ResetPlan(bool replanning)
     {
@@ -240,7 +234,7 @@ public sealed class GuidancePlaybackManager:IAsyncDisposable
         foreach(var item in pending.Values.OrderBy(p=>p.Speech.Priority).ThenBy(p=>p.Order))
         {
             var speech=item.Speech;
-            var result=cache?.GetResult(PreparationChannel,RequestId(speech),speech.Utterance)??new(null,SpeechUnavailableReason.Disabled,0);
+            var result=cache?.GetResult(PreparationChannel,RequestId(speech),speech.Utterance)??new(null,SpeechUnavailableReason.Disabled);
             if(!result.Current)continue;
             var audio=result.Audio;
             string? file=audio?.File;

@@ -197,20 +197,6 @@ public sealed class RoadJoinPriorityTests
         Assert.Equal(common?20:30,priority.Scores.Sum(s=>s.Total),8);
     }
     [Fact]
-    public void LoadedPriorityAnnotationDoesNotReplaceMissingNativeLaneContinuity()
-    {
-        var scene=Scene();var paths=new RoadPathSource(scene.Map,[scene.Main,scene.Side]);
-        var graph=paths.GetNavigationGraph();var main=graph.Single(e=>e.Id==scene.Main.Id);
-        Assert.Equal(scene.Main.StartNodeUid,main.JoinPriority!.MainEntry);
-        var route=RouteSnapshot.Parse([new(scene.Before.Node.Uid,2150,100),new(scene.Before.ForwardNode.Uid,2050,90),
-            new(scene.After.Node.Uid,2000,80),new(scene.After.ForwardNode.Uid,0,0)],DateTimeOffset.UtcNow);
-        var selected=paths.MatchRoutePosition(new(0,0,50), -Vector3.UnitZ, route).Path;
-        Assert.Same(main.JoinPriority,selected.Single(e=>e.Id==main.Id).JoinPriority);
-        var detector=new NavigationManeuverDetector();detector.FindSequence(selected,50,graph,out double end,out bool unknown,out double first);
-        Assert.True(unknown);Assert.Equal(100,first,1);
-        Assert.Contains(detector.Components.Issues,i=>i is MapQueryFailure {Kind:MapQueryFailureKind.DefinitionUnavailable});
-    }
-    [Fact]
     public void AdjacentPrefabProvidesTheMissingEntranceWindowBeforeMainRoadScoring()
     {
         var scene=Scene();scene.Map.MapItems.Remove(scene.Before.Uid);

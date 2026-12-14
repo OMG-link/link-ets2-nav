@@ -31,7 +31,7 @@ public sealed partial class LaneMergeDetectorTests
         var edge=new RouteEdge("prefab:000000000000002A:0:1",10,20,main){LanePaths=[m,e]};
         var roadPoints=Enumerable.Range(0,(int)upstream+1).Select(i=>Position(length+upstream-i,0)).ToArray();
         var road=new RouteEdge("road",5,10,roadPoints);
-        return(edge,[road,edge],new([new(edge.Id,e,0)],[],true,null));
+        return(edge,[road,edge],new([new(edge.Id,e,0)]));
     }
     [Trait("Group", "Lanes")]
     [Fact]
@@ -220,7 +220,7 @@ public sealed partial class LaneMergeDetectorTests
         continuing=continuing with{NativeGeometry=native};ending=ending with{NativeGeometry=native};
         var edge=new RouteEdge("prefab:000000000000002A:0:1",10,20,left)
             {LanePaths=reverseOrder?[ending,continuing]:[continuing,ending]};
-        var plan=new LaneNavigationPlan([new(edge.Id,ending,0)],[],true,null);
+        var plan=new LaneNavigationPlan([new(edge.Id,ending,0)]);
         var result=Assert.Single(new LaneMergeDetector().Find([edge],[edge],plan));
         Assert.Equal(1,result.EndingEntryLane);
         Assert.Equal(0,result.MainEntryLane);
@@ -271,7 +271,7 @@ public sealed partial class LaneMergeDetectorTests
         var sideEdge=scene.Edge with{Id="prefab:000000000000002A:2:1",StartNodeUid=99,LanePaths=[side]};
         var sideRoad=scene.Graph[0] with{Id="side-road",StartNodeUid=6,EndNodeUid=99,
             Points=scene.Graph[0].Points.Select(p=>p+new Vector3(side.Points[0].X,0,0)).ToArray()};
-        var plan=new LaneNavigationPlan([new(sideEdge.Id,side,0)],[],true,null);
+        var plan=new LaneNavigationPlan([new(sideEdge.Id,side,0)]);
         var observation=Assert.Single(new LaneMergeDetector().Find([sideEdge],[scene.Graph[0],sideRoad,mainEdge,sideEdge],plan));
         Assert.Equal(LaneMergeKind.Ramp,observation.Kind);Assert.False(observation.MoveLeft);
         Assert.Equal([0],observation.SurvivingEntryOrders);
@@ -297,7 +297,7 @@ public sealed partial class LaneMergeDetectorTests
     public void SameOriginReductionAlsoWarnsTheContinuingLane()
     {
         var scene=Scene(shortApproach:true);var main=scene.Edge.LanePaths[0];
-        var plan=new LaneNavigationPlan([new(scene.Edge.Id,main,0)],[],true,null);
+        var plan=new LaneNavigationPlan([new(scene.Edge.Id,main,0)]);
         Assert.Equal(LaneMergeKind.LaneReduction,Assert.Single(new LaneMergeDetector().Find([scene.Edge],scene.Graph,plan)).Kind);
     }
 
@@ -329,7 +329,7 @@ public sealed partial class LaneMergeDetectorTests
         var coveredB=coveredA with{Id="source-B-road",StartNodeUid=400,EndNodeUid=200};
         RouteEdge[] graph=[coveredA,coveredB,sourceA,sourceB,inputRoad,edge];
         var selected=edge.LanePaths.Single(p=>p.EntryOrder==selectedLane);
-        var observations=new LaneMergeDetector().Find([edge],graph,new([new(edge.Id,selected,0)],[],true,null));
+        var observations=new LaneMergeDetector().Find([edge],graph,new([new(edge.Id,selected,0)]));
         Assert.Equal(expected,observations.Count==1);
         if(expected)
         {
@@ -344,7 +344,7 @@ public sealed partial class LaneMergeDetectorTests
     {
         var scene=Scene(shortApproach:true);var detector=new LaneMergeDetector();
         Assert.Single(detector.Find([scene.Edge],scene.Graph,scene.Plan));
-        var main=new LaneNavigationPlan([new(scene.Edge.Id,scene.Edge.LanePaths[0],0)],[],true,null);
+        var main=new LaneNavigationPlan([new(scene.Edge.Id,scene.Edge.LanePaths[0],0)]);
         Assert.Single(detector.Find([scene.Edge],scene.Graph,main));
         Assert.Single(detector.Find([scene.Edge],scene.Graph,main));
         Assert.Single(detector.Find([scene.Edge],scene.Graph,main));
@@ -381,7 +381,7 @@ public sealed partial class LaneMergeDetectorTests
         var now=DateTimeOffset.UtcNow;
         var route=RouteSnapshot.Parse([new(sideRoad.Node.Uid,3000,100),new(sideRoad.ForwardNode.Uid,2500,90),new(outgoing.Node.Uid,2000,80),new(outgoing.ForwardNode.Uid,0,0)],now);
         var data=new GameDataSnapshot(new(ending.Points[0].X,0,ending.Points[0].Z+100,0,15,3000,true,false,1,now),route,RouteAvailability.Available,"s",true){NavigationRoute=NavigationRouteState.Empty.Accept(route)};
-        var diagnostic=new NavigationRuntime().Process(data,new(map,[],[],[]){PrefabPaths=[selected,continuing]},now);
+        var diagnostic=new NavigationRuntime().ProcessFrame(data,new(map,[],[],[]){PrefabPaths=[selected,continuing]},now).Navigation!;
         var merge=Assert.Single(diagnostic.LaneMerges);Assert.Equal(LaneMergeKind.Ramp,merge.Kind);
         Assert.DoesNotContain(diagnostic.Upcoming,a=>a.Kind is ManeuverKind.MergeLeft or ManeuverKind.MergeRight);
         Assert.DoesNotContain(diagnostic.Upcoming,a=>a.AnnouncementMode==NavigationAnnouncementMode.DistancePreview);
@@ -415,7 +415,7 @@ public sealed partial class LaneMergeDetectorTests
         var left=scene.Edge.LanePaths[0] with{CurveBlinkers=[LaneBlinker.Right,LaneBlinker.NoBlinker]};
         var right=scene.Edge.LanePaths[1] with{CurveBlinkers=[LaneBlinker.NoBlinker,LaneBlinker.NoBlinker]};
         var edge=scene.Edge with{LanePaths=reverseOrder?[right,left]:[left,right]};
-        var plan=new LaneNavigationPlan([new(edge.Id,left,0)],[],true,null);
+        var plan=new LaneNavigationPlan([new(edge.Id,left,0)]);
         var merge=Assert.Single(new LaneMergeDetector().Find([edge],[scene.Graph[0],edge],plan));
         Assert.Equal(1,merge.EndingEntryLane);Assert.Equal(0,merge.MainEntryLane);
         Assert.True(merge.MoveLeft);Assert.Equal(1,merge.RecommendedLaneCount);

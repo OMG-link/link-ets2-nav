@@ -14,7 +14,7 @@ public sealed record MapRetryContext(NearbyMapSnapshot Snapshot,long Revision)
     };
 }
 public sealed record MapQueryOperation<T>(MapQueryResult<T> Result,MapRetryHandle<T>? Retry);
-public sealed record MapRetryStatus<T>(bool Active,bool Running,long Revision,MapQueryResult<T> Result);
+public sealed record MapRetryStatus<T>(bool Active,long Revision,MapQueryResult<T> Result);
 public interface IMapRetryScheduler
 {
     long ScopeVersion {get;}

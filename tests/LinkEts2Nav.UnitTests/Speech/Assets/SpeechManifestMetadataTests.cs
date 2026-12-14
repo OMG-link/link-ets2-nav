@@ -58,7 +58,7 @@ public sealed class SpeechManifestMetadataTests : IDisposable
         Pack("pack/Navigation", "然后", 6);
         var settings = new SpeechPackSettings(root);
         var generation = new SpeechPackGeneration(root, settings, () => null);
-        Assert.Throws<InvalidDataException>(() => PreGeneratedSpeech.Load(directory));
+        Assert.Throws<InvalidDataException>(() => SpeechPackResources.ValidateSource(directory, TestContext.Current.CancellationToken).Fixed);
         Assert.Equal(400, (await Import(directory, generation, Token)).Status);
         Assert.False(File.Exists(Path.Combine(root, "Settings", "LinkEts2Nav.Speech.json")));
         var worker = new SpeechPack(directory, Cache);
@@ -105,7 +105,7 @@ public sealed class SpeechManifestMetadataTests : IDisposable
         }
         finally { Logger.OnLog -= Observe; }
         Assert.Equal(prior.Directory, settings.Read().ResolvedDirectory);
-        Assert.Throws<InvalidDataException>(() => PreGeneratedSpeech.Load(bad));
+        Assert.Throws<InvalidDataException>(() => SpeechPackResources.ValidateSource(bad, TestContext.Current.CancellationToken).Fixed);
         Assert.Equal(("fallback", false), new SpeechPack(bad, Cache).Generate("右转。", _ => ("fallback", false)));
     }
 

@@ -59,7 +59,7 @@ public sealed class ActiveModSelectionTests
             "[mods] Active 0 mods (local: 0, workshop: 0)",
             $"[fs] device {Workshop("999", "radar")} mounted to mod pool."
         ]);
-        Assert.False(plan.HasMods);
+        Assert.Empty(plan.ModPaths);
         Assert.Equal(0, plan.ExpectedModCount);
     }
 
@@ -118,7 +118,7 @@ public sealed class ActiveModSelectionTests
                 zip.CreateEntry("def/world/");
                 zip.CreateEntry("def/world/traffic_rules.sii");
             }
-            Assert.False(OfficialArchiveMount.HasRelevantOverrides(path));
+            Assert.Null(OfficialArchiveMount.FindRelevantOverride(path));
             using (var zip = ZipFile.Open(path, ZipArchiveMode.Update))
                 zip.CreateEntry("model/speedcamera/camera.pmg");
             Assert.Equal("model/speedcamera/camera.pmg", OfficialArchiveMount.FindRelevantOverride(path));
@@ -139,7 +139,7 @@ public sealed class ActiveModSelectionTests
             using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
             using (var writer = new StreamWriter(zip.CreateEntry("unit/hookup/tollgate.sii").Open()))
                 writer.Write($"SiiNunit\n{{\n{kind} : {name}\n{{\ntoll: 0.2\n}}\n}}");
-            Assert.Equal(blocked, OfficialArchiveMount.HasRelevantOverrides(path));
+            Assert.Equal(blocked, OfficialArchiveMount.FindRelevantOverride(path) is not null);
         }
         finally { File.Delete(path); }
     }
@@ -153,7 +153,7 @@ public sealed class ActiveModSelectionTests
             using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
             using (var writer = new StreamWriter(zip.CreateEntry("unit/hookup/tollgate.sii").Open()))
                 writer.Write("SiiNunit\n{\n@include \"extra.sui\"\n}");
-            Assert.True(OfficialArchiveMount.HasRelevantOverrides(path));
+            Assert.NotNull(OfficialArchiveMount.FindRelevantOverride(path));
         }
         finally { File.Delete(path); }
     }

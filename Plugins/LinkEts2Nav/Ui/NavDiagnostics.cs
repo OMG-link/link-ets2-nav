@@ -18,7 +18,7 @@ public sealed record RoutePlanningWork(int RouteLocations, int ReferenceProjecti
 
 public sealed record NavDiagnosticSnapshot(DateTimeOffset UpdatedAt, string State,
     string RouteState, int CameraCount, IReadOnlyList<CameraDiagnostic> Cameras, string? LastWarning = null, string? VehiclePosition = null, FineObservation? LatestFine = null,
-    FineObservation? LatestCameraFine = null, IReadOnlyList<FineObservation>? FineHistory = null, long DroppedFineCount = 0)
+    FineObservation? LatestCameraFine = null, IReadOnlyList<FineObservation>? FineHistory = null)
 {
     internal string DiagnosticState { get; init; } = "No navigation status available.";
     public CurrentSpeedLimitDiagnostic? CurrentSpeedLimit { get; init; }

@@ -46,7 +46,7 @@ public sealed class NativeMergeGuidanceTests
         var first=Path(a,0);var second=Path(b,1);
         var edge=new RouteEdge("prefab:000000000000002A:000000000000000A:0000000000000014",10,20,first.Points){LanePaths=[first,second]};
         var road=new RouteEdge("road:up",5,10,[new(-600,0,0),Vector3.Zero]);
-        var plan=new LaneNavigationPlan([new(edge.Id,second,0)],[],true,null);
+        var plan=new LaneNavigationPlan([new(edge.Id,second,0)]);
         var observations=new LaneMergeDetector().Find([edge],[road,edge],plan);
         Assert.Contains(observations,m=>m.Kind==LaneMergeKind.LaneReduction);
         Assert.All(observations,m=>Assert.Null(m.ParallelDistanceMeters));
@@ -55,15 +55,13 @@ public sealed class NativeMergeGuidanceTests
 
     [Trait("Group", "Lanes")]
     [Fact]
-    public void GenericReductionIsIndependentOfComponentNavigationAndDoesNotClaimASurvivor()
+    public void GenericReductionProducesADistancePreviewWithoutClaimingASurvivor()
     {
-        var navigation=new NavigationManeuver("component:42:exit",ManeuverKind.KeepRight,20,"a","b")
-        {JunctionId="prefab:2A",EndDistanceMeters=100};
         var reduction=new LaneMergeObservation("physical:42",42,null,null,null,null,Vector3.Zero,null,0,600,LaneMergeKind.LaneReduction,80,"all die")
         {EndDistanceMeters=80,AllIncomingLanesDie=true,ApproachLaneCount=2};
-        var actions=LaneContractionGuidance.Apply([navigation],[reduction]);
-        Assert.Contains(navigation,actions);
-        var environment=Assert.Single(actions.Where(a=>a.AnnouncementMode==NavigationAnnouncementMode.DistancePreview));
+        var environment=Assert.Single(LaneContractionGuidance.CreateActions([reduction]));
+        Assert.Equal(NavigationAnnouncementMode.DistancePreview,environment.AnnouncementMode);
+        Assert.Equal(reduction.Id,environment.Id);
         Assert.Equal("车道合并，请注意观察",environment.Instruction);Assert.Equal(80,environment.EndDistanceMeters);
     }
 }

@@ -24,12 +24,6 @@ public sealed record NavigationActionPlanning(string EventId, string SequenceId,
     public int? JunctionOrdinal { get; init; }
     internal (string Id,long Ordinal)? PhysicalOccurrence { get; init; }
 
-    internal NavigationActionPlanning Translate(double offset) => this with
-    {
-        ConfirmedAt = ConfirmedAt + offset, EntryAlong = EntryAlong + offset, ActionAlong = ActionAlong + offset,
-        ExitAlong = ExitAlong + offset, FirstAlong = FirstAlong + offset, OrdinalCountAlong = OrdinalCountAlong + offset,
-        Approach = Approach is { } interval ? new(interval.StartMeters + offset, interval.EndMeters + offset) : null
-    };
 }
 
 /// <summary>Determines when the driver can first be briefed, using the real end of the previous passage.</summary>

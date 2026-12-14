@@ -69,14 +69,14 @@ public sealed class SpeechPackFormatTests : IDisposable
         var token = TestContext.Current.CancellationToken;
         if (shape is not ("valid" or "lowercase-hash"))
         {
-            Assert.Throws<InvalidDataException>(() => PreGeneratedSpeech.Load(dir));
+            Assert.Throws<InvalidDataException>(() => SpeechPackResources.ValidateSource(dir, TestContext.Current.CancellationToken).Fixed);
             await Assert.ThrowsAsync<InvalidDataException>(() => settings.SaveAsync(dir, token));
             Assert.NotEqual(dir, settings.Read().ResolvedDirectory);
             Assert.Equal(("fallback", false), worker.Generate(Text, t => { Assert.Equal(Text, t); return ("fallback", false); }));
             return;
         }
         string source = Path.Combine(dir, SpeechPack.FileName(Text));
-        Assert.Equal(source, PreGeneratedSpeech.Load(dir)[Text]);
+        Assert.Equal(source, SpeechPackResources.ValidateSource(dir, TestContext.Current.CancellationToken).Fixed[Text]);
         Assert.Equal(source, (await settings.SaveAsync(dir, token)).Fixed[Text]);
         var first = worker.Generate(Text, _ => throw new InvalidOperationException("Unexpected local synthesis."));
         Assert.False(first.CacheHit); Assert.Equal(Samples, PcmAudio.Read(first.Path));

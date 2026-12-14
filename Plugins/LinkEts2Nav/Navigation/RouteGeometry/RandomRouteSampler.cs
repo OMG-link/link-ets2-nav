@@ -197,7 +197,7 @@ internal sealed class RandomRouteSampler
         if (before.Station is {} arrivalStation) return before.From == arrivalStation.NodeUid && after.Station is null;
         if (after.Station is {} departureStation) return after.To == departureStation.NodeUid;
         if (before.Lane is {} left && after.Lane is {} right)
-            return LaneRouteConnections.Between(left, right, adjacent: true).Same;
+            return LaneRouteConnections.Between(left, right).Same;
         return true;
     }
 

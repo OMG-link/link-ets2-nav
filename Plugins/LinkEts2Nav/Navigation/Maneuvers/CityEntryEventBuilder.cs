@@ -33,11 +33,6 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null, Func<PlaceSp
     /// It keeps landmark coordinates stable when the input starts at a later component.</param>
     /// <param name="projectionPrefabPaths">Full cached snapshot PPD paths, used only if
     /// the data has no existing sign index. Production scanner output already has one.</param>
-    public IReadOnlyList<EnvironmentPreviewEvent> Build(IReadOnlyList<RouteEdge> route,
-        double playerAlongMeters,RoadTrafficRuleData data,double routeOriginAlongMeters=0,
-        IReadOnlyList<RouteEdge>? projectionPrefabPaths=null)
-        =>Build(route,playerAlongMeters,data,routeOriginAlongMeters,projectionPrefabPaths,null,out _);
-
     internal IReadOnlyList<EnvironmentPreviewEvent> Build(IReadOnlyList<RouteEdge> route,
         double playerAlongMeters,RoadTrafficRuleData data,double routeOriginAlongMeters,
         IReadOnlyList<RouteEdge>? projectionPrefabPaths,IReadOnlyList<RouteEdge>? previousVisits,out IReadOnlyList<string> removed,
@@ -174,7 +169,6 @@ public sealed class CityEntryEventBuilder(Action<string>? log=null, Func<PlaceSp
         diagnosticSignature=signature;
         foreach(string warning in warnings.Distinct())log?.Invoke(warning);
     }
-    public static string Text(int meters, string? cityName = null) => Utterance(meters, cityName).Text;
 
     private static SpeechUtterance Utterance(int meters, string? cityName, string? raw = null)
     {

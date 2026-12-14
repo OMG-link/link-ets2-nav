@@ -117,9 +117,6 @@ public sealed class GuidanceCoordinator
         Queued?.Invoke(new(source,id,id,0,notification.Priority,notification.Text)
             {IsNotification=true,Content=notification.Content});
     }
-    public void PrepareNotifications(string source,IReadOnlyList<string> texts)
-        =>cache?.UpdatePlan("notification-preparation:"+source,texts,5);
-    public bool IsPrepared(string text)=>cache?.IsReady(text)==true;
     internal void PrepareNotification(string source, SpeechUtterance cue)
         => cache?.UpdateRequests("notification-preparation:" + source, [new(cue.Text, cue, false, 5, null, 0)]);
     public void Publish(GuidanceSourcePlan plan)
@@ -205,12 +202,6 @@ public sealed class GuidanceCoordinator
     // they cannot be predecessors of calibrated road-camera events or each other.
     private static string CameraChain(CameraWarningKind kind,string cameraId)
         =>kind==CameraWarningKind.Calibrated?"camera":"uncalibrated-proximity:"+cameraId;
-    public void ClearSource(string source)
-    {
-        cache?.InvalidateRequests(PreparationChannel,source+"\u001f");
-        var ids=Timeline.Sources.FirstOrDefault(p=>p.Source==source)?.Events.Select(e=>e.Id).ToArray()??[];
-        playback?.Withdraw(source,ids);Scheduler.ForgetEvents(source,ids);Timeline.Clear(source);
-    }
     public void Suspend(string source)
     {
         Timeline.Suspend(source);
@@ -219,8 +210,6 @@ public sealed class GuidanceCoordinator
     internal void ClearPreparation() => cache?.ClearPlan(PreparationChannel);
     public void UpdateProgress(string source,string sessionId,double along,DateTimeOffset observedAt,bool active)
         =>Timeline.UpdateProgress(source,sessionId,along,observedAt,active);
-    public void ObservePassage(string source,string eventPrefix,DateTimeOffset observedAt)
-        =>Timeline.ObservePassage(source,eventPrefix,observedAt);
     public void Observe(GameDataSnapshot data,DateTimeOffset now,bool processJourney=true)
     {
         var route = ObserveFrame(data, now);

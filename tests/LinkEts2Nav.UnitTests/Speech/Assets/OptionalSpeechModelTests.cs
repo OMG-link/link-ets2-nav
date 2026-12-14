@@ -79,13 +79,13 @@ public sealed class OptionalSpeechModelTests
             var settings = new SpeechPackSettings(host);
             var resources = new ReloadableSpeech(options, settings, messages.Enqueue);
             var token = TestContext.Current.CancellationToken;
-            await using var queue = new SpeechPreparationCache(resources, _ => { }, messages.Enqueue, token, resources.Fixed);
+            await using var queue = new SpeechPreparationCache(resources, messages.Enqueue, token, resources.Fixed);
             var player = new Player();
             await using var playback = new GuidancePlaybackManager(queue, player, () => "tone.wav", cancellationToken: token);
 
             playback.Notify("test", new("unknown", unknown));
             Assert.Equal("tone.wav", await player.Next(token));
-            Assert.True(queue.IsUnavailable(unknown));
+            Assert.NotNull(queue.GetResult(new(unknown)).Unavailable);
             playback.Notify("test", new("fixed", fixedText));
             Assert.Equal(resources.Fixed[fixedText], await player.Next(token));
             playback.Notify("test", new("city", "即将进入Oslo城区，请注意减速慢行。")
@@ -162,7 +162,7 @@ public sealed class OptionalSpeechModelTests
             var settings = new SpeechPackSettings(host);
             var resources = new ReloadableSpeech(options, settings);
             var messages = new ConcurrentQueue<string>();
-            await using var queue = new SpeechPreparationCache(resources, _ => { }, messages.Enqueue, token, resources.Fixed);
+            await using var queue = new SpeechPreparationCache(resources, messages.Enqueue, token, resources.Fixed);
             var player = new Player();
             await using var playback = new GuidancePlaybackManager(queue, player, () => "tone.wav", cancellationToken: token);
             var failure = await Assert.ThrowsAsync<SpeechUnavailableException>(() => resources.SynthesizeAsync(missing, token));

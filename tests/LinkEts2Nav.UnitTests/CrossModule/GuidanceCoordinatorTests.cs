@@ -62,7 +62,7 @@ public sealed partial class GuidanceCoordinatorTests
         if(startFirst)
         {
             ready=true;
-            playback.SetActive(true);
+            playback.ApplyBatch([],true,null);
             await player.Started.Task.WaitAsync(TimeSpan.FromSeconds(4),TestContext.Current.CancellationToken);
             // Read the queue after the worker records the first playback timestamp.
             Assert.Empty(playback.Pending);
@@ -79,7 +79,7 @@ public sealed partial class GuidanceCoordinatorTests
         }
         Assert.Empty(playback.Pending);
 
-        playback.SetActive(false);
+        playback.ApplyBatch([],false,null);
         if(timeout)player.Completion.SetException(new TimeoutException("old cue"));
         else player.Completion.SetResult();
         clock.Advance(TimeSpan.FromSeconds(4));

@@ -72,7 +72,7 @@ public sealed partial class NativeReturnPassageTests
             now=now.AddSeconds(1);
             var truck=new VehicleSnapshot(point.X,point.Y,point.Z,0,10,120,true,false,1,now);
             var input=new GameDataSnapshot(truck,sdk,availability,session,true){NavigationRoute=navigation};
-            return runtime.Process(input,window,now);
+            return runtime.ProcessFrame(input,window,now).Navigation!;
         }
         static int Lane(NavigationDiagnostic result)=>Assert.Single(result.ReferenceLanes!).Path.EntryLane;
         Assert.Equal(0,Lane(Drive(new(32,0,-5),"first")));

@@ -34,14 +34,5 @@ public sealed class SelectedStraightPassageTests
         var env=new NavigationEventPlanner().Build("s",DateTimeOffset.UtcNow,0,[straight,environmental],true,false,false,new());
         Assert.DoesNotContain(env.Triggers,t=>t.Kind==SpeechTriggerKind.ActionAssist);
     }
-    [Fact]
-    public void RepeatedVisitsToTheSameNativePrefabRetainSeparatePhysicalPassages()
-    {
-        var graph=Fork();var main=graph[0];var loop=new RouteEdge("loop",20,10,[main.Points[^1],main.Points[0]]);
-        var route=new[]{main,loop,main};var result=new ComponentManeuverPlanner().Build(route,[..graph,loop],new LaneRoutePlanner().Build(route));
-        var first=Assert.Single(result[0]);var last=Assert.Single(result[2]);
-        Assert.Equal(ManeuverKind.Straight,first.Kind);Assert.Equal(ManeuverKind.Straight,last.Kind);
-        Assert.Equal(0,first.DistanceMeters);Assert.Equal(100,first.EndDistanceMeters);
-        Assert.Equal(200,last.DistanceMeters);Assert.Equal(300,last.EndDistanceMeters);
-    }
+
 }

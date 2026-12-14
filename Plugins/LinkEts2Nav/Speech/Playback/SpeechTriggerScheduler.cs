@@ -8,14 +8,6 @@ public sealed class SpeechTriggerScheduler
     private static readonly TimeSpan MaximumAge=TimeSpan.FromSeconds(2);
     public bool IsConsumed(string source,string id)=>consumed.ContainsKey((source,id));
     public TriggerDisposition? Disposition(string source,string id)=>consumed.TryGetValue((source,id),out var value)?value.Disposition:null;
-    public void ForgetEvent(string source,IEnumerable<string> triggerIds)
-    {foreach(var id in triggerIds)consumed.Remove((source,id));}
-    public void ForgetEvents(string source,IEnumerable<string> eventIds)
-    {
-        var ids=eventIds.ToHashSet(StringComparer.Ordinal);
-        foreach(var key in consumed.Where(p=>p.Key.Source==source&&ids.Contains(p.Value.EventId)).Select(p=>p.Key).ToArray())
-            consumed.Remove(key);
-    }
     internal void ResumeAfterFerry(string nextSession) => session = nextSession;
     public void Reset(){consumed.Clear();session=null;}
 
@@ -133,6 +125,4 @@ public sealed class SpeechTriggerScheduler
     {
         if(sources.Count>0&&session!=sources[0].SessionId){consumed.Clear();session=sources[0].SessionId;}
     }
-    private static bool Fresh(GuidanceSourcePlan plan,DateTimeOffset now)
-        =>plan.Active&&now>=plan.ObservedAt&&now-plan.ObservedAt<=MaximumAge;
 }

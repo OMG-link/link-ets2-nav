@@ -22,12 +22,10 @@ internal sealed class GameResourceStore(GameDataManager owner,Func<IFileSystem> 
     private readonly ConcurrentDictionary<string,Lazy<string[]>> directories=new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string,bool> filesExist=new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string,bool> directoriesExist=new(StringComparer.Ordinal);
-    private long reads,scans,residentBytes;
+    private long reads;
     public GameDataManager Owner {get;}=owner;
     public char DirectorySeparator=>'/';
     public long ResourceReads=>Interlocked.Read(ref reads);
-    public long DirectoryScans=>Interlocked.Read(ref scans);
-    public long ResidentBytes=>Interlocked.Read(ref residentBytes);
 
     internal static string Key(string path)
     {
@@ -58,13 +56,12 @@ internal sealed class GameResourceStore(GameDataManager owner,Func<IFileSystem> 
     {
         string key=Key(path);
         bool bounded=HasByteBudget(key);
-        var entry=bytes.GetOrAdd(key,(p,hasBudget)=>new(()=>
+        var entry=bytes.GetOrAdd(key,p=>new(()=>
         {
             byte[] value;
             lock(io){Interlocked.Increment(ref reads);value=source.Value.ReadAllBytes(p);}
-            if(!hasBudget)Interlocked.Add(ref residentBytes,value.Length);
             return value;
-        },LazyThreadSafetyMode.ExecutionAndPublication),bounded);
+        },LazyThreadSafetyMode.ExecutionAndPublication));
         var buffer=entry.Value;
         if(bounded)RetainRecent(key,entry,buffer.Length);
         return buffer;
@@ -98,7 +95,6 @@ internal sealed class GameResourceStore(GameDataManager owner,Func<IFileSystem> 
             }
             retainedFiles.Add(key,recency.AddFirst(new CachedFile(key,size)));
             boundedBytes+=change;
-            Interlocked.Add(ref residentBytes,change);
         }
     }
     internal ReadOnlyMemory<byte> Read(string path)=>Buffer(path);
@@ -139,7 +135,7 @@ internal sealed class GameResourceStore(GameDataManager owner,Func<IFileSystem> 
     public bool DirectoryExists(string path)=>directoriesExist.GetOrAdd(Key(path),p=>{lock(io)return source.Value.DirectoryExists(p);});
     public IList<string> GetFiles(string path)=>Array.AsReadOnly(directories.GetOrAdd(Key(path),p=>new(()=>
     {
-        lock(io){Interlocked.Increment(ref scans);return source.Value.GetFiles(p).Select(Key).Distinct(StringComparer.Ordinal).ToArray();}
+        lock(io){return source.Value.GetFiles(p).Select(Key).Distinct(StringComparer.Ordinal).ToArray();}
     },LazyThreadSafetyMode.ExecutionAndPublication)).Value);
     public string GetParent(string path)
     {string key=Key(path);int slash=key.LastIndexOf('/');return slash==0?"/":key[..slash];}

@@ -5,7 +5,7 @@ namespace LinkEts2Nav.Core;
 /// <summary>A side entrance joins an existing lane inside this prefab, without an added parallel lane.</summary>
 public static class DirectJunctionJoin
 {
-    public sealed record Decision(RouteEdge Main, NavigationSide TrafficSide);
+    public sealed record Decision(NavigationSide TrafficSide);
 
     public static Decision? Find(RouteEdge side,IReadOnlyList<RouteEdge> alternatives)
     {
@@ -23,7 +23,7 @@ public static class DirectJunctionJoin
         if(approach is null||mainApproach is null)return null;
         double cross=approach.Value.X*-mainApproach.Value.Y-approach.Value.Y*-mainApproach.Value.X;
         var traffic=Math.Abs(cross)<.1?NavigationSide.None:cross<0?NavigationSide.Left:NavigationSide.Right;
-        return new(chosen,traffic);
+        return new(traffic);
     }
 
     private static bool SharesMainTail(PrefabLanePath side,PrefabLanePath main)

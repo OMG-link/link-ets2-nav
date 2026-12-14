@@ -20,10 +20,10 @@ public sealed partial class SharedSpeechPreparationTests
         Assert.False(Directory.Exists(settings.ResourceCache));
         await using var speech = new ReloadableSpeech(new() { PackDirectory = pack }, settings);
         string snapshot = Assert.Single(Directory.GetDirectories(settings.ResourceCache));
-        var pinned=PreGeneratedSpeech.Load(Path.Combine(snapshot,"Journey"));
+        var pinned=SpeechPackResources.ValidateSource(Path.Combine(snapshot,"Journey"), TestContext.Current.CancellationToken).Fixed;
         string configuration = Path.Combine(directory, "Settings", "LinkEts2Nav.Speech.json");
         string before = File.ReadAllText(configuration);
-        var original=PreGeneratedSpeech.Load(journey);
+        var original=SpeechPackResources.ValidateSource(journey, TestContext.Current.CancellationToken).Fixed;
         File.WriteAllBytes(original["clause"],[1,2,3]);
         await Assert.ThrowsAsync<InvalidDataException>(()=>settings.SaveAsync(pack,Token));
         Assert.Equal(before, File.ReadAllText(configuration));

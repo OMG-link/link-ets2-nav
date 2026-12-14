@@ -13,7 +13,7 @@ public sealed record SpeechPreparationRequest(string Id, SpeechUtterance Utteran
 
 public sealed record PreparedSpeechAudio(string File, string SpokenText, SpeechAudioSource Source, bool? CacheHit = null);
 
-public sealed record SpeechPreparationResult(PreparedSpeechAudio? Audio, SpeechUnavailableReason? Unavailable, long ResourceVersion)
+public sealed record SpeechPreparationResult(PreparedSpeechAudio? Audio, SpeechUnavailableReason? Unavailable)
 {
     public bool Current { get; init; } = true;
 }
@@ -27,7 +27,6 @@ public interface ISpeechPreparationSynthesizer : ISpeechSynthesizer
 public sealed class SpeechPreparationCache : IAsyncDisposable
 {
     private readonly ISpeechSynthesizer synthesizer;
-    private readonly Action<string> play;
     private readonly Action<string> log;
     private readonly CancellationTokenSource stop;
     private readonly Channel<bool> changed = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
@@ -37,20 +36,18 @@ public sealed class SpeechPreparationCache : IAsyncDisposable
     private readonly Dictionary<SpeechUtterance, SpeechUnavailableReason> unavailable = [];
     private readonly Dictionary<string, SpeechPreparationRequest[]> plans = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> recordings = new(StringComparer.Ordinal);
-    private IReadOnlySet<string>? composedRecordings;
+    private readonly IReadOnlySet<string>? composedRecordings;
     private readonly Task worker;
-    private long audioVersion;
     private readonly SpeechUsageCollector? usage;
     public event Action? CacheChanged;
     public bool IsStopped => stop.IsCancellationRequested;
 
-    public SpeechPreparationCache(ISpeechSynthesizer synthesizer, Action<string> play,
+    public SpeechPreparationCache(ISpeechSynthesizer synthesizer,
         Action<string>? log = null, CancellationToken cancellationToken = default,
         IReadOnlyDictionary<string, string>? preGenerated = null,SpeechUsageCollector? usage=null)
     {
         this.usage=usage;
         this.synthesizer = synthesizer;
-        this.play = play;
         this.log = log ?? (_ => { });
         if (preGenerated is not null)
             foreach (var entry in preGenerated) recordings.Add(entry.Key,entry.Value);
@@ -118,24 +115,6 @@ public sealed class SpeechPreparationCache : IAsyncDisposable
                 ReplaceRequests(channel,requests.Where(request=>!ids.Contains(request.Id)).ToArray());
     }
 
-    public void ReplacePreparedAudio(IReadOnlyDictionary<string,string> files, Action replaceSynthesizer)
-    {
-        ThrowIfFaulted();
-        lock (gate)
-        {
-            replaceSynthesizer();
-            audioVersion++;
-            ready.Clear();
-            recordings.Clear();
-            unavailable.Clear();
-            foreach (var entry in files) recordings.Add(entry.Key,entry.Value);
-            composedRecordings = (files as SpeechRecordingFiles)?.Composed;
-            usage?.SetExactPack(recordings.Keys);
-        }
-        changed.Writer.TryWrite(true);
-        CacheChanged?.Invoke();
-    }
-
     public SpeechPreparationResult GetResult(SpeechUtterance utterance)
     {
         ThrowIfFaulted();
@@ -148,16 +127,16 @@ public sealed class SpeechPreparationCache : IAsyncDisposable
         lock (gate)
             return plans.TryGetValue(channel,out var requests)&&requests.Any(request=>request.Id==id&&request.Utterance==wordingVersion)
                 ? Result(wordingVersion)
-                : new(null,null,audioVersion){Current=false};
+                : new(null,null){Current=false};
     }
 
     private SpeechPreparationResult Result(SpeechUtterance utterance)
     {
         var audio = FindAudio(utterance);
-        if (audio is not null) return new(audio,null,audioVersion);
-        if (unavailable.TryGetValue(utterance.AudioKey,out var reason)) return new(null,reason,audioVersion);
+        if (audio is not null) return new(audio,null);
+        if (unavailable.TryGetValue(utterance.AudioKey,out var reason)) return new(null,reason);
         changed.Writer.TryWrite(true);
-        return new(null,null,audioVersion);
+        return new(null,null);
     }
 
     // Caller holds gate. Deleted files are eligible for preparation again.
@@ -181,27 +160,7 @@ public sealed class SpeechPreparationCache : IAsyncDisposable
 
     internal Task? StartPlayback(SpeechPreparationResult result, Func<Task> start)
     {
-        lock (gate) return result.Current&&result.ResourceVersion==audioVersion?start():null;
-    }
-
-    public bool IsReady(string text) => GetResult(new(text)).Audio is not null;
-    internal bool IsUnavailable(string text) => GetResult(new(text)).Unavailable.HasValue;
-    public bool TryGetAudio(string text, out string file) => TryGetAudio(text,out file,out _);
-    public bool TryGetAudio(string text, out string file, out bool isExactPack)
-    {
-        var audio = GetResult(new(text)).Audio;
-        file = audio?.File ?? "";
-        isExactPack = audio?.Source == SpeechAudioSource.Recording && audio.SpokenText == text;
-        return audio is not null;
-    }
-
-    public bool TryAnnounce(string text, string context = "warning")
-    {
-        var audio = GetResult(new(text)).Audio;
-        if (audio is null || IsStopped) return false;
-        play(audio.File);
-        log("TTS " + context + " submitted for playback: " + audio.SpokenText + " file=" + audio.File);
-        return true;
+        lock (gate) return result.Current?start():null;
     }
 
     private SpeechUtterance? NextUtterance() => plans.Values.SelectMany(plan => plan)
@@ -226,8 +185,7 @@ public sealed class SpeechPreparationCache : IAsyncDisposable
                 while (!stop.IsCancellationRequested)
                 {
                     SpeechUtterance? utterance;
-                    long version;
-                    lock (gate) { version = audioVersion; utterance = NextUtterance(); }
+                    lock (gate) utterance = NextUtterance();
                     if (utterance is null) break;
                     var preparation = Stopwatch.StartNew();
                     log("Preparing speech: " + utterance.Text);
@@ -247,11 +205,7 @@ public sealed class SpeechPreparationCache : IAsyncDisposable
                     catch (SpeechUnavailableException issue)
                     {
                         usage?.Prepared(utterance.Text,preparation.Elapsed.TotalMilliseconds,null,failed:true);
-                        lock (gate)
-                        {
-                            if (version != audioVersion) continue;
-                            unavailable[utterance.AudioKey] = issue.Reason;
-                        }
+                        lock (gate) unavailable[utterance.AudioKey] = issue.Reason;
                         if (reportedUnavailable.Add(issue.Reason))
                             log(issue.Message);
                         CacheChanged?.Invoke();
@@ -265,7 +219,7 @@ public sealed class SpeechPreparationCache : IAsyncDisposable
                     bool stale;
                     lock (gate)
                     {
-                        stale = version != audioVersion || stop.IsCancellationRequested;
+                        stale = stop.IsCancellationRequested;
                         if (!stale) ready[utterance.AudioKey] = audio;
                     }
                     usage?.Prepared(audio.SpokenText,preparation.Elapsed.TotalMilliseconds,audio.CacheHit,cancelled:stale);

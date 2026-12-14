@@ -2,7 +2,6 @@ using System.Collections.ObjectModel;
 using System.Numerics;
 using LinkEts2Nav.Core;
 using LinkEts2Nav.Runtime;
-using TruckLib;
 using TruckLib.ScsMap;
 using ScsMap = TruckLib.ScsMap.Map;
 using ScsModel = TruckLib.ScsMap.Model;
@@ -21,12 +20,10 @@ public sealed record NearbyMapSnapshot(ScsMap Map, IReadOnlyList<CameraObservati
     public IMapRetryScheduler? Retries {get;init;}
     public IReadOnlyList<MapQueryIssue> MapIssues {get;init;}=[];
     public IReadOnlyList<RouteEdge> PrefabPaths { get; init; } = [];
-    public AuxiliaryLaneIndex? AuxiliaryLanes {get;init;}
     public NativeLaneGraph? NativeGraph {get;init;}
     public ComponentContinuityIndex? Components {get;init;}
     public IReadOnlyList<RoundaboutStructure> Roundabouts { get; init; } = [];
     public IReadOnlyDictionary<ulong, RoundaboutStructure> RoadStructures { get; init; } = ReadOnlyDictionary<ulong, RoundaboutStructure>.Empty;
-    public RoadNameIndex? RoadNames {get;init;}
     public CompanyPlaceIndex Companies {get;init;}=CompanyPlaceIndex.Empty;
     public RoadTrafficRuleData RoadTrafficRules { get; init; } = RoadTrafficRuleData.Empty;
     internal PublishedMapObjects? PublishedObjects { get; init; }
@@ -71,13 +68,10 @@ public sealed class MapWindowScanner
     private PublishedMapObjects? publishedObjects;
     private CameraProjectionIndex? cameraProjections;
     private IReadOnlyDictionary<ulong, MissingMapObjects> pendingSignProjections = ReadOnlyDictionary<ulong, MissingMapObjects>.Empty;
-    private RoadNameIndex? roadNames;
     private IReadOnlyList<RoundaboutStructure> roundabouts = [];
     private IReadOnlyDictionary<ulong, RoundaboutStructure> roadStructures = ReadOnlyDictionary<ulong, RoundaboutStructure>.Empty;
     private List<SingleNodeItem>? cameraCandidates;
 
-    public MapWindowScanner(IFileSystem fileSystem,string mapPath="/map/europe.mbd",IReadOnlyList<string>? activeModPaths=null,ScsMap? hostMap=null)
-        :this(new GameDataManager(fileSystem,activeModPaths,hostMap,mapPath)) { }
     public MapWindowScanner(GameDataManager data)=>this.data=data;
     public RouteJourneyEstimator? JourneyEstimator=>data.JourneyEstimator;
     public FerryJourneyIndex? Ferries=>data.Ferries;
@@ -269,7 +263,6 @@ public sealed class MapWindowScanner
             // Static index diagnostics are not load demands. Only a queried route
             // passage reports its component dependencies through RoadPathSource.
             cancellationToken.ThrowIfCancellationRequested();
-            var builtRoadNames = new RoadNameIndex(nextMap.MapItems.Values);
             junctionGeometry = junctions;
             freeNavigationAreas = areas;
             junctionDiagnostics = issues.Distinct().ToArray();
@@ -279,7 +272,6 @@ public sealed class MapWindowScanner
             pendingSignProjections = signWindow.Pending;
             trafficSignals = builtSignals;
             nativeGraph=builtGraph;components=builtComponents;
-            roadNames=builtRoadNames;
             roundabouts=builtRoundabouts;
             roadStructures=builtRoadStructures;
             cameraCandidates=null;
@@ -310,7 +302,7 @@ public sealed class MapWindowScanner
             var seen = cameras.Select(camera => camera.Id).ToHashSet(StringComparer.Ordinal);
             cameras.AddRange(cameraProjections.Observations.Values.Where(camera => seen.Add(camera.Id)));
         }
-        return new NearbyMapSnapshot(currentMap, cameras, diagnostics.Distinct().ToArray(), loadedSectors) { ReadySectors=loadedSectors,EmptySectors=emptySectors,Coverage=coverage,MissingConnection=missingConnection,MapIssues=mapIssues,Data=data, RoadNames=roadNames, Companies=companies, NativeGraph=nativeGraph,Components=components,RoadStructures=roadStructures,Roundabouts=roundabouts, PrefabPaths = junctionGeometry, RoadTrafficRules = speedLimits, PublishedObjects = publishedObjects, PendingSignProjections = pendingSignProjections, CameraProjections = cameraProjections, Ferries=Ferries, FreeNavigationAreas = freeNavigationAreas,TrafficSignals=trafficSignals,TollStations=tollStations,BorderStations=data.BorderStations,PendingRoundabouts=roundaboutIndex.PendingComponents };
+        return new NearbyMapSnapshot(currentMap, cameras, diagnostics.Distinct().ToArray(), loadedSectors) { ReadySectors=loadedSectors,EmptySectors=emptySectors,Coverage=coverage,MissingConnection=missingConnection,MapIssues=mapIssues,Data=data, Companies=companies, NativeGraph=nativeGraph,Components=components,RoadStructures=roadStructures,Roundabouts=roundabouts, PrefabPaths = junctionGeometry, RoadTrafficRules = speedLimits, PublishedObjects = publishedObjects, PendingSignProjections = pendingSignProjections, CameraProjections = cameraProjections, Ferries=Ferries, FreeNavigationAreas = freeNavigationAreas,TrafficSignals=trafficSignals,TollStations=tollStations,BorderStations=data.BorderStations,PendingRoundabouts=roundaboutIndex.PendingComponents };
     }
 
     private static List<SingleNodeItem> FindCameraCandidates(ScsMap map, CancellationToken cancellationToken)
@@ -344,10 +336,4 @@ public sealed class MapWindowScanner
     }
 
     /// <summary>SII attributes are parsed dynamic values, not necessarily source strings.</summary>
-    public static (float MeasurementDistance, bool ReverseDirection) ReadDefinitionValues(
-        object? measurementDistance, object? reverseDirection)
-    {
-        return WorldDefinitionIndex.CameraValues(measurementDistance,reverseDirection);
-    }
-
 }

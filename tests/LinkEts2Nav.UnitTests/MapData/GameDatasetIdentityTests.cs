@@ -174,7 +174,7 @@ public sealed class GameDatasetIdentityTests
     [Fact]
     public void SameSignatureInputsReuseTheResultAndLegacyBytes()
     {
-        var plan = new OfficialArchivePlan(["base.scs", "dlc.scs"], true, ["profile.zip"]) { ProfileMarker = "7:active" };
+        var plan = new OfficialArchivePlan(["base.scs", "dlc.scs"], ["profile.zip"]) { ProfileMarker = "7:active" };
         string legacy = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("base.scs\ndlc.scs\nprofile.zip\n7:active\nunknown")));
         var cache = new GameDatasetIdentity.SessionSignature();
         string first = cache.Get(plan);

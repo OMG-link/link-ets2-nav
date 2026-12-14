@@ -17,11 +17,11 @@ public sealed partial class MainLoopMapRetryTests
         Assert.Equal(valid.Revision,refreshed.Revision);
         var owner=new MapRetryCoordinator();owner.Adopt(new(map,[],[],[]),1);
         using var source=new RoadPathSource(map,retries:owner);
-        var components=source.GetRouteComponents(valid);
+        var components=source.GetRouteComponents(valid, 0);
         Assert.Equal(2,Assert.Single(components).Count);
-        Assert.Same(components,source.GetRouteComponents(refreshed));
+        Assert.Same(components,source.GetRouteComponents(refreshed, 0));
         using var another=new RoadPathSource(map,retries:owner);
-        Assert.Equal(2,Assert.Single(another.GetRouteComponents(refreshed)).Count);
+        Assert.Equal(2,Assert.Single(another.GetRouteComponents(refreshed, 0)).Count);
     }
 
     [Trait("Group", "RouteGeometry")]
@@ -35,6 +35,6 @@ public sealed partial class MainLoopMapRetryTests
         owner.Adopt(new(map,[],[],[]){Ferries=ferries},1);
         var route=RouteSnapshot.Parse([new(before.Node.Uid,1000,0),new(before.ForwardNode.Uid,900,0),new(after.Node.Uid,100,0),new(after.ForwardNode.Uid,0,0)],DateTimeOffset.UtcNow);
         using var source=new RoadPathSource(map,retries:owner,ferries:ferries);
-        Assert.Equal(2,source.GetRouteComponents(route).Count);Assert.Empty(source.MapIssues);
+        Assert.Equal(2,source.GetRouteComponents(route, 0).Count);Assert.Empty(source.MapIssues);
     }
 }

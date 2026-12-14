@@ -12,19 +12,6 @@ public sealed partial class NativeReturnPassageTests
 {
     [Trait("Group", "Maneuvers")]
     [Fact]
-    public void OptionalReturnDoesNotChangeOrdinaryForkOrAuxiliaryRecognition()
-    {
-        var returning=Return();
-        var fork=SelectedStraightPassageTests.Fork();var main=fork[0];var side=fork[1];
-        var detector=new NavigationManeuverDetector();
-        var baseline=Assert.Single(detector.FindSequence([main],0,[main,side]));
-        Assert.Equivalent(baseline,Assert.Single(detector.FindSequence([main],0,[main,side,returning])));
-        var graph=new NativeLaneGraph([main,side,returning]);var index=AuxiliaryLaneIndex.Build(graph,TestContext.Current.CancellationToken);
-        Assert.Empty(index.Corridors);Assert.Same(graph,index.Graph);Assert.Contains(returning,index.Graph.Edges);
-    }
-
-    [Trait("Group", "Maneuvers")]
-    [Fact]
     public void KnownRoundaboutReturnKeepsItsExistingExitNumberInsteadOfBecomingUTurn()
     {
         var returning=Return();double end=RouteGeometry.Length(returning);

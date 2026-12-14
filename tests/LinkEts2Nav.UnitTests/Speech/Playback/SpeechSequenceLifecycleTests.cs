@@ -43,10 +43,10 @@ public sealed partial class SpeechSequenceLifecycleTests
         var player=new NoPlayer();await using var manager=new GuidancePlaybackManager(null,player,()=>"ready.wav");
         var finished=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         manager.Played+=s=>{if(s.Text=="fresh")finished.TrySetResult();};
-        manager.ApplyBatch(GuidanceTestSeries.Due(new("navigation","old","old",0,0,"old")),false);
+        manager.ApplyBatch(GuidanceTestSeries.Due(new("navigation","old","old",0,0,"old")),false,null);
         manager.BeginUpdate();
-        manager.ApplyBatch(GuidanceTestSeries.Due(new("navigation","old","old",0,0,"old"),ended:true),true);
-        manager.ApplyBatch(GuidanceTestSeries.Due(new("navigation","fresh","fresh",0,0,"fresh")),true);
+        manager.ApplyBatch(GuidanceTestSeries.Due(new("navigation","old","old",0,0,"old"),ended:true),true,null);
+        manager.ApplyBatch(GuidanceTestSeries.Due(new("navigation","fresh","fresh",0,0,"fresh")),true,null);
         await finished.Task.WaitAsync(TimeSpan.FromSeconds(3),TestContext.Current.CancellationToken);
         Assert.Equal(1,player.Started);
     }
@@ -55,11 +55,11 @@ public sealed partial class SpeechSequenceLifecycleTests
     public async Task BatchEndRemovesPendingBeforePlaybackCanStartAndEventWithdrawalDoesNotEraseASharedSeries()
     {
         var player=new NoPlayer();await using var manager=new GuidancePlaybackManager(null,player,()=>"ready.wav");
-        manager.ApplyBatch(GuidanceTestSeries.Due(new("navigation","first","one",1,0,"one"){SpeechSequenceId="exits"}),false);
-        manager.ApplyBatch(GuidanceTestSeries.Due(new("navigation","last","two",2,0,"two"){SpeechSequenceId="exits"}),false);
+        manager.ApplyBatch(GuidanceTestSeries.Due(new("navigation","first","one",1,0,"one"){SpeechSequenceId="exits"}),false,null);
+        manager.ApplyBatch(GuidanceTestSeries.Due(new("navigation","last","two",2,0,"two"){SpeechSequenceId="exits"}),false,null);
         manager.Withdraw("navigation",["first"]);Assert.Equal("two",Assert.Single(manager.Pending).Text);
-        manager.ApplyBatch(GuidanceTestSeries.Due(new("navigation","entry","entry",0,10,"entry")),false);Assert.Equal(2,manager.Pending.Count);
-        manager.ApplyBatch(GuidanceTestSeries.Due(new("navigation","last","two",2,0,"two"){SpeechSequenceId="exits"},ended:true),false);
+        manager.ApplyBatch(GuidanceTestSeries.Due(new("navigation","entry","entry",0,10,"entry")),false,null);Assert.Equal(2,manager.Pending.Count);
+        manager.ApplyBatch(GuidanceTestSeries.Due(new("navigation","last","two",2,0,"two"){SpeechSequenceId="exits"},ended:true),false,null);
         Assert.Equal("entry",Assert.Single(manager.Pending).Text);Assert.Equal(0,player.Started);
     }
 

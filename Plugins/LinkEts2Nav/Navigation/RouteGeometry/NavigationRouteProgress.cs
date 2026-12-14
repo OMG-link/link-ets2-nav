@@ -25,11 +25,6 @@ internal sealed class NavigationRouteProgress
     private RouteReferenceProjection? priorProjection;
     private long priorFirstOrdinal;
 
-    public AlignedNavigationFrame Align(string sessionId, long geometryGeneration, RouteComponent route,
-        NavigationStructurePlan structure, double along, bool structuralUpdate, bool yardApproach,
-        RouteReferenceProjection? projection = null)
-        => TryAlign(sessionId,geometryGeneration,route,structure,along,structuralUpdate,yardApproach,projection,false)!;
-
     internal AlignedNavigationFrame? TryAlign(string sessionId,long geometryGeneration,RouteComponent route,
         NavigationStructurePlan structure,double along,bool structuralUpdate,bool yardApproach,
         RouteReferenceProjection? projection,bool requireAnchor,long firstOrdinal=0,

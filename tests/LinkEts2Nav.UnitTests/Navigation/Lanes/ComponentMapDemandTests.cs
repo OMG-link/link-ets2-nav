@@ -43,7 +43,7 @@ public sealed class ComponentMapDemandTests
         Assert.Empty(reported); // Keeping static diagnostics is not a load request.
         var planner=new ComponentManeuverPlanner();planner.UseIndex(graph,index);
         var chosen=graph.Single(e=>e.StartNodeUid==10);
-        planner.Build([chosen],graph,new([new(chosen.Id,chosen.LanePaths[0],0)],[],true,null));
+        planner.Build([chosen],graph,new([new(chosen.Id,chosen.LanePaths[0],0)]));
         foreach(var issue in planner.Issues)paths.ReportMapIssue(issue);
         Assert.NotEmpty(reported);
         Assert.All(reported.OfType<MissingMapObjects>(),i=>Assert.Equal([local],i.Keys));

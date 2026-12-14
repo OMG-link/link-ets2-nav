@@ -58,17 +58,17 @@ public sealed class SpeechFollowOnTests
     [Fact]
     public async Task CompletedCompoundAfterItsEndLeavesTheQueuedHelperUntilItsOwnEnd()
     {
-        await using var harness=new Harness();harness.Manager.ApplyBatch(Due(First()),true);
+        await using var harness=new Harness();harness.Manager.ApplyBatch(Due(First()),true,null);
         var first=await harness.Next();Assert.Equal("turn then straight",first.Text);
-        harness.Manager.ApplyBatch(Due(Helper()),true);
-        harness.Manager.ApplyBatch(End("first"),false);
+        harness.Manager.ApplyBatch(Due(Helper()),true,null);
+        harness.Manager.ApplyBatch(End("first"),false,null);
         first.Done.SetResult();await harness.Played("turn then straight");
         var receipt=Assert.Single(harness.Manager.RecentPlayback);
         Assert.True(receipt.Completed);
         Assert.Equal("turn then straight",receipt.SpokenText);
         Assert.Equal("first:execute",receipt.TriggerId);
         Assert.Equal("straight",Assert.Single(harness.Manager.Pending).Text);
-        harness.Manager.ApplyBatch(End("helper"),true);
+        harness.Manager.ApplyBatch(End("helper"),true,null);
         Assert.Empty(harness.Manager.Pending);
         Assert.False(harness.Player.Started.Reader.TryRead(out _));
     }
@@ -76,18 +76,18 @@ public sealed class SpeechFollowOnTests
     [Fact]
     public async Task ExpiringUnplayedFirstSeriesLeavesItsHelperIntact()
     {
-        await using var harness=new Harness();harness.Manager.ApplyBatch(Due(First()),false);
-        harness.Manager.ApplyBatch(End("first"),false);harness.Manager.ApplyBatch(Due(Helper()),true);
+        await using var harness=new Harness();harness.Manager.ApplyBatch(Due(First()),false,null);
+        harness.Manager.ApplyBatch(End("first"),false,null);harness.Manager.ApplyBatch(Due(Helper()),true,null);
         var helper=await harness.Next();Assert.Equal("straight",helper.Text);helper.Done.SetResult();
         await harness.Played("straight");
-        harness.Manager.ApplyBatch(Due(First()),true);Assert.Empty(harness.Manager.Pending);
+        harness.Manager.ApplyBatch(Due(First()),true,null);Assert.Empty(harness.Manager.Pending);
     }
 
     [Fact]
     public async Task HelperPlayedFirstDoesNotChangeThePublishedWording()
     {
-        await using var harness=new Harness();harness.Manager.ApplyBatch(Due(Helper()),true);
-        var helper=await harness.Next();harness.Manager.ApplyBatch(Due(First()),true);
+        await using var harness=new Harness();harness.Manager.ApplyBatch(Due(Helper()),true,null);
+        var helper=await harness.Next();harness.Manager.ApplyBatch(Due(First()),true,null);
         helper.Done.SetResult();await harness.Played("straight");
         var first=await harness.Next();Assert.Equal("turn then straight",first.Text);first.Done.SetResult();await harness.Played("turn then straight");
     }
@@ -95,8 +95,8 @@ public sealed class SpeechFollowOnTests
     [Fact]
     public async Task ExpiredHelperStaysOutOfTheQueueWhileThePublishedWordingPlays()
     {
-        await using var harness=new Harness();harness.Manager.ApplyBatch(End("helper"),false);
-        harness.Manager.ApplyBatch(Due(First(),Helper()),true);
+        await using var harness=new Harness();harness.Manager.ApplyBatch(End("helper"),false,null);
+        harness.Manager.ApplyBatch(Due(First(),Helper()),true,null);
         var first=await harness.Next();Assert.Equal("turn then straight",first.Text);first.Done.SetResult();await harness.Played("turn then straight");
         Assert.Empty(harness.Manager.Pending);
     }
@@ -106,11 +106,11 @@ public sealed class SpeechFollowOnTests
     [InlineData(true)]
     public async Task FailedPlaybackAndFallbackToneDoNotConfirmTheHelper(bool fallback)
     {
-        await using var harness=new Harness(fallback);harness.Manager.ApplyBatch(Due(First()),true);
-        var first=await harness.Next();harness.Manager.ApplyBatch(Due(Helper()),true);
+        await using var harness=new Harness(fallback);harness.Manager.ApplyBatch(Due(First()),true,null);
+        var first=await harness.Next();harness.Manager.ApplyBatch(Due(Helper()),true,null);
         if(fallback)first.Done.SetResult();else first.Done.SetException(new TimeoutException("host completion callback timed out"));
         // Expiry prevents the failed primary from retrying ahead of the independent helper.
-        harness.Manager.ApplyBatch(End("first"),true);
+        harness.Manager.ApplyBatch(End("first"),true,null);
         var helper=await harness.Next();Assert.Equal(fallback?"beep":"straight",helper.Text);helper.Done.SetResult();
         var receipt=Assert.Single(harness.Manager.RecentPlayback,item=>item.TriggerId=="first:execute");
         Assert.Equal(fallback,receipt.Completed);
@@ -121,9 +121,9 @@ public sealed class SpeechFollowOnTests
     [Fact]
     public async Task UnrequestedCanceledPlaybackStopsBeforeTheUnconfirmedHelper()
     {
-        var harness=new Harness();harness.Manager.ApplyBatch(Due(First()),true);
-        var first=await harness.Next();harness.Manager.ApplyBatch(Due(Helper()),true);
-        first.Done.SetCanceled(TestContext.Current.CancellationToken);harness.Manager.ApplyBatch(End("first"),true);
+        var harness=new Harness();harness.Manager.ApplyBatch(Due(First()),true,null);
+        var first=await harness.Next();harness.Manager.ApplyBatch(Due(Helper()),true,null);
+        first.Done.SetCanceled(TestContext.Current.CancellationToken);harness.Manager.ApplyBatch(End("first"),true,null);
         // Observe the worker failure before Dispose requests its legitimate stop cancellation.
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async()=>
         {
@@ -142,8 +142,8 @@ public sealed class SpeechFollowOnTests
     [Fact]
     public async Task RemovingTheIndependentHelperDoesNotRewriteTheOtherTrigger()
     {
-        await using var harness=new Harness();harness.Manager.ApplyBatch(Due(First()),false);
-        harness.Manager.Withdraw("route",["helper"]);harness.Manager.SetActive(true);
+        await using var harness=new Harness();harness.Manager.ApplyBatch(Due(First()),false,null);
+        harness.Manager.Withdraw("route",["helper"]);harness.Manager.ApplyBatch([],true,null);
         var first=await harness.Next();Assert.Equal("turn then straight",first.Text);first.Done.SetResult();
     }
 
@@ -173,7 +173,7 @@ public sealed class SpeechFollowOnTests
             Directory.CreateDirectory(directory);var files=new Dictionary<string,string>();
             foreach(string text in new[]{"turn","straight","turn then straight"})
             {string file=Path.Combine(directory,text+".wav");File.WriteAllText(file,"test");if(!fallback)files[text]=file;}
-            cache=fallback?null:new(new Synth(),_=>{},preGenerated:files);
+            cache=fallback?null:new(new Synth(),preGenerated:files);
             Manager=new(cache,Player,()=>fallback?"beep.wav":null);
             Manager.Played+=speech=>completed.Writer.TryWrite(speech.Text);
         }

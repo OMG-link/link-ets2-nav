@@ -46,7 +46,6 @@ public sealed class BackgroundMapScanner : IAsyncDisposable
     private readonly MapRetryCoordinator retries;
     private readonly SignProjectionWaits signWaits;
     private readonly CameraProjectionWaits cameraWaits;
-    public IMapRetryScheduler Retries=>retries;
     private long? routeScope;
     private MapScanRequest? inFlight;
     private readonly Queue<MapScanState> completedWindows=[];

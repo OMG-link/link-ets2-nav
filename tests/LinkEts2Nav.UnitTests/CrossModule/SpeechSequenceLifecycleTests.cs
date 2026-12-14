@@ -70,7 +70,7 @@ public sealed partial class SpeechSequenceLifecycleTests
     public void TimelineRejectsChangesToPublishedNavigation(string change)
     {
         var timeline=new GuidanceTimeline();
-        var plan=new NavigationEventPlanner().Build("s",Now,0,[Turn("turn",100,140)],true,false,false,
+        var plan=new NavigationEventPlanner().Build("s",Now,0,[Turn("turn",100,140) with { SdkPassageEnd = new(4, 160) }],true,false,false,
             new(),"frame",sdkRouteGeneration:1,confirmedRouteEndAlong:250);
         timeline.Publish(plan);
         var sequence=Assert.Single(plan.Sequences);
@@ -90,10 +90,10 @@ public sealed partial class SpeechSequenceLifecycleTests
         };
         Assert.Throws<NavigationContractException>(()=>timeline.Publish(changed));
         Assert.Same(sequence,Assert.Single(timeline.Sources[0].Sequences));
-        timeline.ObservePassage("navigation","turn",Now);
+        timeline.ObservePassage("navigation",new SdkRoutePosition(4,160),Now);
         timeline.Publish(plan);
         Assert.True(Assert.Single(timeline.Sources[0].Sequences).Ended);
-        timeline.Clear("navigation");
+        timeline.Reset();
         timeline.Publish(plan with{CoordinateFrame="new-frame",NavigationContinuityGeneration=2});
         Assert.False(Assert.Single(timeline.Sources[0].Sequences).Ended);
     }

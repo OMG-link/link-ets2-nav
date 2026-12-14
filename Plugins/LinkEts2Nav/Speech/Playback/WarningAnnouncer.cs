@@ -1,17 +1,10 @@
 using ETS2LA.Audio;
-using LinkEts2Nav.Core;
 using ETS2LA.Logging;
 
 namespace LinkEts2Nav.Runtime;
 
-/// <summary>Receives structured warnings so a future TTS renderer can describe the target.</summary>
-public interface IWarningAnnouncer
-{
-    void Announce(CameraWarning warning);
-}
-
 /// <summary>Lazily queues a local custom file or the host's bundled warning sound.</summary>
-public sealed class Ets2LaWarningAnnouncer : IWarningAnnouncer
+public sealed class Ets2LaWarningAnnouncer
 {
     private readonly Action play;
     private readonly Func<string?> audioFile;
@@ -31,8 +24,6 @@ public sealed class Ets2LaWarningAnnouncer : IWarningAnnouncer
     }
 
     private static string Escape(string text) => "[[LinkEts2Nav]] " + text.Replace("[", "[[").Replace("]", "]]");
-
-    public void Announce(CameraWarning warning) => TryPlay();
 
     /// <summary>True means submitted, not played. False means cancellation; configuration and submission failures propagate.</summary>
     public bool TryPlay()

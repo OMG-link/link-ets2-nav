@@ -2,22 +2,16 @@ using LinkEts2Nav.Core;
 
 namespace LinkEts2Nav.Runtime;
 
-public interface IWarningPlanner
-{
-    void UpdatePlan(WarningSnapshot? snapshot, IReadOnlyList<PlannedCameraWarning> plans, DateTimeOffset now);
-    void ClearPlan();
-}
-
 /// <summary>Camera-specific preparation and wording over a shared speech queue.</summary>
-public sealed class PlannedSpeechAnnouncer : IWarningPlanner, IAsyncDisposable
+public sealed class PlannedSpeechAnnouncer : IAsyncDisposable
 {
     private readonly bool ownsPreparationCache;
     public SpeechPreparationCache PreparationCache { get; }
 
     public PlannedSpeechAnnouncer(ISpeechSynthesizer synthesizer,
-        Action<string> play, Action<string>? log = null, CancellationToken cancellationToken = default,
+        Action<string>? log = null, CancellationToken cancellationToken = default,
         IReadOnlyDictionary<string, string>? preGenerated = null,SpeechUsageCollector? usage=null)
-        : this(new SpeechPreparationCache(synthesizer, play, log, cancellationToken, preGenerated,usage))
+        : this(new SpeechPreparationCache(synthesizer, log, cancellationToken, preGenerated,usage))
     { ownsPreparationCache = true; }
 
     public PlannedSpeechAnnouncer(SpeechPreparationCache queue)=>PreparationCache=queue;
@@ -66,22 +60,8 @@ public sealed class PlannedSpeechAnnouncer : IWarningPlanner, IAsyncDisposable
             stage == 200 ? "两百米处，有测速照相。" : "前方有测速照相。";
     }
 
-    public void UpdatePlan(WarningSnapshot? snapshot, IReadOnlyList<PlannedCameraWarning> plans, DateTimeOffset now)
-    {
-        var age = snapshot is null ? TimeSpan.MaxValue : now - snapshot.ObservedAt;
-        if (PreparationCache.IsStopped || snapshot is not { IsActive: true } || age < TimeSpan.Zero || age > TimeSpan.FromSeconds(2))
-        { ClearPlan(); return; }
-        var ordered = plans.OrderBy(p => p.DistanceUntilTriggerMeters)
-            .Select(p => Text(p.StageDistanceMeters, Math.Min(p.DistanceMeters, p.StageDistanceMeters),
-                p.FirstConfirmedInside200Meters, p.SpeedLimitKph, p.Kind)).ToArray();
-        PreparationCache.UpdatePlan("camera", ordered);
-    }
-
-    public void ClearPlan() => PreparationCache.ClearPlan("camera");
-
     public async ValueTask DisposeAsync()
     {
-        ClearPlan();
         if (ownsPreparationCache) await PreparationCache.DisposeAsync();
     }
 }

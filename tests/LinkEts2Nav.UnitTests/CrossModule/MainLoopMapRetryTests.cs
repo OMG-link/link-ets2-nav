@@ -59,21 +59,21 @@ public sealed partial class MainLoopMapRetryTests
         var partial=new TruckLib.ScsMap.Map();partial.MapItems.Add(a.Uid,a);foreach(var n in full.Nodes)partial.Nodes.Add(n.Key,n.Value);
         var route=RouteSnapshot.Parse([new(a.Node.Uid,200,0),new(a.Node.Uid,200,0),new(a.ForwardNode.Uid,100,0),new(b.ForwardNode.Uid,50,0),new(123456,0,0)],DateTimeOffset.UtcNow);
         var owner=new MapRetryCoordinator();var first=new NearbyMapSnapshot(partial,[],[],[]){Retries=owner};owner.Adopt(first,1);
-        var old=new RoadPathSource(partial,retries:owner);Assert.Single(Assert.Single(old.GetRouteComponents(route)));
+        var old=new RoadPathSource(partial,retries:owner);Assert.Single(Assert.Single(old.GetRouteComponents(route, 0)));
         Assert.Contains(old.MapIssues.OfType<MissingMapObjects>(),m=>m.Keys.Contains(new(MapObjectKind.Item,b.Uid)));
         // Clearing/replacing navigation can repeat the same UID chain in the
         // same map window; its canceled wait must be registered again.
-        owner.Reset(false);old.GetRouteComponents(route);Assert.Equal(2,old.RouteStructureBuildCount);
+        owner.Reset(false);old.GetRouteComponents(route, 0);Assert.Equal(2,old.RouteStructureBuildCount);
         int lookups=0;
         var next=new NearbyMapSnapshot(full,[],[],[]){Retries=owner,MissingConnection=uid=>{lookups++;return GameDataManager.DescribeMissingNativeObjects(full,uid);}};
         owner.Adopt(next,2);int completedLookups=lookups;old.Dispose();Assert.True(completedLookups>0);
         using var current=new RoadPathSource(full,retries:owner);
-        var completed=Assert.Single(current.GetRouteComponents(route));
-        Assert.Equal(2,completed.Count);Assert.Equal([0,1],current.SourceNodeIndices(completed));
+        var completed=Assert.Single(current.GetRouteComponents(route, 0));
+        Assert.Equal(2,completed.Count);Assert.Equal([0,1],completed.SourceNodeIndices);
         Assert.Equal(0,current.FirstLiveVisit(completed,1));Assert.Equal(1,current.FirstLiveVisit(completed,2));
         Assert.Equal(1,current.GetRouteEntry(route,1)!.VisitIndex);
         Assert.Contains(current.MapIssues.OfType<MissingMapObjects>(),m=>m.Keys.Contains(new(MapObjectKind.Node,123456)));
-        Assert.Equal(completedLookups,lookups);Assert.Single(Assert.Single(old.GetRouteComponents(route)));
+        Assert.Equal(completedLookups,lookups);Assert.Single(Assert.Single(old.GetRouteComponents(route, 0)));
     }
 
     [Trait("Group", "CrossModule")]
@@ -84,10 +84,10 @@ public sealed partial class MainLoopMapRetryTests
         var map=new TruckLib.ScsMap.Map();var road=Road.Add(map,Vector3.Zero,new(100,0,0),default);
         var route=RouteSnapshot.Parse([new(road.Node.Uid,100,0),new(road.ForwardNode.Uid,0,0)],DateTimeOffset.UtcNow);
         var owner=new MapRetryCoordinator();owner.Adopt(new(map,[],[],[]),1);
-        var source=new RoadPathSource(map,retries:owner);Assert.Single(Assert.Single(source.GetRouteComponents(route)));
+        var source=new RoadPathSource(map,retries:owner);Assert.Single(Assert.Single(source.GetRouteComponents(route, 0)));
         source.ReportMapIssue(new MissingMapObjects([Needed],"500m component source"));
         var next=new TruckLib.ScsMap.Map();foreach(var n in map.Nodes)next.Nodes.Add(n.Key,n.Value);foreach(var i in map.MapItems)next.MapItems.Add(i.Key,i.Value);
         next.MapItems.Add(Needed.Uid,new Prefab{Uid=Needed.Uid});owner.Adopt(new(next,[],[],[]),2);source.Dispose();
-        using var current=new RoadPathSource(next,retries:owner);Assert.Single(Assert.Single(current.GetRouteComponents(route)));Assert.Empty(current.MapIssues);
+        using var current=new RoadPathSource(next,retries:owner);Assert.Single(Assert.Single(current.GetRouteComponents(route, 0)));Assert.Empty(current.MapIssues);
     }
 }

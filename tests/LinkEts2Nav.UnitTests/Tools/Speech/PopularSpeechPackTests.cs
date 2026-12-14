@@ -138,7 +138,7 @@ public sealed class PopularSpeechPackTests : IDisposable
         var page = JsonSerializer.SerializeToElement(PlayerSettingsServer.GenerationStatus(full));
         Assert.Equal("6", page.GetProperty("budget").GetString());
         Assert.Equal("6", page.GetProperty("issuedUnits").GetString());
-        Assert.Equal(cue, Assert.Single(PreGeneratedSpeech.Load(Output)).Key);
+        Assert.Equal(cue, Assert.Single(SpeechPackResources.ValidateSource(Output, TestContext.Current.CancellationToken).Fixed).Key);
         Assert.Equal(0, LocalRecordings());
         Assert.Equal(source == "api" ? [cue] : Array.Empty<string>(), heard.ToArray());
 
@@ -146,7 +146,7 @@ public sealed class PopularSpeechPackTests : IDisposable
         var cached = await Finished();
         Assert.True(cached.Phase == SpeechPackGenerationPhase.Succeeded, cached.Message);
         Assert.Equal(0, cached.IssuedUnits);
-        Assert.Equal(cue, Assert.Single(PreGeneratedSpeech.Load(Output)).Key);
+        Assert.Equal(cue, Assert.Single(SpeechPackResources.ValidateSource(Output, TestContext.Current.CancellationToken).Fixed).Key);
         Assert.Equal(0, LocalRecordings());
         Assert.Equal(source == "api" ? [cue] : Array.Empty<string>(), heard.ToArray());
     }
@@ -215,7 +215,7 @@ public sealed class PopularSpeechPackTests : IDisposable
         var pack = JsonSerializer.Deserialize<PackManifest>(File.ReadAllText(Manifest))!;
         Assert.Equal(received.Order(), pack.Entries.Select(e => e.Text).Order());
         Assert.Equal("my-model", pack.Model); Assert.Equal("my-voice", pack.Voice);
-        var preloaded = PreGeneratedSpeech.Load(Output);
+        var preloaded = SpeechPackResources.ValidateSource(Output, TestContext.Current.CancellationToken).Fixed;
         Assert.Equal(3, preloaded.Count);
         foreach (string chosen in received) Assert.Equal(new byte[] { 2, 0, 3, 0 }, PcmAudio.Read(preloaded[chosen]));
         Assert.DoesNotContain(Secret, File.ReadAllText(Manifest));
@@ -230,7 +230,7 @@ public sealed class PopularSpeechPackTests : IDisposable
         request = request with { OutputDirectory = sameTarget };
         Assert.Equal(0, (await Run(1)).IssuedUnits);
         Assert.Equal(new[] { first, second, "A", "B" }, received);
-        Assert.Contains(first, PreGeneratedSpeech.Load(Output).Keys);
+        Assert.Contains(first, SpeechPackResources.ValidateSource(Output, TestContext.Current.CancellationToken).Fixed.Keys);
     }
 
     [Theory]
@@ -268,13 +268,13 @@ public sealed class PopularSpeechPackTests : IDisposable
         Assert.Equal(initialOutput, Output);
         Assert.Equal(new[] { "old", "new", "fail" }, received);
         Assert.Equal(original, File.ReadAllBytes(Manifest));
-        Assert.Contains("Oslo", PreGeneratedSpeech.Load(names, maximumEntries: 4096).Keys);
-        Assert.Equal(new[] { "old" }, PreGeneratedSpeech.Load(Output).Keys);
+        Assert.Contains("Oslo", SpeechPackResources.ValidateSource(Output, TestContext.Current.CancellationToken).Names.Keys);
+        Assert.Equal(new[] { "old" }, SpeechPackResources.ValidateSource(Output, TestContext.Current.CancellationToken).Fixed.Keys);
         Assert.False(File.Exists(Path.Combine(Output, SpeechPack.FileName("new"))));
         SaveUsage(("later", 2, 0));
         await Run(1);
         Assert.Equal(Output, settings.Read().ResolvedDirectory);
-        Assert.Contains("Oslo", PreGeneratedSpeech.Load(names, maximumEntries: 4096).Keys);
+        Assert.Contains("Oslo", SpeechPackResources.ValidateSource(Output, TestContext.Current.CancellationToken).Names.Keys);
         Assert.Equal(initialOutput, Output);
     }
 
@@ -324,7 +324,7 @@ public sealed class PopularSpeechPackTests : IDisposable
         Assert.Equal(258, result.WholeCount);
         Assert.Equal(2, result.IssuedUnits);
         Assert.Equal(new[] { "last uncached" }, requested);
-        Assert.Equal(258, PreGeneratedSpeech.Load(Output).Count);
+        Assert.Equal(258, SpeechPackResources.ValidateSource(Output, TestContext.Current.CancellationToken).Fixed.Count);
     }
 
     [Fact] public async Task CancellingThePrivateWorkerPreservesTheActivePackAndRetriesUnpublishedRecordings()

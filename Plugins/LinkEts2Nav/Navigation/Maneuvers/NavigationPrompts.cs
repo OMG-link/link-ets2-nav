@@ -130,28 +130,5 @@ public static class NavigationPrompts
         return number + "公里";
     }
 
-    public static string Advance(ManeuverKind kind) => AtDistance(kind,500);
-    public static string Near(ManeuverKind kind) => AtDistance(kind,50);
-    public static string Generic(ManeuverKind kind) => Immediate(kind);
-    public static IEnumerable<string> AllTexts()
-    {
-        yield return TollApproachText;
-        yield return BorderApproachText;
-        for (int distance = 50; distance <= MaximumPreviewDistanceMeters; distance += 50)
-        {
-            yield return AtDistance(ManeuverKind.ApproachTollGate, distance);
-            yield return AtDistance(ManeuverKind.ApproachBorderStation, distance);
-        }
-        foreach (var kind in Enum.GetValues<ManeuverKind>())
-        {
-            // Lane selection carries its actual lane set in Instruction and is
-            // synthesized through the normal dynamic-text cache.
-            if(kind is ManeuverKind.ChooseLanes or ManeuverKind.ApproachTollGate or ManeuverKind.ApproachBorderStation)continue;
-            foreach (int distance in new[] { 2000,1000,500,450,400,350,300,250,200,150,100,50 })
-                yield return AtDistance(kind,distance);
-            yield return Immediate(kind);
-            yield return Execute(kind);
-        }
-    }
 }
 

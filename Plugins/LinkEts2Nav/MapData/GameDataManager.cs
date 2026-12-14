@@ -11,7 +11,7 @@ using NativeMap=TruckLib.ScsMap.Map;
 
 namespace LinkEts2Nav.Map;
 
-public sealed record GameDataStatistics(long ResourceReads,long DirectoryScans,long SiiParses,long ResidentResourceBytes);
+public sealed record GameDataStatistics(long ResourceReads);
 public sealed record PrefabData(Prefab Instance,GameResourceDefinition? Definition,Func<PrefabDescriptor?> ReadDescription)
 {
     public PrefabDescriptor? Description=>ReadDescription();
@@ -39,7 +39,6 @@ public sealed class GameDataManager:IDisposable
     private bool ForceSignCacheRebuild { get; init; }
     private ComponentAssociationIndex? signAssociations;
     private CameraComponentAssociations? cameraAssociations;
-    private long parses;
     private TrafficRuleDefinitionReader? trafficDefinitions;
     private CompanyPlaceReader? companies;
     private FerryJourneyIndex? ferries;
@@ -48,7 +47,6 @@ public sealed class GameDataManager:IDisposable
     private SectorCoordinate[] loadedSectors=[];
     private readonly ConditionalWeakTable<NativeMap,MapWindowReadiness> windowReadiness=new();
     private readonly IReadOnlyList<string> mods;
-    internal IFileSystem Resources=>resources;
     internal IFileSystem SequentialMapReads()=>resources.SequentialMapReads();
     internal string? NavigationIndexFile {get;}
     internal string MapPath=>mapPath;
@@ -56,7 +54,7 @@ public sealed class GameDataManager:IDisposable
     public GameMapData Map {get;}
     public WorldDefinitionIndex World=>world.Value;
     public IReadOnlyList<string> Diagnostics=>Array.Empty<string>();
-    public GameDataStatistics Statistics=>new(resources.ResourceReads,resources.DirectoryScans,Interlocked.Read(ref parses),resources.ResidentBytes);
+    public GameDataStatistics Statistics=>new(resources.ResourceReads);
     public TrafficRuleDefinitionReader TrafficDefinitions=>trafficDefinitions??throw new InvalidOperationException("Dataset has not been prepared.");
     public CompanyPlaceReader Companies=>companies??throw new InvalidOperationException("Dataset has not been prepared.");
     public FerryJourneyIndex? Ferries=>ferries;
@@ -236,10 +234,7 @@ public sealed class GameDataManager:IDisposable
             return data;
         }
     }
-    public GameSiiDocument GetSii(string path)=>documents.GetOrAdd(GameResourceStore.Key(path),p=>new(()=>
-    {
-        Interlocked.Increment(ref parses);return new(p,SiiFile.Open(p,resources));
-    },LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+    public GameSiiDocument GetSii(string path)=>documents.GetOrAdd(GameResourceStore.Key(path),p=>new(()=>new(SiiFile.Open(p,resources)),LazyThreadSafetyMode.ExecutionAndPublication)).Value;
     public IReadOnlyList<string> GetFiles(string path)=>Array.AsReadOnly(resources.GetFiles(path).ToArray());
     public bool FileExists(string path)=>resources.FileExists(path);
     public bool DirectoryExists(string path)=>resources.DirectoryExists(path);
@@ -260,9 +255,6 @@ public sealed class GameDataManager:IDisposable
         return (IReadOnlyDictionary<string,string>)new System.Collections.ObjectModel.ReadOnlyDictionary<string,string>(result);
     });
     /// <summary>Shared navigation data for a published road with physical endpoints.</summary>
-    public RoadNavigationData? GetRoadNavigation(ulong uid)
-        => Map.GetItem<Road>(uid) is {} road ? GetRoadNavigation(road) : null;
-
     internal RoadNavigationData? GetRoadNavigation(Road road)
     {
         if (road.Node is not Node || road.ForwardNode is not Node) return null;
@@ -289,14 +281,6 @@ public sealed class GameDataManager:IDisposable
     }
 
     /// <summary>Native PPD passages for a published prefab, with instance corrections.</summary>
-    public PrefabNavigationData? GetPrefabNavigation(ulong uid)
-    {
-        if (Map.GetItem<Prefab>(uid) is not {} prefab || prefab.Nodes.Any(node => node is not Node)) return null;
-        string? resource = World.Prefabs.GetValueOrDefault(prefab.Model.ToString())?.Descriptor;
-        return GetPrefabNavigationDescription(prefab, resource) is {} descriptor
-            ? GetPrefabNavigation(prefab, resource!, descriptor, descriptor, "native") : null;
-    }
-
     internal PrefabInterfaceLanes? GetPrefabInterfaceLanes(ulong uid) =>
         GetPrefab(uid) is { Description: { } descriptor } prefab
             ? PrefabPathGeometry.ReadInterfaceLanes(prefab.Instance, descriptor)
@@ -423,7 +407,6 @@ public sealed class GameDataManager:IDisposable
         return locator.Id.Uid == prefab.Uid ? locator : null;
     }
 
-    public TruckLib.Models.Model GetModelDescription(string path)=>Projection("model-description",GameResourceStore.Key(path),()=>TruckLib.Models.Model.Open(path,resources));
     /// <summary>All named model anchors and hookups, before instance variant visibility is applied.</summary>
     public IReadOnlyList<ModelLocator> GetNamedModelLocators(string descriptor)=>Projection("named-model-locators",GameResourceStore.Key(descriptor),()=>
     {using var stream=resources.Open(Path.ChangeExtension(descriptor,".pmg"));return Array.AsReadOnly(PmgLocatorReader.ReadAll(stream).ToArray());});
@@ -467,7 +450,7 @@ public sealed class GameDataManager:IDisposable
         if(loadedWindow is not null&&sectors.SequenceEqual(loadedSectors))return loadedWindow;
         var map=ReadSupplement(sectors,regionsOnly:false);
         // Capture before merging host metadata: absent files are confirmed empty, not loaded.
-        var existing=map.Sectors.Keys.ToHashSet();
+        var empty=sectors.Where(s=>!map.Sectors.ContainsKey(s)).ToArray();
         Map.MergeInto(map,sectors);
         // TruckLib reserves slots for every serialized item, including the scenery filtered during the read.
         map.MapItems.TrimExcess();
@@ -489,7 +472,7 @@ public sealed class GameDataManager:IDisposable
         }
         Map.Publish(map, map.DiscardedItems);
         map.DiscardedItems.Clear();
-        windowReadiness.Add(map,new(sectors.Where(existing.Contains).ToArray(),sectors.Where(s=>!existing.Contains(s)).ToArray()));
+        windowReadiness.Add(map,new(empty));
         loadedWindow=map;loadedSectors=sectors;return map;
     }
 
@@ -623,4 +606,4 @@ public sealed class GameDataManager:IDisposable
     }
 }
 
-internal sealed record MapWindowReadiness(IReadOnlyList<SectorCoordinate> Loaded,IReadOnlyList<SectorCoordinate> Empty);
+internal sealed record MapWindowReadiness(IReadOnlyList<SectorCoordinate> Empty);

@@ -14,7 +14,6 @@ public sealed class NavigationLogReporter
     private readonly HashSet<string> reportedLimitConflicts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> changes = new();
     private (string Session, double Limit)? currentLimit;
-    private CurrentSpeedLimitDiagnostic? lastLimitComparison;
     private readonly Dictionary<string, (string Decision, bool Verified, int? Limit, string? Reason)> cameras = new();
     private string? state;
     private DateTimeOffset stateAt = DateTimeOffset.MinValue;
@@ -105,25 +104,6 @@ public sealed class NavigationLogReporter
         }
     }
 
-    public void ReportLimitComparison(CurrentSpeedLimitDiagnostic? sample)
-    {
-        if(sample is null)return;
-        var prior=lastLimitComparison;
-        bool same=prior is not null&&prior.SessionId==sample.SessionId&&prior.ActualKph==sample.ActualKph
-            &&prior.InferredKph==sample.InferredKph&&prior.Reason==sample.Reason;
-        bool issue=sample.Failed||sample.Mismatch;
-        if(same&&(!issue||sample.SampledAt-prior!.SampledAt<Interval&&
-            Vector3.Distance(new((float)sample.X,(float)sample.Y,(float)sample.Z),
-                new((float)prior.X,(float)prior.Y,(float)prior.Z))<100))return;
-        lastLimitComparison=sample;
-        if(!issue&&(prior is null||prior.SessionId!=sample.SessionId||!prior.Failed&&!prior.Mismatch))return;
-        string status=sample.Failed?"inference failed":sample.Mismatch?"inferred and actual values differ":sample.ActualKph is null?"actual limit unavailable":"verification recovered";
-        string actual=sample.ActualKph is { } a?a.ToString("F1",System.Globalization.CultureInfo.InvariantCulture):"unknown";
-        string inferred=sample.InferredKph?.ToString(System.Globalization.CultureInfo.InvariantCulture)??"unknown";
-        string message=FormattableString.Invariant($"Current speed limit: {status}. Inferred={inferred} km/h, actual={actual} km/h; reason={sample.Reason}; X={sample.X:F2}, Y={sample.Y:F2}, Z={sample.Z:F2}; heading={sample.HeadingTurns:F5} turns; session={sample.SessionId}; sampled at={sample.SampledAt:O}.");
-        (issue?warning:info)(Stamp(message,sample.SampledAt));
-    }
-
     public void ReportCurrentLimit(GameDataSnapshot data, DateTimeOffset now)
     {
         if (!data.CanPrepareMap(now) || data.Vehicle is not { CurrentSpeedLimitKph: { } speed } vehicle) return;
@@ -152,6 +132,4 @@ public sealed class NavigationLogReporter
         Event(reason, now);
     }
 
-    public void Triggered(CameraWarning alert, DateTimeOffset now)
-        => Event(FormattableString.Invariant($"Warning triggered: {alert.CameraId}, kind={alert.Kind}, stage={alert.StageDistanceMeters:F0} m, distance={alert.DistanceMeters:F1} m, distance kind={alert.DistanceKind}, first confirmed within 200 m={alert.FirstConfirmedInside200Meters}; requesting warning audio playback."), now);
 }

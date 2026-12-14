@@ -1,5 +1,5 @@
 using System.Numerics;
-using LinkEts2Nav.Core.Guidance;
+using LinkEts2Nav.Core;
 using LinkEts2Nav.Map;
 using LinkEts2Nav.Runtime;
 using TruckLib.ScsMap;
@@ -28,9 +28,9 @@ public sealed partial class FerryNavigationTests
     [Fact]
     public void FerryPassageKeepsBothOriginalNamesAndIndependentGenericWording()
     {
-        var speech=FerryNavigationPrompts.Passage("Port A","Port B");
-        Assert.Equal("Port A",speech.First);
-        Assert.Equal("Port B",speech.Second);
-        Assert.Equal(FerryNavigationPrompts.Generic,speech.GenericText);
+        var named = SpeechTemplates.FerryPassage.Instance.Create(
+            new SpeechValues.FerryFrom("Port A"), new SpeechValues.FerryTo("Port B"));
+        Assert.Equal("进入Port A码头，乘坐前往Port B的轮渡", named.Text);
+        Assert.Equal("进入码头，按导航方向乘坐轮渡", SpeechTemplates.FerryGeneric.Instance.Create().Text);
     }
 }

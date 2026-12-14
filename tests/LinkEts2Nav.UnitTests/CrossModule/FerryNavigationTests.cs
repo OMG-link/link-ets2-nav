@@ -84,7 +84,7 @@ public sealed partial class FerryNavigationTests
         store.UpdateRoute(scene.Route);
         before=store.Capture(Now);
         host.Observe(before,Now,null);
-        runtime.Process(before,scene.Map,Now);
+        runtime.ProcessFrame(before,scene.Map,Now);
         coordinator.Tick(before,Now);
         var series=Assert.Single(coordinator.Timeline.Sources.Single(p=>p.Source=="navigation").Sequences);
         var atPort=before.Vehicle! with{X=30,Z=1250,ReceivedAt=Now.AddSeconds(.2),SimulationTime=101};
@@ -94,7 +94,7 @@ public sealed partial class FerryNavigationTests
         var arrived=store.Capture(time);
         Assert.NotNull(arrived.FerryArrival);
         Assert.True(host.Observe(arrived,time,null));
-        runtime.Process(arrived,scene.Map,time);
+        runtime.ProcessFrame(arrived,scene.Map,time);
         coordinator.Tick(arrived,time);
         Assert.False(coordinator.Scheduler.IsConsumed("navigation",SpeechSequence.EndTriggerId(series.Id)));
     }

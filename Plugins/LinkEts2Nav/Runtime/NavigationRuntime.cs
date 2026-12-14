@@ -46,25 +46,19 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
     private RouteSnapshot? transportRoute;
     private FerryJourneyIndex? transportIndex;
     private readonly Dictionary<int,(NavigationStructurePlan Plan,NavigationStructureEvidence Evidence)> structures=[];
-    internal IReadOnlyList<int> RebuiltManeuverVisits { get; private set; }=[];
     private NavigationStructurePlan? publishedStructure;
     private long publishedGeneration=-1;
     private NavigationMapIdentity? mapIdentity;
-    internal IReadOnlyList<int> CheckedSdkPassages=>paths?.CheckedSdkPassages??[];
     internal int ReferenceBuildCount { get; private set; }
-    private readonly List<int> rebuiltReferences=[];
-    internal IReadOnlyList<int> RebuiltReferenceVisits=>rebuiltReferences;
     private long structureFirstNodeOrdinal;
         public int StructureBuildCount { get; private set; }
     public int EventPlanBuildCount { get; private set; }
-    internal IReadOnlyList<string> RebuiltSpeechActionIds { get; private set; }=[];
     /// <summary>Reword future named events without resetting progress or consumed triggers.</summary>
     internal GuidanceCoordinator Coordinator { get; } = guidance ?? GuidanceCoordinator.ForAnalysis(speech);
     private string? planningSession;
     private readonly NavigationEventPlanner eventPlanner=new() { ValidateSpeech = validateSpeech };
     private double? speechResumeAlong;
     private readonly Dictionary<(string Id,long Ordinal),NavigationManeuver> handedOffActions=[];
-    internal IReadOnlyList<string> HandedOffSpeechActionIds { get; private set; }=[];
     private readonly NavigationRouteProgress progress=new();
     private readonly EnvironmentPreviewPlanner cityPlanner=new();
     private readonly EnvironmentPreviewPlanner narrowPlanner=new();
@@ -75,14 +69,10 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
     private string? cityFrame;
     private int cityPlanVisit = -1;
     private int cityConfirmedUntilVisit;
-    private TruckLib.ScsMap.Map? map;
     private RoadPathSource? paths;
     private string? lastSpoken, signature;
     private HashSet<string> reportedPlanningIssues = [];
     private DateTimeOffset reportedAt;
-
-    public NavigationDiagnostic Process(GameDataSnapshot data, NearbyMapSnapshot nearby, DateTimeOffset now)
-        => ProcessFrame(data, nearby, now).Navigation!;
 
     public NavDiagnosticSnapshot ProcessFrame(GameDataSnapshot data, NearbyMapSnapshot nearby, DateTimeOffset now)
     {
@@ -136,13 +126,10 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
     {
         var vehicle = data.Vehicle!;
         bool mapChanged=mapIdentity is null||!mapIdentity.Matches(nearby);
-        RebuiltSpeechActionIds=[];
-        HandedOffSpeechActionIds=[];
-        rebuiltReferences.Clear();
         using var oldPaths=mapChanged?paths:null;
         if(mapChanged)
         {
-            mapIdentity=new(nearby);map=nearby.Map;
+            mapIdentity=new(nearby);
             paths=new RoadPathSource(nearby,log,confirmInOrder:true);
             paths.InheritRoute(oldPaths);
             windowEvidence=null;
@@ -190,7 +177,6 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
         // Unknown map gaps keep their separate coordinate frames; they are never
         // bridged by a player-dependent route or a fabricated distance.
         var evidence=windowEvidence??=new(nearby,paths.GetNavigationGraph());
-        RebuiltManeuverVisits=[];
         NavigationStructurePlan StructureFor(RouteReferenceStructure routeReference)
         {
             var component=(RouteComponent)routeReference.Route;
@@ -256,7 +242,6 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
             var built=structurePlanner.Build(component,sdkRoute,nearby,paths,null,component.SourceNodeIndices,
                 firstNodeOrdinal:stable.FirstNodeOrdinal,previous:previous,firstChangedVisit:changed,recheckVisits:changedActions,referenceStarts:routeReference.Starts);
             structures[index]=(built,evidence);
-            RebuiltManeuverVisits=[..RebuiltManeuverVisits,..built.RebuiltVisits.Select(visit=>component.SourceNodeIndices[visit])];
             StructureBuildCount++;
             return built;
         }
@@ -292,7 +277,6 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
                     return updated;
                 }
                 ReferenceBuildCount++;
-                rebuiltReferences.Add(source.SourceNodeIndices[visit]);
                 var sampled=RouteReferenceStructure.Reference(nearby,edge);
                 referenceEdges[key]=new(edge,camera,sampled);
                 return sampled;
@@ -401,7 +385,6 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
                     Coordinator.Scheduler,coordinates,initialEnd,false,continuationEnd,generation,[],spans,routeEnd,endKnown);
             speechResumeAlong=plan.NavigationResumeAlong;
             var confirmedChanges=changes.Where(action=>eventPlanner.IsFinalized(action)).ToArray();
-            HandedOffSpeechActionIds=confirmedChanges.Select(action=>action.Id).ToArray();
             foreach(var action in changes.Except(confirmedChanges))
                 handedOffActions.Remove((action.Id,action.PlanningVisitOrdinal!.Value));
             Coordinator.Publish(plan);
@@ -426,7 +409,6 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
                     next=upcoming.FirstOrDefault(NavigationEventPlanner.IsNavigationAction);
                 }
             }
-            RebuiltSpeechActionIds=eventPlanner.RebuiltSpeechActionIds;
             EventPlanBuildCount++;
         }
         var signData = nearby.Data is null ? nearby.RoadTrafficRules : nearby.RoadTrafficRules.RequireProjection();
@@ -528,9 +510,6 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
             if (!reportedPlanningIssues.Contains(message)) log?.Invoke(message);
         reportedPlanningIssues = current;
     }
-
-    public NavigationDiagnostic Suspend(string state, DateTimeOffset now)
-        => Suspend(state, now, "Navigation suspended.");
 
     internal NavigationDiagnostic Suspend(string state, DateTimeOffset now, string diagnostic)
     {
@@ -671,7 +650,6 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
         planningSession=null;speechResumeAlong=null;handedOffActions.Clear();eventPlanner.Reset();progress.Reset();narrowPlanner.Reset();cityPlanner.Reset();cityEntries.Reset();citySession=null;cityFrame=null;
         structures.Clear();publishedStructure=null;publishedGeneration=-1;mapIdentity=null;structureFirstNodeOrdinal=0;
         reportedPlanningIssues.Clear();
-        map = null;
         paths?.Dispose();paths = null;
         lastSpoken = signature = null;
     }

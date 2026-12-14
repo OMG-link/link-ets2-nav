@@ -34,7 +34,7 @@ public sealed partial class NativeReturnPassageTests
             now=now.AddSeconds(1);
             var truck=new VehicleSnapshot(x,0,-5,0,10,180,true,false,1,now);
             var game=new GameDataSnapshot(truck,sdk,sdk.Availability,"session",true){NavigationRoute=navigation};
-            Assert.NotNull(runtime.Process(game,window,now).ReferenceLanes);
+            Assert.NotNull(runtime.ProcessFrame(game,window,now).Navigation!.ReferenceLanes);
             return guidance.Timeline.Sources.Single(s=>s.Source=="navigation");
         }
         var before=Drive(2);var after=Drive(32);
@@ -56,8 +56,8 @@ public sealed partial class NativeReturnPassageTests
         var now=DateTimeOffset.UtcNow;var scheduler=new SpeechTriggerScheduler();var timeline=new GuidanceTimeline();
         timeline.Publish(new NavigationEventPlanner().Build("s",now,0,[maneuver],true,false,false,scheduler));
         await using var playback=new GuidancePlaybackManager(null,new NeverPlayer(),()=>null);
-        playback.ApplyBatch(scheduler.Update(timeline,now,0),false);Assert.Single(playback.Pending);
+        playback.ApplyBatch(scheduler.Update(timeline,now,0),false,null);Assert.Single(playback.Pending);
         timeline.UpdateProgress("navigation","s",end+.1,now.AddSeconds(1),true);
-        playback.ApplyBatch(scheduler.Update(timeline,now.AddSeconds(1),0),false);Assert.Empty(playback.Pending);
+        playback.ApplyBatch(scheduler.Update(timeline,now.AddSeconds(1),0),false,null);Assert.Empty(playback.Pending);
     }
 }

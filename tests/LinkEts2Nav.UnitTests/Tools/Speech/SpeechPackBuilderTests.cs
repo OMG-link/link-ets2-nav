@@ -30,12 +30,12 @@ public sealed class SpeechPackBuilderTests : IDisposable
             (text,ct)=> { generated.Add(text); return Audio(text,ct); },cancellationToken:token);
         Assert.Equal(generic,Assert.Single(generated));
         Assert.Equal(new[]{far,generic,near},Manifest().Entries.Select(e=>e.Text));
-        var preloaded = PreGeneratedSpeech.Load(directory);
+        var preloaded = SpeechPackResources.ValidateSource(directory, TestContext.Current.CancellationToken).Fixed;
         Assert.Equal(3,preloaded.Count);
         var played = new List<string>();
-        await using var speech = new PlannedSpeechAnnouncer(new NoSynthesis(),played.Add,
+        await using var speech = new PlannedSpeechAnnouncer(new NoSynthesis(),
             cancellationToken:token,preGenerated:preloaded);
-        Assert.True(speech.PreparationCache.TryAnnounce(PlannedSpeechAnnouncer.Text(500,425.1)));
+        Assert.True(SpeechTestPlayback.TryStart(speech.PreparationCache, PlannedSpeechAnnouncer.Text(500,425.1), played.Add));
         Assert.Equal(preloaded[generic],Assert.Single(played));
         // A completely cached rerun must retain the complete manifest without an API call.
         await SpeechPackBuilder.BuildAsync(directory,"model","voice",[far,generic,near],
@@ -68,7 +68,7 @@ public sealed class SpeechPackBuilderTests : IDisposable
         await SpeechPackBuilder.BuildAsync(directory,"model","voice",["a"],
             (text,ct)=> { calls++;return Audio(text,ct); },cancellationToken:token);
         Assert.Equal(1,calls);
-        Assert.Single(PreGeneratedSpeech.Load(directory));
+        Assert.Single(SpeechPackResources.ValidateSource(directory, TestContext.Current.CancellationToken).Fixed);
     }
     public void Dispose(){if(Directory.Exists(directory)) Directory.Delete(directory,true);}
 }

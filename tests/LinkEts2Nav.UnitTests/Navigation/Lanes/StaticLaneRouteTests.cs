@@ -11,52 +11,6 @@ namespace LinkEts2Nav.UnitTests;
 [Trait("Group", "Lanes")]
 public sealed class StaticLaneRouteTests
 {
-    private static RouteEdge[] Join()
-    {
-        NativeLaneCurve C(int i,Vector3 a,Vector3 b,int[] next,int[] previous)=>new(i,a,b,b-a,b-a,next,previous);
-        var native=new NativeLaneGeometry(42,[C(0,Vector3.Zero,new(90,0,0),[2],[]),
-            C(1,new(0,0,30),new(90,0,0),[2],[]),C(2,new(90,0,0),new(100,0,0),[],[0,1])])
-            {InputCurveIndices=[0,1],OutputCurveIndices=[2]};
-        RouteEdge Edge(int curve,ulong start)
-        {
-            Vector3[] points=[native.Curves[curve].Start,new(90,0,0),new(100,0,0)];
-            var lane=new PrefabLanePath(42,start,30,0,0,0,0,1,1,[curve,2],points,new LanePolyline(points).Length)
-                {NativeGeometry=native,CurveStartPointIndices=[0,1]};
-            return new($"prefab:2A:{start}:30",start,30,points)
-                {LanePaths=[lane],JoinPriority=new(10,[],[],8,"prepared main")};
-        }
-        return [Edge(0,10),Edge(1,20)];
-    }
-
-    [Fact]
-    public void CompleteLanePlanKeepsTheOriginOfAnActionThatExtendsDownstream()
-    {
-        var group=Join();var road=new RouteEdge("road",30,40,[new(100,0,0),new(200,0,0)]);
-        var lane=new PrefabLanePath(77,40,50,0,0,0,0,1,1,[0],[new(200,0,0),new(300,0,0)],100);
-        var tail=new RouteEdge("prefab:4D:0:1",40,50,lane.Points){LanePaths=[lane]};
-        RouteEdge[] route=[group[1],road,tail];
-        var selected=new LaneRoutePlanner().Build(route);
-        Assert.True(selected.Complete);
-        Assert.Equal(new[]{0,2},selected.Sections.Select(s=>s.SourceVisitIndex));
-        var projected=new ComponentManeuverPlanner().Build(route,[..group,road,tail],selected);
-        Assert.NotEmpty(projected[0]);
-    }
-
-    [Fact]
-    public void AMarkedRingLeavesEarlierRawVisitSelectionsIntact()
-    {
-        var group=Join();var road=new RouteEdge("road",30,40,[new(100,0,0),new(200,0,0)]);
-        var lane=new PrefabLanePath(77,40,50,0,0,0,0,1,1,[0],[new(200,0,0),new(300,0,0)],100);
-        var ringEdge=new RouteEdge("prefab:4D:0:1",40,50,lane.Points){LanePaths=[lane]};
-        RouteEdge[] route=[group[1],road,ringEdge];
-        var selected=new LaneRoutePlanner().Build(route);
-        var range=new RoundaboutRouteRange("ring",2,3,RouteGeometry.Length(group[1])+100,RouteGeometry.Length(group[1])+200,[]);
-        var projected=new ComponentManeuverPlanner().Build(route,[..group,road,ringEdge],selected,
-            excludeVisit:range.ContainsVisit);
-        Assert.NotEmpty(projected[0]);Assert.False(projected.ContainsKey(2));
-        Assert.Same(ringEdge,route[2]);
-    }
-
     [Fact]
     public void ActualPositionAndLaneOnlyChangeProgressNotTheLanePlanOrActions()
     {
@@ -77,8 +31,8 @@ public sealed class StaticLaneRouteTests
             new(right.Node.Uid,570,28),new(right.ForwardNode.Uid,0,0)],now);
         GameDataSnapshot Data(double x,double z)=>new(new(x,0,z,.5,20,1000,true,false,1,now),sdk,RouteAvailability.Available,"same-session",true){NavigationRoute=NavigationRouteState.Empty.Accept(sdk)};
         var runtime=new NavigationRuntime();
-        var first=runtime.Process(Data(0,100),nearby,now);int builds=runtime.StructureBuildCount;
-        var second=runtime.Process(Data(-3.5,300),nearby,now);
+        var first=runtime.ProcessFrame(Data(0,100),nearby,now).Navigation!;int builds=runtime.StructureBuildCount;
+        var second=runtime.ProcessFrame(Data(-3.5,300),nearby,now).Navigation!;
         Assert.NotNull(first.ReferenceLanes);Assert.Same(first.ReferenceLanes,second.ReferenceLanes);
         Assert.Equal(0,Assert.Single(first.ReferenceLanes).Path.EntryOrder);
         Assert.Equal(builds,runtime.StructureBuildCount);
@@ -100,9 +54,9 @@ public sealed class StaticLaneRouteTests
             {MissingConnection=_=>new MissingMapObjects([new(MapObjectKind.Item,999)],"fixture known SDK gap")};
         GameDataSnapshot Data(double x)=>new(new(x,0,100,.5,20,1000,true,false,1,now),sdk,RouteAvailability.Available,"same-session",true){NavigationRoute=NavigationRouteState.Empty.Accept(sdk)};
         var runtime=new NavigationRuntime();
-        runtime.Process(Data(0),nearby,now);
+        runtime.ProcessFrame(Data(0),nearby,now);
         Assert.Equal(1,runtime.StructureBuildCount);
-        Assert.Null(runtime.Process(Data(1000),nearby,now).ReferenceLanes);
+        Assert.Null(runtime.ProcessFrame(Data(1000),nearby,now).Navigation!.ReferenceLanes);
         Assert.Equal(1,runtime.StructureBuildCount);
     }
 }

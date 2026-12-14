@@ -65,32 +65,6 @@ public sealed class StructuralStraightGuidanceTests
     }
 
     [Fact]
-    public void AnIncrementReplansOnlyThePassagesInTheChangedBriefingWindow()
-    {
-        var early=S("early",160);
-        var late=S("late",560) with{StraightExitSidesPending=true};
-        var planner=new NavigationEventPlanner();
-        var scheduler=new SpeechTriggerScheduler();
-        var initial=planner.Build("s",Now,0,[early,A("first",200),late,A("second",600)],true,false,false,
-            scheduler,"road",sdkRouteGeneration:1,confirmedRouteEndAlong:630,routeEndKnown:true);
-        var original=Assert.Single(initial.Sequences,sequence=>sequence.Id.Contains(":through:"));
-        Assert.Contains("early@",original.Id);
-
-        GuidanceSourcePlan Continue(params NavigationManeuver[] evidence)
-            =>planner.Continue(planner.ConfirmIncrement("s",0,evidence,scheduler,"road",null,1,[],[],630,true),
-                "s",Now,0,true,false,scheduler,"road",null,null,[],630);
-
-        Assert.Same(original,Assert.Single(Continue().Sequences,sequence=>sequence.Id.Contains(":through:")));
-        Assert.Empty(planner.RebuiltPassageActionIds);
-        var updated=Continue(late with{StraightExitSidesPending=false});
-        Assert.StartsWith("second@",Assert.Single(planner.RebuiltPassageActionIds));
-        Assert.Same(original,Assert.Single(updated.Sequences,sequence=>sequence.Id==original.Id));
-        Assert.Contains(updated.Sequences,sequence=>sequence.Id.Contains(":through:late@"));
-        Assert.Empty(planner.RebuiltSpeechActionIds);
-        Continue();
-        Assert.Empty(planner.RebuiltPassageActionIds);
-    }
-    [Fact]
     public void RampCountsAtTwoHundredAndEarlierJunctionGetsAnUnnumberedHelper()
     {
         var plan=Plan(S("first",600),S("second",850),A("ramp",1000,NavigationJunctionKind.Ramp));

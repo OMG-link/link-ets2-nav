@@ -7,14 +7,19 @@ namespace LinkEts2Nav.UnitTests;
 [Trait("Group", "GuidancePlayback")]
 public sealed class PlannedSpeechTests : IDisposable
 {
-    private static readonly DateTimeOffset Now = new(2026, 11, 7, 0, 0, 0, TimeSpan.Zero);
     private readonly string directory = Path.Combine(Path.GetTempPath(), "LinkNavSpeech-" + Guid.NewGuid().ToString("N"));
     public PlannedSpeechTests() => Directory.CreateDirectory(directory);
     public void Dispose() => Directory.Delete(directory, recursive: true);
     private string File(string name) { string path = Path.Combine(directory, name + ".wav"); System.IO.File.WriteAllBytes(path, [1]); return path; }
-    private static WarningSnapshot Snapshot(bool active = true) => new("session", true, active, Now, []);
-    private static PlannedCameraWarning Plan(double stage, double distance, string camera = "camera") =>
-        new(camera, stage, distance, WarningDistanceKind.Road, Math.Max(0, distance - stage));
+    private static SpeechUtterance CameraCue(int meters) =>
+        PlannedSpeechAnnouncer.DistanceUtterance(meters, null, CameraWarningKind.Calibrated);
+
+    private static void PrepareCameras(PlannedSpeechAnnouncer speech, params (int Meters, double Until)[] cues) =>
+        speech.PreparationCache.UpdateRequests("test", cues.Select((cue, index) =>
+        {
+            var utterance = CameraCue(cue.Meters);
+            return new SpeechPreparationRequest(utterance.Text, utterance, false, 0, cue.Until, index);
+        }).ToArray());
 
     private sealed record Request(string Text, TaskCompletionSource<string> Result);
     private sealed class Synthesizer : ISpeechSynthesizer
@@ -35,9 +40,9 @@ public sealed class PlannedSpeechTests : IDisposable
     {
         string path = File("uncalibrated");
         var played = new List<string>();
-        await using var speech = new PlannedSpeechAnnouncer(new Synthesizer(), played.Add,
+        await using var speech = new PlannedSpeechAnnouncer(new Synthesizer(),
             preGenerated: new Dictionary<string, string> { [PlannedSpeechAnnouncer.UncalibratedText] = path });
-        Assert.True(speech.PreparationCache.TryAnnounce(PlannedSpeechAnnouncer.UncalibratedText));
+        Assert.True(SpeechTestPlayback.TryStart(speech.PreparationCache, PlannedSpeechAnnouncer.UncalibratedText, played.Add));
         Assert.Equal(path, Assert.Single(played));
     }
     [Fact]
@@ -46,20 +51,20 @@ public sealed class PlannedSpeechTests : IDisposable
         var synth = new Synthesizer();
         var ready = Channel.CreateUnbounded<bool>();
         var played = new List<string>();
-        await using var speech = new PlannedSpeechAnnouncer(synth, played.Add);
+        await using var speech = new PlannedSpeechAnnouncer(synth);
         speech.PreparationCache.CacheChanged += () => ready.Writer.TryWrite(true);
-        speech.UpdatePlan(Snapshot(), [Plan(200, 900), Plan(500, 900), Plan(500, 1000, "other")], Now);
+        PrepareCameras(speech, (200, 700), (500, 400), (500, 500));
         var first = await synth.Next();
-        Assert.Equal("五百米处，有测速照相。", first.Text);
+        Assert.Equal("五百米处，有测速照相", first.Text);
         string firstFile = File("500");
         first.Result.SetResult(firstFile);
         await ready.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         var second = await synth.Next();
-        Assert.Equal("两百米处，有测速照相。", second.Text);
+        Assert.Equal("两百米处，有测速照相", second.Text);
         second.Result.SetResult(File("200"));
         await ready.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        Assert.True(speech.PreparationCache.TryAnnounce(PlannedSpeechAnnouncer.Text(500,499)));
-        Assert.True(speech.PreparationCache.TryAnnounce(PlannedSpeechAnnouncer.Text(200,199)));
+        Assert.True(SpeechTestPlayback.TryStart(speech.PreparationCache, CameraCue(500), played.Add));
+        Assert.True(SpeechTestPlayback.TryStart(speech.PreparationCache, CameraCue(200), played.Add));
         Assert.Equal(2, played.Count);
         Assert.Equal(firstFile, played[0]);
         Assert.False(synth.Requests.Reader.TryRead(out _));
@@ -71,12 +76,12 @@ public sealed class PlannedSpeechTests : IDisposable
         var synth = new Synthesizer();
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var played = new List<string>();
-        await using var speech = new PlannedSpeechAnnouncer(synth, played.Add);
+        await using var speech = new PlannedSpeechAnnouncer(synth);
         speech.PreparationCache.CacheChanged += () => ready.TrySetResult();
-        speech.UpdatePlan(Snapshot(), [Plan(500, 800)], Now);
+        PrepareCameras(speech, (500, 300));
         var request = await synth.Next();
-        Assert.False(speech.PreparationCache.TryAnnounce(PlannedSpeechAnnouncer.Text(500,499)));
-        speech.ClearPlan();
+        Assert.False(SpeechTestPlayback.TryStart(speech.PreparationCache, CameraCue(500), played.Add));
+        speech.PreparationCache.ClearPlan("test");
         request.Result.SetResult(File("finished-after-trigger"));
         await ready.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.Empty(played);
@@ -87,17 +92,17 @@ public sealed class PlannedSpeechTests : IDisposable
     {
         var synth = new Synthesizer();
         var ready = Channel.CreateUnbounded<bool>();
-        await using var speech = new PlannedSpeechAnnouncer(synth, _ => { });
+        await using var speech = new PlannedSpeechAnnouncer(synth);
         speech.PreparationCache.CacheChanged += () => ready.Writer.TryWrite(true);
-        speech.UpdatePlan(Snapshot(), [Plan(500, 300), Plan(200, 300), Plan(500, 1200, "other")], Now);
+        PrepareCameras(speech, (0, 0), (200, 100), (500, 700));
         var generic = await synth.Next();
-        Assert.Equal("前方有测速照相。", generic.Text);
-        speech.UpdatePlan(Snapshot(), [Plan(500, 800)], Now);
+        Assert.Equal("有测速照相", generic.Text);
+        PrepareCameras(speech, (500, 300));
         generic.Result.SetResult(File("generic"));
         await ready.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         var next = await synth.Next();
-        Assert.Equal("五百米处，有测速照相。", next.Text);
-        speech.UpdatePlan(Snapshot(active: false), [Plan(200, 600)], Now);
+        Assert.Equal("五百米处，有测速照相", next.Text);
+        speech.PreparationCache.ClearPlan("test");
         next.Result.SetResult(File("500"));
         await ready.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.False(synth.Requests.Reader.TryRead(out _));
@@ -108,8 +113,8 @@ public sealed class PlannedSpeechTests : IDisposable
     {
         var synth = new Synthesizer();
         var played = new List<string>();
-        var speech = new PlannedSpeechAnnouncer(synth, played.Add);
-        speech.UpdatePlan(Snapshot(), [Plan(500, 800)], Now);
+        var speech = new PlannedSpeechAnnouncer(synth);
+        PrepareCameras(speech, (500, 300));
         await synth.Next();
         await speech.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.Empty(played);
@@ -121,20 +126,20 @@ public sealed class PlannedSpeechTests : IDisposable
         var synth = new Synthesizer();
         var ready = Channel.CreateUnbounded<bool>();
         var played = new List<string>();
-        await using var speech = new PlannedSpeechAnnouncer(synth, played.Add);
+        await using var speech = new PlannedSpeechAnnouncer(synth);
         speech.PreparationCache.CacheChanged += () => ready.Writer.TryWrite(true);
-        speech.UpdatePlan(Snapshot(), [Plan(500, 800)], Now);
+        PrepareCameras(speech, (500, 300));
         string old = File("old");
         (await synth.Next()).Result.SetResult(old);
         await ready.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask()
             .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         System.IO.File.Delete(old);
-        speech.UpdatePlan(Snapshot(), [Plan(500, 800)], Now);
+        PrepareCameras(speech, (500, 300));
         string replacement = File("regenerated");
         (await synth.Next()).Result.SetResult(replacement);
         await ready.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask()
             .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        Assert.True(speech.PreparationCache.TryAnnounce(PlannedSpeechAnnouncer.Text(500,499)));
+        Assert.True(SpeechTestPlayback.TryStart(speech.PreparationCache, CameraCue(500), played.Add));
         Assert.Equal(replacement, Assert.Single(played));
     }
 

@@ -12,5 +12,7 @@ public sealed class SpeechTemplate
 
 public sealed class SpeechPlayback
 {
+    internal SpeechPlayback() { }
+
     public void Prepare(SpeechInstance speech) => throw new NotImplementedException();
 }

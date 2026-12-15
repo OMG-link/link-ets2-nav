@@ -49,9 +49,29 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
         if (owner is null || owner == caller || !owner.StartsWith("LinkEts2Nav.", StringComparison.Ordinal))
             return;
 
-        // Match the resolved overload, including its return type. Never trust source spelling.
-        var key = $"{caller} -> {owner} | {definition.GetDocumentationCommentId()} -> {definition.ReturnType}";
+        var key = $"{caller} -> {owner} | {Signature(definition)}";
         if (!approvals.Contains(key))
             context.ReportDiagnostic(Diagnostic.Create(Denied, context.Operation.Syntax.GetLocation(), key));
     }
+
+    private static string Signature(IMethodSymbol method)
+    {
+        // Documentation IDs encode all by-reference parameters as '@' and omit return modes.
+        // Keep existing approvals for value-only methods unchanged.
+        var modes = method.Parameters.Any(p => p.RefKind != RefKind.None)
+            ? $" [{string.Join(", ", method.Parameters.Select(p => ParameterMode(p.RefKind)))}]"
+            : "";
+        var result = method.ReturnsByRefReadonly ? "ref readonly " : method.ReturnsByRef ? "ref " : "";
+        return $"{method.GetDocumentationCommentId()}{modes} -> {result}{method.ReturnType}";
+    }
+
+    private static string ParameterMode(RefKind kind) => kind switch
+    {
+        RefKind.None => "value",
+        RefKind.In => "in",
+        RefKind.Out => "out",
+        RefKind.Ref => "ref",
+        RefKind.RefReadOnlyParameter => "ref readonly",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
 }

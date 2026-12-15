@@ -1,5 +1,7 @@
 # 开发指南
 
+[插件重构路线图](roadmap.md) · [模块边界](rules-manual/module-boundaries.md)
+
 ## 开发环境
 
 Windows x64、Git、.NET 10 SDK、Bun。推荐使用 VS Code 和 C# Dev Kit。

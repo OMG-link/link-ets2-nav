@@ -10,27 +10,6 @@ namespace LinkEts2Nav.UnitTests;
 [Trait("Group", "MapData")]
 public sealed class MapReadDeduplicationTests
 {
-    private sealed class Files(string root):IFileSystem
-    {
-        public Dictionary<string,int> Reads {get;}=[];
-        private string Local(string path)=>Path.Combine(root,path.TrimStart('/').Replace('/',Path.DirectorySeparatorChar));
-        public char DirectorySeparator=>'/';
-        public byte[] ReadAllBytes(string path){Reads[path]=Reads.GetValueOrDefault(path)+1;return File.ReadAllBytes(Local(path));}
-        public Stream Open(string path)=>new MemoryStream(ReadAllBytes(path));
-        public bool FileExists(string path)=>File.Exists(Local(path));
-        public bool DirectoryExists(string path)=>Directory.Exists(Local(path));
-        public IList<string> GetFiles(string path)
-        {
-            var directory=Local(path);
-            return Directory.Exists(directory)
-                ? Directory.GetFiles(directory).Select(f=>"/"+Path.GetRelativePath(root,f).Replace('\\','/')).ToArray()
-                : [];
-        }
-        public string GetParent(string path)=>path[..path.LastIndexOf('/')];
-        public string ReadAllText(string path)=>Encoding.UTF8.GetString(ReadAllBytes(path));
-        public string ReadAllText(string path,Encoding encoding)=>encoding.GetString(ReadAllBytes(path));
-    }
-
     [Fact]
     public void ReadingNeighborRegionsKeepsThePublishedNavigationWindow()
     {
@@ -43,7 +22,7 @@ public sealed class MapReadDeduplicationTests
             var neighboringRoad=Road.Add(native,new(4100,0,20),new(4200,0,20),default);
             var city=CityArea.Add(native,new(4150,0,25),"test",80,60);
             native.Save(Path.Combine(root,"map"),"europe");
-            using var data=new GameDataManager(new Files(root));
+            using var data=new GameDataManager(new FixtureMapFiles(root));
             data.Prepare(TestContext.Current.CancellationToken);
 
             SectorCoordinate[] current=[new(0,0)];
@@ -74,11 +53,50 @@ public sealed class MapReadDeduplicationTests
         {
             var native=new TruckLib.ScsMap.Map();Road.Add(native,new(10,0,10),new(100,0,10),default);Road.Add(native,new(4100,0,10),new(4200,0,10),default);
             native.Save(Path.Combine(root,"map"),"europe");
-            var files=new Files(root);using var data=new GameDataManager(files);
+            var files=new FixtureMapFiles(root);using var data=new GameDataManager(files);
             data.ReadWindow([new(0,0)]);data.ReadWindow([new(0,0),new(1,0)]);data.ReadWindow([new(0,0)]);
             Assert.Contains(files.Reads.Keys,p=>p.EndsWith(".base"));Assert.All(files.Reads.Values,n=>Assert.Equal(1,n));
         }
         finally{Directory.Delete(root,true);}
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SectorEvidenceDistinguishesNativeAttemptsFromRequestsAndMemoryHits(bool corrupt)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "sector-read-evidence-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var native = new TruckLib.ScsMap.Map();
+            Road.Add(native, new(20, 0, 20), new(100, 0, 20), default);
+            native.Save(Path.Combine(root, "map"), "europe");
+            if (corrupt)
+                File.WriteAllBytes(Assert.Single(Directory.GetFiles(Path.Combine(root, "map", "europe"), "*.base")), []);
+
+            using var data = new GameDataManager(new FixtureMapFiles(root));
+            var records = new List<SectorReadObservation>();
+            using var capture = SectorReadEvidence.Capture(records.Add);
+            SectorCoordinate loaded = new(0, 0), empty = new(1, 0);
+            SectorCoordinate[] requested = [loaded, empty];
+            if (corrupt)
+            {
+                Assert.Throws<MapSectorReadException>(() => data.ReadWindow(requested));
+            }
+            else
+            {
+                data.ReadWindow(requested);
+                data.ReadWindow(requested);
+                Assert.Contains(records, item => item.Kind == SectorReadKind.Empty && item.Sector == empty);
+                Assert.Equal(2, records.Count(item => item.Kind == SectorReadKind.MemoryHit));
+            }
+            var read = Assert.Single(records, item => item.Kind == SectorReadKind.Read);
+            Assert.Equal(loaded, read.Sector);
+            Assert.Equal(corrupt, read.Failure is not null);
+            Assert.Contains(records, item => item.Kind == SectorReadKind.Requested && item.Sector == empty);
+        }
+        finally { Directory.Delete(root, recursive: true); }
     }
 
     [Theory]
@@ -109,7 +127,7 @@ public sealed class MapReadDeduplicationTests
             File.WriteAllText(Path.Combine(definitions, "sign.test.sii"),
                 "SiiNunit { sign_model : sign.test { traffic_rule: traffic_rule.limit_60 } }");
 
-            var files = new Files(root);
+            var files = new FixtureMapFiles(root);
             using var data = new GameDataManager(files);
             var coordinator = new MapRetryCoordinator();
             var waits = new SignProjectionWaits(coordinator);
@@ -205,7 +223,7 @@ public sealed class MapReadDeduplicationTests
             File.WriteAllBytes(Local("model/camera.pmd"), PmdVariantReaderTests.Pmd());
             File.WriteAllBytes(Local("model/camera.pmg"), Pmg());
 
-            var files = new Files(root);
+            var files = new FixtureMapFiles(root);
             using var data = new GameDataManager(files);
             var associations = data.PrepareCameraAssociations(token);
             Assert.Contains(new CameraIdentity(sign.Uid, 0), associations.Cameras(road.Uid));
@@ -285,7 +303,7 @@ public sealed class MapReadDeduplicationTests
             var c=Write("/model/landmark.pmg",9,10,11,12);
             var oversized=Write("/model/distant.pmg",new byte[9]);
             var fixedData=Write("/def/shared.data",1,2,3);
-            var files=new Files(root);using var data=new GameDataManager(files);
+            var files=new FixtureMapFiles(root);using var data=new GameDataManager(files);
             var store=new GameResourceStore(data,()=>files,"/map/custom.mbd",rawFileBudget:8);
             const string missing="/map/custom/sec+0004+0000.snd";
             var failure=Assert.Throws<FileNotFoundException>(()=>store.Open(missing));
@@ -317,7 +335,7 @@ public sealed class MapReadDeduplicationTests
         {
             var native=new TruckLib.ScsMap.Map();var road=Road.Add(native,new(10,0,10),new(100,0,10),default);
             Road.Add(native,new(4100,0,10),new(4200,0,10),default);native.Save(Path.Combine(root,"map"),"mod");
-            var files=new Files(root);using var data=new GameDataManager(files);
+            var files=new FixtureMapFiles(root);using var data=new GameDataManager(files);
             var parts=Directory.GetFiles(Path.Combine(root,"map","mod"),"sec+0000+0000.*");
             int oneSector=checked((int)parts.Sum(p=>new FileInfo(p).Length));
             var store=new GameResourceStore(data,()=>files,"/map/mod.mbd",oneSector);
@@ -354,7 +372,7 @@ public sealed class MapReadDeduplicationTests
             native.Save(Path.Combine(root,"map"),"europe");
             var host=new TruckLib.ScsMap.Map();host.MapItems.Add(borrowed.Uid,borrowed);
             host.Nodes.Add(borrowed.Node.Uid,borrowed.Node);host.Nodes.Add(borrowed.ForwardNode.Uid,borrowed.ForwardNode);
-            using var data=new GameDataManager(new Files(root),map:host);
+            using var data=new GameDataManager(new FixtureMapFiles(root),map:host);
             var window=data.ReadWindow([new(0,0)]);
             Assert.True(window.MapItems.EnsureCapacity(0)<64);
             var local=Assert.IsType<Road>(window.MapItems[road.Uid]);

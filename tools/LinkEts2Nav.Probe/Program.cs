@@ -49,6 +49,7 @@ if (args.Length == 0 || args.Contains("--help"))
     Console.WriteLine("抽样时指定 --seed <整数>，可用 --write-route-cache <文件> 保存本次回放输入。");
     Console.WriteLine("用 --read-route-cache <文件> 复跑现有输入，省略 --seed。缓存与报告必须使用不同路径。");
     Console.WriteLine("用 --verify-station-start 对含运输的路线额外从出发站点开始回放，省略 SDK 运输事件。");
+    Console.WriteLine("地图加载对照：--check-routes <条数> --compare-map-loading --read-route-cache <文件> --output <报告.json>。");
     Console.WriteLine("语音预合成 V2：--speech-v2-budget 字或单词数 [--speech-v2-pack DIR|default --speech-v2-host DIR --speech-v2-config FILE --speech-v2-keys FILE --speech-v2-confirm yes --speech-v2-existing reuse|replace --speech-v2-overwrite-unknown yes]。");
     Console.WriteLine("Speech V1: --speech-v1-budget <max characters/words> [--speech-v1-pack DIR|default --speech-v1-host DIR --speech-v1-config FILE --speech-v1-keys FILE --speech-v1-confirm yes --speech-v1-existing reuse|replace --speech-v1-overwrite-unknown yes].");
     Console.WriteLine("Replay regression fixtures: replay --help");
@@ -70,6 +71,7 @@ try
     var archives = new List<string>();
     bool noSignCache = false;
     bool verifyStationStart = false;
+    bool compareMapLoading = false;
     bool speechV2 = args.Any(arg => arg.StartsWith("--speech-v2-", StringComparison.Ordinal));
     if (speechV2 && args.Any(arg => arg.StartsWith("--speech-v1-", StringComparison.Ordinal)))
         throw new ArgumentException("Use one speech generation version per invocation.");
@@ -82,6 +84,12 @@ try
         {
             if (noSignCache) throw new ArgumentException($"Repeated option {option}");
             noSignCache = true;
+            continue;
+        }
+        if (option == "--compare-map-loading")
+        {
+            if (compareMapLoading) throw new ArgumentException($"参数 {option} 重复。");
+            compareMapLoading = true;
             continue;
         }
         if (option == "--verify-station-start")
@@ -113,6 +121,8 @@ try
     string? readCache = options.GetValueOrDefault("--read-route-cache");
     string? writeCache = options.GetValueOrDefault("--write-route-cache");
     string? cachePath = readCache ?? writeCache;
+    if (compareMapLoading && (!fixedRouteCount || readCache is null || verifyStationStart))
+        throw new ArgumentException("--compare-map-loading 需要 --check-routes、--read-route-cache 和 --output，且不支持 --verify-station-start。");
     if (cachePath is not null && !fixedRouteCount) throw new ArgumentException("路线缓存选项仅用于 --check-routes。");
     if (readCache is not null && writeCache is not null) throw new ArgumentException("请选择读取路线缓存或写入路线缓存。");
     if (readCache is not null && options.ContainsKey("--seed")) throw new ArgumentException("读取路线缓存时使用缓存中的种子，请省略 --seed。");
@@ -153,6 +163,28 @@ try
     }
     var fs = mounted.FileSystem;
     GameDataManager CreateScanData() => GameDataManager.FromMountedArchives(mounted, forceSignCacheRebuild: noSignCache, gamePath: root);
+    if (compareMapLoading)
+    {
+        int count = int.Parse(routeCount!, CultureInfo.InvariantCulture);
+        if (count <= 0) throw new ArgumentException("--check-routes 必须大于零。");
+        RouteCacheRequest input;
+        using (var data = CreateScanData())
+            input = new(readCache!, data.GetStrictIdentity(), Read: true);
+        using var stop = new CancellationTokenSource();
+        ConsoleCancelEventHandler cancel = (_, signal) =>
+        {
+            signal.Cancel = true;
+            stop.Cancel();
+        };
+        Console.CancelKeyPress += cancel;
+        try
+        {
+            return RouteMapLoadingAudit.Run(
+                () => GameDataManager.FromMountedArchives(mounted, gamePath: root), CreateScanData,
+                input, count, Required("--output"), stop.Token);
+        }
+        finally { Console.CancelKeyPress -= cancel; }
+    }
     if (routeMode)
     {
         int seed = readCache is null ? int.Parse(Required("--seed"), CultureInfo.InvariantCulture) : 0;

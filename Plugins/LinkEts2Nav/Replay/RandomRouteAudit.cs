@@ -222,18 +222,27 @@ internal static class RandomRouteAudit
         return (map with { Ferries = ferries }, estimator);
     }
 
+    internal sealed record FrameEvidence(NavigationRouteState Route, RouteReferenceProjection? Projection,
+        IReadOnlyList<QueuedGuidanceSpeech> Queued, IReadOnlyList<GuidancePlaybackReceipt> Played);
+
+    internal sealed record ReplayDiagnostics(Action<FrameEvidence> Observe,
+        Func<NearbyMapSnapshot, IReadOnlyList<MapObjectKey>, NearbyMapSnapshot> CompleteDependencies);
+
     internal static IEnumerable<(NavigationDiagnostic Navigation, bool HasStructure, RouteReplayFrame Frame)> Replay(
         RandomRouteInput input, NearbyMapSnapshot map, RouteJourneyEstimator estimator, double sdkScale, List<object> played,
         List<SpeechUtterance> cues, List<object> arrivals, bool sampleStates, Action<RouteReplayFrame> observeFrame, CancellationToken token,
         Action<string>? navigationLog = null, Func<PlaceSpeechValue, bool>? canSpeakName = null,
-        Action<GuidanceTimeline>? observePlan = null)
+        Action<GuidanceTimeline>? observePlan = null, ReplayDiagnostics? diagnostics = null)
     {
         var nodes = input.Nodes;
         RouteReplayFrame? current = null;
+        var queued = new List<QueuedGuidanceSpeech>();
+        var receipts = new List<GuidancePlaybackReceipt>();
         bool usesTransport = input.Steps.Any(step => step.Transport is not null);
         bool hasTransportSignals = input.Frames.Any(frame => frame.Signal is not null);
         using var speech = new AuditSpeechPlayback((cue, receipt) =>
         {
+            if (diagnostics is not null) receipts.Add(receipt);
             cues.Add(receipt.Original);
             played.Add(new { visit = current!.Visit, fraction = current.Fraction,
                 x = current.X, z = current.Z, source = cue.Source, stage = cue.Stage, eventId = cue.EventId,
@@ -242,6 +251,27 @@ internal static class RandomRouteAudit
                 origin = receipt.Origin.ToString(), unavailableReason = receipt.UnavailableReason?.ToString() });
         });
         var guidance = speech.Guidance;
+        MapRetryCoordinator? retries = diagnostics is null ? null : new();
+        var signWaits = retries is null ? null : new SignProjectionWaits(retries);
+        var cameraWaits = retries is null ? null : new CameraProjectionWaits(retries);
+        long mapRevision = 0;
+        if (retries is not null)
+        {
+            guidance.Queued += queued.Add;
+            map = Adopt(map);
+        }
+
+        NearbyMapSnapshot Adopt(NearbyMapSnapshot snapshot)
+        {
+            snapshot = snapshot with { Retries = retries };
+            signWaits!.BeforeAdopt(snapshot);
+            cameraWaits!.BeforeAdopt(snapshot);
+            retries!.Adopt(snapshot, ++mapRevision);
+            var projected = signWaits.AfterAdopt(snapshot);
+            cameraWaits.AfterAdopt(projected);
+            return projected;
+        }
+
         guidance.JourneyEstimateProvider = stableRoute =>
         {
             if (!sampleStates) return estimator.Estimate(stableRoute);
@@ -278,6 +308,8 @@ internal static class RandomRouteAudit
             foreach (var frame in input.Frames)
             {
                 token.ThrowIfCancellationRequested();
+                queued.Clear();
+                receipts.Clear();
                 current = frame;
                 observeFrame(frame);
                 var now = frame.Time.AddSeconds(dwell);
@@ -346,6 +378,20 @@ internal static class RandomRouteAudit
                     guidance.Observe(weak, stale);
                     guidance.Tick(weak, stale);
                     speech.FinishBatch();
+                }
+                if (diagnostics is not null)
+                {
+                    diagnostics.Observe(new(guidance.RouteFor(data), runtime.ReferenceProjection, queued.ToArray(), receipts.ToArray()));
+                    var keys = runtime.ReplayMapDependencies;
+                    if (keys.Count != 0)
+                    {
+                        var updated = diagnostics.CompleteDependencies(map, keys);
+                        if (!ReferenceEquals(map, updated))
+                        {
+                            map = Adopt(updated);
+                            if (map.Ferries is { } updatedStations) store.SetTransportStations(updatedStations);
+                        }
+                    }
                 }
                 yield return (nav, runtime.StructureBuildCount > 0, frame);
             }

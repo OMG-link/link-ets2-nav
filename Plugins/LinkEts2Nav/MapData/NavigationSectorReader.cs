@@ -25,7 +25,7 @@ internal sealed class NavigationSectorReader : IDisposable
             + Path.GetFileNameWithoutExtension(this.mapPath);
         subset = new(files, this.mapPath, header, directory);
         Result.Read(this.mapPath, subset); // Empty sector listing, native header only.
-        evidence = new();
+        evidence = new("navigation");
     }
 
     internal NativeMap ReadBatch(SectorCoordinate[] sectors, Dictionary<ulong, MapItem> candidates)

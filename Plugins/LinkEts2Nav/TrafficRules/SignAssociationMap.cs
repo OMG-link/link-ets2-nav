@@ -15,7 +15,7 @@ internal sealed class SignAssociationMap(GameDataManager data, NativeMap map)
 
     internal static SignAssociationMap Read(GameDataManager data, CancellationToken token, bool retainCameraSources = false, bool retainBorderSources = false)
     {
-        using var evidence = new SectorReadEvidence();
+        using var evidence = new SectorReadEvidence("associationIndex");
         var map = new InputMap(evidence, token, model => retainCameraSources && CameraSource.HasLocators(data, model), retainBorderSources);
         var files = data.SequentialMapReads();
         if (!files.FileExists(data.MapPath) && !files.DirectoryExists(data.MapPath))

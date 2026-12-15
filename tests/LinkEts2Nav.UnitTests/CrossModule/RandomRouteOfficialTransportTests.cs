@@ -14,7 +14,17 @@ namespace LinkEts2Nav.UnitTests;
 public sealed class RandomRouteOfficialTransportTests(ITestOutputHelper output)
 {
     [Fact]
-    public void OfficialFerryAndTrainConnectionsResumeTheirJourneys()
+    public void OfficialFerryAndTrainConnectionsResumeTheirJourneys() => RunOfficialTransport();
+
+    [Fact]
+    public void PrepareOfficialTransportComparisonCache()
+    {
+        string? cache = Environment.GetEnvironmentVariable("LINK_ETS2_ROUTE_TEST_CACHE");
+        Assert.SkipWhen(string.IsNullOrEmpty(cache), "Set LINK_ETS2_ROUTE_TEST_CACHE to write fixed comparison inputs.");
+        RunOfficialTransport(cache);
+    }
+
+    private void RunOfficialTransport(string? cachePath = null)
     {
         string? root = Environment.GetEnvironmentVariable("LINK_ETS2_ROUTE_TEST_GAME");
         Assert.SkipWhen(string.IsNullOrEmpty(root), "Set LINK_ETS2_ROUTE_TEST_GAME to the ETS2 installation directory.");
@@ -40,6 +50,7 @@ public sealed class RandomRouteOfficialTransportTests(ITestOutputHelper output)
             && link.Source.Id == "ancona" && link.Target.Id == "split");
         Assert.InRange(Vector3.Distance(shortFerry.Source.Position, shortFerry.Target.UnloadPosition), 188, 190);
         var results = new List<object>();
+        var fixedInputs = new List<RandomRouteInput>();
         foreach (var (source, target) in new[] { ferry, train, shortFerry, ancona })
         {
             IEnumerable<ulong> LandEndpoints(FerryPort station, bool arrive)
@@ -69,7 +80,9 @@ public sealed class RandomRouteOfficialTransportTests(ITestOutputHelper output)
                 if (route is not null) break;
             }
             Assert.True(route is not null, $"No directed route from {source.Id} to {target.Id}.");
-            var input = RandomRouteAudit.BuildInput(route!, results.Count + 1, results.Count + 1, false, false, map, map.Map.NormalScale, token);
+            var input = RandomRouteAudit.BuildInput(route!, fixedInputs.Count + 1, fixedInputs.Count + 1, false, false, map, map.Map.NormalScale, token);
+            fixedInputs.Add(input);
+            if (cachePath is not null) continue;
             var crossing = Assert.Single(route!.Steps, step => step.Transport is not null).Transport!;
             if(source.Id=="ancona")Assert.Equal(0x4D31C18855450000UL,crossing.EntranceUid);
             output.WriteLine($"{source.Id} -> {target.Id}, entrance {crossing.EntranceUid:X16}, exit {crossing.ExitUid:X16}.");
@@ -103,6 +116,11 @@ public sealed class RandomRouteOfficialTransportTests(ITestOutputHelper output)
             Assert.Contains(cues, cue => cue.Text.EndsWith("\u5bfc\u822a\u7ed3\u675f\u3002", StringComparison.Ordinal));
             output.WriteLine($"{source.Id} -> {target.Id}: {route.Start:X16} -> {route.Goal:X16}; {input.Frames.Length} frames.");
             results.Add(new { source.Id, target = target.Id, route = input.Key, arrivals, stationArrivals, played });
+        }
+        if (cachePath is not null)
+        {
+            using var identified = GameDataManager.FromMountedArchives(mount, gamePath: root);
+            RandomRouteCache.Write(cachePath, identified.GetStrictIdentity(token), 0, fixedInputs.ToArray(), token);
         }
         if (Environment.GetEnvironmentVariable("LINK_ETS2_ROUTE_TEST_REPORT") is { Length: > 0 } report)
         {

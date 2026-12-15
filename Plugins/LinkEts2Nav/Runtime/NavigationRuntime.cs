@@ -70,6 +70,8 @@ public sealed class NavigationRuntime(SpeechPreparationCache? speech = null,
     private int cityPlanVisit = -1;
     private int cityConfirmedUntilVisit;
     private RoadPathSource? paths;
+    internal IReadOnlyList<MapObjectKey> ReplayMapDependencies
+        => paths?.MapIssues.OfType<MissingMapObjects>().SelectMany(issue => issue.Keys).Distinct().ToArray() ?? [];
     private string? lastSpoken, signature;
     private HashSet<string> reportedPlanningIssues = [];
     private DateTimeOffset reportedAt;

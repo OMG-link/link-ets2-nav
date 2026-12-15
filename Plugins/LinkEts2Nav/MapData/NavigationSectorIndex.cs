@@ -343,7 +343,7 @@ internal sealed class NavigationSectorIndex : IDisposable
     {
         // Asking the native reader for one sector at a time bounds the graph to that sector;
         // its Nodes cover .base, .aux and .snd, independent of each node's world position.
-        using var evidence = new SectorReadEvidence();
+        using var evidence = new SectorReadEvidence("uidIndex");
         var subset = new SectorFiles(files, directory, basePath, token);
         var map = new IndexMap(evidence, token);
         try { map.Read(directory, subset); }

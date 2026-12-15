@@ -33,7 +33,8 @@ internal sealed class NavigationSectorIndex : IDisposable
         FerryComponents = Array.AsReadOnly(ferries);
     }
 
-    internal static NavigationSectorIndex OpenOrBuild(IFileSystem files, string mapPath, string cacheFile, CancellationToken token)
+    internal static NavigationSectorIndex OpenOrBuild(IFileSystem files, string mapPath, string cacheFile, CancellationToken token,
+        GameDataManager? data = null)
     {
         token.ThrowIfCancellationRequested();
         cacheFile = Path.GetFullPath(cacheFile);
@@ -46,7 +47,7 @@ internal sealed class NavigationSectorIndex : IDisposable
         try
         {
             string candidate = Path.Combine(work, "index");
-            Build(files, mapPath, work, candidate, token);
+            Build(files, mapPath, work, candidate, token, data);
             token.ThrowIfCancellationRequested();
             File.Move(candidate, cacheFile, overwrite: true);
             return Open(cacheFile, token);
@@ -223,7 +224,7 @@ internal sealed class NavigationSectorIndex : IDisposable
         }
     }
 
-    private static void Build(IFileSystem files, string mapPath, string work, string candidate, CancellationToken token)
+    private static void Build(IFileSystem files, string mapPath, string work, string candidate, CancellationToken token, GameDataManager? data)
     {
         mapPath = Path.TrimEndingDirectorySeparator(mapPath);
         string directory = files.FileExists(mapPath)
@@ -238,7 +239,7 @@ internal sealed class NavigationSectorIndex : IDisposable
         for (int sector = 0; sector < paths.Length; sector++)
         {
             token.ThrowIfCancellationRequested();
-            ReadSector(files, directory, paths[sector], token, OnItem, OnNode);
+            ReadSector(files, directory, paths[sector], token, OnItem, OnNode, data);
             void OnNode(ulong uid, ulong back, ulong forward) =>
                 parts.Add(new(uid, back, forward, sector, RowKind.Node));
             void OnItem(MapItem item)
@@ -339,11 +340,11 @@ internal sealed class NavigationSectorIndex : IDisposable
     }
 
     private static void ReadSector(IFileSystem files, string directory, string basePath, CancellationToken token,
-        Action<MapItem> item, Action<ulong, ulong, ulong> node)
+        Action<MapItem> item, Action<ulong, ulong, ulong> node, GameDataManager? data)
     {
         // Asking the native reader for one sector at a time bounds the graph to that sector;
         // its Nodes cover .base, .aux and .snd, independent of each node's world position.
-        using var evidence = new SectorReadEvidence("uidIndex");
+        using var evidence = data?.TrackNativeSectorReads("uidIndex") ?? new SectorReadEvidence();
         var subset = new SectorFiles(files, directory, basePath, token);
         var map = new IndexMap(evidence, token);
         try { map.Read(directory, subset); }

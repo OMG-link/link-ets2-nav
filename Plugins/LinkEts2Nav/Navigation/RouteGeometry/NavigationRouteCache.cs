@@ -35,8 +35,8 @@ internal sealed class NavigationRouteCache(GameDataManager data,string indexFile
     internal void PrepareTransport(CancellationToken token)
     {
         var files=data.SequentialMapReads();
-        index??=NavigationSectorIndex.OpenOrBuild(files,data.MapPath,indexFile,token);
-        ferries??=FerryJourneyIndex.Read(data,new GameMapData(NavigationRouteMap.ReadFerries(files,data.MapPath,index,token)),token);
+        index??=NavigationSectorIndex.OpenOrBuild(files,data.MapPath,indexFile,token,data);
+        ferries??=FerryJourneyIndex.Read(data,new GameMapData(NavigationRouteMap.ReadFerries(files,data.MapPath,index,token,data)),token);
         data.PublishFerries(ferries);
     }
 
@@ -103,7 +103,7 @@ internal sealed class NavigationRouteCache(GameDataManager data,string indexFile
     {
         var files=data.SequentialMapReads();
         var nodes=route.FullRoute.Nodes.Skip(route.CurrentNodeIndex).ToArray();
-        var map=NavigationRouteMap.ReadRoute(files,data.MapPath,index!,nodes,token);
+        var map=NavigationRouteMap.ReadRoute(files,data.MapPath,index!,nodes,token,data);
         var estimator=data.CreateRouteEstimator(map,ferries!,nodes,token);
         token.ThrowIfCancellationRequested();
         return new(route,map,estimator);

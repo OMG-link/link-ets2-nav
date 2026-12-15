@@ -9,17 +9,14 @@ public sealed class MapScanCoverage
     public const float LookaheadMeters = 10000;
     private const float CorridorRadius = 100;
     private readonly bool entireMap;
-    private readonly IReadOnlyList<Vector3>? replayPositions;
     public Vector3 Position { get; }
     public float NearbyRadius { get; }
     public IReadOnlyList<(Vector3 From, Vector3 To)> RouteSegments { get; }
     public IReadOnlyList<SectorCoordinate> Sectors { get; }
     private MapScanCoverage(Vector3 position, float radius, List<(Vector3 From, Vector3 To)> segments,
-        IReadOnlyList<SectorCoordinate>? recordedSectors = null, bool entireMap = false,
-        IReadOnlyList<Vector3>? replayPositions = null)
+        IReadOnlyList<SectorCoordinate>? recordedSectors = null, bool entireMap = false)
     {
         this.entireMap = entireMap;
-        this.replayPositions = replayPositions;
         Position = position; NearbyRadius = radius; RouteSegments = segments;
         if (recordedSectors is not null)
         {
@@ -38,10 +35,6 @@ public sealed class MapScanCoverage
     }
     internal static MapScanCoverage FromRecordedSectors(Vector3 position, IReadOnlyList<SectorCoordinate> sectors)
         => new(position, 1100, [], sectors);
-    internal static MapScanCoverage ForReplay(IReadOnlyList<Vector3> positions,
-        List<(Vector3 From, Vector3 To)> segments, IReadOnlyList<SectorCoordinate> sectors)
-        => new(positions[0], 1100, segments, sectors, replayPositions: positions);
-
     internal static MapScanCoverage EntireMap(IReadOnlyList<SectorCoordinate> sectors)
         => new(Vector3.Zero, 0, [], sectors, entireMap: true);
 
@@ -116,9 +109,7 @@ public sealed class MapScanCoverage
         if (entireMap) return true;
         static Vector2 Xz(Vector3 p) => new(p.X, p.Z);
         var p = Xz(point);
-        float radius = NearbyRadius + padding;
-        if (Vector2.DistanceSquared(p, Xz(Position)) <= radius * radius
-            || replayPositions?.Any(position => Vector2.DistanceSquared(p, Xz(position)) <= radius * radius) == true) return true;
+        if (Vector2.Distance(p, Xz(Position)) <= NearbyRadius + padding) return true;
         foreach (var (from, to) in RouteSegments)
         {
             var a = Xz(from); var delta = Xz(to) - a;

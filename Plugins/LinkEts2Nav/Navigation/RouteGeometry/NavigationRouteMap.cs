@@ -11,9 +11,9 @@ internal static class NavigationRouteMap
     private const int SectorsPerBatch = 4;
 
     internal static NativeMap ReadRoute(IFileSystem files, string mapPath, NavigationSectorIndex index,
-        IReadOnlyList<RouteNode> nodes, CancellationToken token)
+        IReadOnlyList<RouteNode> nodes, CancellationToken token, GameDataManager? data = null)
     {
-        using var reader = new NavigationSectorReader(files, mapPath, token);
+        using var reader = new NavigationSectorReader(files, mapPath, token, data);
         var selection = new Selection(reader, index, token);
         HashSet<ulong>? ports = null;
         foreach (ulong uid in nodes.Select(n => n.Uid).Distinct())
@@ -27,9 +27,9 @@ internal static class NavigationRouteMap
     }
 
     internal static NativeMap ReadFerries(IFileSystem files, string mapPath, NavigationSectorIndex index,
-        CancellationToken token)
+        CancellationToken token, GameDataManager? data = null)
     {
-        using var reader = new NavigationSectorReader(files, mapPath, token);
+        using var reader = new NavigationSectorReader(files, mapPath, token, data);
         var selection = new Selection(reader, index, token);
         foreach (ulong uid in index.FerryComponents) selection.RequestItem(uid, Need.Component);
         return selection.Read();

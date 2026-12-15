@@ -8,7 +8,7 @@ internal sealed record SectorReadObservation(SectorCoordinate Sector, string Sou
 /// <summary>TruckLib catches sector parsing failures. Observe only this synchronous reader's thread and active sector.</summary>
 internal sealed class SectorReadEvidence:IDisposable
 {
-    private static readonly AsyncLocal<Action<SectorReadObservation>?> sink = new();
+    private readonly Action<SectorReadObservation>? report;
     private readonly string? source;
     private string? currentFailure;
     private readonly int thread=Environment.CurrentManagedThreadId;
@@ -16,26 +16,12 @@ internal sealed class SectorReadEvidence:IDisposable
     private bool observing;
     private readonly Dictionary<SectorCoordinate,string> failures=[];
     public IReadOnlyDictionary<SectorCoordinate,string> Failures=>failures;
-    public SectorReadEvidence(string? source = null)
+    public SectorReadEvidence(string? source = null, Action<SectorReadObservation>? report = null)
     {
         this.source = source;
+        this.report = report;
         AppDomain.CurrentDomain.FirstChanceException += Observe;
     }
-
-    internal static IDisposable Capture(Action<SectorReadObservation> record)
-    {
-        var capture = new CaptureScope(sink.Value);
-        sink.Value = record;
-        return capture;
-    }
-
-    private sealed class CaptureScope(Action<SectorReadObservation>? previous) : IDisposable
-    {
-        public void Dispose() => sink.Value = previous;
-    }
-
-    internal static void Record(SectorCoordinate sector, string source, SectorReadKind kind, string? failure = null)
-        => sink.Value?.Invoke(new(sector, source, kind, failure));
 
     public void Begin(SectorCoordinate sector)
     {
@@ -45,9 +31,11 @@ internal sealed class SectorReadEvidence:IDisposable
 
     public void End()
     {
-        if (current is { } sector && source is not null) Record(sector, source, SectorReadKind.Read, currentFailure);
+        var sector = current;
+        var failure = currentFailure;
         current = null;
         currentFailure = null;
+        if (sector is { } coordinate && source is not null) report?.Invoke(new(coordinate, source, SectorReadKind.Read, failure));
     }
 
     private void Observe(object? sender,FirstChanceExceptionEventArgs args)

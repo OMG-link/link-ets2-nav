@@ -26,7 +26,7 @@ internal static class RouteMapLoadingAudit
     internal static int Run(Func<GameDataManager> create, Func<GameDataManager> prepareIndexes, RouteCacheRequest cache,
         int count, string output, CancellationToken token, Func<GameDataManager, NavigationSectorIndex>? openIndex = null)
     {
-        openIndex ??= data => data.OpenSectorIndexForReplay(token);
+        openIndex ??= data => data.OpenNavigationSectorIndex(token);
         var (seed, routes) = RandomRouteCache.Read(cache.Path, cache.Mount, count, token);
         var inputSha256 = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(routes, RandomRouteCache.Json)));
         Console.WriteLine($"已校验固定输入，正在准备地图索引。共 {routes.Length} 条路线。");
@@ -36,20 +36,18 @@ internal static class RouteMapLoadingAudit
         Failure? preparationFailure = null;
         bool failed = false;
         string phase = "associationIndex";
-        using (SectorReadEvidence.Capture(record => preparation.Add(new(phase, null, record))))
+        try
         {
-            try
-            {
-                using var data = prepareIndexes();
-                data.PrepareAssociationIndexes(token);
-                phase = "uidIndex";
-                using var index = openIndex(data);
-            }
-            catch (Exception error) when (error is not OperationCanceledException || token.IsCancellationRequested)
-            {
-                failed = true;
-                preparationFailure = new(phase, null, error.Message, []);
-            }
+            using var data = prepareIndexes();
+            using var observation = data.ObserveSectorReads(record => preparation.Add(new(phase, null, record)));
+            data.PrepareAssociationIndexes(token);
+            phase = "uidIndex";
+            using var index = openIndex(data);
+        }
+        catch (Exception error) when (error is not OperationCanceledException || token.IsCancellationRequested)
+        {
+            failed = true;
+            preparationFailure = new(phase, null, error.Message, []);
         }
 
         if (!failed)
@@ -102,11 +100,11 @@ internal static class RouteMapLoadingAudit
         int? frameNumber = null;
         var currentObjects = Array.Empty<MapObjectKey>();
         int initial = -1;
-        using var observation = SectorReadEvidence.Capture(record =>
-            readings.Add(new(record.Source is "associationIndex" or "uidIndex" ? record.Source : phase, frameNumber, record)));
         try
         {
             using var data = create();
+            using var observation = data.ObserveSectorReads(record =>
+                readings.Add(new(record.Source is "associationIndex" or "uidIndex" ? record.Source : phase, frameNumber, record)));
             initial = data.Map.Sectors.Count;
             if (initial != 0) throw new InvalidOperationException("Replay comparison requires an empty dataset per attempt.");
             var scanner = new MapWindowScanner(data);
@@ -239,7 +237,6 @@ internal static class RouteMapLoadingAudit
         private readonly CancellationToken token;
         private readonly HashSet<SectorCoordinate> sectors = [];
         private readonly Vector3[] positions;
-        private readonly List<(Vector3 From, Vector3 To)> segments = [];
         private readonly HashSet<ulong> owners;
 
         internal RoutePreload(RandomRouteInput input, MapWindowScanner scanner, NavigationSectorIndex index, CancellationToken token)
@@ -247,18 +244,18 @@ internal static class RouteMapLoadingAudit
             this.scanner = scanner;
             this.index = index;
             this.token = token;
-            positions = input.Frames.Select(frame => new Vector3((float)frame.X, (float)frame.Y, (float)frame.Z)).ToArray();
+            var framePositions = input.Frames.Select(frame => new Vector3((float)frame.X, (float)frame.Y, (float)frame.Z)).ToArray();
+            positions = framePositions.Distinct().ToArray();
             owners = input.Steps.Where(step => step.Transport is null).Select(step => step.Owner).ToHashSet();
             foreach (var position in positions)
                 sectors.UnionWith(MapScanCoverage.Create(position, 1100, null, null, 0).Sectors);
-            for (int i = 1; i < positions.Length; i++)
+            for (int i = 1; i < framePositions.Length; i++)
             {
                 var a = input.Frames[i - 1];
                 var b = input.Frames[i];
                 if (input.Steps.Skip(a.Visit).Take(b.Visit - a.Visit + 1).Any(step => step.Transport is not null))
                     continue;
-                var (from, to) = (positions[i - 1], positions[i]);
-                segments.Add((from, to));
+                var (from, to) = (framePositions[i - 1], framePositions[i]);
                 int subdivisions = Math.Max(1, (int)Math.Ceiling(Vector3.Distance(from, to) / 100));
                 for (int j = 1; j < subdivisions; j++)
                     sectors.UnionWith(MapWindowScanner.SectorsNear(Vector3.Lerp(from, to, (float)j / subdivisions), 200));
@@ -287,9 +284,22 @@ internal static class RouteMapLoadingAudit
         internal NearbyMapSnapshot Read()
         {
             var selected = sectors.OrderBy(sector => sector.X).ThenBy(sector => sector.Z).ToArray();
-            var map = scanner.ReadNearby(positions[0], 1100, token, MapScanCoverage.ForReplay(positions, segments, selected));
-            var ferries = FerryJourneyIndex.Load(scanner.Data, token);
-            return map with { Ferries = ferries };
+            NearbyMapSnapshot Observe(Vector3 position)
+                => scanner.ReadNearby(position, 1100, token, MapScanCoverage.FromRecordedSectors(position, selected));
+
+            var map = Observe(positions[0]);
+            var cameras = map.Cameras.DistinctBy(camera => camera.Id, StringComparer.Ordinal)
+                .ToDictionary(camera => camera.Id, StringComparer.Ordinal);
+            var diagnostics = map.Diagnostics.ToHashSet(StringComparer.Ordinal);
+            // The scanner reuses the loaded window for the other recorded poses.
+            foreach (var position in positions.Skip(1))
+            {
+                var next = Observe(position);
+                foreach (var camera in next.Cameras) cameras.TryAdd(camera.Id, camera);
+                diagnostics.UnionWith(next.Diagnostics);
+            }
+            return map with { Ferries = FerryJourneyIndex.Load(scanner.Data, token),
+                Cameras = cameras.Values.ToArray(), Diagnostics = diagnostics.ToArray() };
         }
 
         internal IEnumerable<MissingMapObjects> ProjectionDependencies(NearbyMapSnapshot map)

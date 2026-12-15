@@ -215,8 +215,31 @@ public sealed class GameDataManager:IDisposable
         return File.Exists(executable) ? System.Diagnostics.FileVersionInfo.GetVersionInfo(executable).FileVersion : null;
     }
 
-    internal NavigationSectorIndex OpenSectorIndexForReplay(CancellationToken token)
-        => NavigationSectorIndex.OpenOrBuild(resources.SequentialMapReads(), mapPath, NavigationIndexPath(), token);
+    private event Action<SectorReadObservation>? SectorReadObserved;
+
+    internal IDisposable ObserveSectorReads(Action<SectorReadObservation> observe)
+    {
+        SectorReadObserved += observe;
+        return new SectorReadSubscription(this, observe);
+    }
+
+    private sealed class SectorReadSubscription(GameDataManager data, Action<SectorReadObservation> observe) : IDisposable
+    {
+        private GameDataManager? owner = data;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref owner, null) is { } subscribed) subscribed.SectorReadObserved -= observe;
+        }
+    }
+
+    internal SectorReadEvidence TrackNativeSectorReads(string source)
+        => new(source, observation => SectorReadObserved?.Invoke(observation));
+
+    private void RecordSectorRead(SectorCoordinate sector, string source, SectorReadKind kind)
+        => SectorReadObserved?.Invoke(new(sector, source, kind));
+
+    internal NavigationSectorIndex OpenNavigationSectorIndex(CancellationToken token)
+        => NavigationSectorIndex.OpenOrBuild(SequentialMapReads(), mapPath, NavigationIndexFile ?? NavigationIndexPath(), token, this);
 
     private string NavigationIndexPath()
         => Path.Combine(AppContext.BaseDirectory, "Cache", "LinkEts2Nav", "NavigationIndex",
@@ -359,8 +382,8 @@ public sealed class GameDataManager:IDisposable
     {
         if(Map.NativeBase is not null||mount is null)return FerryJourneyIndex.Load(this,token);
         var files=SequentialMapReads();
-        using var index=NavigationSectorIndex.OpenOrBuild(files,mapPath,NavigationIndexFile??NavigationIndexPath(),token);
-        return FerryJourneyIndex.Read(this,new GameMapData(NavigationRouteMap.ReadFerries(files,mapPath,index,token)),token);
+        using var index = OpenNavigationSectorIndex(token);
+        return FerryJourneyIndex.Read(this,new GameMapData(NavigationRouteMap.ReadFerries(files,mapPath,index,token,this)),token);
     }
     public PrefabDescriptor GetPrefabDescription(string path)
     {
@@ -450,16 +473,16 @@ public sealed class GameDataManager:IDisposable
     internal NativeMap ReadWindow(IEnumerable<SectorCoordinate> requested)
     {
         var sectors=OrderedSectors(requested);
-        foreach (var sector in sectors) SectorReadEvidence.Record(sector, "window", SectorReadKind.Requested);
+        foreach (var sector in sectors) RecordSectorRead(sector, "window", SectorReadKind.Requested);
         if (loadedWindow is not null && sectors.SequenceEqual(loadedSectors))
         {
-            foreach (var sector in sectors) SectorReadEvidence.Record(sector, "window", SectorReadKind.MemoryHit);
+            foreach (var sector in sectors) RecordSectorRead(sector, "window", SectorReadKind.MemoryHit);
             return loadedWindow;
         }
         var map=ReadSupplement(sectors,regionsOnly:false);
         // Capture before merging host metadata: absent files are confirmed empty, not loaded.
         var empty=sectors.Where(s=>!map.Sectors.ContainsKey(s)).ToArray();
-        foreach (var sector in empty) SectorReadEvidence.Record(sector, "window", SectorReadKind.Empty);
+        foreach (var sector in empty) RecordSectorRead(sector, "window", SectorReadKind.Empty);
         Map.MergeInto(map,sectors);
         // TruckLib reserves slots for every serialized item, including the scenery filtered during the read.
         map.MapItems.TrimExcess();
@@ -493,10 +516,10 @@ public sealed class GameDataManager:IDisposable
     internal IReadOnlyList<LimitRegion> ReadLimitRegions(IEnumerable<SectorCoordinate> requested)
     {
         var sectors=OrderedSectors(requested);
-        foreach (var sector in sectors) SectorReadEvidence.Record(sector, "limitRegions", SectorReadKind.Requested);
+        foreach (var sector in sectors) RecordSectorRead(sector, "limitRegions", SectorReadKind.Requested);
         var map=ReadSupplement(sectors,regionsOnly:true);
         foreach (var sector in sectors.Where(sector => !map.Sectors.ContainsKey(sector)))
-            SectorReadEvidence.Record(sector, "limitRegions", SectorReadKind.Empty);
+            RecordSectorRead(sector, "limitRegions", SectorReadKind.Empty);
         Map.MergeInto(map,sectors);
         // The region values contain their own positions and rules. The temporary map
         // has no route evidence to publish and can be released after projection.
@@ -508,7 +531,7 @@ public sealed class GameDataManager:IDisposable
 
     private SupplementMap ReadSupplement(SectorCoordinate[] sectors,bool regionsOnly)
     {
-        using var evidence=new SectorReadEvidence(regionsOnly ? "limitRegions" : "window");
+        using var evidence=TrackNativeSectorReads(regionsOnly ? "limitRegions" : "window");
         var map=new SupplementMap(Map.NativeBase,evidence,regionsOnly);
         try{map.Read(mapPath,resources,sectors);}finally{evidence.End();}
         if(evidence.Failures.Count>0)throw new MapSectorReadException(evidence.Failures);

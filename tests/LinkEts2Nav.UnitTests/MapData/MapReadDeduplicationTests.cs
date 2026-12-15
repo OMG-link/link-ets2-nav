@@ -60,6 +60,33 @@ public sealed class MapReadDeduplicationTests
         finally{Directory.Delete(root,true);}
     }
 
+    [Fact]
+    public void SectorReadObserversStayWithTheirDatasetAndCanUnsubscribe()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "sector-read-observers-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var native = new TruckLib.ScsMap.Map();
+            Road.Add(native, new(20, 0, 20), new(100, 0, 20), default);
+            native.Save(Path.Combine(root, "map"), "europe");
+            using var left = new GameDataManager(new FixtureMapFiles(root));
+            using var right = new GameDataManager(new FixtureMapFiles(root));
+            var records = new List<SectorReadObservation>();
+            using (left.ObserveSectorReads(records.Add))
+            {
+                right.ReadWindow([new(0, 0)]);
+                Assert.Empty(records);
+                left.ReadWindow([new(0, 0)]);
+                Assert.Single(records, item => item.Kind == SectorReadKind.Read);
+            }
+            int count = records.Count;
+            left.ReadWindow([new(0, 0)]);
+            Assert.Equal(count, records.Count);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -77,7 +104,7 @@ public sealed class MapReadDeduplicationTests
 
             using var data = new GameDataManager(new FixtureMapFiles(root));
             var records = new List<SectorReadObservation>();
-            using var capture = SectorReadEvidence.Capture(records.Add);
+            using var capture = data.ObserveSectorReads(records.Add);
             SectorCoordinate loaded = new(0, 0), empty = new(1, 0);
             SectorCoordinate[] requested = [loaded, empty];
             if (corrupt)

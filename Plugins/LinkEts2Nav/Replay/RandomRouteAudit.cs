@@ -252,6 +252,7 @@ internal static class RandomRouteAudit
         });
         var guidance = speech.Guidance;
         MapRetryCoordinator? retries = diagnostics is null ? null : new();
+        var requests = retries is null ? null : new ReplayMapRequests(retries);
         var signWaits = retries is null ? null : new SignProjectionWaits(retries);
         var cameraWaits = retries is null ? null : new CameraProjectionWaits(retries);
         long mapRevision = 0;
@@ -263,7 +264,7 @@ internal static class RandomRouteAudit
 
         NearbyMapSnapshot Adopt(NearbyMapSnapshot snapshot)
         {
-            snapshot = snapshot with { Retries = retries };
+            snapshot = snapshot with { Retries = requests };
             signWaits!.BeforeAdopt(snapshot);
             cameraWaits!.BeforeAdopt(snapshot);
             retries!.Adopt(snapshot, ++mapRevision);
@@ -382,15 +383,12 @@ internal static class RandomRouteAudit
                 if (diagnostics is not null)
                 {
                     diagnostics.Observe(new(guidance.RouteFor(data), runtime.ReferenceProjection, queued.ToArray(), receipts.ToArray()));
-                    var keys = runtime.ReplayMapDependencies;
-                    if (keys.Count != 0)
+                    while (requests!.Take() is { Length: > 0 } keys)
                     {
                         var updated = diagnostics.CompleteDependencies(map, keys);
-                        if (!ReferenceEquals(map, updated))
-                        {
-                            map = Adopt(updated);
-                            if (map.Ferries is { } updatedStations) store.SetTransportStations(updatedStations);
-                        }
+                        if (ReferenceEquals(map, updated)) break;
+                        map = Adopt(updated);
+                        if (map.Ferries is { } updatedStations) store.SetTransportStations(updatedStations);
                     }
                 }
                 yield return (nav, runtime.StructureBuildCount > 0, frame);
@@ -401,6 +399,40 @@ internal static class RandomRouteAudit
             runtime.Reset();
             signals.Reset();
             binder.Reset();
+        }
+    }
+
+    // Navigation asks through its normal scheduler. Replay drives the requested reads between input frames.
+    private sealed class ReplayMapRequests(MapRetryCoordinator coordinator) : IMapRetryScheduler
+    {
+        private readonly HashSet<MapObjectKey> requested = [];
+        public long ScopeVersion => coordinator.ScopeVersion;
+
+        internal MapObjectKey[] Take()
+        {
+            var keys = requested.ToArray();
+            requested.Clear();
+            return keys;
+        }
+
+        public MapQueryOperation<T> Query<T>(string key, Func<MapRetryContext, MapQueryResult<T>> query,
+            CancellationToken cancellationToken = default)
+        {
+            var operation = coordinator.Query(key, context => Record(query(context)), cancellationToken);
+            return operation with { Result = Record(operation.Result) };
+        }
+
+        public MapRetryHandle<T> WaitFor<T>(string key, MissingMapObjects missing, T localValue,
+            Func<MapRetryContext, MapQueryResult<T>> query)
+        {
+            requested.UnionWith(missing.Keys);
+            return coordinator.WaitFor(key, missing, localValue, context => Record(query(context)));
+        }
+
+        private MapQueryResult<T> Record<T>(MapQueryResult<T> result)
+        {
+            if (result.Issue is MissingMapObjects missing) requested.UnionWith(missing.Keys);
+            return result;
         }
     }
 

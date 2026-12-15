@@ -53,7 +53,7 @@ internal sealed class CompanyOwnershipEvidence
 
     internal static CompanyOwnershipScan Scan(GameDataManager data, CancellationToken token)
     {
-        using var evidence = new SectorReadEvidence("companyOwnership");
+        using var evidence = data.TrackNativeSectorReads("companyOwnership");
         var map = new InventoryMap(evidence, token);
         try { map.Read(data.MapPath, data.SequentialMapReads()); }
         finally { evidence.End(); }

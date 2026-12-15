@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text.Json;
 using LinkEts2Nav.Map;
 using LinkEts2Nav.Probe;
@@ -50,6 +51,38 @@ public sealed class RouteMapLoadingAuditTests
         Assert.Empty(result.GetProperty("routes").EnumerateArray());
     }
 
+    [Fact]
+    public void ReplayLoadsNavigationRequestedObjectsBetweenInputFrames()
+    {
+        using var fixture = new Fixture();
+        using var data = fixture.CreateDataset();
+        var scanner = new MapWindowScanner(data);
+        var token = TestContext.Current.CancellationToken;
+        var position = new Vector3(120, 0, 100);
+        NearbyMapSnapshot ReadSector(int x) => scanner.ReadNearby(position, cancellationToken: token,
+            coverage: MapScanCoverage.FromRecordedSectors(position, [new(x, 0)]));
+        var starting = ReadSector(1);
+        var estimator = new RouteJourneyEstimator(data.Map, data.RoadCategoryLimit);
+        var observations = new List<RandomRouteAudit.FrameEvidence>();
+        int loads = 0;
+        var diagnostics = new RandomRouteAudit.ReplayDiagnostics(observations.Add, (map, keys) =>
+        {
+            loads++;
+            Assert.Single(observations);
+            Assert.Same(starting.Map, map.Map);
+            Assert.Contains(keys, key => key.Uid == fixture.Input.Nodes[0].Uid && key.Kind == MapObjectKind.Node);
+            return ReadSector(0);
+        });
+
+        var completed = RandomRouteAudit.Replay(fixture.Input, starting, estimator, 1, [], [], [],
+            sampleStates: false, observeFrame: _ => { }, token, diagnostics: diagnostics).ToArray();
+
+        Assert.Equal(1, loads);
+        Assert.Equal(2, completed.Length);
+        Assert.Null(observations[0].Projection);
+        Assert.NotNull(observations[1].Projection);
+    }
+
     private sealed class Fixture : IDisposable
     {
         private readonly string root = Path.Combine(Path.GetTempPath(), "route-loading-comparison-" + Guid.NewGuid().ToString("N"));
@@ -57,6 +90,8 @@ public sealed class RouteMapLoadingAuditTests
         private readonly GameDatasetIdentity.StrictIdentity identity = new("fixture", "/map/europe.mbd", [], []);
         internal string CachePath => Path.Combine(root, "route-cache.json");
         internal byte[] OriginalCache { get; }
+        internal RandomRouteInput Input { get; }
+        internal GameDataManager CreateDataset() => new(new FixtureMapFiles(root));
 
         internal Fixture(bool corrupt = false)
         {
@@ -77,20 +112,19 @@ public sealed class RouteMapLoadingAuditTests
             }
 
             ulong from = road.Node.Uid, to = road.ForwardNode.Uid;
-            var input = new RandomRouteInput(1, 1, false, false, [new(from, 100, 10), new(to, 0, 0)],
+            Input = new RandomRouteInput(1, 1, false, false, [new(from, 100, 10), new(to, 0, 0)],
                 [new(road.Uid, from, to, "road", 0, 0, 1, 1, 100, null, true, 0, 0, null)],
                 [new(0, .2, 0, 2, 0, 120, 0, 100, -.25, 12, 80),
                     new(0, .8, 0, 2, TimeSpan.FromSeconds(5).Ticks, 180, 0, 100, -.25, 12, 20)]);
-            RandomRouteCache.Write(CachePath, identity, 1, [input], token);
+            RandomRouteCache.Write(CachePath, identity, 1, [Input], token);
             OriginalCache = File.ReadAllBytes(CachePath);
         }
 
         internal JsonDocument Run(string name, int expectedCode)
         {
-            GameDataManager Create() => new(new FixtureMapFiles(root));
             string report = Path.Combine(root, name + ".json");
-            int code = RouteMapLoadingAudit.Run(Create, Create, new(CachePath, identity, true), 1, report, token,
-                data => NavigationSectorIndex.OpenOrBuild(data.SequentialMapReads(), data.MapPath, Path.Combine(root, "uid.bin"), token));
+            int code = RouteMapLoadingAudit.Run(CreateDataset, CreateDataset, new(CachePath, identity, true), 1, report, token,
+                data => NavigationSectorIndex.OpenOrBuild(data.SequentialMapReads(), data.MapPath, Path.Combine(root, "uid.bin"), token, data));
             byte[] bytes = File.ReadAllBytes(report);
             Assert.True(expectedCode == code, System.Text.Encoding.UTF8.GetString(bytes));
             return JsonDocument.Parse(bytes);

@@ -15,7 +15,7 @@ internal sealed class NavigationSectorReader : IDisposable
     private readonly SectorReadEvidence evidence;
     internal NativeMap Result { get; } = new();
 
-    internal NavigationSectorReader(IFileSystem files, string mapPath, CancellationToken token)
+    internal NavigationSectorReader(IFileSystem files, string mapPath, CancellationToken token, GameDataManager? data = null)
     {
         token.ThrowIfCancellationRequested();
         this.mapPath = Path.TrimEndingDirectorySeparator(mapPath);
@@ -25,7 +25,7 @@ internal sealed class NavigationSectorReader : IDisposable
             + Path.GetFileNameWithoutExtension(this.mapPath);
         subset = new(files, this.mapPath, header, directory);
         Result.Read(this.mapPath, subset); // Empty sector listing, native header only.
-        evidence = new("navigation");
+        evidence = data?.TrackNativeSectorReads("navigation") ?? new();
     }
 
     internal NativeMap ReadBatch(SectorCoordinate[] sectors, Dictionary<ulong, MapItem> candidates)

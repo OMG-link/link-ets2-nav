@@ -5,7 +5,4 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
-  <ItemGroup>
-    <Compile Include="../../tools/LinkEts2Nav.Probe/ProbeCrashHandling.cs" Link="ProbeCrashHandling.cs" />
-  </ItemGroup>
 </Project>

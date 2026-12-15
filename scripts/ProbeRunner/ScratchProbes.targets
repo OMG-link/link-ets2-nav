@@ -10,7 +10,7 @@
             And !$([System.Text.RegularExpressions.Regex]::IsMatch('$(LangVersion)', '(?i)^(iso-|[1-8](\.|$))'))">
     <ItemGroup>
       <_NavExistingGuard Include="@(Compile)" Condition="'%(Compile.Filename)' == 'ProbeCrashHandling'" />
-      <Compile Include="$(MSBuildThisFileDirectory)../../tools/LinkEts2Nav.Probe/ProbeCrashHandling.cs" Link="ProbeCrashHandling.cs"
+      <Compile Include="$(MSBuildThisFileDirectory)ProbeCrashHandling.cs" Link="ProbeCrashHandling.cs"
                Condition="'@(_NavExistingGuard)' == ''" />
     </ItemGroup>
   </Target>

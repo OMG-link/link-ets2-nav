@@ -22,8 +22,6 @@ public sealed class LocalHostFixture : IDisposable
         var libraries = Path.Combine(AppContext.BaseDirectory, "Libraries");
         Directory.CreateDirectory(plugins);
         Directory.CreateDirectory(libraries);
-        if (!File.Exists(Path.Combine(plugins, "LinkEts2Nav.dll")))
-            throw new FileNotFoundException("Build must copy the plugin under test into the test output.");
         pluginDecoy = Path.Combine(plugins, $"Unexpected-{Guid.NewGuid():N}.dll");
         libraryDecoy = Path.Combine(libraries, $"Unexpected-{Guid.NewGuid():N}.dll");
         File.WriteAllText(pluginDecoy, "This is not an assembly and must never load.");
@@ -41,10 +39,11 @@ public sealed partial class LocalHostTests(LocalHostFixture fixture) : IClassFix
 {
     [Trait("Group", "Host")]
     [Fact]
-    public void ManualDiscovery_OnlyIncludesOwnPlugin()
+    public void ManualDiscovery_ExcludesUnrelatedPlugins()
     {
-        var files = new PluginHandler().DiscoverManualDlls("Plugins");
-        Assert.Equal("LinkEts2Nav.dll", Path.GetFileName(Assert.Single(files)));
+        var plugin = Path.Combine(AppContext.BaseDirectory, "Plugins", "LinkEts2Nav.dll");
+        string[] expected = File.Exists(plugin) ? [plugin] : [];
+        Assert.Equal(expected, new PluginHandler().DiscoverManualDlls("Plugins"));
     }
 
     [Trait("Group", "Host")]

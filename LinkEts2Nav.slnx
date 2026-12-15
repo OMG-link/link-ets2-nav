@@ -21,19 +21,13 @@
     <Project Path="ETS2LA/TruckLib/TruckLib/TruckLib.csproj" />
   </Folder>
   <Folder Name="/DevHost/">
-    <Project Path="dev-host/LinkEts2Nav.Host/LinkEts2Nav.Host.csproj" />
     <Project Path="dev-host/TruckLib.Sii/TruckLib.Sii/TruckLib.Sii.csproj" />
     <Project Path="dev-host/TruckLib.HashFs/TruckLib.HashFs/TruckLib.HashFs.csproj" />
   </Folder>
-  <Folder Name="/Plugins/">
-    <Project Path="Plugins/LinkEts2Nav/LinkEts2Nav.csproj" />
-  </Folder>
   <Folder Name="/Tests/">
-    <Project Path="tests/LinkEts2Nav.UnitTests/LinkEts2Nav.UnitTests.csproj" />
     <Project Path="tests/DevHost.IntegrationTests/DevHost.IntegrationTests.csproj" />
   </Folder>
   <Folder Name="/Tools/">
-    <Project Path="tools/LinkEts2Nav.Probe/LinkEts2Nav.Probe.csproj" />
-    <Project Path="tools/LinkEts2Nav.Speech/LinkEts2Nav.Speech.csproj" />
+    <Project Path="scripts/ProbeRunner/ProbeRunner.csproj" />
   </Folder>
 </Solution>

@@ -24,10 +24,16 @@
     <Project Path="dev-host/TruckLib.Sii/TruckLib.Sii/TruckLib.Sii.csproj" />
     <Project Path="dev-host/TruckLib.HashFs/TruckLib.HashFs/TruckLib.HashFs.csproj" />
   </Folder>
+  <Folder Name="/Plugins/LinkEts2Nav/">
+    <Project Path="Plugins/LinkEts2Nav/SpeechPlayback/LinkEts2Nav.SpeechPlayback.csproj" />
+    <Project Path="Plugins/LinkEts2Nav/SpeechTrigger/LinkEts2Nav.SpeechTrigger.csproj" />
+  </Folder>
   <Folder Name="/Tests/">
     <Project Path="tests/DevHost.IntegrationTests/DevHost.IntegrationTests.csproj" />
+    <Project Path="tests/ModuleAccess.Tests/ModuleAccess.Tests.csproj" />
   </Folder>
   <Folder Name="/Tools/">
+    <Project Path="tools/ModuleAccess/ModuleAccess.csproj" />
     <Project Path="scripts/ProbeRunner/ProbeRunner.csproj" />
   </Folder>
 </Solution>

@@ -1,0 +1,19 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <WarningsAsErrors>$(WarningsAsErrors);CS8032;CS9057;AD0001</WarningsAsErrors>
+  </PropertyGroup>
+
+  <!-- Apply to every plugin module, including future callers. -->
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../../tools/ModuleAccess/ModuleAccess.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <AdditionalFiles Include="$(MSBuildThisFileDirectory)ApprovedCalls.txt" />
+  </ItemGroup>
+  <Target Name="RequireModuleAccessChecks" BeforeTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Error Condition="'$(RunAnalyzers)' == 'false' Or '$(RunAnalyzersDuringBuild)' == 'false'"
+           Text="Plugin modules require compile-time caller checks." />
+  </Target>
+</Project>

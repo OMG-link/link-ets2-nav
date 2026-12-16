@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
 using LinkEts2Nav.ModuleAccess;
+using LinkEts2Nav.Diagnostics;
+using System.Text.Json;
 using LinkEts2Nav.Playback;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -156,10 +158,96 @@ public sealed class ModuleCallTests
         Assert.Contains($"[{modifier}] ->", error.GetMessage());
     }
 
+    [Theory]
+    [InlineData("LinkEts2Nav")]
+    [InlineData("LinkEts2Nav.Ui")]
+    [InlineData("LinkEts2Nav.GameDataManager")]
+    [InlineData("LinkEts2Nav.GameInput")]
+    [InlineData("LinkEts2Nav.NavigationActions")]
+    [InlineData("LinkEts2Nav.NavigationRoute")]
+    [InlineData("LinkEts2Nav.SpeechPlayback")]
+    [InlineData("LinkEts2Nav.SpeechTrigger")]
+    [InlineData("LinkEts2Nav.TrafficWarnings")]
+    public async Task DiagnosticCallsAndMethodReferencesUseApprovedScope(string caller)
+    {
+        (string name, string invocation, string reference, bool allowed)[] cases =
+        [
+            ("Start", "DiagnosticRecorder.Start(path)", "Func<string, DiagnosticRecorder> method = DiagnosticRecorder.Start",
+                caller == "LinkEts2Nav"),
+            ("Stop", "recorder.Stop()", "Func<string?> method = recorder.Stop", caller == "LinkEts2Nav"),
+            ("RecordDiagnostic", "recorder.RecordDiagnostic(path, data)", "Func<string, JsonElement, bool> method = recorder.RecordDiagnostic", true),
+            ("Subscribe", "recorder.Subscribe(callback)", "Action<Action<string, JsonElement>> method = recorder.Subscribe",
+                caller == "LinkEts2Nav.Ui"),
+            ("SaveReplay", "recorder.SaveReplay(path, null)", "Action<string, string?> method = recorder.SaveReplay",
+                caller == "LinkEts2Nav.Ui"),
+            ("RecordState", "recorder.RecordState(path, data)", "Func<string, JsonElement, bool> method = recorder.RecordState", true)
+        ];
+
+        foreach (var (name, invocation, reference, allowed) in cases)
+        {
+            var errors = await Analyze(DiagnosticCaller(caller, $"{invocation}; {reference}; _ = method;"));
+            Assert.Equal(allowed ? 0 : 2, errors.Length);
+            Assert.All(errors, error =>
+            {
+                Assert.Equal("NAV001", error.Id);
+                Assert.Contains("." + name, error.GetMessage());
+            });
+        }
+
+        var internalCall = DiagnosticCaller(caller, "recorder.RecordModuleException(path, path, null!);");
+        Assert.Contains(internalCall.GetDiagnostics(TestContext.Current.CancellationToken), error => error.Id == "CS0122");
+    }
+
+    [Fact]
+    public async Task MainCannotUseTheOldVoidStopSignature()
+    {
+        var old = CSharpCompilation.Create("LinkEts2Nav.Diagnostics",
+            [CSharpSyntaxTree.ParseText("""
+                namespace LinkEts2Nav.Diagnostics;
+                public sealed class DiagnosticRecorder { internal DiagnosticRecorder() { } public void Stop() { } }
+                """, cancellationToken: TestContext.Current.CancellationToken)], Runtime, Library);
+        var caller = DiagnosticCaller("LinkEts2Nav", "recorder.Stop(); Action stop = recorder.Stop; _ = stop;",
+            old.ToMetadataReference());
+        var errors = await Analyze(caller);
+        Assert.Equal(2, errors.Length);
+        Assert.All(errors, error => Assert.Equal("NAV001", error.Id));
+    }
+
+    [Fact]
+    public async Task RecorderCannotHaveAPublicParameterlessConstructor()
+    {
+        var module = CSharpCompilation.Create("LinkEts2Nav.Diagnostics",
+            [CSharpSyntaxTree.ParseText("public sealed class DiagnosticRecorder { public DiagnosticRecorder() { } }",
+                cancellationToken: TestContext.Current.CancellationToken)],
+            Runtime, Library);
+        Assert.Equal("NAV002", Assert.Single(await Analyze(module)).Id);
+    }
+
+    private static CSharpCompilation DiagnosticCaller(string caller, string body, MetadataReference? recorder = null)
+    {
+        var source = $$"""
+            #nullable enable
+            using System;
+            using System.Text.Json;
+            using LinkEts2Nav.Diagnostics;
+            class Caller
+            {
+                void Run(DiagnosticRecorder recorder, string path, JsonElement data, Action<string, JsonElement> callback)
+                {
+                    {{body}}
+                }
+            }
+            """;
+        return CSharpCompilation.Create(caller, [CSharpSyntaxTree.ParseText(source)],
+            [.. Runtime, recorder ?? MetadataReference.CreateFromFile(typeof(DiagnosticRecorder).Assembly.Location)],
+            Library.WithMetadataImportOptions(MetadataImportOptions.All));
+    }
+
     internal static readonly MetadataReference[] Runtime =
     [
         MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
-        MetadataReference.CreateFromFile(System.Reflection.Assembly.Load("System.Runtime").Location)
+        MetadataReference.CreateFromFile(System.Reflection.Assembly.Load("System.Runtime").Location),
+        MetadataReference.CreateFromFile(typeof(JsonElement).Assembly.Location)
     ];
     private static readonly MetadataReference Playback = MetadataReference.CreateFromFile(typeof(SpeechPlayback).Assembly.Location);
     private static readonly CSharpCompilationOptions Library = new(OutputKind.DynamicallyLinkedLibrary);

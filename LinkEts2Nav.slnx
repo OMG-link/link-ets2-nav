@@ -25,8 +25,16 @@
     <Project Path="dev-host/TruckLib.HashFs/TruckLib.HashFs/TruckLib.HashFs.csproj" />
   </Folder>
   <Folder Name="/Plugins/LinkEts2Nav/">
+    <Project Path="Plugins/LinkEts2Nav/Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
+    <Project Path="Plugins/LinkEts2Nav/GameDataManager/LinkEts2Nav.GameDataManager.csproj" />
+    <Project Path="Plugins/LinkEts2Nav/GameInput/LinkEts2Nav.GameInput.csproj" />
+    <Project Path="Plugins/LinkEts2Nav/Main/LinkEts2Nav.csproj" />
+    <Project Path="Plugins/LinkEts2Nav/NavigationActions/LinkEts2Nav.NavigationActions.csproj" />
+    <Project Path="Plugins/LinkEts2Nav/NavigationRoute/LinkEts2Nav.NavigationRoute.csproj" />
     <Project Path="Plugins/LinkEts2Nav/SpeechPlayback/LinkEts2Nav.SpeechPlayback.csproj" />
     <Project Path="Plugins/LinkEts2Nav/SpeechTrigger/LinkEts2Nav.SpeechTrigger.csproj" />
+    <Project Path="Plugins/LinkEts2Nav/TrafficWarnings/LinkEts2Nav.TrafficWarnings.csproj" />
+    <Project Path="Plugins/LinkEts2Nav/Ui/LinkEts2Nav.Ui.csproj" />
   </Folder>
   <Folder Name="/Tests/">
     <Project Path="tests/DevHost.IntegrationTests/DevHost.IntegrationTests.csproj" />

@@ -57,6 +57,16 @@ public sealed class ModuleCallTests
         Assert.Equal("NAV001", Assert.Single(errors).Id);
     }
 
+    [Fact]
+    public async Task UnsuffixedMainAssemblyRequiresCallerApproval()
+    {
+        const string source = "public static class Plugin { public static void Run() { } }";
+        var main = CSharpCompilation.Create("LinkEts2Nav",
+            [CSharpSyntaxTree.ParseText(source, cancellationToken: TestContext.Current.CancellationToken)], Runtime, Library);
+        var caller = Caller("SpeechTrigger", "Plugin.Run();").AddReferences(main.ToMetadataReference());
+        Assert.Equal("NAV001", Assert.Single(await Analyze(caller)).Id);
+    }
+
     [Theory]
     [InlineData("NavigationActions", "SpeechPlayback")]
     [InlineData("SpeechTrigger", "SpeechTemplate")]
@@ -146,7 +156,7 @@ public sealed class ModuleCallTests
         Assert.Contains($"[{modifier}] ->", error.GetMessage());
     }
 
-    private static readonly MetadataReference[] Runtime =
+    internal static readonly MetadataReference[] Runtime =
     [
         MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
         MetadataReference.CreateFromFile(System.Reflection.Assembly.Load("System.Runtime").Location)

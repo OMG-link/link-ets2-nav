@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using Xunit;
 
 namespace ModuleAccess.Tests;
@@ -8,12 +9,15 @@ public sealed class ModuleBuildTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task PlannerBuildEnforcesApprovals(bool implicitBuild)
+    public async Task PluginBuildEnforcesModuleBoundaries(bool implicitBuild)
     {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root != null && !File.Exists(Path.Combine(root.FullName, "LinkEts2Nav.slnx")))
-            root = root.Parent;
-        Assert.NotNull(root);
+        // Output can be redirected to another worktree. Always test the sources that built this test.
+        var tests = typeof(ModuleBuildTests).Assembly;
+        var configuration = tests.GetCustomAttribute<AssemblyConfigurationAttribute>()!.Configuration;
+        var directory = tests.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(a => a.Key == "ModuleTestDirectory").Value!;
+        var root = Path.GetFullPath(Path.Combine(directory, "../.."));
+        var probe = Path.Combine(directory, "BuildProbe", "ModuleProbe.targets");
 
         // Isolate project outputs so an earlier successful build cannot hide a skipped analyzer.
         var artifacts = Directory.CreateTempSubdirectory("module-build-");
@@ -21,6 +25,8 @@ public sealed class ModuleBuildTests
         {
             var allowed = await Build(false);
             Assert.True(allowed.ExitCode == 0, allowed.Output);
+            ModuleGraph.Verify(root, artifacts);
+
             var denied = await Build(true);
             Assert.True(denied.ExitCode != 0, denied.Output);
             Assert.Contains("NAV001", denied.Output);
@@ -35,15 +41,16 @@ public sealed class ModuleBuildTests
         {
             var start = new ProcessStartInfo("dotnet")
             {
-                WorkingDirectory = root.FullName,
+                WorkingDirectory = root,
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 ArgumentList =
                 {
-                    "build", "tests/ModuleAccess.Tests/BuildProbe", "--artifacts-path", artifacts.FullName,
-                    "-v:q", $"-p:IsImplicitlyTriggeredBuild={implicitBuild}", $"-p:CheckDeniedCall={denied}"
+                    "build", "Plugins/LinkEts2Nav/Main", "-c", configuration, "--artifacts-path", artifacts.FullName,
+                    "-v:q", $"-p:CustomAfterMicrosoftCommonTargets={probe}",
+                    $"-p:IsImplicitlyTriggeredBuild={implicitBuild}", $"-p:CheckDeniedCall={denied}"
                 }
             };
             using var process = Process.Start(start)!;

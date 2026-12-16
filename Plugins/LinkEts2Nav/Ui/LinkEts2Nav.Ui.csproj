@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
+    <ProjectReference Include="../SpeechPlayback/LinkEts2Nav.SpeechPlayback.csproj" />
+  </ItemGroup>
+</Project>

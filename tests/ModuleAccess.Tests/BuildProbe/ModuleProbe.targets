@@ -1,0 +1,23 @@
+<Project>
+  <!-- Only the test build imports this file. Compile the probe in the actual planner project. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'LinkEts2Nav.NavigationActions' and '$(CheckDeniedCall)' == 'true'">
+    <DefineConstants>$(DefineConstants);CHECK_DENIED_CALL</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'LinkEts2Nav.NavigationActions'">
+    <Compile Include="$(MSBuildThisFileDirectory)Planner.cs" />
+  </ItemGroup>
+
+  <Target Name="InspectModuleBuild" BeforeTargets="CoreCompile" Condition="$(MSBuildProjectName.StartsWith('LinkEts2Nav'))">
+    <Error Condition="'@(Analyzer->WithMetadataValue('Filename', 'ModuleAccess'))' == ''"
+           Text="$(MSBuildProjectName) does not load ModuleAccess." />
+    <Error Condition="'@(AdditionalFiles->WithMetadataValue('Filename', 'ApprovedCalls'))' == ''"
+           Text="$(MSBuildProjectName) does not load the caller approvals." />
+    <!-- Inspect the compiler references too. A transitive reference need not appear in the project file. -->
+    <ItemGroup>
+      <_ModuleReference Include="@(ReferencePath)" Condition="'%(ReferencePath.ReferenceSourceTarget)' == 'ProjectReference'
+        or $([System.String]::Copy('%(ReferencePath.Filename)').StartsWith('LinkEts2Nav'))" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(ArtifactsPath)/$(AssemblyName).references" Overwrite="true"
+                      Lines="$(MSBuildProjectFullPath);$(TargetPath);@(ProjectReference->'project %(Filename)');@(_ModuleReference->'assembly %(Filename)')" />
+  </Target>
+</Project>

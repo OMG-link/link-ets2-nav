@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../GameDataManager/LinkEts2Nav.GameDataManager.csproj" />
+    <ProjectReference Include="../GameInput/LinkEts2Nav.GameInput.csproj" />
+  </ItemGroup>
+</Project>

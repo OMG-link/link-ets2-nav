@@ -3,6 +3,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- A reference to NavigationRoute must not also expose GameInput to the planners. -->
+    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
     <!-- Debugging and running tests must check the same calls as an explicit build. -->
     <OptimizeImplicitlyTriggeredBuild>false</OptimizeImplicitlyTriggeredBuild>
     <WarningsAsErrors>$(WarningsAsErrors);CS8032;CS9057;AD0001</WarningsAsErrors>

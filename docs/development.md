@@ -18,13 +18,21 @@ git submodule update --init --recursive
 
 使用 `.\scripts\dev.ps1 -Action Run` 启动开发宿主，或在 VS Code 中按 F5 调试。当前分支只运行宿主，导航插件待接入。
 
-## 调用方限制范例
+## 插件工程
+
+十个模块各自编译。[主逻辑](../Plugins/LinkEts2Nav/Main/LinkEts2Nav.csproj)生成 `LinkEts2Nav.dll`。新增入口类暂为 `internal`，按实际需求审批对外接口。
+
+工程只引用[引用图](project-references.md)中直接使用的模块。例如规划模块引用了导航路线与定位，仍然无法通过它引用游戏输入与会话。
+
+运行 `dotnet test tests/ModuleAccess.Tests` 验证工程边界。测试核对工程清单、直接引用和编译器实际收到的引用，再逐对验证模块内部入口的访问权限。调整引用关系时一并更新引用图和[测试清单](../tests/ModuleAccess.Tests/ModuleGraph.cs)。
+
+### 调用方限制范例
 
 [语音触发](../Plugins/LinkEts2Nav/SpeechTrigger/SpeechTrigger.cs)可以调用 `SpeechPlayback.Prepare`。两个规划模块可以用模板创建语音实例，直接请求预备会报编译错误 `NAV001`。语音功能尚未实现。
 
 `Plugins/LinkEts2Nav/` 下的工程自动加载[编译检查](../tools/ModuleAccess/ModuleCallAnalyzer.cs)。`NAV001` 会列出调用工程、目标工程、方法签名和返回类型。经人工审批后，将对应条目写入[调用清单](../Plugins/LinkEts2Nav/ApprovedCalls.txt)。
 
-`NAV001` 检查 `LinkEts2Nav.*` 程序集间的静态可解析方法调用、方法引用和构造函数调用。运行 `dotnet test tests/ModuleAccess.Tests` 验证范例。
+`NAV001` 检查 `LinkEts2Nav` 和 `LinkEts2Nav.*` 各程序集间的静态可解析方法调用、方法引用和构造函数调用。
 
 ### 为什么禁止对外公开无参构造函数（NAV002）
 

@@ -77,7 +77,9 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
         var definition = (method.ReducedFrom ?? method).OriginalDefinition;
         var owner = definition.ContainingAssembly?.Name;
         var caller = context.Compilation.AssemblyName;
-        if (owner is null || owner == caller || !owner.StartsWith("LinkEts2Nav.", StringComparison.Ordinal))
+        // The host loads the main module as LinkEts2Nav.dll. Only the other modules have a suffix.
+        if (owner is null || owner == caller ||
+            (owner != "LinkEts2Nav" && !owner.StartsWith("LinkEts2Nav.", StringComparison.Ordinal)))
             return;
 
         var key = $"{caller} -> {owner} | {Signature(definition)}";

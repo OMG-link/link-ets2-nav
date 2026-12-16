@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <Import Project="../../../Plugins/LinkEts2Nav/Directory.Build.props" />
-  <ItemGroup>
-    <ProjectReference Include="../../../Plugins/LinkEts2Nav/SpeechPlayback/LinkEts2Nav.SpeechPlayback.csproj" />
-  </ItemGroup>
-  <PropertyGroup Condition="'$(CheckDeniedCall)' == 'true'">
-    <DefineConstants>$(DefineConstants);CHECK_DENIED_CALL</DefineConstants>
-  </PropertyGroup>
-</Project>

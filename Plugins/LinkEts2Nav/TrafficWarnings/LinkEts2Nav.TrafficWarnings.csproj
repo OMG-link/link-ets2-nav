@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <ProjectReference Include="../Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
     <ProjectReference Include="../GameDataManager/LinkEts2Nav.GameDataManager.csproj" />
     <ProjectReference Include="../NavigationRoute/LinkEts2Nav.NavigationRoute.csproj" />
     <ProjectReference Include="../SpeechPlayback/LinkEts2Nav.SpeechPlayback.csproj" />

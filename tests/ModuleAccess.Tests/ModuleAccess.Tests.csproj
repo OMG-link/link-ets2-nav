@@ -16,6 +16,7 @@
     <Reference Include="Microsoft.CodeAnalysis" HintPath="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.dll" />
     <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll" />
     <ProjectReference Include="../../tools/ModuleAccess/ModuleAccess.csproj" />
+    <ProjectReference Include="../../Plugins/LinkEts2Nav/Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
     <ProjectReference Include="../../Plugins/LinkEts2Nav/SpeechPlayback/LinkEts2Nav.SpeechPlayback.csproj" />
     <None Include="../../Plugins/LinkEts2Nav/ApprovedCalls.txt" Link="ApprovedCalls.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

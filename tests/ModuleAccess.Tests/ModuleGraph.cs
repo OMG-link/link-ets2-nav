@@ -11,15 +11,15 @@ internal static class ModuleGraph
     private static readonly Module[] Modules =
     [
         new("Diagnostics", "Diagnostics.DiagnosticRecorder"),
-        new("GameDataManager", "Map.GameDataManager"),
-        new("GameInput", "Input.GameInputSession"),
-        new("NavigationRoute", "Route.NavigationRoute", "GameDataManager", "GameInput"),
+        new("GameDataManager", "Map.GameDataManager", "Diagnostics"),
+        new("GameInput", "Input.GameInputSession", "Diagnostics"),
+        new("NavigationRoute", "Route.NavigationRoute", "Diagnostics", "GameDataManager", "GameInput"),
         new("SpeechPlayback", "Playback.SpeechPlayback", "Diagnostics"),
-        new("SpeechTrigger", "Trigger.SpeechTrigger", "GameInput", "NavigationRoute", "SpeechPlayback"),
+        new("SpeechTrigger", "Trigger.SpeechTrigger", "Diagnostics", "GameInput", "NavigationRoute", "SpeechPlayback"),
         new("NavigationActions", "Actions.NavigationActionPlanner",
-            "GameDataManager", "NavigationRoute", "SpeechPlayback", "SpeechTrigger"),
+            "Diagnostics", "GameDataManager", "NavigationRoute", "SpeechPlayback", "SpeechTrigger"),
         new("TrafficWarnings", "Warnings.TrafficWarningPlanner",
-            "GameDataManager", "NavigationRoute", "SpeechPlayback", "SpeechTrigger"),
+            "Diagnostics", "GameDataManager", "NavigationRoute", "SpeechPlayback", "SpeechTrigger"),
         new("Ui", "Ui.PluginUi", "Diagnostics", "SpeechPlayback"),
         new("Main", "PluginMain", "Diagnostics", "GameDataManager", "GameInput", "NavigationActions",
             "NavigationRoute", "SpeechPlayback", "SpeechTrigger", "TrafficWarnings", "Ui")
@@ -61,14 +61,18 @@ internal static class ModuleGraph
     private static void CheckInternalAccess(Module caller, Dictionary<string, MetadataReference> binaries)
     {
         // Give the caller every other DLL so a missing reference cannot masquerade as access control.
-        // SpeechPlayback is an approved public type, but its constructor belongs to its own module.
+        // Public module types can be named by their callers. Their constructors stay module-local.
         var others = Modules.Where(m => m != caller).ToArray();
         var attempts = others.Select(target =>
         {
-            var expression = target.Name == "SpeechPlayback"
-                ? $"new LinkEts2Nav.{target.Entry}()"
-                : $"typeof(LinkEts2Nav.{target.Entry})";
-            return CSharpSyntaxTree.ParseText($"class Probe{target.Name} {{ object Read() => {expression}; }}",
+            var type = $"LinkEts2Nav.{target.Entry}";
+            var body = target.Name switch
+            {
+                "SpeechPlayback" => $"_ = typeof({type}); _ = new {type}();",
+                "Diagnostics" => $"_ = typeof({type}); _ = new {type}((string)null); _ = new {type}(null, null, 1);",
+                _ => $"_ = typeof({type});"
+            };
+            return CSharpSyntaxTree.ParseText($"class Probe{target.Name} {{ void Read() {{ {body} }} }}",
                 path: target.Name);
         });
         var compilation = CSharpCompilation.Create(AssemblyName(caller.Name), attempts,
@@ -78,7 +82,14 @@ internal static class ModuleGraph
             .Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
         Assert.All(errors, error => Assert.Equal("CS0122", error.Id));
         foreach (var target in others)
-            Assert.True(errors.Any(e => e.Location.SourceTree?.FilePath == target.Name),
-                $"{caller.Name} could access the internal entry point of {target.Name}.");
+        {
+            var failures = errors.Where(e => e.Location.SourceTree?.FilePath == target.Name).ToArray();
+            Assert.Equal(target.Name == "Diagnostics" ? 2 : 1, failures.Length);
+            if (target.Name is "SpeechPlayback" or "Diagnostics")
+                Assert.All(failures, error => Assert.Contains(
+                    error.Location.SourceTree!.GetRoot(TestContext.Current.CancellationToken)
+                        .FindToken(error.Location.SourceSpan.Start).Parent!.AncestorsAndSelf(),
+                    node => node.IsKind(SyntaxKind.ObjectCreationExpression)));
+        }
     }
 }

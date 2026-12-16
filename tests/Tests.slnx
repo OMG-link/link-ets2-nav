@@ -1,4 +1,5 @@
 <Solution>
+  <Project Path="Diagnostics.Tests/Diagnostics.Tests.csproj" />
   <Project Path="DevHost.IntegrationTests/DevHost.IntegrationTests.csproj" />
   <Project Path="ModuleAccess.Tests/ModuleAccess.Tests.csproj" />
 </Solution>

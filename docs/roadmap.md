@@ -1,6 +1,6 @@
 # 插件重构路线图
 
-按[模块边界](rules-manual/module-boundaries.md)重建插件。新版在 `rewrite/plugin` 集成。旧版留在 `main`，本机工作树为 `.tmp/legacy`，固定对照版本为 `pre-rewrite`。
+按[模块边界](rules-manual/module-boundaries.md)重建插件。新版主线为 `main`。旧版保留在 `legacy` 分支，本机工作树为 `.tmp/legacy`，固定对照版本为 `pre-rewrite`。
 
 **当前进度**　开发宿主已就绪，[工程引用图](project-references.md)已梳理。[调用方限制范例](development.md#调用方限制范例)已合入。下一步搭建工程骨架。
 

@@ -7,6 +7,11 @@ public sealed class SpeechInstance
 
 public sealed class SpeechTemplate
 {
+    // Keep construction behind Create so a generic new() cannot bypass the planner approvals (NAV002).
+    private SpeechTemplate() { }
+
+    public static SpeechTemplate Create() => new();
+
     public SpeechInstance CreateInstance() => throw new NotImplementedException();
 }
 

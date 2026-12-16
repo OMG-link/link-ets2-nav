@@ -15,12 +15,19 @@ public sealed class ModuleCallTests
     public async Task TriggerCanPrepareSpeech() =>
         Assert.Empty(await Compile("SpeechTrigger", "playback.Prepare(speech);"));
 
+    [Fact]
+    public async Task TriggerCannotCreateTemplates()
+    {
+        var errors = await Compile("SpeechTrigger", "_ = SpeechTemplate.Create();");
+        Assert.Equal("NAV001", Assert.Single(errors).Id);
+    }
+
     [Theory]
     [InlineData("NavigationActions")]
     [InlineData("TrafficWarnings")]
     public async Task PlannersCanCreateInstancesButCannotPrepareThem(string caller)
     {
-        Assert.Empty(await Compile(caller, "_ = new SpeechTemplate().CreateInstance();"));
+        Assert.Empty(await Compile(caller, "_ = SpeechTemplate.Create().CreateInstance();"));
         var errors = await Compile(caller, """
             playback.Prepare(speech);
             System.Action<SpeechInstance> prepare = playback.Prepare;
@@ -50,16 +57,55 @@ public sealed class ModuleCallTests
         Assert.Equal("NAV001", Assert.Single(errors).Id);
     }
 
-    [Fact]
-    public void GenericFactoryCannotConstructPlayback()
+    [Theory]
+    [InlineData("NavigationActions", "SpeechPlayback")]
+    [InlineData("SpeechTrigger", "SpeechTemplate")]
+    public void GenericFactoryCannotBypassCreationApproval(string caller, string type)
     {
-        var compilation = Caller("NavigationActions", """
+        var compilation = Caller(caller, $$"""
             static T Create<T>() where T : new() => new T();
-            _ = Create<SpeechPlayback>();
+            _ = Create<{{type}}>();
             """);
         var error = Assert.Single(compilation.GetDiagnostics(TestContext.Current.CancellationToken),
             d => d.Severity == DiagnosticSeverity.Error);
         Assert.Equal("CS0310", error.Id);
+    }
+
+    [Theory]
+    [InlineData("public class Template { }")]
+    [InlineData("public class Template() { }")]
+    [InlineData("public class Template { public Template() { } }")]
+    [InlineData("public record Template;")]
+    [InlineData("public static class Catalogue { public class Template { } }")]
+    [InlineData("public abstract class Catalogue { protected class Template { } }")]
+    [InlineData("#pragma warning disable NAV002\npublic class Template { }")]
+    public async Task ExportedClassRejectsPublicParameterlessConstructor(string source)
+    {
+        var error = Assert.Single(await Analyze(Module(source)));
+        Assert.Equal("NAV002", error.Id);
+        Assert.Equal(DiagnosticSeverity.Error, error.Severity);
+        Assert.Equal("Template", SourceText.From(source).ToString(error.Location.SourceSpan));
+    }
+
+    [Theory]
+    [InlineData("internal class Template { }")]
+    [InlineData("internal class Catalogue { public class Template { } }")]
+    [InlineData("public class Template { internal Template() { } }")]
+    [InlineData("public class Template { public Template(string text) { } }")]
+    [InlineData("public struct Template { }")]
+    public async Task OtherConstructorsRemainAvailable(string source) =>
+        Assert.Empty(await Analyze(Module(source)));
+
+    [Fact]
+    public async Task ParameterizedConstructorStillRequiresCallerApproval()
+    {
+        var provider = PlaybackWith("public SpeechTemplate(string text) { }");
+        const string policy = "LinkEts2Nav.NavigationActions -> LinkEts2Nav.SpeechPlayback | " +
+            "M:LinkEts2Nav.Playback.SpeechTemplate.#ctor(System.String) -> void";
+        const string body = "_ = new SpeechTemplate(\"Turn left\");";
+        Assert.Empty(await Compile("NavigationActions", body, playback: provider, policy: policy));
+        var errors = await Compile("SpeechTrigger", body, playback: provider, policy: policy);
+        Assert.Equal("NAV001", Assert.Single(errors).Id);
     }
 
     [Theory]
@@ -108,23 +154,26 @@ public sealed class ModuleCallTests
     private static readonly MetadataReference Playback = MetadataReference.CreateFromFile(typeof(SpeechPlayback).Assembly.Location);
     private static readonly CSharpCompilationOptions Library = new(OutputKind.DynamicallyLinkedLibrary);
 
-    private static MetadataReference PlaybackWith(string method)
+    private static MetadataReference PlaybackWith(string member)
     {
         var source = $$"""
             namespace LinkEts2Nav.Playback;
-            public sealed class SpeechPlayback { }
-            public sealed class SpeechInstance { }
+            public sealed class SpeechPlayback { internal SpeechPlayback() { } }
+            public sealed class SpeechInstance { internal SpeechInstance() { } }
             public sealed class SpeechTemplate
             {
+                private SpeechTemplate() { }
                 private SpeechInstance current = new();
-                {{method}}
+                {{member}}
             }
             """;
-        var provider = CSharpCompilation.Create("LinkEts2Nav.SpeechPlayback",
-            [CSharpSyntaxTree.ParseText(source)], Runtime, Library);
+        var provider = Module(source);
         Assert.DoesNotContain(provider.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
         return provider.ToMetadataReference();
     }
+
+    private static CSharpCompilation Module(string source) =>
+        CSharpCompilation.Create("LinkEts2Nav.SpeechPlayback", [CSharpSyntaxTree.ParseText(source)], Runtime, Library);
 
     private static CSharpCompilation Caller(string caller, string body, MetadataReference? playback = null)
     {
@@ -142,13 +191,16 @@ public sealed class ModuleCallTests
             [CSharpSyntaxTree.ParseText(source)], [.. Runtime, playback ?? Playback], Library);
     }
 
-    private static async Task<ImmutableArray<Diagnostic>> Compile(string caller, string body,
-        bool usePolicy = true, MetadataReference? playback = null, string? policy = null)
+    private static Task<ImmutableArray<Diagnostic>> Compile(string caller, string body,
+        bool usePolicy = true, MetadataReference? playback = null, string? policy = null) =>
+        Analyze(Caller(caller, body, playback), usePolicy, policy);
+
+    private static Task<ImmutableArray<Diagnostic>> Analyze(CSharpCompilation compilation,
+        bool usePolicy = true, string? policy = null)
     {
-        var compilation = Caller(caller, body, playback);
         Assert.Empty(compilation.GetDiagnostics());
         var options = new AnalyzerOptions(usePolicy ? [new PolicyFile(policy)] : []);
-        return await compilation.WithAnalyzers([new ModuleCallAnalyzer()], options)
+        return compilation.WithAnalyzers([new ModuleCallAnalyzer()], options)
             .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
     }
 

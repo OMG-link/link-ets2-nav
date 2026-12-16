@@ -22,9 +22,24 @@ git submodule update --init --recursive
 
 [语音触发](../Plugins/LinkEts2Nav/SpeechTrigger/SpeechTrigger.cs)可以调用 `SpeechPlayback.Prepare`。两个规划模块可以用模板创建语音实例，直接请求预备会报编译错误 `NAV001`。语音功能尚未实现。
 
-`Plugins/LinkEts2Nav/` 下的工程自动加载[编译检查](../tools/ModuleAccess/ModuleCallAnalyzer.cs)。错误信息会列出调用工程、目标工程、方法签名和返回类型。经人工审批后，将对应条目写入[调用清单](../Plugins/LinkEts2Nav/ApprovedCalls.txt)。
+`Plugins/LinkEts2Nav/` 下的工程自动加载[编译检查](../tools/ModuleAccess/ModuleCallAnalyzer.cs)。`NAV001` 会列出调用工程、目标工程、方法签名和返回类型。经人工审批后，将对应条目写入[调用清单](../Plugins/LinkEts2Nav/ApprovedCalls.txt)。
 
-检查范围为 `LinkEts2Nav.*` 程序集间的静态可解析方法调用、方法引用和构造函数调用。运行 `dotnet test tests/ModuleAccess.Tests` 验证范例。
+`NAV001` 检查 `LinkEts2Nav.*` 程序集间的静态可解析方法调用、方法引用和构造函数调用。运行 `dotnet test tests/ModuleAccess.Tests` 验证范例。
+
+### 为什么禁止对外公开无参构造函数（NAV002）
+
+语音触发没有创建语音模板的权限。如果 `SpeechTemplate` 有公开无参构造函数，语音触发就能用下面的写法绕过审批。
+
+```csharp
+static T Create<T>() where T : new() => new T();
+var template = Create<SpeechTemplate>();
+```
+
+`new T()` 里的 `T` 是类型参数，`NAV001` 看不到具体调用了哪个构造函数。因此 `NAV002` 在类声明处检查，禁止对外可见的类提供公开无参构造函数，包括编译器自动生成的构造函数。
+
+- 仅在模块内部使用的类可声明为 `internal`。
+- 其他模块需要无参创建对象时，将构造函数设为 `private` 或 `internal`，提供经审批的工厂方法，如两个规划模块使用的 [`SpeechTemplate.Create()`](../Plugins/LinkEts2Nav/SpeechPlayback/SpeechPlayback.cs)。
+- 带参构造函数仍可按调用方审批。
 
 ## 开发宿主
 

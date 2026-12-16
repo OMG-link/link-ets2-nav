@@ -13,13 +13,20 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
         DiagnosticSeverity.Error, isEnabledByDefault: true,
         customTags: [WellKnownDiagnosticTags.NotConfigurable]);
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Denied];
+    private static readonly DiagnosticDescriptor PublicParameterlessConstructor = new(
+        "NAV002", "Public parameterless constructor on an exported class",
+        "Generic new() can bypass caller approval for '{0}'. Make the parameterless constructor non-public and expose an approved factory if needed.",
+        "Architecture", DiagnosticSeverity.Error, isEnabledByDefault: true,
+        customTags: [WellKnownDiagnosticTags.NotConfigurable]);
+
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Denied, PublicParameterlessConstructor];
 
     public override void Initialize(AnalysisContext context)
     {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze |
                                                GeneratedCodeAnalysisFlags.ReportDiagnostics);
+        context.RegisterSymbolAction(CheckConstructors, SymbolKind.NamedType);
         context.RegisterCompilationStartAction(start =>
         {
             var policy = start.Options.AdditionalFiles.SingleOrDefault(
@@ -30,6 +37,30 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
             start.RegisterOperationAction(op => Check(op, approvals),
                 OperationKind.Invocation, OperationKind.MethodReference, OperationKind.ObjectCreation);
         });
+    }
+
+    private static void CheckConstructors(SymbolAnalysisContext context)
+    {
+        var type = (INamedTypeSymbol)context.Symbol;
+        if (type.TypeKind != TypeKind.Class) return;
+
+        // A nested class can only be used outside the module if its enclosing types allow it.
+        for (var current = type; current != null; current = current.ContainingType)
+        {
+            if (current.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Protected
+                or Accessibility.ProtectedOrInternal))
+                return;
+        }
+
+        // In Create<T>() where T : new(), the expression new T() has no concrete constructor
+        // for NAV001 to check. Reject the public constructor at its source, including the one
+        // the compiler supplies when the author declares no constructors.
+        var constructor = type.InstanceConstructors.FirstOrDefault(c =>
+            c.DeclaredAccessibility == Accessibility.Public && c.Parameters.IsEmpty);
+        if (constructor is null) return;
+
+        var location = constructor.IsImplicitlyDeclared ? type.Locations[0] : constructor.Locations[0];
+        context.ReportDiagnostic(Diagnostic.Create(PublicParameterlessConstructor, location, type));
     }
 
     private static void Check(OperationAnalysisContext context, HashSet<string> approvals)

@@ -1,16 +1,16 @@
 [submodule "dependencies/TruckLib"]
 	path = dependencies/TruckLib
 	url = https://github.com/OMG-link/TruckLib.git
-	branch = perf/defer-navigation-node-index
+	branch = link-ets2-nav
 [submodule "dependencies/TruckLib.Sii"]
 	path = dependencies/TruckLib.Sii
 	url = https://github.com/OMG-link/TruckLib.Sii.git
-	branch = feat/sprache-parser-optimization
+	branch = link-ets2-nav
 [submodule "dependencies/TruckLib.HashFs"]
 	path = dependencies/TruckLib.HashFs
 	url = https://github.com/OMG-link/TruckLib.HashFs.git
-	branch = perf/compact-navigation-entries
+	branch = link-ets2-nav
 [submodule "dependencies/ets2la-plugin"]
 	path = dependencies/ets2la-plugin
 	url = https://github.com/OMG-link/ets2la-plugin.git
-	branch = v1.62
+	branch = link-ets2-nav

@@ -89,8 +89,9 @@ function Test-GameStateCommunication {
     $fixture = Get-Content -Raw -LiteralPath $fixturePath | ConvertFrom-Json
     $nodes = @($fixture.nodeLists[0])
     Assert-State (@($nodes | Group-Object uid | Where-Object Count -gt 1).Count -gt 0) 'The route fixture must contain a repeated UID.'
+    $numberCulture = [Globalization.CultureInfo]::InvariantCulture
     $routeCommand = 'route nodes ' + (($nodes | ForEach-Object {
-        '{0} {1} {2}' -f $_.uid, $_.distanceToEndMeters, $_.timeToEndSeconds
+        [string]::Format($numberCulture, '{0} {1} {2}', $_.uid, $_.distanceToEndMeters, $_.timeToEndSeconds)
     }) -join ' ')
     $name = New-PipeName
     $writer = Start-Probe $StateSender $name
@@ -133,7 +134,9 @@ function Test-GameStateCommunication {
     Invoke-StateCommand $writer 'frame 31 3 placement-first 0'
     $reroute = Read-StateMessage $reader 0x11 5
     Assert-State ([string]$reroute.State.Route[0].Uid -ceq '17293822569102704640') 'The equal-length reroute did not preserve the high UID bit.'
-    $same = for ($i = 0; $i -lt $nodes.Count; ++$i) { "$([uint64]17293822569102704640 + [uint64]$i) $i $($i + 1)" }
+    $same = for ($i = 0; $i -lt $nodes.Count; ++$i) {
+        [string]::Format($numberCulture, '{0} {1} {2}', ([uint64]17293822569102704640 + [uint64]$i), $i, ($i + 1))
+    }
     Invoke-StateCommand $writer ('route nodes ' + ($same -join ' '))
     Invoke-StateCommand $writer 'frame 31 3 speed-first 0'
     $timeChange = Read-StateMessage $reader 0x11 4

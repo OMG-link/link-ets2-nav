@@ -40,6 +40,7 @@
     <Project Path="tests/DevHost.IntegrationTests/DevHost.IntegrationTests.csproj" />
     <Project Path="tests/Diagnostics.Tests/Diagnostics.Tests.csproj" />
     <Project Path="tests/ModuleAccess.Tests/ModuleAccess.Tests.csproj" />
+    <Project Path="tests/Shared.Tests/Shared.Tests.csproj" />
   </Folder>
   <Folder Name="/Tools/">
     <Project Path="tools/ModuleAccess/ModuleAccess.csproj" />

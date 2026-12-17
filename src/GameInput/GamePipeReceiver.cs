@@ -94,7 +94,7 @@ internal sealed partial class GamePipeReceiver(string pipeName = "LinkEts2Nav.Ga
 
             if (length < HeaderSize)
                 throw new InvalidDataException("The game pipe message header is incomplete.");
-            if (message[0] != 1)
+            if (message[0] != 2)
                 throw new InvalidDataException($"Unsupported game pipe protocol version: {message[0]}.");
             if (message[1] is not (0x00 or 0x10 or 0x11 or 0x20))
                 throw new InvalidDataException($"Unsupported game pipe message type: {message[1]}.");

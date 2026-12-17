@@ -3,23 +3,24 @@ using System.Text;
 
 namespace LinkEts2Nav.Input;
 
-internal enum TelemetryStatus : byte { Paused, Waiting, Sampled }
-
-internal readonly record struct GameTelemetry(
-    TelemetryStatus Status, ulong SimulationTime = 0, double X = 0, double Y = 0, double Z = 0,
-    float Heading = 0, float Speed = 0);
+internal readonly record struct Reported<T>(bool Known, T Value);
+internal readonly record struct GamePlacement(double X, double Y, double Z, float Heading);
+internal readonly record struct GameTelemetry(ulong SimulationTime, bool Paused,
+    Reported<GamePlacement?> Placement, Reported<float?> Speed);
 
 internal readonly record struct GameRouteNode(ulong Uid, float RemainingMeters, float RemainingSeconds);
 internal readonly record struct GameLightId(ulong PrefabUid, uint Id);
 internal readonly record struct GameLight(GameLightId? Identity,
     float X, float Y, float Z, float Qx, float Qy, float Qz, float Qw, uint State, float TimeRemaining);
-internal sealed record GameState(
-    GameTelemetry Telemetry, string? Truck, IReadOnlyList<GameRouteNode>? Route, IReadOnlyList<GameLight>? Lights);
+internal sealed record GameState(GameTelemetry Telemetry, Reported<string?> Truck,
+    Reported<IReadOnlyList<GameRouteNode>?> Route, Reported<IReadOnlyList<GameLight>?> Lights);
 internal readonly record struct GameFine(ulong SimulationTime, long Amount, string Offence, GameTelemetry Telemetry);
 
 internal sealed class GameStateDecoder
 {
-    private const byte All = 0x0F;
+    private const byte Telemetry = 1, Truck = 2, Route = 4, Lights = 8;
+    private const byte Groups = Telemetry | Truck | Route | Lights;
+    private const byte Lists = Route | Lights;
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     internal GameState? State { get; private set; }
@@ -34,25 +35,31 @@ internal sealed class GameStateDecoder
             if (message.Type != 0x10)
                 throw new InvalidDataException("The first game message must be a full state.");
 
-            var state = ReadState(ref reader, new(default, null, null, null), All);
+            var groups = reader.Byte();
+            if ((groups & Telemetry) == 0 || (groups & ~Groups) != 0)
+                throw new InvalidDataException("Invalid full game state group mask.");
+            var full = ReadState(ref reader, new(default, default, default, default), groups, 0, full: true);
             reader.ExpectEnd();
-            State = state;
+            State = full;
             return null;
         }
 
         switch (message.Type)
         {
             case 0x11:
-                var mask = reader.Byte();
-                if (mask == 0 || (mask & ~All) != 0)
-                    throw new InvalidDataException("Invalid game state update mask.");
-                var updated = ReadState(ref reader, State, mask);
+                var groups = reader.Byte();
+                if (groups == 0 || (groups & ~Groups) != 0)
+                    throw new InvalidDataException("Invalid game state update group mask.");
+                var partial = reader.Byte();
+                if ((partial & ~Lists) != 0 || (partial & ~groups) != 0)
+                    throw new InvalidDataException("Invalid game state list update mask.");
+                var updated = ReadState(ref reader, State, groups, partial, full: false);
                 reader.ExpectEnd();
                 State = updated;
                 return null;
             case 0x20:
                 var fine = new GameFine(reader.ULong(), unchecked((long)reader.ULong()),
-                    reader.Text(false)!, reader.Telemetry());
+                    reader.Text(false)!, reader.ReadTelemetry(default, full: true));
                 reader.ExpectEnd();
                 return fine;
             case 0x10:
@@ -62,14 +69,22 @@ internal sealed class GameStateDecoder
         }
     }
 
-    private static GameState ReadState(ref Reader reader, GameState previous, byte mask) => new(
-        (mask & 1) != 0 ? reader.Telemetry() : previous.Telemetry,
-        (mask & 2) != 0 ? reader.Text(true) : previous.Truck,
-        (mask & 4) != 0 ? reader.Route() : previous.Route,
-        (mask & 8) != 0 ? reader.Lights() : previous.Lights);
+    private static GameState ReadState(ref Reader reader, GameState previous, byte groups, byte partial, bool full)
+    {
+        var telemetry = (groups & Telemetry) != 0 ? reader.ReadTelemetry(previous.Telemetry, full) : previous.Telemetry;
+        var truck = (groups & Truck) != 0 ? new(true, reader.Text(true)) : previous.Truck;
+        var route = previous.Route;
+        var lights = previous.Lights;
+        if ((groups & Route) != 0)
+            route = new(true, (partial & Route) != 0 ? reader.RemoveRoutePrefix(route.Value) : reader.ReadRoute());
+        if ((groups & Lights) != 0)
+            lights = new(true, (partial & Lights) != 0 ? reader.PatchLights(lights.Value) : reader.ReadLights());
+        return new(telemetry, truck, route, lights);
+    }
 
     private ref struct Reader
     {
+        private const ushort Missing = 0x8000;
         private ReadOnlySpan<byte> remaining;
 
         internal Reader(ReadOnlySpan<byte> bytes) => remaining = bytes;
@@ -81,12 +96,44 @@ internal sealed class GameStateDecoder
         private float Single() => BinaryPrimitives.ReadSingleLittleEndian(Take(4));
         private double Double() => BinaryPrimitives.ReadDoubleLittleEndian(Take(8));
 
-        internal GameTelemetry Telemetry() => Byte() switch
+        internal GameTelemetry ReadTelemetry(GameTelemetry previous, bool full)
         {
-            0 => new(TelemetryStatus.Paused),
-            1 => new(TelemetryStatus.Waiting),
-            2 => new(TelemetryStatus.Sampled, ULong(), Double(), Double(), Double(), Single(), Single()),
-            _ => throw new InvalidDataException("Invalid game telemetry status.")
+            var count = UShort();
+            if (count == 0 || count > 4)
+                throw new InvalidDataException("Invalid game telemetry field count.");
+
+            var result = previous;
+            var seen = 0;
+            for (var i = 0; i < count; i++)
+            {
+                var tag = UShort();
+                var missing = (tag & Missing) != 0;
+                var id = tag & ~Missing;
+                if (id is < 1 or > 4 || (missing && id <= 2))
+                    throw new InvalidDataException("Invalid game telemetry field identifier.");
+                var bit = 1 << (id - 1);
+                if ((seen & bit) != 0)
+                    throw new InvalidDataException("Duplicate game telemetry field.");
+                seen |= bit;
+                result = id switch
+                {
+                    1 => result with { SimulationTime = ULong() },
+                    2 => result with { Paused = ReadPaused() },
+                    3 => result with { Placement = new(true, missing ? null : new(Double(), Double(), Double(), Single())) },
+                    4 => result with { Speed = new(true, missing ? null : Single()) },
+                    _ => throw new InvalidDataException("Invalid game telemetry field identifier.")
+                };
+            }
+            if (full && (seen & 3) != 3)
+                throw new InvalidDataException("Full game telemetry is missing required fields.");
+            return result;
+        }
+
+        private bool ReadPaused() => Byte() switch
+        {
+            0 => false,
+            1 => true,
+            _ => throw new InvalidDataException("Invalid game telemetry pause flag.")
         };
 
         internal string? Text(bool nullable)
@@ -102,7 +149,7 @@ internal sealed class GameStateDecoder
             }
         }
 
-        internal IReadOnlyList<GameRouteNode>? Route()
+        internal IReadOnlyList<GameRouteNode>? ReadRoute()
         {
             var count = UShort();
             if (count == ushort.MaxValue)
@@ -114,7 +161,18 @@ internal sealed class GameStateDecoder
             return Array.AsReadOnly(route);
         }
 
-        internal IReadOnlyList<GameLight>? Lights()
+        internal IReadOnlyList<GameRouteNode> RemoveRoutePrefix(IReadOnlyList<GameRouteNode>? previous)
+        {
+            var count = UShort();
+            if (previous is null || count == 0 || count >= previous.Count)
+                throw new InvalidDataException("Invalid game route prefix removal.");
+            var route = new GameRouteNode[previous.Count - count];
+            for (var i = 0; i < route.Length; i++)
+                route[i] = previous[i + count];
+            return Array.AsReadOnly(route);
+        }
+
+        internal IReadOnlyList<GameLight>? ReadLights()
         {
             var count = UShort();
             if (count == ushort.MaxValue)
@@ -131,6 +189,26 @@ internal sealed class GameStateDecoder
                 };
                 lights[i] = new(identity, Single(), Single(), Single(), Single(), Single(), Single(),
                     Single(), UInt(), Single());
+            }
+            return Array.AsReadOnly(lights);
+        }
+
+        internal IReadOnlyList<GameLight> PatchLights(IReadOnlyList<GameLight>? previous)
+        {
+            var count = UShort();
+            if (previous is null || count == 0 || count > previous.Count)
+                throw new InvalidDataException("Invalid game light patch count.");
+
+            Require(count * 10);
+            var lights = previous.ToArray();
+            var seen = new bool[lights.Length];
+            for (var i = 0; i < count; i++)
+            {
+                var index = UShort();
+                if (index >= lights.Length || seen[index])
+                    throw new InvalidDataException("Invalid or duplicate game light patch index.");
+                seen[index] = true;
+                lights[index] = lights[index] with { State = UInt(), TimeRemaining = Single() };
             }
             return Array.AsReadOnly(lights);
         }

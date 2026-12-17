@@ -1,6 +1,12 @@
 using LinkEts2Nav.Input;
 using System.Text.Json;
 
+if (args is ["--check-decoder-atomicity"])
+{
+    DecoderAtomicity.Check();
+    return 0;
+}
+
 if (args.Length is < 1 or > 2)
     throw new ArgumentException("Expected a pipe name and an optional probe mode.");
 
@@ -64,8 +70,9 @@ void Accepted(GamePipeMessage message, GameFine? fine)
 {
     var wire = message.Payload.Length <= 100 ? Convert.ToHexString(message.Payload.Span) : "";
     var mask = message.Type == 0x11 ? message.Payload.Span[0] : 0;
-    Console.WriteLine(JsonSerializer.Serialize(new { message.Type, Wire = wire, Mask = mask,
-        State = stateReceiver.State, Fine = fine }));
+    var partial = message.Type == 0x11 ? message.Payload.Span[1] : 0;
+    Console.WriteLine(JsonSerializer.Serialize(new { message.Type, Wire = wire, Mask = mask, Partial = partial,
+        Size = message.Payload.Length + 2, State = stateReceiver.State, Fine = fine }));
 }
 
 void Report(Exception error)

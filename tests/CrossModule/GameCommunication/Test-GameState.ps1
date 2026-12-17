@@ -84,6 +84,24 @@ function Test-GameStateCommunication {
     Stop-StateReader $reader
     Stop-StateWriter $writer
 
+    Write-Host 'Checking SDK route startup when the nearby prefab scan fails.'
+    $name = New-PipeName
+    $writer = Start-Probe $StateSender $name 'missing-nearby-prefabs'
+    Expect-SourceLog $writer 'Failed to find base_ctrl::some_nearby_kdop_items pattern'
+    Invoke-StateCommand $writer 'route nodes 91 250 12 92 0 0'
+    Invoke-StateCommand $writer 'lights 3 8'
+    Invoke-StateCommand $writer 'start'
+    Invoke-StateCommand $writer 'frame 1 2 placement-first 0'
+    $reader = Start-Probe $Receiver $name 'state'
+    Expect-Line $reader 'connected'
+    Invoke-StateCommand $writer 'frame 2 2 placement-first 0'
+    $full = Read-StateMessage $reader 0x10
+    Assert-State ($full.State.Route.Count -eq 2 -and $full.State.Route[0].Uid -eq 91 -and
+        $full.State.Route[0].RemainingMeters -eq 250 -and $full.State.Route[0].RemainingSeconds -eq 12 -and
+        $full.State.Route[1].Uid -eq 92 -and $null -eq $full.State.Lights) 'The nearby prefab scan failure blocked the SDK route or left lights available.'
+    Stop-StateReader $reader
+    Stop-StateWriter $writer
+
     Write-Host 'Checking offline state, duplicate nodes, lights, and fine ordering.'
     $fixturePath = Join-Path $PSScriptRoot '../../LinkEts2Nav.UnitTests/Fixtures/Replay/duplicate-sdk-node.json'
     $fixture = Get-Content -Raw -LiteralPath $fixturePath | ConvertFrom-Json

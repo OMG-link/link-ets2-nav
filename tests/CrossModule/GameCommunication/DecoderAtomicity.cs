@@ -5,7 +5,7 @@ internal static class DecoderAtomicity
     internal static void Check()
     {
         var decoder = new GameStateDecoder();
-        var full = "090200010001000000000000000200010200" + new string('0', 74 * 2);
+        var full = "0904000100010000000000000002000105000000000000000000060000000000000000000200" + new string('0', 74 * 2);
         decoder.Apply(new(0x10, Convert.FromHexString(full)));
         var before = decoder.State!;
         const string telemetry = "0100040000002041"; // Speed 10

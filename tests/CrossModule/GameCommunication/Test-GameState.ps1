@@ -20,7 +20,7 @@ function Read-StateMessage([Diagnostics.Process]$Reader, [int]$Type, [int]$Mask 
 }
 
 function Expect-Wire($Message, [string]$Hex) {
-    $actual = '02{0:X2}{1}' -f [int]$Message.Type, $Message.Wire
+    $actual = '03{0:X2}{1}' -f [int]$Message.Type, $Message.Wire
     Assert-State ($actual -ceq $Hex) "Expected $Hex, got $actual."
 }
 
@@ -87,7 +87,7 @@ function Test-FrameCommit {
     Expect-Line $reader 'connected'
     Invoke-StateCommand $writer 'frame 1 skip placement-first 0 skip'
     $full = Read-StateMessage $reader 0x10
-    Expect-Wire $full '021001020001000100000000000000020001'
+    Expect-Wire $full '0310010400010001000000000000000200010500000000000000000006000000000000000000'
     $state = $full.State
     Assert-State ($state.Telemetry.Paused -and -not $state.Truck.Known -and
         -not $state.Route.Known -and -not $state.Lights.Known -and
@@ -130,7 +130,7 @@ function Test-FrameCommit {
 
     Invoke-StateCommand $writer 'frame 2 missing speed-first 0 skip'
     $missing = Read-StateMessage $reader 0x11 1 0 8
-    Expect-Wire $missing '0211010001000480'
+    Expect-Wire $missing '0311010001000480'
     Assert-State ($null -eq $missing.State.Telemetry.Speed.Value -and $missing.State.Telemetry.Placement.Value.X -eq 100.25 -and
         $missing.State.Route.Value.Count -eq 0) 'A missing speed must preserve placement and route.'
 
@@ -228,7 +228,7 @@ function Test-ListUpdates {
     Invoke-StateCommand $writer 'route trim 1'
     Invoke-StateCommand $writer 'frame 30 3 placement-first 0'
     $suffix = Read-StateMessage $reader 0x11 4 4 6
-    Expect-Wire $suffix '021104040100'
+    Expect-Wire $suffix '031104040100'
     Assert-State ($suffix.State.Route.Value.Count -eq $nodes.Count - 1) 'Route trim used an incorrect length.'
     for ($i = 1; $i -lt $nodes.Count; ++$i) { Assert-RouteNode $suffix.State.Route.Value[$i - 1] $nodes[$i] }
     Invoke-StateCommand $writer "route size $($nodes.Count - 1)"
@@ -371,7 +371,7 @@ function Test-SdkFailures {
     $null = Read-StateMessage $reader 0x10
     Invoke-StateCommand $writer 'frame 2 skip placement-first 3 skip'
     Expect-Line $reader 'disconnected'
-    Expect-SourceLog $writer 'A player.fined event is missing fine.amount or fine.offence'
+    Expect-SourceLog $writer 'A player.fined event is missing fine.amount'
     Invoke-StateCommand $writer 'check-closed'
     Stop-Receiver $reader
     Stop-StateWriter $writer
@@ -381,37 +381,45 @@ function Test-GameStateProtocolErrors {
     Write-Host 'Checking malformed state messages are rejected before delivery.'
     & $Receiver --check-decoder-atomicity
     if ($LASTEXITCODE -ne 0) { throw 'The game state decoder did not apply changes atomically.' }
-    $telemetry = '020001000100000000000000020001'
-    $full = "021001$telemetry"
-    $routeAndLights = "02100D${telemetry}0200$('00' * 32)0200$('00' * 74)"
+    $telemetry = '0400010001000000000000000200010500000000000000000006000000000000000000'
+    $full = "031001$telemetry"
+    $routeAndLights = "03100D${telemetry}0200$('00' * 32)0200$('00' * 74)"
     $validLightPatch = '0000080000000000803F'
     $badLightPatch = '02000200000000000000'
     $cases = @(
-        @('02110100', 'The first game message must be a full state.'),
-        @('0220', 'The first game message must be a full state.'),
-        @('0200', 'The first game message must be a full state.'),
-        @('021000', 'Invalid full game state group mask.'),
-        @('0210010100020001', 'Full game telemetry is missing required fields.'),
+        @('03110100', 'The first game message must be a full state.'),
+        @('0320', 'The first game message must be a full state.'),
+        @('0300', 'The first game message must be a full state.'),
+        @('031000', 'Invalid full game state group mask.'),
+        @('0310010100020001', 'Full game telemetry is missing required fields.'),
         @("${full}_$full", 'A full game state was already received on this connection.'),
-        @("${full}_02110000", 'Invalid game state update group mask.'),
-        @("${full}_02111000", 'Invalid game state update group mask.'),
-        @("${full}_02110104", 'Invalid game state list update mask.'),
-        @("${full}_02110101", 'Invalid game state list update mask.'),
-        @("${full}_021101000000", 'Invalid game telemetry field count.'),
-        @("${full}_0211010001000580", 'Invalid game telemetry field identifier.'),
-        @("${full}_0211010001000180", 'Invalid game telemetry field identifier.'),
-        @("${full}_0211010002000400040000000480", 'Duplicate game telemetry field.'),
-        @("${full}_021101000100020003", 'Invalid game telemetry pause flag.'),
-        @("${full}_021102000100FF", 'Invalid UTF-8 in a game message.'),
-        @("${full}_021102000200FF", 'Game message ended before its fields were complete.'),
-        @("${full}_02110200000000", 'Unexpected trailing bytes in a game message.'),
-        @("${full}_02110800010002$('00' * 36)", 'Invalid game light identity flag.'),
-        @("${full}_021104040100", 'Invalid game route prefix removal.'),
-        @("${full}_021108080100$validLightPatch", 'Invalid game light patch count.'),
-        @("${routeAndLights}_021104040200", 'Invalid game route prefix removal.'),
-        @("${routeAndLights}_021108080200$validLightPatch$badLightPatch", 'Invalid or duplicate game light patch index.'),
-        @("${routeAndLights}_021108080200$validLightPatch$validLightPatch", 'Invalid or duplicate game light patch index.'),
-        @("${full}_0221", 'Unsupported game pipe message type: 33.')
+        @("${full}_03110000", 'Invalid game state update group mask.'),
+        @("${full}_03114000", 'Invalid game state update group mask.'),
+        @("${full}_03110104", 'Invalid game state list update mask.'),
+        @("${full}_03110101", 'Invalid game state list update mask.'),
+        @("${full}_031101000000", 'Invalid game telemetry field count.'),
+        @("${full}_031101000100FE7F", 'Invalid game telemetry field identifier.'),
+        @("${full}_0311010001000580", 'Invalid game telemetry field identifier.'),
+        @("${full}_0311010001000180", 'Invalid game telemetry field identifier.'),
+        @("${full}_0311010002000400040000000480", 'Duplicate game telemetry field.'),
+        @("${full}_0311010001006A800A01000000", 'Invalid game telemetry trailer index.'),
+        @("${full}_0311010001006A80000E000000", 'Invalid SDK field index.'),
+        @("${full}_0311010002006A8000010000006A800001000000", 'Duplicate game telemetry field.'),
+        @("${full}_031101000100020003", 'Invalid game telemetry pause flag.'),
+        @("${full}_03110200010001000A0100FF", 'Invalid UTF-8 in a game message.'),
+        @("${full}_03110200010001000A0200FF", 'Game message ended before its fields were complete.'),
+        @("${full}_03110200010002000A0100410A010042", 'Duplicate game configuration attribute.'),
+        @("${full}_0311020002000000000000", 'Duplicate game vehicle configuration.'),
+        @("${full}_03110200010001003C01", 'Game configuration attribute has the wrong scope.'),
+        @("${full}_03110200010001001F0E00000001", 'Invalid SDK field index.'),
+        @("${full}_031102000100000000", 'Unexpected trailing bytes in a game message.'),
+        @("${full}_03110800010002$('00' * 36)", 'Invalid game light identity flag.'),
+        @("${full}_031104040100", 'Invalid game route prefix removal.'),
+        @("${full}_031108080100$validLightPatch", 'Invalid game light patch count.'),
+        @("${routeAndLights}_031104040200", 'Invalid game route prefix removal.'),
+        @("${routeAndLights}_031108080200$validLightPatch$badLightPatch", 'Invalid or duplicate game light patch index.'),
+        @("${routeAndLights}_031108080200$validLightPatch$validLightPatch", 'Invalid or duplicate game light patch index.'),
+        @("${full}_0326", 'Unsupported game pipe message type: 38.')
     )
     foreach ($case in $cases) {
         $name = New-PipeName
@@ -436,5 +444,8 @@ function Test-GameStateCommunication {
     Test-ListUpdates
     Test-ConnectionAndTraffic
     Test-SdkFailures
+    . "$PSScriptRoot/Test-GameProtocolV3.ps1"
+    Test-V3CapacityAndIndices
+    Test-V3EventsAndAvailability
     Test-GameStateProtocolErrors
 }

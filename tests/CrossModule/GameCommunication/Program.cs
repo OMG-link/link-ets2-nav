@@ -1,5 +1,6 @@
 using LinkEts2Nav.Input;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 if (args is ["--check-decoder-atomicity"])
 {
@@ -11,6 +12,8 @@ if (args.Length is < 1 or > 2)
     throw new ArgumentException("Expected a pipe name and an optional probe mode.");
 
 var mode = args.ElementAtOrDefault(1);
+var jsonOptions = new JsonSerializerOptions();
+jsonOptions.Converters.Add(new ProbeTelemetryJson());
 var pauseAfterPartialRead = mode is "pause-partial" or "state-partial";
 var decodeGameState = mode is "state" or "state-partial";
 using var stopping = new CancellationTokenSource();
@@ -66,17 +69,54 @@ void Connected()
 
 void Disconnected() => Console.WriteLine(stateReceiver.State is null ? "disconnected" : "stale state");
 
-void Accepted(GamePipeMessage message, GameFine? fine)
+void Accepted(GamePipeMessage message, GameEvent? gameEvent)
 {
     var wire = message.Payload.Length <= 100 ? Convert.ToHexString(message.Payload.Span) : "";
     var mask = message.Type == 0x11 ? message.Payload.Span[0] : 0;
     var partial = message.Type == 0x11 ? message.Payload.Span[1] : 0;
+    var state = stateReceiver.State;
+    var observed = state is null ? null : new
+    {
+        state.Telemetry, state.Route, state.Lights, state.Game,
+        Truck = TruckName(state),
+        Vehicles = state.Vehicles?.Select(pair => new { Id = pair.Key, Available = pair.Value is not null, Attributes = Attributes(pair.Value) }),
+        Job = new { state.Job.Known, Available = state.Job.Value is not null, Attributes = Attributes(state.Job.Value) }
+    };
     Console.WriteLine(JsonSerializer.Serialize(new { message.Type, Wire = wire, Mask = mask, Partial = partial,
-        Size = message.Payload.Length + 2, State = stateReceiver.State, Fine = fine }));
+        Size = message.Payload.Length + 2, State = observed, Fine = gameEvent as GameFine,
+        Event = (object?)gameEvent }, jsonOptions));
 }
+
+static Reported<string?> TruckName(GameState state)
+{
+    if (state.Vehicles is null || !state.Vehicles.TryGetValue(0, out var truck))
+        return default;
+    if (truck is null)
+        return new(true, null);
+    if (truck.Attributes.Count == 0)
+        return new(true, "");
+    return new(true, truck.Attributes.TryGetValue(new(10), out var name) ? (string?)name : null);
+}
+
+static object? Attributes(GameConfiguration? configuration) => configuration?.Attributes.Select(pair =>
+    new { pair.Key.Id, pair.Key.Index, pair.Value });
 
 void Report(Exception error)
 {
     failed = true;
     Console.WriteLine($"error {error.GetType().Name} {error.Message}");
+}
+
+internal sealed class ProbeTelemetryJson : JsonConverter<GameTelemetry>
+{
+    public override GameTelemetry Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+        throw new NotSupportedException();
+
+    public override void Write(Utf8JsonWriter writer, GameTelemetry telemetry, JsonSerializerOptions options) =>
+        JsonSerializer.Serialize(writer, new
+        {
+            telemetry.SimulationTime, telemetry.Paused, telemetry.PausedSimulationTime, telemetry.RenderTime,
+            telemetry.Speed, telemetry.Placement,
+            Channels = telemetry.Channels?.Select(pair => new { pair.Key.Id, pair.Key.Trailer, pair.Key.Index, pair.Value })
+        }, options);
 }

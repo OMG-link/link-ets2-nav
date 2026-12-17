@@ -5,6 +5,7 @@ internal sealed class EventBuffer<TEvent>
 {
     private readonly object gate = new();
     private readonly List<TEvent> events = [];
+    private readonly List<TEvent> pending = [];
     private readonly int bufferSize;
     private long firstIndex;
 
@@ -23,14 +24,31 @@ internal sealed class EventBuffer<TEvent>
     internal void Append(TEvent item)
     {
         lock (gate)
+            AppendAndTrim(pending, item);
+    }
+
+    internal void Publish()
+    {
+        lock (gate)
         {
-            events.Add(item);
-            if (events.Count == 2L * bufferSize)
+            foreach (var item in pending)
             {
-                events.RemoveRange(0, bufferSize);
-                firstIndex += bufferSize;
+                if (AppendAndTrim(events, item))
+                    firstIndex += bufferSize;
             }
+
+            pending.Clear();
         }
+    }
+
+    private bool AppendAndTrim(List<TEvent> list, TEvent item)
+    {
+        list.Add(item);
+        if (list.Count != 2L * bufferSize)
+            return false;
+
+        list.RemoveRange(0, bufferSize);
+        return true;
     }
 
     internal IReadOnlyList<TEvent> ReadNew(IReceipt receipt)

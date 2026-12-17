@@ -9,6 +9,9 @@ internal sealed class EventBufferExample(int bufferSize)
 
     internal void OnInput(string value) => events.Append(value);
 
+    // Call once per frame after processing new log lines and synchronizing the frame snapshot.
+    internal void OnFrameCompleted() => events.Publish();
+
     // Subscribers receive a module-owned handle. The buffer stays private.
     internal Subscription Subscribe() => new(events.Subscribe());
 

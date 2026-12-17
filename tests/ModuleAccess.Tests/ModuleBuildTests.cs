@@ -9,7 +9,7 @@ public sealed class ModuleBuildTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task PluginBuildEnforcesModuleBoundaries(bool implicitBuild)
+    public async Task ApplicationBuildEnforcesModuleBoundaries(bool implicitBuild)
     {
         // Output can be redirected to another worktree. Always test the sources that built this test.
         var tests = typeof(ModuleBuildTests).Assembly;
@@ -31,6 +31,8 @@ public sealed class ModuleBuildTests
             Assert.True(denied.ExitCode != 0, denied.Output);
             Assert.Contains("NAV001", denied.Output);
             Assert.Contains("SpeechPlayback.Prepare", denied.Output);
+            Assert.Contains("NAV003", denied.Output);
+            Assert.Contains("OpenExisting", denied.Output);
         }
         finally
         {
@@ -48,7 +50,7 @@ public sealed class ModuleBuildTests
                 RedirectStandardError = true,
                 ArgumentList =
                 {
-                    "build", "Plugins/LinkEts2Nav/Main", "-c", configuration, "--artifacts-path", artifacts.FullName,
+                    "build", "src/Main", "-c", configuration, "--artifacts-path", artifacts.FullName,
                     "-v:q", $"-p:CustomAfterMicrosoftCommonTargets={probe}",
                     $"-p:IsImplicitlyTriggeredBuild={implicitBuild}", $"-p:CheckDeniedCall={denied}"
                 }

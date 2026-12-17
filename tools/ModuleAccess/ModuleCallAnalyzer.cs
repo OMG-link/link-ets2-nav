@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -19,7 +20,14 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
         "Architecture", DiagnosticSeverity.Error, isEnabledByDefault: true,
         customTags: [WellKnownDiagnosticTags.NotConfigurable]);
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Denied, PublicParameterlessConstructor];
+    private static readonly DiagnosticDescriptor ExternalDependency = new(
+        "NAV003", "External dependency outside its module",
+        "Module '{0}' cannot use '{1}' directly. {2}", "Architecture",
+        DiagnosticSeverity.Error, isEnabledByDefault: true,
+        customTags: [WellKnownDiagnosticTags.NotConfigurable]);
+
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
+        [Denied, PublicParameterlessConstructor, ExternalDependency];
 
     public override void Initialize(AnalysisContext context)
     {
@@ -29,6 +37,7 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
         context.RegisterSymbolAction(CheckConstructors, SymbolKind.NamedType);
         context.RegisterCompilationStartAction(start =>
         {
+            CheckExternalReferences(start);
             var policy = start.Options.AdditionalFiles.SingleOrDefault(
                 file => Path.GetFileName(file.Path) == "ApprovedCalls.txt");
             var approvals = policy?.GetText(start.CancellationToken)?.Lines
@@ -37,6 +46,45 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
             start.RegisterOperationAction(op => Check(op, approvals),
                 OperationKind.Invocation, OperationKind.MethodReference, OperationKind.ObjectCreation);
         });
+    }
+
+    private static void CheckExternalReferences(CompilationStartAnalysisContext start)
+    {
+        var compilation = start.Compilation;
+        var caller = compilation.AssemblyName;
+        var host = compilation.ReferencedAssemblyNames.FirstOrDefault(a => InFamily(a.Name, "ETS2LA"));
+        if (host is not null)
+            start.RegisterCompilationEndAction(end => end.ReportDiagnostic(Diagnostic.Create(
+                ExternalDependency, Location.None, caller, host.Name, "The application runs without the ETS2LA host.")));
+
+        // A framework reference in Ui also exposes ASP.NET Core to Main. Inspect the
+        // symbols named by the caller, including aliases and extension methods.
+        var restricted = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var reference in compilation.ReferencedAssemblyNames)
+        {
+            var name = reference.Name;
+            string? owner = name switch
+            {
+                _ when InFamily(name, "TruckLib") => "LinkEts2Nav.GameDataManager",
+                _ when InFamily(name, "SoundFlow") => "LinkEts2Nav.SpeechPlayback",
+                _ when InFamily(name, "Microsoft.AspNetCore") => "LinkEts2Nav.Ui",
+                _ => null
+            };
+            if (owner is not null && owner != caller) restricted[name] = owner;
+        }
+        if (restricted.Count == 0) return;
+        start.RegisterSyntaxNodeAction(context =>
+        {
+            var symbol = context.SemanticModel.GetSymbolInfo(context.Node, context.CancellationToken).Symbol;
+            if (symbol is null or INamespaceSymbol) return;
+            var name = symbol.ContainingAssembly?.Name;
+            if (name is not null && restricted.TryGetValue(name, out var owner))
+                context.ReportDiagnostic(Diagnostic.Create(ExternalDependency, context.Node.GetLocation(),
+                    caller, name, $"Use {owner}."));
+        }, SyntaxKind.IdentifierName, SyntaxKind.GenericName);
+
+        static bool InFamily(string name, string root) =>
+            name == root || name.StartsWith(root + ".", StringComparison.Ordinal);
     }
 
     private static void CheckConstructors(SymbolAnalysisContext context)
@@ -77,7 +125,18 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
         var definition = (method.ReducedFrom ?? method).OriginalDefinition;
         var owner = definition.ContainingAssembly?.Name;
         var caller = context.Compilation.AssemblyName;
-        // The host loads the main module as LinkEts2Nav.dll. Only the other modules have a suffix.
+        // Every project gets the .NET memory mapping API. Restrict named mappings
+        // at the call site while allowing ordinary file-backed access to map archives.
+        if (caller != "LinkEts2Nav.GameInput" && owner == "System.IO.MemoryMappedFiles" &&
+            definition.ContainingType.Name == "MemoryMappedFile" &&
+            definition.Name is "OpenExisting" or "CreateOrOpen")
+        {
+            context.ReportDiagnostic(Diagnostic.Create(ExternalDependency, context.Operation.Syntax.GetLocation(),
+                caller, definition.Name, "Use LinkEts2Nav.GameInput."));
+            return;
+        }
+
+        // The executable keeps the assembly name LinkEts2Nav. The other modules have a suffix.
         if (owner is null || owner == caller ||
             (owner != "LinkEts2Nav" && !owner.StartsWith("LinkEts2Nav.", StringComparison.Ordinal)))
             return;

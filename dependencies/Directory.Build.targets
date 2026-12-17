@@ -1,0 +1,10 @@
+<Project>
+  <!-- Resolve map readers from the three pinned forks in this checkout. -->
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'TruckLib'">
+    <PackageReference Remove="TruckLib.Sii;TruckLib.HashFs" />
+    <PackageReference Update="TruckLib.Models" Version="0.4.3" />
+    <PackageReference Update="Microsoft.SourceLink.GitHub" Version="10.0.402" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)TruckLib.Sii/TruckLib.Sii/TruckLib.Sii.csproj" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)TruckLib.HashFs/TruckLib.HashFs/TruckLib.HashFs.csproj" />
+  </ItemGroup>
+</Project>

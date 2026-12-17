@@ -1,11 +1,16 @@
-[submodule "ETS2LA"]
-	path = ETS2LA
-	url = https://github.com/ETS2LA/ETS2LA.git
-[submodule "dev-host/TruckLib.Sii"]
-	path = dev-host/TruckLib.Sii
+[submodule "dependencies/TruckLib"]
+	path = dependencies/TruckLib
+	url = https://github.com/OMG-link/TruckLib.git
+	branch = perf/defer-navigation-node-index
+[submodule "dependencies/TruckLib.Sii"]
+	path = dependencies/TruckLib.Sii
 	url = https://github.com/OMG-link/TruckLib.Sii.git
 	branch = feat/sprache-parser-optimization
-[submodule "dev-host/TruckLib.HashFs"]
-	path = dev-host/TruckLib.HashFs
+[submodule "dependencies/TruckLib.HashFs"]
+	path = dependencies/TruckLib.HashFs
 	url = https://github.com/OMG-link/TruckLib.HashFs.git
-	branch = perf/constant-time-entry-validation
+	branch = perf/compact-navigation-entries
+[submodule "dependencies/ets2la-plugin"]
+	path = dependencies/ets2la-plugin
+	url = https://github.com/OMG-link/ets2la-plugin.git
+	branch = v1.62

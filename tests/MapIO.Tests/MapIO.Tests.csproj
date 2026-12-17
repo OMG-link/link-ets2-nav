@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../dependencies/TruckLib/TruckLib/TruckLib.csproj" />
+    <EmbeddedResource Include="../../dependencies/TruckLib.HashFs/TruckLib.HashFs.Tests/Data/tobj_v2.scs" LogicalName="PackedTexture.scs" />
+  </ItemGroup>
+</Project>

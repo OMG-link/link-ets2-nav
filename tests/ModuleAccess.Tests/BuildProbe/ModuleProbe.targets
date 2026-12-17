@@ -6,6 +6,10 @@
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'LinkEts2Nav.NavigationActions'">
     <Compile Include="$(MSBuildThisFileDirectory)Planner.cs" />
   </ItemGroup>
+  <!-- The shared framework flows through Ui to Main. Only Ui may use it. -->
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'LinkEts2Nav.Ui'">
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
 
   <Target Name="InspectModuleBuild" BeforeTargets="CoreCompile" Condition="$(MSBuildProjectName.StartsWith('LinkEts2Nav'))">
     <Error Condition="'@(Analyzer->WithMetadataValue('Filename', 'ModuleAccess'))' == ''"

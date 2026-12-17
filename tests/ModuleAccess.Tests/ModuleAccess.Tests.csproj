@@ -1,23 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <OutputType>Exe</OutputType>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-    <IsTestProject>true</IsTestProject>
-    <IsPackable>false</IsPackable>
-  </PropertyGroup>
   <ItemGroup>
     <Compile Remove="BuildProbe/**/*.cs" />
     <AssemblyMetadata Include="ModuleTestDirectory" Value="$(MSBuildProjectDirectory)" />
-    <PackageReference Include="xunit.v3" Version="3.2.2" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" PrivateAssets="all" />
     <Reference Include="Microsoft.CodeAnalysis" HintPath="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.dll" />
     <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll" />
     <ProjectReference Include="../../tools/ModuleAccess/ModuleAccess.csproj" />
-    <ProjectReference Include="../../Plugins/LinkEts2Nav/Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
-    <ProjectReference Include="../../Plugins/LinkEts2Nav/SpeechPlayback/LinkEts2Nav.SpeechPlayback.csproj" />
-    <None Include="../../Plugins/LinkEts2Nav/ApprovedCalls.txt" Link="ApprovedCalls.txt" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="../../src/Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
+    <ProjectReference Include="../../src/SpeechPlayback/LinkEts2Nav.SpeechPlayback.csproj" />
+    <None Include="../../src/ApprovedCalls.txt" Link="ApprovedCalls.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

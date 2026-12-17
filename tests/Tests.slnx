@@ -1,6 +1,7 @@
 <Solution>
   <Project Path="Diagnostics.Tests/Diagnostics.Tests.csproj" />
-  <Project Path="DevHost.IntegrationTests/DevHost.IntegrationTests.csproj" />
+  <Project Path="Main.Tests/Main.Tests.csproj" />
+  <Project Path="MapIO.Tests/MapIO.Tests.csproj" />
   <Project Path="ModuleAccess.Tests/ModuleAccess.Tests.csproj" />
   <Project Path="Shared.Tests/Shared.Tests.csproj" />
 </Solution>

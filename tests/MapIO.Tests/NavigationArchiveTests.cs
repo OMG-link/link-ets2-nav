@@ -1,7 +1,7 @@
 using TruckLib;
 using TruckLib.HashFs;
 
-namespace DevHost.IntegrationTests;
+namespace MapIO.Tests;
 
 [Trait("Group", "CrossModule")]
 [Trait("Interface", "MapArchiveReader")]

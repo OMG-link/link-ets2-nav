@@ -1,5 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../scripts/ProbeRunner/ProbeCrashHandling.cs" Link="ProbeCrashHandling.cs" />
+    <RuntimeHostConfigurationOption Include="LinkEts2Nav.NavigationOnly" Value="true" />
     <ProjectReference Include="../Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
     <ProjectReference Include="../GameDataManager/LinkEts2Nav.GameDataManager.csproj" />
     <ProjectReference Include="../GameInput/LinkEts2Nav.GameInput.csproj" />

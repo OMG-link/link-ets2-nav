@@ -53,6 +53,25 @@
       }
     },
     {
+      "label": "Nav: Build Native",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}/scripts/dev.ps1",
+        "-Action",
+        "BuildNative",
+        "-Configuration",
+        "Release"
+      ],
+      "problemMatcher": [
+        "$msCompile"
+      ]
+    },
+    {
       "label": "Nav: Run",
       "type": "process",
       "command": "powershell.exe",

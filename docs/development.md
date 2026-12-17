@@ -1,10 +1,10 @@
 # 开发指南
 
-[插件重构路线图](roadmap.md) · [模块边界](rules-manual/module-boundaries.md)
+[重构路线图](roadmap.md) · [模块边界](rules-manual/module-boundaries.md)
 
 ## 开发环境
 
-Windows x64、Git、.NET 10 SDK、Bun。推荐使用 VS Code 和 C# Dev Kit。
+Windows x64、Git、.NET 10 SDK。推荐使用 VS Code 和 C# Dev Kit。
 
 在仓库根目录执行以下命令。
 
@@ -13,14 +13,15 @@ git submodule update --init --recursive
 .\scripts\dev.ps1 -Action Check
 .\scripts\dev.ps1 -Action Restore
 .\scripts\dev.ps1 -Action Build
-.\scripts\dev.ps1 -Action Test
+.\scripts\dev.ps1 -Action Test -NoBuild
+.\scripts\dev.ps1 -Action Run -SelfTest
 ```
 
-使用 `.\scripts\dev.ps1 -Action Run` 启动开发宿主，或在 VS Code 中按 F5 调试。当前分支只运行宿主，导航插件待接入。
+用 `.\scripts\dev.ps1 -Action Run` 启动，或在 VS Code 中按 F5 调试。按 Ctrl+C 退出。诊断文件保存在 `%LOCALAPPDATA%\LinkEts2Nav\Diagnostics`。`-SelfTest` 只在临时目录中启动、写一条诊断并退出。
 
-## 插件工程
+## 工程结构
 
-十个模块各自编译。[主逻辑](../Plugins/LinkEts2Nav/Main/LinkEts2Nav.csproj)生成 `LinkEts2Nav.dll`。新增入口类暂为 `internal`，按实际需求审批对外接口。
+`src/` 下的十个模块各自编译。[主逻辑](../src/Main/LinkEts2Nav.csproj)生成 `LinkEts2Nav.exe`。共用源码放在 `src/Shared/`，由使用它的工程显式引入。导航资源放在 `assets/navigation/`。
 
 工程只引用[引用图](project-references.md)中直接使用的模块。例如规划模块引用了导航路线与定位，仍然无法通过它引用游戏输入与会话。
 
@@ -28,9 +29,9 @@ git submodule update --init --recursive
 
 ### 调用方限制范例
 
-[语音触发](../Plugins/LinkEts2Nav/SpeechTrigger/SpeechTrigger.cs)可以调用 `SpeechPlayback.Prepare`。两个规划模块可以用模板创建语音实例，直接请求预备会报编译错误 `NAV001`。语音功能尚未实现。
+[语音触发](../src/SpeechTrigger/SpeechTrigger.cs)可以调用 `SpeechPlayback.Prepare`。两个规划模块可以用模板创建语音实例，直接请求预备会报编译错误 `NAV001`。语音功能尚未实现。
 
-`Plugins/LinkEts2Nav/` 下的工程自动加载[编译检查](../tools/ModuleAccess/ModuleCallAnalyzer.cs)。`NAV001` 会列出调用工程、目标工程、方法签名和返回类型。经人工审批后，将对应条目写入[调用清单](../Plugins/LinkEts2Nav/ApprovedCalls.txt)。
+`src/` 下的工程自动加载[编译检查](../tools/ModuleAccess/ModuleCallAnalyzer.cs)。`NAV001` 会列出调用工程、目标工程、方法签名和返回类型。经人工审批后，将对应条目写入[调用清单](../src/ApprovedCalls.txt)。
 
 `NAV001` 检查 `LinkEts2Nav` 和 `LinkEts2Nav.*` 各程序集间的静态可解析方法调用、方法引用和构造函数调用。
 
@@ -46,14 +47,19 @@ var template = Create<SpeechTemplate>();
 `new T()` 里的 `T` 是类型参数，`NAV001` 看不到具体调用了哪个构造函数。因此 `NAV002` 在类声明处检查，禁止对外可见的类提供公开无参构造函数，包括编译器自动生成的构造函数。
 
 - 仅在模块内部使用的类可声明为 `internal`。
-- 其他模块需要无参创建对象时，将构造函数设为 `private` 或 `internal`，提供经审批的工厂方法，如两个规划模块使用的 [`SpeechTemplate.Create()`](../Plugins/LinkEts2Nav/SpeechPlayback/SpeechPlayback.cs)。
+- 其他模块需要无参创建对象时，将构造函数设为 `private` 或 `internal`，提供经审批的工厂方法，如两个规划模块使用的 [`SpeechTemplate.Create()`](../src/SpeechPlayback/SpeechPlayback.cs)。
 - 带参构造函数仍可按调用方审批。
 
-## 开发宿主
+### 外部依赖（NAV003）
 
-`Directory.Build.targets` 和 `dev-host/` 负责本地适配。覆盖源码生成在 `artifacts/host-overrides/`，子模块保留上游源码。
+只有游戏输入与会话可以用 `MemoryMappedFile.OpenExisting` 或 `CreateOrOpen` 打开命名共享内存。TruckLib、SoundFlow、ASP.NET Core 分别限 GDM、语音播放、UI 直接使用。各模块均禁止引用 ETS2LA 宿主程序集。
 
-宿主只识别 `Plugins/LinkEts2Nav.dll`，关闭远程插件安装和车辆控制。宿主测试覆盖插件发现、页面渲染、控制限制和地图读取。
+## 维护依赖
+
+四个 Fork 的版本由 Git 子模块锁定。切换分支后执行 `git submodule update --init --recursive`。修改依赖时先在 Fork 中提交并推送，再更新主仓库的子模块指针。
+
+- **地图解析。** [工程引用配置](../dependencies/Directory.Build.targets)将 TruckLib 接到同目录的 TruckLib.HashFs 和 TruckLib.Sii。主程序用 `LinkEts2Nav.NavigationOnly` 开启按需建立节点空间索引和精简归档条目。运行 `dotnet test tests/MapIO.Tests` 验证两种模式。
+- **游戏侧 DLL。** 安装 Visual Studio 的 C++ 桌面开发工具和 CMake。运行 `.\scripts\dev.ps1 -Action BuildNative -Configuration Release` 单独生成 `artifacts/native/Release/ets2la_plugin.dll`。此操作只编译，安装到游戏前需核对游戏版本。
 
 ## 回放与验收
 

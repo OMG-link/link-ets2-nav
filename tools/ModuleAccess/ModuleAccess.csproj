@@ -8,5 +8,6 @@
   <ItemGroup>
     <!-- The repo builds with the .NET 10 SDK. Match the compiler loading this analyzer. -->
     <Reference Include="Microsoft.CodeAnalysis" HintPath="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.dll" Private="false" />
+    <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll" Private="false" />
   </ItemGroup>
 </Project>

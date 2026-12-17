@@ -21,7 +21,7 @@
 
 模板独立于业务模块。发布模块持有实例，独占追加权限，按[模块边界](../rules-manual/module-boundaries.md#通用约定)通过获批接口向订阅方提供订阅和查询能力。事件类别、订阅权限和实例的生命周期由发布模块决定。
 
-[游戏输入与会话](../tasks/game-input/v1.0.0.md#事件列表与订阅回执)采用本模板。[诊断与录制的 `DiagnosticRecorder.Subscribe`](../tasks/diagnostics/v1.0.0.md#诊断回调约定)继续沿用现有同步回调。
+用法见[游戏输入与会话示例](../../src/GameInput/EventBufferExample.cs)。[诊断与录制的 `DiagnosticRecorder.Subscribe`](../tasks/diagnostics/v1.0.0.md#诊断回调约定)继续沿用现有同步回调。
 
 ## 自动验收
 

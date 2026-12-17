@@ -7,6 +7,7 @@ internal static class Planner
         var speech = SpeechTemplate.Create().CreateInstance();
 #if CHECK_DENIED_CALL
         playback.Prepare(speech);
+        using var mapping = System.IO.MemoryMappedFiles.MemoryMappedFile.OpenExisting("TestOnly");
 #endif
     }
 }

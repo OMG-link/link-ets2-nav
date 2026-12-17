@@ -10,15 +10,15 @@
     <WarningsAsErrors>$(WarningsAsErrors);CS8032;CS9057;AD0001</WarningsAsErrors>
   </PropertyGroup>
 
-  <!-- Apply to every plugin module, including future callers. -->
+  <!-- Apply to every application module, including future callers. -->
   <ItemGroup>
-    <ProjectReference Include="$(MSBuildThisFileDirectory)../../tools/ModuleAccess/ModuleAccess.csproj"
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../tools/ModuleAccess/ModuleAccess.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
     <AdditionalFiles Include="$(MSBuildThisFileDirectory)ApprovedCalls.txt" />
   </ItemGroup>
   <Target Name="RequireModuleAccessChecks" BeforeTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'">
     <Error Condition="'$(RunAnalyzers)' == 'false' Or '$(RunAnalyzersDuringBuild)' == 'false'
                       Or ('$(IsImplicitlyTriggeredBuild)' == 'true' And '$(OptimizeImplicitlyTriggeredBuild)' != 'false')"
-           Text="Plugin modules require compile-time caller checks." />
+           Text="Application modules require compile-time caller checks." />
   </Target>
 </Project>

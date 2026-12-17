@@ -6,7 +6,7 @@
   },
   "search.exclude": {
     ".tmp/**": true,
-    "ETS2LA/**": true,
-    "examples/**": true
+    "dependencies/**": true,
+    "artifacts/**": true
   }
 }

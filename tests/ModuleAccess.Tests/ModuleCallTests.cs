@@ -13,6 +13,52 @@ namespace ModuleAccess.Tests;
 
 public sealed class ModuleCallTests
 {
+    [Theory]
+    [InlineData("TruckLib", "GameDataManager")]
+    [InlineData("TruckLib.HashFs", "GameDataManager")]
+    [InlineData("SoundFlow.Codecs.FFMpeg", "SpeechPlayback")]
+    [InlineData("Microsoft.AspNetCore.Hosting", "Ui")]
+    [InlineData("ETS2LA.Game", null)]
+    public async Task ExternalAssembliesAreConfinedToTheirOwner(string assembly, string? owner)
+    {
+        var dependency = CSharpCompilation.Create(assembly,
+            [CSharpSyntaxTree.ParseText("public class Dependency { }", cancellationToken: TestContext.Current.CancellationToken)],
+            Runtime, Library)
+            .ToMetadataReference();
+        var consumer = CSharpCompilation.Create("LinkEts2Nav.NavigationRoute",
+            references: [.. Runtime, dependency], options: Library);
+        if (owner is not null)
+        {
+            Assert.Empty(await Analyze(consumer));
+            consumer = consumer.AddSyntaxTrees(CSharpSyntaxTree.ParseText(
+                "class Client : Dependency { }",
+                cancellationToken: TestContext.Current.CancellationToken));
+        }
+        var denied = Assert.Single(await Analyze(consumer));
+        Assert.Equal("NAV003", denied.Id);
+        Assert.Contains(assembly, denied.GetMessage());
+        if (owner is not null)
+            Assert.Empty(await Analyze(consumer.WithAssemblyName("LinkEts2Nav." + owner)));
+    }
+
+    [Fact]
+    public async Task OnlyGameInputOpensNamedSharedMemory()
+    {
+        var api = MetadataReference.CreateFromFile(typeof(System.IO.MemoryMappedFiles.MemoryMappedFile).Assembly.Location);
+        var caller = CSharpCompilation.Create("LinkEts2Nav.GameInput",
+            [CSharpSyntaxTree.ParseText("""
+                using System.IO.MemoryMappedFiles;
+                class Consumer
+                {
+                    MemoryMappedFile Open(string name) => MemoryMappedFile.OpenExisting(name);
+                }
+                """, cancellationToken: TestContext.Current.CancellationToken)],
+            [.. Runtime, api], Library);
+        Assert.Empty(await Analyze(caller));
+        var denied = Assert.Single(await Analyze(caller.WithAssemblyName("LinkEts2Nav.NavigationRoute")));
+        Assert.Equal("NAV003", denied.Id);
+    }
+
     [Fact]
     public async Task TriggerCanPrepareSpeech() =>
         Assert.Empty(await Compile("SpeechTrigger", "playback.Prepare(speech);"));

@@ -21,7 +21,7 @@ internal static class ModuleGraph
         new("TrafficWarnings", "Warnings.TrafficWarningPlanner",
             "Diagnostics", "GameDataManager", "NavigationRoute", "SpeechPlayback", "SpeechTrigger"),
         new("Ui", "Ui.PluginUi", "Diagnostics", "SpeechPlayback"),
-        new("Main", "PluginMain", "Diagnostics", "GameDataManager", "GameInput", "NavigationActions",
+        new("Main", "Program", "Diagnostics", "GameDataManager", "GameInput", "NavigationActions",
             "NavigationRoute", "SpeechPlayback", "SpeechTrigger", "TrafficWarnings", "Ui")
     ];
 
@@ -31,12 +31,12 @@ internal static class ModuleGraph
 
     public static void Verify(string root, DirectoryInfo artifacts)
     {
-        const string plugin = "Plugins/LinkEts2Nav/";
-        var projects = Modules.Select(m => $"{plugin}{m.Name}/{AssemblyName(m.Name)}.csproj").Order().ToArray();
+        const string sourceRoot = "src/";
+        var projects = Modules.Select(m => $"{sourceRoot}{m.Name}/{AssemblyName(m.Name)}.csproj").Order().ToArray();
         var solution = XDocument.Load(Path.Combine(root, "LinkEts2Nav.slnx"));
         var listed = solution.Descendants("Project").Select(p => p.Attribute("Path")!.Value.Replace('\\', '/'));
-        Assert.Equal(projects, listed.Where(p => p.StartsWith(plugin, StringComparison.Ordinal)).Order());
-        var files = Directory.EnumerateFiles(Path.Combine(root, plugin), "*.csproj", SearchOption.AllDirectories);
+        Assert.Equal(projects, listed.Where(p => p.StartsWith(sourceRoot, StringComparison.Ordinal)).Order());
+        var files = Directory.EnumerateFiles(Path.Combine(root, sourceRoot), "*.csproj", SearchOption.AllDirectories);
         Assert.Equal(projects, files.Select(p => Path.GetRelativePath(root, p).Replace('\\', '/')).Order());
 
         var binaries = new Dictionary<string, MetadataReference>();
@@ -44,7 +44,7 @@ internal static class ModuleGraph
         {
             var name = AssemblyName(module.Name);
             var report = File.ReadAllLines(Path.Combine(artifacts.FullName, name + ".references"));
-            Assert.Equal(Path.GetFullPath($"{plugin}{module.Name}/{name}.csproj", root), report[0]);
+            Assert.Equal(Path.GetFullPath($"{sourceRoot}{module.Name}/{name}.csproj", root), report[0]);
             var expected = module.References.Select(AssemblyName)
                 .SelectMany(r => new[] { $"project {r}", $"assembly {r}" })
                 .Append("project ModuleAccess").ToHashSet();

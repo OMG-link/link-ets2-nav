@@ -2,7 +2,7 @@ using System.Reflection;
 using TruckLib.ScsMap;
 using TruckLib.ScsMap.Collections;
 
-namespace DevHost.IntegrationTests;
+namespace MapIO.Tests;
 
 [CollectionDefinition(nameof(NativeNodeSpatialIndexTests), DisableParallelization = true)]
 public sealed class NodeIndexModeCollection { }

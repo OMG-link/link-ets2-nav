@@ -1,48 +1,29 @@
 <Solution>
-  <Folder Name="/ETS2LA/">
-    <Project Path="ETS2LA/ETS2LA.Audio/ETS2LA.Audio.csproj" />
-    <Project Path="ETS2LA/ETS2LA.Backend/ETS2LA.Backend.csproj" />
-    <Project Path="ETS2LA/ETS2LA.Controls/ETS2LA.Controls.csproj" />
-    <Project Path="ETS2LA/ETS2LA.Game/ETS2LA.Game.csproj" />
-    <Project Path="ETS2LA/ETS2LA.Logging/ETS2LA.Logging.csproj" />
-    <Project Path="ETS2LA/ETS2LA.ML/ETS2LA.ML.csproj" />
-    <Project Path="ETS2LA/ETS2LA.Networking/ETS2LA.Networking.csproj" />
-    <Project Path="ETS2LA/ETS2LA.Notifications/ETS2LA.Notifications.csproj" />
-    <Project Path="ETS2LA/ETS2LA.Overlay/ETS2LA.Overlay.csproj" />
-    <Project Path="ETS2LA/ETS2LA.Settings/ETS2LA.Settings.csproj" />
-    <Project Path="ETS2LA/ETS2LA.Shared/ETS2LA.Shared.csproj" />
-    <Project Path="ETS2LA/ETS2LA.State/ETS2LA.State.csproj" />
-    <Project Path="ETS2LA/ETS2LA.Telemetry/ETS2LA.Telemetry.csproj" />
-    <Project Path="ETS2LA/ETS2LA.Translations/ETS2LA.Translations.csproj" />
-    <Project Path="ETS2LA/ETS2LA.UI/ETS2LA.UI.csproj" />
-    <Project Path="ETS2LA/ETS2LA/ETS2LA.csproj" />
+  <Folder Name="/src/">
+    <Project Path="src/Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
+    <Project Path="src/GameDataManager/LinkEts2Nav.GameDataManager.csproj" />
+    <Project Path="src/GameInput/LinkEts2Nav.GameInput.csproj" />
+    <Project Path="src/Main/LinkEts2Nav.csproj" />
+    <Project Path="src/NavigationActions/LinkEts2Nav.NavigationActions.csproj" />
+    <Project Path="src/NavigationRoute/LinkEts2Nav.NavigationRoute.csproj" />
+    <Project Path="src/SpeechPlayback/LinkEts2Nav.SpeechPlayback.csproj" />
+    <Project Path="src/SpeechTrigger/LinkEts2Nav.SpeechTrigger.csproj" />
+    <Project Path="src/TrafficWarnings/LinkEts2Nav.TrafficWarnings.csproj" />
+    <Project Path="src/Ui/LinkEts2Nav.Ui.csproj" />
   </Folder>
-  <Folder Name="/ETS2LA/TruckLib/">
-    <Project Path="ETS2LA/TruckLib/TruckLib/TruckLib.csproj" />
+  <Folder Name="/dependencies/">
+    <Project Path="dependencies/TruckLib/TruckLib/TruckLib.csproj" />
+    <Project Path="dependencies/TruckLib.HashFs/TruckLib.HashFs/TruckLib.HashFs.csproj" />
+    <Project Path="dependencies/TruckLib.Sii/TruckLib.Sii/TruckLib.Sii.csproj" />
   </Folder>
-  <Folder Name="/DevHost/">
-    <Project Path="dev-host/TruckLib.Sii/TruckLib.Sii/TruckLib.Sii.csproj" />
-    <Project Path="dev-host/TruckLib.HashFs/TruckLib.HashFs/TruckLib.HashFs.csproj" />
-  </Folder>
-  <Folder Name="/Plugins/LinkEts2Nav/">
-    <Project Path="Plugins/LinkEts2Nav/Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
-    <Project Path="Plugins/LinkEts2Nav/GameDataManager/LinkEts2Nav.GameDataManager.csproj" />
-    <Project Path="Plugins/LinkEts2Nav/GameInput/LinkEts2Nav.GameInput.csproj" />
-    <Project Path="Plugins/LinkEts2Nav/Main/LinkEts2Nav.csproj" />
-    <Project Path="Plugins/LinkEts2Nav/NavigationActions/LinkEts2Nav.NavigationActions.csproj" />
-    <Project Path="Plugins/LinkEts2Nav/NavigationRoute/LinkEts2Nav.NavigationRoute.csproj" />
-    <Project Path="Plugins/LinkEts2Nav/SpeechPlayback/LinkEts2Nav.SpeechPlayback.csproj" />
-    <Project Path="Plugins/LinkEts2Nav/SpeechTrigger/LinkEts2Nav.SpeechTrigger.csproj" />
-    <Project Path="Plugins/LinkEts2Nav/TrafficWarnings/LinkEts2Nav.TrafficWarnings.csproj" />
-    <Project Path="Plugins/LinkEts2Nav/Ui/LinkEts2Nav.Ui.csproj" />
-  </Folder>
-  <Folder Name="/Tests/">
-    <Project Path="tests/DevHost.IntegrationTests/DevHost.IntegrationTests.csproj" />
+  <Folder Name="/tests/">
     <Project Path="tests/Diagnostics.Tests/Diagnostics.Tests.csproj" />
+    <Project Path="tests/Main.Tests/Main.Tests.csproj" />
+    <Project Path="tests/MapIO.Tests/MapIO.Tests.csproj" />
     <Project Path="tests/ModuleAccess.Tests/ModuleAccess.Tests.csproj" />
     <Project Path="tests/Shared.Tests/Shared.Tests.csproj" />
   </Folder>
-  <Folder Name="/Tools/">
+  <Folder Name="/tools/">
     <Project Path="tools/ModuleAccess/ModuleAccess.csproj" />
     <Project Path="scripts/ProbeRunner/ProbeRunner.csproj" />
   </Folder>

@@ -2,7 +2,7 @@
 
 按[模块边界](rules-manual/module-boundaries.md)重建独立导航程序。新版主线为 `main`。旧版固定对照版本为 `pre-rewrite`，本机工作树为 `.tmp/legacy`。
 
-**当前进度**　[独立程序](development.md#开发环境)已接入诊断与录制和主逻辑骨架。[工程引用](project-references.md)和模块访问权限已有自动化检查。下一步用两个测试进程验证[游戏侧通信](tasks/game-communication/v1.0.0.md)，再接入遥测、SDK 路线快照和信号灯数据。
+**当前进度**　[独立程序](development.md#开发环境)已接入诊断与录制和主逻辑骨架。[工程引用](project-references.md)和模块访问权限已有自动化检查。[游戏侧通信](tasks/game-communication/v1.0.0.md)已通过双进程联调。下一步接入[游戏状态和事件](tasks/game-communication/v1.1.0.md)，验证首包全量、后续更新和断线重连。
 
 ## 建议开发顺序
 

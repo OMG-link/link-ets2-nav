@@ -56,12 +56,12 @@ var template = Create<SpeechTemplate>();
 
 ## 维护依赖
 
-四个 Fork 的版本由 Git 子模块锁定。切换分支后执行 `git submodule update --init --recursive`。修改依赖时先在 Fork 中提交并推送，再更新主仓库的子模块指针。
+The repository pins the four forks as Git submodules. Run `git submodule update --init --recursive` after switching branches. A development branch pins its matching local submodule development commit. When merging, first merge the dependency branch into the fork's `link-ets2-nav` branch, then merge the superproject changes with a pin to the fork's mainline commit. Publish only the fork's mainline branch.
 
 - **地图解析。** [工程引用配置](../dependencies/Directory.Build.targets)将 TruckLib 接到同目录的 TruckLib.HashFs 和 TruckLib.Sii。主程序用 `LinkEts2Nav.NavigationOnly` 开启按需建立节点空间索引和精简归档条目。运行 `dotnet test tests/MapIO.Tests` 验证两种模式。
-- **游戏侧 DLL。** 安装 Visual Studio 的 C++ 桌面开发工具和 CMake。运行 `.\scripts\dev.ps1 -Action BuildNative -Configuration Release` 单独生成 `artifacts/native/Release/ets2la_plugin.dll`。此操作只编译，安装到游戏前需核对游戏版本。
+- **游戏侧 DLL。** 安装 Visual Studio 的 C++ 桌面开发工具和 CMake。运行 `.\scripts\dev.ps1 -Action BuildNative -Configuration Release` 单独生成 `artifacts/native/Release/LinkEts2Nav.Game.dll`。此操作只编译，安装到游戏前需核对游戏版本。
 
-Run `.\scripts\dev.ps1 -Action TestGameCommunication` to build the two game pipe probes and run the Windows integration test without launching the game.
+The native build checks the x64 DLL and its two SCS telemetry exports. Run `.\scripts\dev.ps1 -Action TestGameCommunication` to build the Windows probes and test framing and game state communication without launching the game.
 
 ## 回放与验收
 

@@ -1,5 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$Sender,
+    [Parameter(Mandatory)][string]$StateSender,
     [Parameter(Mandatory)][string]$Receiver
 )
 
@@ -200,7 +201,9 @@ try {
         Wait-Exit $writer
     }
 
-    Write-Host 'Game pipe integration passed (startup order, framing, backpressure, partial-read reconnect, restart, protocol errors, and cancellation).'
+    . "$PSScriptRoot/Test-GameState.ps1"
+    Test-GameStateCommunication
+    Write-Host 'Game pipe and game state integration passed.'
 }
 finally {
     foreach ($process in $processes) {

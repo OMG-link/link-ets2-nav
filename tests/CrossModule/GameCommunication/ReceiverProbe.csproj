@@ -7,5 +7,7 @@
     <PackageReference Remove="xunit.v3; xunit.runner.visualstudio; Microsoft.NET.Test.Sdk" />
     <Using Remove="Xunit" />
     <Compile Include="../../../src/GameInput/GamePipeReceiver.cs" Link="GamePipeReceiver.cs" />
+    <Compile Include="../../../src/GameInput/GameStateDecoder.cs" Link="GameStateDecoder.cs" />
+    <Compile Include="../../../src/GameInput/GameStateReceiver.cs" Link="GameStateReceiver.cs" />
   </ItemGroup>
 </Project>

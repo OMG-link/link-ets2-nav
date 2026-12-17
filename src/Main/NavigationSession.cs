@@ -49,13 +49,9 @@ internal sealed class NavigationSession
 
     internal void RequestRestart() => wake.Set();
 
-    // Pass this method as Action<Exception> to workers. Never join or run cleanup on their threads.
+    // Workers handle expected cancellation before reporting. Keep the first reported exception intact.
     internal void ReportException(Exception error)
     {
-        if (error is OperationCanceledException canceled &&
-            canceled.CancellationToken == Stopping && Stopping.IsCancellationRequested)
-            return;
-
         Interlocked.CompareExchange(ref failure, ExceptionDispatchInfo.Capture(error), null);
         wake.Set();
     }
@@ -90,6 +86,11 @@ internal sealed class NavigationSession
                 var remaining = next - Environment.TickCount64;
                 if (remaining > 0) wake.Wait((int)remaining);
             }
+        }
+        catch (OperationCanceledException error) when (
+            Stopping.IsCancellationRequested && error.CancellationToken == Stopping)
+        {
+            // This frame observed the session's stop request while it was still running.
         }
         catch (Exception error)
         {

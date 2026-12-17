@@ -166,14 +166,58 @@ public sealed class NavigationSessionTests
             Assert.False(session.Stopping.IsCancellationRequested);
             session.OnStop(() =>
             {
+                Assert.True(session.Stopping.IsCancellationRequested);
                 stopped.Add(current);
                 if (current == 2) exit.Cancel();
+            });
+            session.StartMainLoop(() =>
+            {
+                session.RequestRestart();
+                if (!session.Stopping.WaitHandle.WaitOne(Timeout)) throw new TimeoutException();
                 session.Stopping.ThrowIfCancellationRequested();
             });
-            session.StartMainLoop(session.RequestRestart);
         });
 
         Assert.Equal([1, 2], stopped);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExplicitlyReportedFailureIsNeverReclassifiedAsNormalCancellation(bool wrapped)
+    {
+        using var exit = new CancellationTokenSource(Timeout);
+        Exception? reported = null;
+        var actual = Record.Exception(() => NavigationSession.Run(exit.Token, session =>
+        {
+            session.OnStop(() =>
+            {
+                var canceled = new OperationCanceledException(session.Stopping);
+                reported = wrapped ? new AggregateException(canceled, new IOException()) : canceled;
+                session.ReportException(reported);
+            });
+            exit.Cancel();
+        }));
+
+        Assert.NotNull(reported);
+        Assert.Same(reported, actual);
+    }
+
+    [Fact]
+    public void FrameCancellationFromAnotherSourceIsStillAnErrorDuringStop()
+    {
+        using var exit = new CancellationTokenSource(Timeout);
+        var unrelated = new CancellationToken(canceled: true);
+        var error = Assert.Throws<OperationCanceledException>(() => NavigationSession.Run(exit.Token, session =>
+        {
+            session.StartMainLoop(() =>
+            {
+                exit.Cancel();
+                if (!session.Stopping.WaitHandle.WaitOne(Timeout)) throw new TimeoutException();
+                unrelated.ThrowIfCancellationRequested();
+            });
+        }));
+        Assert.Equal(unrelated, error.CancellationToken);
     }
 
     [Fact]

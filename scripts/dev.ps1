@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Check', 'Restore', 'Build', 'Run', 'Test', 'BuildNative')]
+    [ValidateSet('Check', 'Restore', 'Build', 'Run', 'Test', 'BuildNative', 'TestGameCommunication')]
     [string]$Action = 'Check',
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Debug',
@@ -26,7 +26,7 @@ function Assert-NavDependency([string]$Path) {
     }
 }
 
-function Build-NavGamePlugin {
+function Build-NavGamePlugin([string]$Target = 'ets2la_plugin') {
     $source = 'dependencies/ets2la-plugin'
     $output = 'artifacts/native'
     Assert-NavDependency "$source/CMakeLists.txt"
@@ -41,9 +41,11 @@ function Build-NavGamePlugin {
 
     & $cmake -S $source -B $output -A x64
     if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed.' }
-    & $cmake --build $output --config $Configuration --target ets2la_plugin --parallel 4
-    if ($LASTEXITCODE -ne 0) { throw 'Game plugin build failed.' }
-    Write-Host (Resolve-Path -LiteralPath "$output/$Configuration/ets2la_plugin.dll").Path
+    & $cmake --build $output --config $Configuration --target $Target --parallel 4
+    if ($LASTEXITCODE -ne 0) { throw "Native build of $Target failed." }
+    if ($Target -eq 'ets2la_plugin') {
+        Write-Host (Resolve-Path -LiteralPath "$output/$Configuration/ets2la_plugin.dll").Path
+    }
 }
 
 Push-Location (Split-Path -Parent $PSScriptRoot)
@@ -54,6 +56,15 @@ try {
     }
 
     if ((& dotnet --version) -notmatch '^10\.') { throw 'Install the .NET 10 SDK.' }
+    if ($Action -eq 'TestGameCommunication') {
+        Build-NavGamePlugin -Target game_pipe_sender_test
+        $probe = 'tests/CrossModule/GameCommunication'
+        Invoke-NavDotNet @('build', "$probe/ReceiverProbe.csproj", '-c', $Configuration)
+        & "$probe/Test-GameCommunication.ps1" `
+            -Sender (Resolve-Path "artifacts/native/$Configuration/game_pipe_sender_test.exe").Path `
+            -Receiver (Resolve-Path "$probe/bin/$Configuration/net10.0-windows/ReceiverProbe.exe").Path
+        return
+    }
     if ($Action -ne 'Run') {
         if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw 'Install Git.' }
         foreach ($name in 'TruckLib', 'TruckLib.Sii', 'TruckLib.HashFs') {

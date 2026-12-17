@@ -26,7 +26,7 @@ function Assert-NavDependency([string]$Path) {
     }
 }
 
-function Build-NavGamePlugin([string]$Target = 'ets2la_plugin') {
+function Build-NavGamePlugin([string]$Target = 'navigation_game') {
     $source = 'dependencies/ets2la-plugin'
     $output = 'artifacts/native'
     Assert-NavDependency "$source/CMakeLists.txt"
@@ -43,8 +43,21 @@ function Build-NavGamePlugin([string]$Target = 'ets2la_plugin') {
     if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed.' }
     & $cmake --build $output --config $Configuration --target $Target --parallel 4
     if ($LASTEXITCODE -ne 0) { throw "Native build of $Target failed." }
-    if ($Target -eq 'ets2la_plugin') {
-        Write-Host (Resolve-Path -LiteralPath "$output/$Configuration/ets2la_plugin.dll").Path
+    if ($Target -eq 'navigation_game') {
+        $dll = (Resolve-Path -LiteralPath "$output/$Configuration/LinkEts2Nav.Game.dll").Path
+        $dumpbin = (& $installer -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+            -find 'VC/Tools/MSVC/**/bin/Hostx64/x64/dumpbin.exe' | Select-Object -First 1)
+        if (-not $dumpbin) { throw 'Could not locate the Visual C++ dumpbin tool.' }
+        $headers = & $dumpbin /headers /exports $dll
+        if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the game DLL.' }
+        $exports = @($headers | ForEach-Object {
+            if ($_ -match '^\s+\d+\s+[\dA-F]+\s+[\dA-F]+\s+(\w+)(?:\s+=.*)?\s*$') { $Matches[1] }
+        })
+        if (-not ($headers -match '^\s+8664 machine') -or -not ($headers -match '^\s+2 number of functions\s*$') -or
+            ($exports -join ' ') -cne 'scs_telemetry_init scs_telemetry_shutdown') {
+            throw 'The game DLL must be x64 and export exactly the two SCS telemetry entry points.'
+        }
+        Write-Host $dll
     }
 }
 
@@ -57,11 +70,12 @@ try {
 
     if ((& dotnet --version) -notmatch '^10\.') { throw 'Install the .NET 10 SDK.' }
     if ($Action -eq 'TestGameCommunication') {
-        Build-NavGamePlugin -Target game_pipe_sender_test
+        Build-NavGamePlugin -Target game_communication_tests
         $probe = 'tests/CrossModule/GameCommunication'
         Invoke-NavDotNet @('build', "$probe/ReceiverProbe.csproj", '-c', $Configuration)
         & "$probe/Test-GameCommunication.ps1" `
             -Sender (Resolve-Path "artifacts/native/$Configuration/game_pipe_sender_test.exe").Path `
+            -StateSender (Resolve-Path "artifacts/native/$Configuration/navigation_game_sender_test.exe").Path `
             -Receiver (Resolve-Path "$probe/bin/$Configuration/net10.0-windows/ReceiverProbe.exe").Path
         return
     }

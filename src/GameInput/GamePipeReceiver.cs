@@ -6,6 +6,8 @@ using Microsoft.Win32.SafeHandles;
 
 namespace LinkEts2Nav.Input;
 
+internal readonly record struct GamePipeMessage(byte Type, ReadOnlyMemory<byte> Payload);
+
 [SupportedOSPlatform("windows")]
 internal sealed partial class GamePipeReceiver(string pipeName = "LinkEts2Nav.Game")
 {
@@ -14,7 +16,7 @@ internal sealed partial class GamePipeReceiver(string pipeName = "LinkEts2Nav.Ga
     private const int ReadChunkSize = 16 * 1024;
 
     internal async Task RunAsync(
-        Action connected, Action<ReadOnlyMemory<byte>> receive, CancellationToken stopping,
+        Action connected, Action disconnected, Action<GamePipeMessage> receive, CancellationToken stopping,
         Action<Exception> reportException)
     {
         try
@@ -37,8 +39,16 @@ internal sealed partial class GamePipeReceiver(string pipeName = "LinkEts2Nav.Ga
                     continue;
                 }
                 stopping.ThrowIfCancellationRequested();
-                connected();
-                await ReadConnectionAsync(pipe, message, receive, stopping).ConfigureAwait(false);
+                try
+                {
+                    connected();
+                    await ReadConnectionAsync(pipe, message, receive, stopping).ConfigureAwait(false);
+                }
+                finally
+                {
+                    pipe.Dispose();
+                    disconnected();
+                }
             }
         }
         catch (OperationCanceledException error) when (
@@ -53,7 +63,7 @@ internal sealed partial class GamePipeReceiver(string pipeName = "LinkEts2Nav.Ga
     }
 
     private async Task ReadConnectionAsync(
-        NamedPipeClientStream pipe, byte[] message, Action<ReadOnlyMemory<byte>> receive, CancellationToken stopping)
+        NamedPipeClientStream pipe, byte[] message, Action<GamePipeMessage> receive, CancellationToken stopping)
     {
         var length = 0;
         while (true)
@@ -86,10 +96,10 @@ internal sealed partial class GamePipeReceiver(string pipeName = "LinkEts2Nav.Ga
                 throw new InvalidDataException("The game pipe message header is incomplete.");
             if (message[0] != 1)
                 throw new InvalidDataException($"Unsupported game pipe protocol version: {message[0]}.");
-            if (message[1] != 0)
+            if (message[1] is not (0x00 or 0x10 or 0x11 or 0x20))
                 throw new InvalidDataException($"Unsupported game pipe message type: {message[1]}.");
 
-            receive(message.AsSpan(HeaderSize, length - HeaderSize).ToArray());
+            receive(new(message[1], message.AsSpan(HeaderSize, length - HeaderSize).ToArray()));
             length = 0;
         }
     }

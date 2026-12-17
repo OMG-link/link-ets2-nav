@@ -61,6 +61,8 @@ var template = Create<SpeechTemplate>();
 - **地图解析。** [工程引用配置](../dependencies/Directory.Build.targets)将 TruckLib 接到同目录的 TruckLib.HashFs 和 TruckLib.Sii。主程序用 `LinkEts2Nav.NavigationOnly` 开启按需建立节点空间索引和精简归档条目。运行 `dotnet test tests/MapIO.Tests` 验证两种模式。
 - **游戏侧 DLL。** 安装 Visual Studio 的 C++ 桌面开发工具和 CMake。运行 `.\scripts\dev.ps1 -Action BuildNative -Configuration Release` 单独生成 `artifacts/native/Release/ets2la_plugin.dll`。此操作只编译，安装到游戏前需核对游戏版本。
 
+Run `.\scripts\dev.ps1 -Action TestGameCommunication` to build the two game pipe probes and run the Windows integration test without launching the game.
+
 ## 回放与验收
 
 已有样本保存在 `tests/LinkEts2Nav.UnitTests/Fixtures/` 和 `tools/LinkEts2Nav.Probe/fixtures/`。旧版回放工具及配套测试在 `pre-rewrite` 标签对应的工作树中运行，使用方法见该版本的开发指南。

@@ -49,42 +49,44 @@ internal static class Program
 
     private static int Run(string directory, bool check)
     {
-        using var stop = new ManualResetEventSlim();
+        using var exit = new CancellationTokenSource();
         void RequestStop(object? sender, ConsoleCancelEventArgs args)
         {
             args.Cancel = true;
-            stop.Set();
+            exit.Cancel();
         }
 
         Console.CancelKeyPress += RequestStop;
         try
         {
-            var recorder = DiagnosticRecorder.Start(directory);
-            string? summary;
-            bool written;
-            try
+            var result = 0;
+            NavigationSession.Run(exit.Token, session =>
             {
-                var started = JsonSerializer.SerializeToElement(new { status = "started" });
-                written = recorder.RecordDiagnostic("Main", started);
-                if (written && !check)
+                var recorder = DiagnosticRecorder.Start(directory);
+                session.OnStop(() =>
                 {
-                    Console.WriteLine("诊断与录制已启动，导航功能尚未接入。按 Ctrl+C 退出。");
-                    stop.Wait();
+                    if (recorder.Stop() is not { } summary) return;
+                    Console.Error.WriteLine(summary);
+                    result = 1;
+                });
+
+                var started = JsonSerializer.SerializeToElement(new { status = "started" });
+                if (!recorder.RecordDiagnostic("Main", started))
+                {
+                    result = 1;
+                    exit.Cancel();
+                    return;
                 }
-            }
-            finally
-            {
-                summary = recorder.Stop();
-            }
 
-            if (!written || summary is not null)
-            {
-                Console.Error.WriteLine(summary ?? "启动诊断写入失败。");
-                return 1;
-            }
+                // Exercise one frame in the self-test. There is no game input to poll yet.
+                if (check)
+                    session.StartMainLoop(exit.Cancel);
+                else
+                    Console.WriteLine("诊断与录制已启动，导航功能尚未接入。按 Ctrl+C 退出。");
+            });
 
-            if (check) Console.WriteLine("启动及诊断写入自检通过。");
-            return 0;
+            if (check && result == 0) Console.WriteLine("启动及诊断写入自检通过。");
+            return result;
         }
         finally
         {

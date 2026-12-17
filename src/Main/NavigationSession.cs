@@ -1,0 +1,99 @@
+using System.Runtime.ExceptionServices;
+
+namespace LinkEts2Nav;
+
+internal sealed class NavigationSession
+{
+    private readonly ManualResetEventSlim wake;
+    private readonly Stack<Action> cleanup = new();
+    private ExceptionDispatchInfo? failure;
+
+    private NavigationSession(ManualResetEventSlim wake, CancellationToken stopping)
+    {
+        this.wake = wake;
+        Stopping = stopping;
+    }
+
+    internal CancellationToken Stopping { get; }
+
+    // The application exit request survives a restart. Everything else belongs to one session.
+    internal static void Run(CancellationToken exit, Action<NavigationSession> initialize)
+    {
+        while (!exit.IsCancellationRequested)
+        {
+            using var wake = new ManualResetEventSlim();
+            using var stopping = new CancellationTokenSource();
+            var session = new NavigationSession(wake, stopping.Token);
+            using var registration = exit.Register(wake.Set);
+            if (wake.IsSet) return;
+
+            try
+            {
+                initialize(session);
+                wake.Wait();
+            }
+            catch (Exception error)
+            {
+                session.ReportException(error);
+            }
+
+            // Keep accepting failures until even the last module has drained its callbacks.
+            session.Stop(stopping.Cancel);
+            while (session.cleanup.TryPop(out var stop))
+                session.Stop(stop);
+
+            session.failure?.Throw();
+            // Only a restart can wake us without a failure or an application exit request.
+        }
+    }
+
+    internal void RequestRestart() => wake.Set();
+
+    // Pass this method as Action<Exception> to workers. Never join or run cleanup on their threads.
+    internal void ReportException(Exception error)
+    {
+        if (error is OperationCanceledException canceled &&
+            canceled.CancellationToken == Stopping && Stopping.IsCancellationRequested)
+            return;
+
+        Interlocked.CompareExchange(ref failure, ExceptionDispatchInfo.Capture(error), null);
+        wake.Set();
+    }
+
+    // Register on the main thread as each module starts. Stop in reverse dependency order.
+    // Each stop action must wait for its workers and callbacks before releasing their resources.
+    internal void OnStop(Action stop) => cleanup.Push(stop);
+
+    private void Stop(Action stop)
+    {
+        try { stop(); }
+        catch (Exception error) { ReportException(error); }
+    }
+
+    internal void StartMainLoop(Action frame)
+    {
+        if (wake.IsSet) return;
+        var thread = new Thread(() => RunFrames(frame)) { Name = "Navigation" };
+        thread.Start();
+        OnStop(thread.Join);
+    }
+
+    private void RunFrames(Action frame)
+    {
+        const int intervalMs = 200;
+        try
+        {
+            while (!wake.IsSet)
+            {
+                var next = Environment.TickCount64 + intervalMs;
+                frame();
+                var remaining = next - Environment.TickCount64;
+                if (remaining > 0) wake.Wait((int)remaining);
+            }
+        }
+        catch (Exception error)
+        {
+            ReportException(error);
+        }
+    }
+}

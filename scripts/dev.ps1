@@ -7,13 +7,15 @@ param(
     [string]$TestFilter,
     [switch]$NoRestore,
     [switch]$NoBuild,
-    [switch]$SelfTest
+    [switch]$SelfTest,
+    [switch]$ManagedOnly
 )
 $ErrorActionPreference = 'Stop'
 if ($Action -ne 'Test' -and ($TestFilter -or $NoBuild -or $NoRestore)) {
     throw 'TestFilter, NoRestore and NoBuild only apply to Test.'
 }
 if ($SelfTest -and $Action -ne 'Run') { throw 'SelfTest only applies to Run.' }
+if ($ManagedOnly -and $Action -ne 'TestGameCommunication') { throw 'ManagedOnly only applies to TestGameCommunication.' }
 
 function Invoke-NavDotNet([string[]]$Arguments) {
     & dotnet @Arguments
@@ -70,13 +72,36 @@ try {
 
     if ((& dotnet --version) -notmatch '^10\.') { throw 'Install the .NET 10 SDK.' }
     if ($Action -eq 'TestGameCommunication') {
-        Build-NavGamePlugin -Target game_communication_tests
-        $probe = 'tests/CrossModule/GameCommunication'
-        Invoke-NavDotNet @('build', "$probe/ReceiverProbe.csproj", '-c', $Configuration)
-        & "$probe/Test-GameCommunication.ps1" `
-            -Sender (Resolve-Path "artifacts/native/$Configuration/game_pipe_sender_test.exe").Path `
-            -StateSender (Resolve-Path "artifacts/native/$Configuration/navigation_game_sender_test.exe").Path `
-            -Receiver (Resolve-Path "$probe/bin/$Configuration/net10.0-windows/ReceiverProbe.exe").Path
+        $inputTests = 'tests/GameInput'
+        if (-not $ManagedOnly) {
+            Build-NavGamePlugin -Target game_communication_tests
+            $probe = 'tests/CrossModule/GameCommunication'
+            Invoke-NavDotNet @('build', "$probe/ReceiverProbe.csproj", '-c', $Configuration)
+        }
+        Invoke-NavDotNet @('build', "$inputTests/GameInputAcceptance.csproj", '-c', $Configuration)
+        $inputProbe = (Resolve-Path "$inputTests/bin/$Configuration/net10.0-windows/GameInputAcceptance.exe").Path
+        if ($ManagedOnly) {
+            Write-Host 'Game communication integration: Skipped (ManagedOnly).'
+            & "$inputTests/Test-GameInput.ps1" -Probe $inputProbe -ManagedOnly
+            return
+        }
+
+        $sampleDirectory = (New-Item -ItemType Directory -Path "artifacts/game-input-samples-$([guid]::NewGuid().ToString('N'))").FullName
+        try {
+            & "$probe/Test-GameCommunication.ps1" `
+                -Sender (Resolve-Path "artifacts/native/$Configuration/game_pipe_sender_test.exe").Path `
+                -StateSender (Resolve-Path "artifacts/native/$Configuration/navigation_game_sender_test.exe").Path `
+                -Receiver (Resolve-Path "$probe/bin/$Configuration/net10.0-windows/ReceiverProbe.exe").Path `
+                -SampleDirectory $sampleDirectory
+            & "$inputTests/Test-GameInput.ps1" -Probe $inputProbe -SampleDirectory $sampleDirectory
+        }
+        finally {
+            foreach ($sample in 'v3-capacity-and-indices.bin', 'v3-events-and-availability.bin') {
+                [IO.File]::Delete((Join-Path $sampleDirectory $sample))
+            }
+            [IO.Directory]::Delete($sampleDirectory)
+        }
+        Write-Host 'Game communication and game input acceptance passed.'
         return
     }
     if ($Action -ne 'Run') {

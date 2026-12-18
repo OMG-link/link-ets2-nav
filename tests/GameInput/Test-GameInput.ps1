@@ -1,6 +1,10 @@
-param([Parameter(Mandatory)][string]$Probe, [string]$SampleDirectory)
+param([Parameter(Mandatory)][string]$Probe, [string]$SampleDirectory, [switch]$ManagedOnly)
 
 $ErrorActionPreference = 'Stop'
+if ($ManagedOnly -and $SampleDirectory) { throw 'Choose either ManagedOnly or SampleDirectory.' }
+if (-not $ManagedOnly -and -not $SampleDirectory) {
+    throw 'Native samples are required. Run scripts/dev.ps1 TestGameCommunication or explicitly specify ManagedOnly.'
+}
 $communicationTests = Join-Path $PSScriptRoot '../CrossModule/GameCommunication'
 . (Join-Path $communicationTests 'Test-GameState.ps1')
 . (Join-Path $communicationTests 'Test-GameProtocolV3.ps1')
@@ -8,8 +12,11 @@ $schema = Read-V3Schema
 Write-Host "Verified $($schema.Channels.Count) telemetry channels against the SDK."
 
 $info = [Diagnostics.ProcessStartInfo]::new((Resolve-Path -LiteralPath $Probe).Path)
-if ($SampleDirectory) {
-    $info.Arguments = '"' + (Resolve-Path -LiteralPath $SampleDirectory).Path + '"'
+if ($ManagedOnly) {
+    $info.Arguments = '--managed-only'
+} else {
+    $samples = Join-Path (Resolve-Path -LiteralPath $SampleDirectory).Path '.'
+    $info.Arguments = '--samples "' + $samples + '"'
 }
 $info.UseShellExecute = $false
 $info.CreateNoWindow = $true

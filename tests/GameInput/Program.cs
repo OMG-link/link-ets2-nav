@@ -6,6 +6,13 @@ using LinkEts2Nav.Tests;
 
 try
 {
+    string? samples = args switch
+    {
+        ["--samples", var directory] => directory,
+        ["--managed-only"] => null,
+        _ => throw new ArgumentException("Specify --samples <directory> or --managed-only.")
+    };
+
     FrameAndLists();
     foreach (var afterCopy in new[] { false, true })
         foreach (var eventFirst in new[] { false, true })
@@ -15,16 +22,21 @@ try
     AvailabilityAndIndices();
     Events();
     Pressure();
-    if (args is [var samples])
+    StopWhileConnecting();
+    StopWhileReading();
+    StopWhileCommitWaits();
+    if (samples is null)
+    {
+        Console.WriteLine("Native v3 samples: Skipped (ManagedOnly).");
+        Console.WriteLine("Managed game input checks passed.");
+    }
+    else
     {
         NativeSamples.VerifyCapacity(samples);
         Events(NativeSamples.Read(samples, "v3-events-and-availability").Take(9));
         Console.WriteLine("Verified both native v3 samples through frame queries and subscriptions.");
+        Console.WriteLine("Game input acceptance passed.");
     }
-    StopWhileConnecting();
-    StopWhileReading();
-    StopWhileCommitWaits();
-    Console.WriteLine("Game input acceptance passed.");
     return 0;
 }
 catch (Exception error)

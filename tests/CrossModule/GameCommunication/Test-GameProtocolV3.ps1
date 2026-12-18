@@ -182,6 +182,18 @@ function Verify-V3Config($Actual, $Schema, [string]$Scope, [int]$Seed, [int]$Whe
     Assert-State ($values.Count -eq $count) "$Scope contains unexpected or duplicate attributes."
 }
 
+function Assert-SameDynamicStorage($Message) {
+    $profile = $Message.Profile
+    Assert-State ($profile.SameState -and $profile.SameChannels -and $profile.SameRoute -and $profile.SameLights) 'A partial update replaced storage in the dynamic copy.'
+}
+
+function Write-DecoderProfile([string]$Name, $Samples) {
+    $time = $Samples | Measure-Object -Property Nanoseconds -Average -Maximum
+    $memory = $Samples | Measure-Object -Property Bytes -Average -Maximum
+    Write-Host ('Receiver {0} ({1} messages): decode + commit average {2:F0} ns and {3:F0} bytes; max {4:F0} ns and {5:F0} bytes.' -f
+        $Name, $time.Count, $time.Average, $memory.Average, $time.Maximum, $memory.Maximum)
+}
+
 function Test-V3CapacityAndIndices {
     Write-Host 'Checking all SDK channels, indexed configurations, and the full-pressure snapshot.'
     $schema = Read-V3Schema
@@ -234,7 +246,7 @@ function Test-V3CapacityAndIndices {
     Invoke-StateCommand $writer 'frame 50 skip placement-first 0 skip 40 60'
     $offline = Get-ProbeProfile $writer 'v3 pressure offline'
     Assert-State ($offline.Full -eq 0 -and $offline.Bytes -eq 0 -and $offline.Channels -eq $registered.Count) 'Offline pressure must collect all channels without encoding.'
-    $reader = Start-StateReader $name
+    $reader = Start-StateReader $name 'state-profile'
     Invoke-StateCommand $writer 'frame 50 skip placement-first 0 skip 40 60'
     $full = Read-StateMessage $reader 0x10
     $profile = Get-ProbeProfile $writer 'v3 pressure first connection'
@@ -275,6 +287,43 @@ function Test-V3CapacityAndIndices {
     }
     $profile = Get-ProbeProfile $writer 'v3 pressure increments'
     Assert-State ($profile.Full -eq 0 -and $profile.Updates -eq 4 -and $profile.Bytes -eq 64) 'Pressure deltas must fit 16 bytes and avoid full encoding.'
+
+    $speedProfiles = foreach ($speed in 201..230) {
+        Invoke-StateCommand $writer "frame 54 $speed speed-first 0 skip 40 60"
+        $update = Read-StateMessage $reader 0x11 1 0 12
+        Assert-SameDynamicStorage $update
+        Assert-State ($update.State.Telemetry.Speed.Value -eq $speed -and $update.State.Telemetry.SimulationTime -eq 54 -and
+            $update.State.Telemetry.Channels.Count -eq $registered.Count -and
+            $update.State.Route.Value.Count -eq 6001 -and $update.State.Lights.Value.Count -eq 41) 'The dynamic copy did not retain the pressure snapshot while updating speed.'
+        $update.Profile
+    }
+    Write-DecoderProfile 'single speed update' $speedProfiles
+
+    Invoke-StateCommand $writer 'route trim 1'
+    Invoke-StateCommand $writer 'frame 54 skip placement-first 0 skip 40 60'
+    $trim = Read-StateMessage $reader 0x11 4 4 6
+    Assert-SameDynamicStorage $trim
+    Assert-State ($trim.State.Route.Value.Count -eq 6000 -and $trim.State.Telemetry.Speed.Value -eq 230) 'The route trim changed speed or produced the wrong route size.'
+    for ($i = 0; $i -lt $trim.State.Route.Value.Count; ++$i) {
+        $actual = $trim.State.Route.Value[$i]
+        $original = $full.State.Route.Value[$i + 1]
+        Assert-State ($actual.Uid -eq $original.Uid -and $actual.RemainingMeters -eq $original.RemainingMeters -and
+            $actual.RemainingSeconds -eq $original.RemainingSeconds) "Route node $i changed after the prefix was removed."
+    }
+    Write-DecoderProfile 'route prefix removal' @($trim.Profile)
+
+    Invoke-StateCommand $writer 'light-value 1 2 6.25'
+    Invoke-StateCommand $writer 'frame 54 skip placement-first 0 skip 40 60'
+    $patched = Read-StateMessage $reader 0x11 8 8 16
+    Assert-SameDynamicStorage $patched
+    Assert-State ($patched.State.Lights.Value.Count -eq 41 -and $patched.State.Route.Value.Count -eq 6000 -and
+        $patched.State.Telemetry.Speed.Value -eq 230) 'The lamp patch changed the route or speed.'
+    $expectedLights = $full.State.Lights.Value
+    $expectedLights[1].State = 2
+    $expectedLights[1].TimeRemaining = 6.25
+    Assert-State ((ConvertTo-Json -InputObject $patched.State.Lights.Value -Depth 4 -Compress) -ceq
+        (ConvertTo-Json -InputObject $expectedLights -Depth 4 -Compress)) 'The lamp patch changed fields outside the reported state and time.'
+    Write-DecoderProfile 'single lamp patch' @($patched.Profile)
 
     $wheelId = $schema.Channels['trailer.wheel.steering'].Id
     $firstWheel = Channel-Key $wheelId 0 1

@@ -1,11 +1,20 @@
 using LinkEts2Nav.Input;
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
 if (args is ["--check-decoder-atomicity"])
 {
-    DecoderAtomicity.Check();
-    return 0;
+    try
+    {
+        DecoderAtomicity.Check();
+        return 0;
+    }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine(error);
+        return 1;
+    }
 }
 
 if (args.Length is < 1 or > 2)
@@ -32,11 +41,21 @@ var receiver = new GamePipeReceiver(args[0])
 var failed = false;
 Console.WriteLine("ready");
 var stateReceiver = new GameStateReceiver(receiver);
-var worker = Task.Run(() => decodeGameState
-    ? stateReceiver.RunAsync(Connected, Disconnected, Accepted, stopping.Token, Report)
-    : receiver.RunAsync(Connected, () => { },
-        message => Console.WriteLine($"message {Convert.ToHexString(message.Payload.Span)}"),
-        stopping.Token, Report));
+var profiledDecoder = mode == "state-profile" ? new GameStateDecoder() : null;
+var worker = Task.Run(() =>
+{
+    if (profiledDecoder is not null)
+        return receiver.RunAsync(Connected, () =>
+        {
+            profiledDecoder.Reset();
+            Disconnected();
+        }, AcceptProfiled, stopping.Token, Report);
+    return decodeGameState
+        ? stateReceiver.RunAsync(Connected, Disconnected, (message, gameEvent) => Accepted(message, gameEvent), stopping.Token, Report)
+        : receiver.RunAsync(Connected, () => { },
+            message => Console.WriteLine($"message {Convert.ToHexString(message.Payload.Span)}"),
+            stopping.Token, Report);
+});
 
 while (true)
 {
@@ -67,14 +86,39 @@ void Connected()
         throw new IOException("Receiver probe failure during shutdown.");
 }
 
-void Disconnected() => Console.WriteLine(stateReceiver.State is null ? "disconnected" : "stale state");
+GameState? CurrentState() => profiledDecoder is { } decoder ? decoder.State : stateReceiver.State;
 
-void Accepted(GamePipeMessage message, GameEvent? gameEvent)
+void Disconnected() => Console.WriteLine(CurrentState() is null ? "disconnected" : "stale state");
+
+void AcceptProfiled(GamePipeMessage message)
+{
+    var decoder = profiledDecoder!;
+    var before = decoder.State;
+    var channels = before?.Telemetry.Channels;
+    var route = before?.Route.Value;
+    var lights = before?.Lights.Value;
+    var start = Stopwatch.GetTimestamp();
+    var allocated = GC.GetAllocatedBytesForCurrentThread();
+    var gameEvent = decoder.Commit(decoder.DecodeAndValidate(message));
+    var bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
+    var elapsed = Stopwatch.GetElapsedTime(start);
+    var state = decoder.State;
+    Accepted(message, gameEvent, new
+    {
+        Nanoseconds = elapsed.TotalNanoseconds, Bytes = bytes,
+        SameState = ReferenceEquals(before, state),
+        SameChannels = ReferenceEquals(channels, state?.Telemetry.Channels),
+        SameRoute = ReferenceEquals(route, state?.Route.Value),
+        SameLights = ReferenceEquals(lights, state?.Lights.Value)
+    });
+}
+
+void Accepted(GamePipeMessage message, GameEvent? gameEvent, object? profile = null)
 {
     var wire = message.Payload.Length <= 100 ? Convert.ToHexString(message.Payload.Span) : "";
     var mask = message.Type == 0x11 ? message.Payload.Span[0] : 0;
     var partial = message.Type == 0x11 ? message.Payload.Span[1] : 0;
-    var state = stateReceiver.State;
+    var state = CurrentState();
     var observed = state is null ? null : new
     {
         state.Telemetry, state.Route, state.Lights, state.Game,
@@ -84,7 +128,7 @@ void Accepted(GamePipeMessage message, GameEvent? gameEvent)
     };
     Console.WriteLine(JsonSerializer.Serialize(new { message.Type, Wire = wire, Mask = mask, Partial = partial,
         Size = message.Payload.Length + 2, State = observed, Fine = gameEvent as GameFine,
-        Event = (object?)gameEvent }, jsonOptions));
+        Event = (object?)gameEvent, Profile = profile }, jsonOptions));
 }
 
 static Reported<string?> TruckName(GameState state)

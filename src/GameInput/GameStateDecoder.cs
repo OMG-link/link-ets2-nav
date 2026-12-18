@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections;
 using System.Collections.ObjectModel;
 using System.Text;
 
@@ -28,10 +29,109 @@ internal readonly record struct GameLight(GameLightId? Identity,
     float X, float Y, float Z, float Qx, float Qy, float Qz, float Qw, uint State, float TimeRemaining);
 internal sealed record GameInformation(string Id, string Version, string Executable, string Installation,
     string UserDirectory, string PluginVersion, uint SdkVersion, uint GameTelemetryVersion);
-internal sealed record GameState(GameTelemetry Telemetry, IReadOnlyDictionary<byte, GameConfiguration?>? Vehicles,
-    Reported<IReadOnlyList<GameRouteNode>?> Route, Reported<IReadOnlyList<GameLight>?> Lights,
-    GameInformation? Game, Reported<GameConfiguration?> Job);
-internal abstract record GameEvent(ulong SimulationTime, GameTelemetry Telemetry);
+internal sealed class GameState
+{
+    private readonly Dictionary<GameChannelKey, object?> channels;
+    private GameRoute? route;
+    private GameLight[]? lightSlots;
+
+    internal GameState(GameStateChanges full)
+    {
+        var telemetry = full.Telemetry.GetValueOrDefault();
+        channels = telemetry.Channels ?? [];
+        Telemetry = telemetry.ApplyScalars(default) with
+        {
+            Channels = new ReadOnlyDictionary<GameChannelKey, object?>(channels)
+        };
+        ApplyGroups(full);
+    }
+
+    public GameTelemetry Telemetry { get; private set; }
+    public IReadOnlyDictionary<byte, GameConfiguration?>? Vehicles { get; private set; }
+    public Reported<IReadOnlyList<GameRouteNode>?> Route { get; private set; }
+    public Reported<IReadOnlyList<GameLight>?> Lights { get; private set; }
+    public GameInformation? Game { get; private set; }
+    public Reported<GameConfiguration?> Job { get; private set; }
+
+    internal void Apply(GameStateChanges changes)
+    {
+        if (changes.Telemetry is { } telemetry)
+        {
+            if (telemetry.Channels is { } updatedChannels)
+                foreach (var (key, value) in updatedChannels)
+                    channels[key] = value;
+            Telemetry = telemetry.ApplyScalars(Telemetry);
+        }
+        ApplyGroups(changes);
+    }
+
+    private void ApplyGroups(GameStateChanges changes)
+    {
+        if (changes.Vehicles is not null)
+            Vehicles = changes.Vehicles;
+        if (changes.Route.Known)
+        {
+            route = changes.Route.Value;
+            Route = new(true, route);
+        }
+        if (changes.RoutePrefix != 0)
+            route!.RemovePrefix(changes.RoutePrefix);
+        if (changes.Lights.Known)
+        {
+            lightSlots = changes.Lights.Value;
+            Lights = new(true, lightSlots is null ? null : Array.AsReadOnly(lightSlots));
+        }
+        if (changes.LightPatches is { } patches)
+        {
+            var slots = lightSlots!;
+            foreach (var (index, patch) in patches)
+                slots[index] = slots[index] with { State = patch.State, TimeRemaining = patch.TimeRemaining };
+        }
+        if (changes.Game is not null)
+            Game = changes.Game;
+        if (changes.Job.Known)
+            Job = changes.Job;
+    }
+}
+
+internal sealed class GameRoute(GameRouteNode[] nodes) : IReadOnlyList<GameRouteNode>
+{
+    private int start;
+
+    public int Count => nodes.Length - start;
+    public GameRouteNode this[int index] => (uint)index < (uint)Count
+        ? nodes[start + index] : throw new ArgumentOutOfRangeException(nameof(index));
+
+    internal void RemovePrefix(int count) => start += count;
+
+    public IEnumerator<GameRouteNode> GetEnumerator()
+    {
+        for (var i = start; i < nodes.Length; i++)
+            yield return nodes[i];
+    }
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}
+
+internal readonly record struct GameTelemetryChanges(ulong? SimulationTime, bool? Paused, ulong? PausedSimulationTime,
+    ulong? RenderTime, Dictionary<GameChannelKey, object?>? Channels)
+{
+    internal GameTelemetry ApplyScalars(GameTelemetry previous) => previous with
+    {
+        SimulationTime = SimulationTime ?? previous.SimulationTime,
+        Paused = Paused ?? previous.Paused,
+        PausedSimulationTime = PausedSimulationTime ?? previous.PausedSimulationTime,
+        RenderTime = RenderTime ?? previous.RenderTime
+    };
+}
+
+internal readonly record struct GameLightPatch(uint State, float TimeRemaining);
+internal abstract record DecodedGameMessage;
+internal sealed record GameStateSnapshot(GameState Value) : DecodedGameMessage;
+internal sealed record GameStateChanges(GameTelemetryChanges? Telemetry, IReadOnlyDictionary<byte, GameConfiguration?>? Vehicles,
+    Reported<GameRoute?> Route, ushort RoutePrefix, Reported<GameLight[]?> Lights,
+    Dictionary<ushort, GameLightPatch>? LightPatches, GameInformation? Game, Reported<GameConfiguration?> Job) : DecodedGameMessage;
+internal abstract record GameEvent(ulong SimulationTime, GameTelemetry Telemetry) : DecodedGameMessage;
 internal sealed record GameFine(ulong SimulationTime, long Amount, string Offence, GameTelemetry Telemetry)
     : GameEvent(SimulationTime, Telemetry);
 internal sealed record GameToll(ulong SimulationTime, long Amount, GameTelemetry Telemetry)
@@ -57,7 +157,7 @@ internal sealed class GameStateDecoder
 
     internal void Reset() => State = null;
 
-    internal GameEvent? Apply(GamePipeMessage message)
+    internal DecodedGameMessage DecodeAndValidate(GamePipeMessage message)
     {
         var reader = new Reader(message.Payload.Span);
         if (State is null)
@@ -68,10 +168,9 @@ internal sealed class GameStateDecoder
             var groups = reader.Byte();
             if ((groups & Telemetry) == 0 || (groups & ~Groups) != 0)
                 throw new InvalidDataException("Invalid full game state group mask.");
-            var full = ReadState(ref reader, new(default, null, default, default, null, default), groups, 0, full: true);
+            var full = ReadChanges(ref reader, groups, 0, full: true);
             reader.ExpectEnd();
-            State = full;
-            return null;
+            return new GameStateSnapshot(new(full));
         }
 
         switch (message.Type)
@@ -83,10 +182,9 @@ internal sealed class GameStateDecoder
                 var partial = reader.Byte();
                 if ((partial & ~Lists) != 0 || (partial & ~groups) != 0)
                     throw new InvalidDataException("Invalid game state list update mask.");
-                var updated = ReadState(ref reader, State, groups, partial, full: false);
+                var updated = ReadChanges(ref reader, groups, partial, full: false);
                 reader.ExpectEnd();
-                State = updated;
-                return null;
+                return updated;
             case >= 0x20 and <= 0x25:
                 var gameEvent = reader.ReadEvent(message.Type);
                 reader.ExpectEnd();
@@ -98,19 +196,45 @@ internal sealed class GameStateDecoder
         }
     }
 
-    private static GameState ReadState(ref Reader reader, GameState previous, byte groups, byte partial, bool full)
+    internal GameEvent? Commit(DecodedGameMessage message)
     {
-        var telemetry = (groups & Telemetry) != 0 ? reader.ReadTelemetry(previous.Telemetry, full) : previous.Telemetry;
-        var vehicles = (groups & Vehicles) != 0 ? reader.ReadVehicles() : previous.Vehicles;
-        var route = previous.Route;
-        var lights = previous.Lights;
-        if ((groups & Route) != 0)
-            route = new(true, (partial & Route) != 0 ? reader.RemoveRoutePrefix(route.Value) : reader.ReadRoute());
-        if ((groups & Lights) != 0)
-            lights = new(true, (partial & Lights) != 0 ? reader.PatchLights(lights.Value) : reader.ReadLights());
-        var game = (groups & Game) != 0 ? reader.ReadGameInfo() : previous.Game;
-        var job = (groups & Job) != 0 ? new(true, reader.ReadConfiguration(GameConfigScope.Job)) : previous.Job;
-        return new(telemetry, vehicles, route, lights, game, job);
+        // The receiver commits once before reading the next message or resetting the connection.
+        switch (message)
+        {
+            case GameStateSnapshot snapshot:
+                State = snapshot.Value;
+                return null;
+            case GameStateChanges changes:
+                State!.Apply(changes);
+                return null;
+            case GameEvent gameEvent:
+                return gameEvent;
+            default:
+                throw new ArgumentException("Unknown decoded game message.", nameof(message));
+        }
+    }
+
+    private GameStateChanges ReadChanges(ref Reader reader, byte groups, byte partial, bool full)
+    {
+        GameTelemetryChanges? telemetry = (groups & Telemetry) != 0 ? reader.ReadTelemetry(full) : null;
+        var vehicles = (groups & Vehicles) != 0 ? reader.ReadVehicles() : null;
+        Reported<GameRoute?> route = default;
+        ushort routePrefix = 0;
+        if ((partial & Route) != 0)
+            routePrefix = reader.ReadRoutePrefix(State!.Route.Value);
+        else if ((groups & Route) != 0)
+            route = new(true, reader.ReadRoute());
+
+        Reported<GameLight[]?> lights = default;
+        Dictionary<ushort, GameLightPatch>? lightPatches = null;
+        if ((partial & Lights) != 0)
+            lightPatches = reader.ReadLightPatches(State!.Lights.Value);
+        else if ((groups & Lights) != 0)
+            lights = new(true, reader.ReadLights());
+
+        var game = (groups & Game) != 0 ? reader.ReadGameInfo() : null;
+        Reported<GameConfiguration?> job = (groups & Job) != 0 ? new(true, reader.ReadConfiguration(GameConfigScope.Job)) : default;
+        return new(telemetry, vehicles, route, routePrefix, lights, lightPatches, game, job);
     }
 
     private ref struct Reader
@@ -127,16 +251,15 @@ internal sealed class GameStateDecoder
         private float Single() => BinaryPrimitives.ReadSingleLittleEndian(Take(4));
         private double Double() => BinaryPrimitives.ReadDoubleLittleEndian(Take(8));
 
-        internal GameTelemetry ReadTelemetry(GameTelemetry previous, bool full)
+        internal GameTelemetryChanges ReadTelemetry(bool full)
         {
             var count = UShort();
             if (count == 0 || count > GameProtocolFields.MaxTelemetryEntries)
                 throw new InvalidDataException("Invalid game telemetry field count.");
 
-            var result = previous;
+            GameTelemetryChanges result = default;
             const int requiredMask = 0x33; // IDs 1, 2, 5, 6
             var required = 0;
-            HashSet<GameChannelKey> seen = [];
             Dictionary<GameChannelKey, object?>? channels = null;
             for (var i = 0; i < count; i++)
             {
@@ -166,14 +289,14 @@ internal sealed class GameStateDecoder
                 if (field.Trailer && trailer >= GameProtocolFields.Trailers)
                     throw new InvalidDataException("Invalid game telemetry trailer index.");
                 var key = new GameChannelKey(id, trailer, ReadIndex(field.IndexCount));
-                if (!seen.Add(key))
+                channels ??= [];
+                if (channels.ContainsKey(key))
                     throw new InvalidDataException("Duplicate game telemetry field.");
-                channels ??= previous.Channels is null ? [] : new(previous.Channels);
-                channels[key] = missing ? null : Value(field.Type);
+                channels.Add(key, missing ? null : Value(field.Type));
             }
             if (full && required != requiredMask)
                 throw new InvalidDataException("Full game telemetry is missing required fields.");
-            return channels is null ? result : result with { Channels = new ReadOnlyDictionary<GameChannelKey, object?>(channels) };
+            return result with { Channels = channels };
         }
 
         private bool ReadFlag(string error) => Byte() switch
@@ -215,7 +338,11 @@ internal sealed class GameStateDecoder
             var attributes = new object[fields.Count];
             for (var i = 0; i < attributes.Length; i++)
                 attributes[i] = Value(fields[i]);
-            var telemetry = ReadTelemetry(default, full: true);
+            var snapshot = ReadTelemetry(full: true);
+            var telemetry = snapshot.ApplyScalars(default) with
+            {
+                Channels = snapshot.Channels is { } values ? new ReadOnlyDictionary<GameChannelKey, object?>(values) : null
+            };
             return type switch
             {
                 0x20 => new GameFine(time, (long)attributes[0], (string)attributes[1], telemetry),
@@ -294,7 +421,7 @@ internal sealed class GameStateDecoder
             }
         }
 
-        internal IReadOnlyList<GameRouteNode>? ReadRoute()
+        internal GameRoute? ReadRoute()
         {
             var count = UShort();
             if (count == ushort.MaxValue)
@@ -303,21 +430,18 @@ internal sealed class GameStateDecoder
             var route = new GameRouteNode[count];
             for (var i = 0; i < route.Length; i++)
                 route[i] = new(ULong(), Single(), Single());
-            return Array.AsReadOnly(route);
+            return new(route);
         }
 
-        internal IReadOnlyList<GameRouteNode> RemoveRoutePrefix(IReadOnlyList<GameRouteNode>? previous)
+        internal ushort ReadRoutePrefix(IReadOnlyList<GameRouteNode>? previous)
         {
             var count = UShort();
             if (previous is null || count == 0 || count >= previous.Count)
                 throw new InvalidDataException("Invalid game route prefix removal.");
-            var route = new GameRouteNode[previous.Count - count];
-            for (var i = 0; i < route.Length; i++)
-                route[i] = previous[i + count];
-            return Array.AsReadOnly(route);
+            return count;
         }
 
-        internal IReadOnlyList<GameLight>? ReadLights()
+        internal GameLight[]? ReadLights()
         {
             var count = UShort();
             if (count == ushort.MaxValue)
@@ -335,27 +459,25 @@ internal sealed class GameStateDecoder
                 lights[i] = new(identity, Single(), Single(), Single(), Single(), Single(), Single(),
                     Single(), UInt(), Single());
             }
-            return Array.AsReadOnly(lights);
+            return lights;
         }
 
-        internal IReadOnlyList<GameLight> PatchLights(IReadOnlyList<GameLight>? previous)
+        internal Dictionary<ushort, GameLightPatch> ReadLightPatches(IReadOnlyList<GameLight>? previous)
         {
             var count = UShort();
             if (previous is null || count == 0 || count > previous.Count)
                 throw new InvalidDataException("Invalid game light patch count.");
 
             Require(count * 10);
-            var lights = previous.ToArray();
-            var seen = new bool[lights.Length];
+            Dictionary<ushort, GameLightPatch> patches = new(count);
             for (var i = 0; i < count; i++)
             {
                 var index = UShort();
-                if (index >= lights.Length || seen[index])
+                if (index >= previous.Count || patches.ContainsKey(index))
                     throw new InvalidDataException("Invalid or duplicate game light patch index.");
-                seen[index] = true;
-                lights[index] = lights[index] with { State = UInt(), TimeRemaining = Single() };
+                patches.Add(index, new(UInt(), Single()));
             }
-            return Array.AsReadOnly(lights);
+            return patches;
         }
 
         internal void ExpectEnd()

@@ -1,9 +1,23 @@
-function Read-V3Schema {
+function Get-V3SdkFields([string]$Header, [string]$MacroPattern) {
+    $pattern = '(?m)(?:(?<doc>/\*\*(?:(?!\*/)[\s\S])*?\*/)\s*)?^#define\s+SCS_TELEMETRY_(?<macro>' +
+        $MacroPattern + ')\s+"(?<name>[^"]+)"'
+    foreach ($match in [regex]::Matches($Header, $pattern)) {
+        $declaration = [regex]::Match($match.Groups['doc'].Value, 'Type:\s+(?:(?<indexed>indexed)\s+)?(?<type>\w+)')
+        [pscustomobject]@{ Name = $match.Groups['name'].Value; Macro = $match.Groups['macro'].Value
+            Type = $declaration.Groups['type'].Value; Indexed = $declaration.Groups['indexed'].Success }
+    }
+}
+
+function Read-V3Schema([string[]]$FieldTable) {
     $fork = Join-Path $PSScriptRoot '../../../dependencies/ets2la-plugin'
     $channelRows = @{}
     $attributeRows = @{}
     $events = @{}
-    foreach ($line in Get-Content -LiteralPath (Join-Path $fork 'src/navigation_game_fields.inc')) {
+    $limits = @{}
+    if (-not $FieldTable) {
+        $FieldTable = Get-Content -LiteralPath (Join-Path $fork 'src/navigation_game_fields.inc')
+    }
+    foreach ($line in $FieldTable) {
         if ($line -match '^CHANNEL\(0x([0-9A-F]+), (\w+), "([^"]+)", (\w+), (\w+)\)$') {
             $channelRows.Add($Matches[3], [pscustomobject]@{ Id = [Convert]::ToInt32($Matches[1], 16)
                 Scope = $Matches[2]; Type = $Matches[4]; Indices = $Matches[5] })
@@ -11,34 +25,98 @@ function Read-V3Schema {
             $attributeRows.Add($Matches[3], [pscustomobject]@{ Id = [Convert]::ToInt32($Matches[1], 16)
                 Scope = $Matches[2]; Type = $Matches[4]; Indices = $Matches[5] })
         } elseif ($line -match '^EVENT_FIELD\(0x([0-9A-F]+), "([^"]+)", "([^"]+)", (\w+)\)$') {
-            $events[$Matches[2]] += @($Matches[3])
+            $events[$Matches[2]] += @([pscustomobject]@{ Name = $Matches[3]; Type = $Matches[4] })
+        } elseif ($line -match '^LIMIT\((\w+), (\d+)\)$') {
+            $limits.Add($Matches[1], [int]$Matches[2])
         }
     }
-    $sdk = Join-Path $fork 'vendor/scs_sdk/include/common'
-    $expectedChannels = @(foreach ($file in 'common_channels', 'truck_common_channels', 'trailer_common_channels', 'job_common_channels') {
-        $text = Get-Content -Raw -LiteralPath (Join-Path $sdk "scssdk_telemetry_$file.h")
-        foreach ($match in [regex]::Matches($text, '(?m)^#define\s+SCS_TELEMETRY_\w*CHANNEL_\w+\s+"([^"]+)"')) {
-            if ($match.Groups[1].Value -cne 'truck.adblue.consumption.average') { $match.Groups[1].Value }
+    $sdk = Join-Path $fork 'vendor/scs_sdk/include'
+    $types = @{ bool = 'Bool'; s32 = 'S32'; u32 = 'U32'; s64 = 'S64'; u64 = 'U64'; float = 'Float'
+        fvector = 'FVector'; fplacement = 'FPlacement'; dplacement = 'DPlacement'; string = 'Text' }
+    $sdkTypeIds = @{}
+    $valueHeader = Get-Content -Raw -LiteralPath (Join-Path $sdk 'scssdk_value.h')
+    foreach ($match in [regex]::Matches($valueHeader, 'SCS_VALUE_TYPE_(\w+)\s*=\s*(\d+);')) {
+        $sdkTypeIds.Add($match.Groups[1].Value, [int]$match.Groups[2].Value)
+    }
+
+    $expectedChannels = @{}
+    $channelsByMacro = @{}
+    foreach ($file in 'common_channels', 'truck_common_channels', 'trailer_common_channels', 'job_common_channels') {
+        $header = Get-Content -Raw -LiteralPath (Join-Path $sdk "common/scssdk_telemetry_$file.h")
+        foreach ($field in Get-V3SdkFields $header '\w*CHANNEL_\w+') {
+            if ($field.Name -ceq 'truck.adblue.consumption.average') { continue }
+            if (-not $field.Type -and $field.Macro.StartsWith('TRAILER_CHANNEL_')) {
+                # The trailer header groups shared channels by their truck counterparts.
+                $truck = $channelsByMacro[$field.Macro.Replace('TRAILER_CHANNEL_', 'TRUCK_CHANNEL_')]
+                if ($truck) {
+                    $field.Type = $truck.Type
+                    $field.Indexed = $truck.Indexed
+                } elseif ($field.Name -ceq 'trailer.wear.body') {
+                    # The SDK gives the name only. Keep the established float scalar contract explicit.
+                    $field.Type = 'float'
+                }
+            }
+            $channelsByMacro.Add($field.Macro, $field)
+            $expectedChannels.Add($field.Name, $field)
         }
-    })
-    $text = Get-Content -Raw -LiteralPath (Join-Path $sdk 'scssdk_telemetry_common_configs.h')
-    $expectedAttributes = @([regex]::Matches($text, '(?m)^#define\s+SCS_TELEMETRY_CONFIG_ATTRIBUTE_\w+\s+"([^"]+)"') |
-        ForEach-Object { $_.Groups[1].Value })
-    $eventHeader = Get-Content -Raw -LiteralPath (Join-Path $sdk 'scssdk_telemetry_common_gameplay_events.h')
+    }
+    $configHeader = Get-Content -Raw -LiteralPath (Join-Path $sdk 'common/scssdk_telemetry_common_configs.h')
+    $expectedAttributes = @(Get-V3SdkFields $configHeader 'CONFIG_ATTRIBUTE_\w+')
+    $eventHeader = Get-Content -Raw -LiteralPath (Join-Path $sdk 'common/scssdk_telemetry_common_gameplay_events.h')
+    $eventTypes = @{}
+    foreach ($field in Get-V3SdkFields $eventHeader 'GAMEPLAY_EVENT_ATTRIBUTE_\w+') {
+        $eventTypes.Add($field.Name, $types[$field.Type])
+    }
+
+    $gameHeader = Get-Content -Raw -LiteralPath (Join-Path $sdk 'eurotrucks2/scssdk_telemetry_eut2.h')
+    $wheelLimit = [regex]::Match($gameHeader, 'maximum number of supported wheel channels to (\d+)')
+    $trailerLimit = [regex]::Match($configHeader, '#define\s+SCS_TELEMETRY_trailers_count\s+(\d+)')
+    Assert-State ($wheelLimit.Success -and $trailerLimit.Success) 'Missing SDK wheel channel or trailer limit.'
+    $wheelSlots = [int]$wheelLimit.Groups[1].Value
+    $trailerSlots = [int]$trailerLimit.Groups[1].Value
+    # The SDK represents the H-shifter selector mask in slot.selectors as an indexed u32.
+    Assert-State (@($expectedAttributes | Where-Object {
+        $_.Name -ceq 'slot.selectors' -and $_.Type -ceq 'u32' -and $_.Indexed
+    }).Count -eq 1) 'Missing SDK H-shifter selector bitmask.'
+    Assert-State ($limits.Wheels -eq $wheelSlots -and $limits.Trailers -eq $trailerSlots -and $limits.Selectors -eq 32) 'Incorrect SDK index limits.'
     Assert-State ($channelRows.Count -eq 106 -and $expectedChannels.Count -eq 106 -and
-        @($channelRows.Values.Id | Sort-Object -Unique).Count -eq 106 -and
-        @($expectedChannels | Where-Object { -not $channelRows.ContainsKey($_) }).Count -eq 0) 'The shared SDK channel table is incomplete or has duplicate IDs.'
+        @($channelRows.Values.Id | Sort-Object -Unique).Count -eq 106) 'The shared SDK channel table is incomplete or has duplicate IDs.'
     Assert-State ($attributeRows.Count -eq 60 -and $expectedAttributes.Count -eq 60 -and
-        @($attributeRows.Values.Id | Sort-Object -Unique).Count -eq 60 -and
-        @($expectedAttributes | Where-Object { -not $attributeRows.ContainsKey($_) }).Count -eq 0) 'The shared SDK configuration table is incomplete or has duplicate IDs.'
+        @($attributeRows.Values.Id | Sort-Object -Unique).Count -eq 60) 'The shared SDK configuration table is incomplete or has duplicate IDs.'
+
+    foreach ($expected in $expectedChannels.Values) {
+        $field = $channelRows[$expected.Name]
+        Assert-State ($expected.Type -and $types.ContainsKey($expected.Type) -and $null -ne $field -and
+            $field.Type -ceq $types[$expected.Type]) "Incorrect SDK channel type for $($expected.Name). SDK type: $($expected.Type)."
+        $indices = '0'
+        if ($expected.Indexed) {
+            $indices = switch -Regex ($expected.Name) {
+                '^(truck|trailer)\.wheel\.' { 'Wheels' }
+                '^truck\.hshifter\.select$' { 'Selectors' }
+                default { throw "Unknown SDK channel index rule for $($expected.Name)." }
+            }
+        }
+        Assert-State ($field.Indices -ceq $indices) "Incorrect SDK channel index rule for $($expected.Name). Expected $indices."
+        $expected | Add-Member -NotePropertyName Indices -NotePropertyValue $indices
+    }
+    foreach ($expected in $expectedAttributes) {
+        $field = $attributeRows[$expected.Name]
+        Assert-State ($expected.Type -and $types.ContainsKey($expected.Type) -and $null -ne $field -and
+            $field.Type -ceq $types[$expected.Type]) "Incorrect SDK configuration type for $($expected.Name). SDK type: $($expected.Type)."
+        $indices = if (-not $expected.Indexed) { '0' } elseif ($expected.Name.StartsWith('wheel.')) {
+            'ConfiguredWheels'
+        } else { 'SdkIndex' }
+        Assert-State ($field.Indices -ceq $indices) "Incorrect SDK configuration index rule for $($expected.Name). Expected $indices."
+    }
     Assert-State ($events.Count -eq 6) 'The game event table must have six native event types.'
     foreach ($event in $events.Keys) {
         Assert-State ($eventHeader.Contains('"' + $event + '"')) "Unknown SDK event $event."
         foreach ($property in $events[$event]) {
-            Assert-State ($eventHeader.Contains('"' + $property + '"')) "Unknown SDK event property $property."
+            Assert-State ($eventTypes[$property.Name] -ceq $property.Type) "Incorrect SDK event attribute type for $event/$($property.Name)."
         }
     }
-    return [pscustomobject]@{ Channels = $channelRows; Attributes = $attributeRows }
+    return [pscustomobject]@{ Channels = $channelRows; Attributes = $attributeRows; SdkChannels = $expectedChannels
+        SdkTypes = $sdkTypeIds; WheelSlots = $wheelSlots; TrailerSlots = $trailerSlots }
 }
 
 function Assert-V3Value($Value, [string]$Type, [int]$Seed, [string]$Name) {
@@ -84,7 +162,7 @@ function Verify-V3Config($Actual, $Schema, [string]$Scope, [int]$Seed, [int]$Whe
         $name = $field.Key
         $schemaField = $field.Value
         $indices = switch ($schemaField.Indices) {
-            'Wheels' { if ($Wheels) { 0..($Wheels - 1) } }
+            'ConfiguredWheels' { if ($Wheels) { 0..($Wheels - 1) } }
             'SdkIndex' { 0, 1 }
             default { [uint32]::MaxValue }
         }
@@ -119,33 +197,39 @@ function Test-V3CapacityAndIndices {
     Invoke-StateCommand $writer 'lights-owned 41 8'
     Invoke-StateCommand $writer 'start'
     Send-Command $writer 'registrations'
+    $expectedRegistrations = @{}
+    foreach ($sdkField in $schema.SdkChannels.Values) {
+        $indices = switch ($sdkField.Indices) {
+            'Wheels' { 0..($schema.WheelSlots - 1) }
+            'Selectors' { 0, 1 } # This H-shifter configuration reports two selectors.
+            default { [uint32]::MaxValue }
+        }
+        $names = if ($sdkField.Name.StartsWith('trailer.')) {
+            for ($i = 0; $i -lt $schema.TrailerSlots; ++$i) { $sdkField.Name.Insert(8, "$i.") }
+        } else { $sdkField.Name }
+        foreach ($sdkName in $names) {
+            foreach ($index in $indices) { $expectedRegistrations.Add("$sdkName/$index", $schema.SdkTypes[$sdkField.Type]) }
+        }
+    }
     $registered = @()
-    $registeredNames = @{}
     while (($line = Read-Line $writer) -cne 'ok') {
         $parts = $line.Split(' ')
         Assert-State ($parts.Count -eq 3) "Invalid SDK registration record: $line"
+        $registration = "$($parts[0])/$($parts[1])"
+        Assert-State ($expectedRegistrations.ContainsKey($registration) -and
+            $expectedRegistrations[$registration] -eq [int]$parts[2]) "Unexpected SDK channel registration: $line"
+        $expectedRegistrations.Remove($registration)
         $nameInSdk = $parts[0]
         $slot = 0
         if ($nameInSdk -match '^trailer\.(\d+)\.(.*)$') {
             $slot = [int]$Matches[1]
             $nameInSdk = 'trailer.' + $Matches[2]
         }
-        Assert-State $schema.Channels.ContainsKey($nameInSdk) "Unexpected SDK registration $nameInSdk."
         $field = $schema.Channels[$nameInSdk]
-        $registeredNames[$nameInSdk] = $true
         $registered += [pscustomobject]@{ Id = $field.Id; Name = $nameInSdk; Trailer = $slot
             Index = [uint32]$parts[1]; Type = $field.Type }
     }
-    $expectedCount = 0
-    foreach ($field in $schema.Channels.Values) {
-        $perChannel = switch ($field.Indices) {
-            'Wheels' { 14 }
-            'Selectors' { 2 }
-            default { 1 }
-        }
-        $expectedCount += $perChannel * $(if ($field.Scope -eq 'Trailer') { 10 } else { 1 })
-    }
-    Assert-State ($registeredNames.Count -eq 106 -and $registered.Count -eq $expectedCount) 'The SDK did not register all expanded channels.'
+    Assert-State ($expectedRegistrations.Count -eq 0) 'The SDK did not register all expanded channels.'
     Invoke-StateCommand $writer 'sample-all'
     Invoke-StateCommand $writer 'frame 50 skip placement-first 0 skip 40 60'
     $offline = Get-ProbeProfile $writer 'v3 pressure offline'
@@ -205,11 +289,23 @@ function Test-V3CapacityAndIndices {
     Assert-State ($indexed[$otherTrailer].Value -eq 601.25 -and $indexed[$firstWheel].Value -eq 602.25 -and
         $indexed.ContainsKey($secondWheel) -and $null -eq $indexed[$secondWheel].Value -and
         $indexed[$retainedWheel].Value -eq $values[$retainedWheel].Value) 'The SDK context must identify trailer and wheel indices independently.'
-    Invoke-StateCommand $writer 'config trailer.0 complete 21 2'
+    Invoke-StateCommand $writer 'config trailer.0 complete 21 20'
+    Invoke-StateCommand $writer 'frame 54 skip placement-first 0 skip 40 60'
+    $heavy = Read-StateMessage $reader 0x11 2
+    Verify-V3Config (@($heavy.State.Vehicles | Where-Object Id -eq 1)[0]) $schema 'Trailer' 21 20
+
+    Invoke-StateCommand $writer 'config trailer.0 empty'
+    Invoke-StateCommand $writer 'frame 54 skip placement-first 0 skip 40 60'
+    $unhooked = Read-StateMessage $reader 0x11 2
+    $unhookedTrailer = @($unhooked.State.Vehicles | Where-Object Id -eq 1)[0]
+    Assert-State ($unhookedTrailer.Available -and $unhookedTrailer.Attributes.Count -eq 0) 'Unhooking must clear all 20 wheel configurations without disconnecting.'
+
+    Invoke-StateCommand $writer 'config trailer.0 complete 22 6'
     Invoke-StateCommand $writer 'config trailer.1 empty'
     Invoke-StateCommand $writer 'config trailer.2 unavailable'
     Invoke-StateCommand $writer 'frame 54 skip placement-first 0 skip 40 60'
-    $null = Read-StateMessage $reader 0x11 2
+    $light = Read-StateMessage $reader 0x11 2
+    Verify-V3Config (@($light.State.Vehicles | Where-Object Id -eq 1)[0]) $schema 'Trailer' 22 6
     Stop-StateReader $reader
     Invoke-StateCommand $writer 'reset-profile'
     Invoke-StateCommand $writer 'frame 55 skip placement-first 0 skip 40 60'
@@ -223,7 +319,7 @@ function Test-V3CapacityAndIndices {
     Assert-State ($profile.Full -eq 1 -and $afterReconnect[$retainedWheel].Value -eq $values[$retainedWheel].Value) 'A shorter wheel configuration must retain reported high wheel indices across reconnect.'
     $configs = @{}
     foreach ($config in $reconnect.State.Vehicles) { $configs[[int]$config.Id] = $config }
-    Verify-V3Config $configs[1] $schema 'Trailer' 21 2
+    Verify-V3Config $configs[1] $schema 'Trailer' 22 6
     Assert-State ($configs[2].Available -and $configs[2].Attributes.Count -eq 0 -and
         -not $configs[3].Available -and $afterReconnect[$otherTrailer].Value -eq 601.25) 'Empty and unavailable trailer configurations must remain distinct and preserve telemetry.'
     Invoke-StateCommand $writer 'channel trailer.0.wheel.steering 13 missing'

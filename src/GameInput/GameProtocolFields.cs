@@ -9,7 +9,8 @@ internal enum GameValueType { Bool, U32, S32, U64, S64, Float, FVector, FPlaceme
 internal enum GameConfigScope { Truck = 1, Trailer = 2, Vehicle = Truck | Trailer, Controls = 4, Shifter = 8, Job = 16 }
 
 internal sealed record GameChannelField(ushort Id, string Name, bool Trailer, uint IndexCount, GameValueType Type);
-internal sealed record GameAttributeField(byte Id, string Name, GameConfigScope Scope, uint IndexCount, GameValueType Type);
+internal sealed record GameAttributeField(byte Id, string Name, GameConfigScope Scope, uint IndexCount,
+    GameValueType Type, bool UsesWheelCount);
 
 internal static partial class GameProtocolFields
 {
@@ -43,8 +44,10 @@ internal static partial class GameProtocolFields
                     Channels.Add(channel.Id, channel);
                     break;
                 case "ATTRIBUTE":
+                    bool usesWheelCount = values[4] == "ConfiguredWheels";
                     var attribute = new GameAttributeField((byte)Id(values[0]), Name(values[2]),
-                        Enum.Parse<GameConfigScope>(values[1]), IndexCount(values[4], limits), Enum.Parse<GameValueType>(values[3]));
+                        Enum.Parse<GameConfigScope>(values[1]), usesWheelCount ? uint.MaxValue : IndexCount(values[4], limits),
+                        Enum.Parse<GameValueType>(values[3]), usesWheelCount);
                     Attributes.Add(attribute.Id, attribute);
                     break;
                 case "EVENT_FIELD":

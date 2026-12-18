@@ -261,15 +261,24 @@ internal sealed class GameStateDecoder
                 return null;
             Require(count * 2);
             Dictionary<GameAttributeKey, object> values = new(count);
+            uint? wheelCount = null;
+            uint? lastWheelIndex = null;
             for (var i = 0; i < count; i++)
             {
                 var field = GameProtocolFields.Attribute(Byte());
                 if ((field.Scope & scope) == 0)
                     throw new InvalidDataException("Game configuration attribute has the wrong scope.");
                 var key = new GameAttributeKey(field.Id, ReadIndex(field.IndexCount));
-                if (!values.TryAdd(key, Value(field.Type)))
+                var value = Value(field.Type);
+                if (!values.TryAdd(key, value))
                     throw new InvalidDataException("Duplicate game configuration attribute.");
+                if (field.UsesWheelCount)
+                    lastWheelIndex = Math.Max(lastWheelIndex ?? 0, key.Index);
+                else if (field.Name == "wheels.count")
+                    wheelCount = (uint)value;
             }
+            if (lastWheelIndex is uint index && (wheelCount is null || index >= wheelCount.Value))
+                throw new InvalidDataException("Game wheel configuration index is outside its reported wheel count.");
             return new(new ReadOnlyDictionary<GameAttributeKey, object>(values));
         }
 

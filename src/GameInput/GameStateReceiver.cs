@@ -9,7 +9,7 @@ internal sealed class GameStateReceiver(GamePipeReceiver pipe)
 
     internal GameState? State => decoder.State;
 
-    internal Task RunAsync(Action connected, Action disconnected, Action<GamePipeMessage, GameFine?> accepted,
+    internal Task RunAsync(Action connected, Action disconnected, Action<GamePipeMessage, GameEvent?> accepted,
         CancellationToken stopping, Action<Exception> reportException) =>
         pipe.RunAsync(connected, () =>
         {
@@ -17,7 +17,7 @@ internal sealed class GameStateReceiver(GamePipeReceiver pipe)
             disconnected();
         }, message =>
         {
-            var fine = decoder.Apply(message);
-            accepted(message, fine);
+            var gameEvent = decoder.Apply(message);
+            accepted(message, gameEvent);
         }, stopping, reportException);
 }

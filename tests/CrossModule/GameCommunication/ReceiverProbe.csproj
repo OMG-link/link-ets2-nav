@@ -8,6 +8,9 @@
     <Using Remove="Xunit" />
     <Compile Include="../../../src/GameInput/GamePipeReceiver.cs" Link="GamePipeReceiver.cs" />
     <Compile Include="../../../src/GameInput/GameStateDecoder.cs" Link="GameStateDecoder.cs" />
+    <Compile Include="../../../src/GameInput/GameProtocolFields.cs" Link="GameProtocolFields.cs" />
+    <EmbeddedResource Include="../../../dependencies/ets2la-plugin/src/navigation_game_fields.inc"
+                      LogicalName="LinkEts2Nav.GameProtocol.Fields" />
     <Compile Include="../../../src/GameInput/GameStateReceiver.cs" Link="GameStateReceiver.cs" />
   </ItemGroup>
 </Project>

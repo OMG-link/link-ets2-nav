@@ -184,7 +184,7 @@ try {
     $errors = [ordered]@{
         empty = 'The game pipe message header is incomplete.'
         short = 'The game pipe message header is incomplete.'
-        version = 'Unsupported game pipe protocol version: 1.'
+        version = 'Unsupported game pipe protocol version: 2.'
         type = 'Unsupported game pipe message type: 1.'
         oversize = 'The game pipe message exceeds 128 KiB.'
     }

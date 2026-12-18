@@ -1,13 +1,17 @@
 param(
     [Parameter(Mandatory)][string]$Sender,
     [Parameter(Mandatory)][string]$StateSender,
-    [Parameter(Mandatory)][string]$Receiver
+    [Parameter(Mandatory)][string]$Receiver,
+    [string]$SampleDirectory
 )
 
 $ErrorActionPreference = 'Stop'
 $processes = [Collections.Generic.List[Diagnostics.Process]]::new()
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $timeoutMs = 45000
+if ($SampleDirectory) {
+    $SampleDirectory = (New-Item -ItemType Directory -Force -Path $SampleDirectory).FullName
+}
 
 function Get-TimeLeft {
     $remaining = $timeoutMs - $clock.ElapsedMilliseconds
@@ -15,12 +19,15 @@ function Get-TimeLeft {
     return [int]$remaining
 }
 
-function Start-Probe([string]$Executable, [string]$Name, [string]$Mode) {
+function Start-Probe([string]$Executable, [string]$Name, [string]$Mode, [string]$Sample) {
     $info = [Diagnostics.ProcessStartInfo]::new($Executable, "$Name $Mode".Trim())
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardInput = $true
     $info.RedirectStandardOutput = $true
+    if ($SampleDirectory -and $Sample) {
+        $info.EnvironmentVariables['LINK_ETS2_NAV_GAME_SAMPLE'] = Join-Path $SampleDirectory "$Sample.bin"
+    }
     $process = [Diagnostics.Process]::Start($info)
     $processes.Add($process)
     Expect-Line $process 'ready'

@@ -21,6 +21,8 @@ if (args.Length is < 1 or > 2)
     throw new ArgumentException("Expected a pipe name and an optional probe mode.");
 
 var mode = args.ElementAtOrDefault(1);
+var samplePath = Environment.GetEnvironmentVariable("LINK_ETS2_NAV_GAME_SAMPLE");
+using var sample = samplePath is null ? null : new BinaryWriter(File.Create(samplePath));
 var jsonOptions = new JsonSerializerOptions();
 jsonOptions.Converters.Add(new ProbeTelemetryJson());
 var pauseAfterPartialRead = mode is "pause-partial" or "state-partial";
@@ -115,6 +117,13 @@ void AcceptProfiled(GamePipeMessage message)
 
 void Accepted(GamePipeMessage message, GameEvent? gameEvent, object? profile = null)
 {
+    if (sample is not null)
+    {
+        sample.Write(message.Payload.Length + 2);
+        sample.Write((byte)3);
+        sample.Write(message.Type);
+        sample.Write(message.Payload.Span);
+    }
     var wire = message.Payload.Length <= 100 ? Convert.ToHexString(message.Payload.Span) : "";
     var mask = message.Type == 0x11 ? message.Payload.Span[0] : 0;
     var partial = message.Type == 0x11 ? message.Payload.Span[1] : 0;

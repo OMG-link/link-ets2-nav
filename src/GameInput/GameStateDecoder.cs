@@ -12,15 +12,12 @@ internal readonly record struct GamePlacement(double X, double Y, double Z, floa
 internal readonly record struct GameChannelKey(ushort Id, byte Trailer = 0, uint Index = uint.MaxValue);
 internal readonly record struct GameAttributeKey(byte Id, uint Index = uint.MaxValue);
 internal sealed record GameConfiguration(IReadOnlyDictionary<GameAttributeKey, object> Attributes);
-internal readonly record struct GameTelemetry(ulong SimulationTime, bool Paused, ulong PausedSimulationTime,
+internal readonly partial record struct GameTelemetry(ulong SimulationTime, bool Paused, ulong PausedSimulationTime,
     ulong RenderTime, IReadOnlyDictionary<GameChannelKey, object?>? Channels)
 {
     internal Reported<T?> Channel<T>(GameChannelKey key) where T : struct =>
         Channels is not null && Channels.TryGetValue(key, out var value)
             ? new(true, (T?)value) : default;
-
-    public Reported<GamePlacement?> Placement => Channel<GamePlacement>(new(3));
-    public Reported<float?> Speed => Channel<float>(new(4));
 }
 
 internal readonly record struct GameRouteNode(ulong Uid, float RemainingMeters, float RemainingSeconds);
@@ -369,7 +366,7 @@ internal sealed class GameStateDecoder
                 var id = Byte();
                 var scope = id switch
                 {
-                    0 => GameConfigScope.Truck,
+                    GameProtocolFields.Truck => GameConfigScope.Truck,
                     _ when id <= GameProtocolFields.Trailers => GameConfigScope.Trailer,
                     _ when id == GameProtocolFields.Controls => GameConfigScope.Controls,
                     _ when id == GameProtocolFields.Shifter => GameConfigScope.Shifter,

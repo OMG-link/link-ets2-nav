@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="GameTelemetry.targets" />
   <ItemGroup>
-    <EmbeddedResource Include="../../dependencies/ets2la-plugin/src/navigation_game_fields.inc"
-                      LogicalName="LinkEts2Nav.GameProtocol.Fields" />
     <Compile Include="../Shared/EventBuffer.cs" Link="Shared/EventBuffer.cs" />
     <ProjectReference Include="../Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
   </ItemGroup>

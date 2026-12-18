@@ -42,8 +42,8 @@ function Expect-SourceLog([Diagnostics.Process]$Writer, [string]$Reason) {
     Expect-Line $Writer 'ok'
 }
 
-function Start-StateReader([string]$Name, [string]$Mode = 'state') {
-    $reader = Start-Probe $Receiver $Name $Mode
+function Start-StateReader([string]$Name, [string]$Mode = 'state', [string]$Sample) {
+    $reader = Start-Probe $Receiver $Name $Mode $Sample
     Expect-Line $reader 'connected'
     return $reader
 }

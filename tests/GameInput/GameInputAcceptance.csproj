@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../src/GameInput/GameTelemetry.targets" />
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Remove="xunit.v3; xunit.runner.visualstudio; Microsoft.NET.Test.Sdk" />
+    <Using Remove="Xunit" />
+    <Compile Include="../../src/GameInput/Game*.cs" Link="GameInput/%(Filename)%(Extension)" />
+    <Compile Include="../../src/Shared/EventBuffer.cs" Link="EventBuffer.cs" />
+    <Compile Include="../../src/Main/NavigationSession.cs" Link="NavigationSession.cs" />
+  </ItemGroup>
+</Project>

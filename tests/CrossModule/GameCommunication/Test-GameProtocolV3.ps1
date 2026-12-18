@@ -246,7 +246,7 @@ function Test-V3CapacityAndIndices {
     Invoke-StateCommand $writer 'frame 50 skip placement-first 0 skip 40 60'
     $offline = Get-ProbeProfile $writer 'v3 pressure offline'
     Assert-State ($offline.Full -eq 0 -and $offline.Bytes -eq 0 -and $offline.Channels -eq $registered.Count) 'Offline pressure must collect all channels without encoding.'
-    $reader = Start-StateReader $name 'state-profile'
+    $reader = Start-StateReader $name 'state-profile' 'v3-capacity-and-indices'
     Invoke-StateCommand $writer 'frame 50 skip placement-first 0 skip 40 60'
     $full = Read-StateMessage $reader 0x10
     $profile = Get-ProbeProfile $writer 'v3 pressure first connection'
@@ -388,7 +388,7 @@ function Test-V3EventsAndAvailability {
     Invoke-StateCommand $writer 'config job complete 1'
     Invoke-StateCommand $writer 'channel job.cargo.damage - 0'
     Invoke-StateCommand $writer 'frame 100 10 placement-first 0 100.25 90 110'
-    $reader = Start-StateReader $name
+    $reader = Start-StateReader $name 'state' 'v3-events-and-availability'
     Invoke-StateCommand $writer 'frame 100 10 placement-first 0 100.25 90 110'
     $full = Read-StateMessage $reader 0x10
     $jobKey = Channel-Key 0x6E 0 ([uint32]::MaxValue)

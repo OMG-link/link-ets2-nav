@@ -66,7 +66,9 @@ internal static partial class GameProtocolFields
     }
 
     internal static byte Trailers { get; }
-    internal static byte Controls => (byte)(Trailers + 1);
+    internal const byte Truck = 0;
+    internal const byte FirstTrailer = 1;
+    internal static byte Controls => (byte)(FirstTrailer + Trailers);
     internal static byte Shifter => (byte)(Controls + 1);
     internal static int MaxTelemetryEntries { get; }
 

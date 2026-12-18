@@ -17,7 +17,8 @@ internal sealed class GameStateReceiver(GamePipeReceiver pipe)
             disconnected();
         }, message =>
         {
-            var gameEvent = decoder.Apply(message);
+            var decoded = decoder.DecodeAndValidate(message);
+            var gameEvent = decoder.Commit(decoded);
             accepted(message, gameEvent);
         }, stopping, reportException);
 }

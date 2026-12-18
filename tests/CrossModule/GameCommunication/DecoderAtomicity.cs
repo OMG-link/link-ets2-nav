@@ -21,10 +21,13 @@ internal static class DecoderAtomicity
         var route = "0300" + "01000000000000000000803F00000040" + "02000000000000000000004000008040" +
             "0300000000000000000040400000C040";
         var lights = "0200" + new string('0', 74 * 2);
-        Apply(decoder, 0x10, "0D" + FullTelemetry + route + lights);
+        var fullTelemetryWithSpeed = "0500" + FullTelemetry[4..] + "04000000A040"; // Speed 5.
+        Apply(decoder, 0x10, "0D" + fullTelemetryWithSpeed + route + lights);
 
         var state = decoder.State!;
         var telemetry = state.Telemetry;
+        var initialSpeed = new Reported<float?>(true, 5);
+        Require(telemetry.Speed == initialSpeed, "The full state must report the initial speed.");
         var originalRoute = state.Route.Value!.ToArray();
         var originalLights = state.Lights.Value!.ToArray();
         var prefix = "0D0C" + Speed10 + "0100";
@@ -42,14 +45,14 @@ internal static class DecoderAtomicity
             }
             catch (InvalidDataException exception) when (exception.Message == error)
             {
-                Require(ReferenceEquals(decoder.State, state) && state.Telemetry == telemetry && !state.Telemetry.Speed.Known &&
+                Require(ReferenceEquals(decoder.State, state) && state.Telemetry == telemetry && state.Telemetry.Speed == initialSpeed &&
                     state.Route.Value!.SequenceEqual(originalRoute) && state.Lights.Value!.SequenceEqual(originalLights),
                     "A rejected update changed the dynamic copy.");
             }
         }
 
         var decoded = decoder.DecodeAndValidate(Message(0x11, valid));
-        Require(state.Telemetry == telemetry && !state.Telemetry.Speed.Known &&
+        Require(state.Telemetry == telemetry && state.Telemetry.Speed == initialSpeed &&
             state.Route.Value!.SequenceEqual(originalRoute) && state.Lights.Value!.SequenceEqual(originalLights),
             "Decoding a valid update mutated the dynamic copy.");
         decoder.Commit(decoded);

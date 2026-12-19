@@ -4,7 +4,7 @@ using System.Runtime.Versioning;
 namespace LinkEts2Nav.Input;
 
 [SupportedOSPlatform("windows")]
-internal sealed partial class GameInputSession
+public sealed partial class GameInputSession
 {
     private const int EventCapacity = 1024;
 
@@ -15,6 +15,9 @@ internal sealed partial class GameInputSession
     private GameLogTail? log;
     private bool connectedOnce;
     private bool stopped;
+
+    public static GameInputSession Start(CancellationToken stopping, Action<Exception> reportException,
+        Action<Action> onStop) => new(stopping, reportException, onStop);
 
     internal GameInputSession(CancellationToken stopping, Action<Exception> reportException,
         Action<Action> onStop, string pipeName = "LinkEts2Nav.Game")
@@ -63,7 +66,18 @@ internal sealed partial class GameInputSession
     internal EventStream<GameSaveLoaded> SaveLoads { get; }
     internal EventStream<GameReconnected> Reconnects { get; }
 
-    internal void SynchronizeFrame()
+    public SessionEventSubscription SubscribeSaveLoads() => Subscribe(SaveLoads);
+
+    public SessionEventSubscription SubscribeReconnects() => Subscribe(Reconnects);
+
+    private static SessionEventSubscription Subscribe<TEvent>(EventStream<TEvent> stream)
+    {
+        var subscription = stream.Subscribe();
+        return new(() => stream.ReadNew(subscription).Count != 0, subscription);
+    }
+
+    // A reconnect can be published before the new connection has sent its first snapshot.
+    public bool SynchronizeFrame()
     {
         while (true)
         {
@@ -88,7 +102,7 @@ internal sealed partial class GameInputSession
                 JobDeliveries.Publish();
                 SaveLoads.Publish();
                 Reconnects.Publish();
-                return;
+                return frame is not null;
             }
         }
     }
@@ -143,6 +157,22 @@ internal sealed partial class GameInputSession
 
     partial void BeforePublishingFerries();
     partial void BeforeWaitingForReceiver();
+
+    public sealed class SessionEventSubscription : IDisposable
+    {
+        private readonly Func<bool> readNew;
+        private readonly IDisposable subscription;
+
+        internal SessionEventSubscription(Func<bool> readNew, IDisposable subscription)
+        {
+            this.readNew = readNew;
+            this.subscription = subscription;
+        }
+
+        // Main only needs to know whether this category has any newly published events.
+        public bool ReadNew() => readNew();
+        public void Dispose() => subscription.Dispose();
+    }
 
     internal sealed class EventStream<TEvent>(object gate)
     {

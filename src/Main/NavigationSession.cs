@@ -1,4 +1,6 @@
 using System.Runtime.ExceptionServices;
+using System.Runtime.Versioning;
+using LinkEts2Nav.Input;
 
 namespace LinkEts2Nav;
 
@@ -64,6 +66,30 @@ internal sealed class NavigationSession
     {
         try { stop(); }
         catch (Exception error) { ReportException(error); }
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal void StartGameLoop(GameInputSession input)
+    {
+        var saves = input.SubscribeSaveLoads();
+        OnStop(saves.Dispose);
+        var reconnects = input.SubscribeReconnects();
+        OnStop(reconnects.Dispose);
+
+        StartMainLoop(() =>
+        {
+            var available = input.SynchronizeFrame();
+            // Reconnection is visible even while waiting for the new connection's first snapshot.
+            var saveLoaded = saves.ReadNew();
+            var reconnected = reconnects.ReadNew();
+            if (saveLoaded || reconnected)
+            {
+                RequestRestart();
+                return;
+            }
+
+            if (!available) return;
+        });
     }
 
     internal void StartMainLoop(Action frame)

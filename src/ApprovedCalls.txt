@@ -7,6 +7,13 @@ LinkEts2Nav.NavigationActions -> LinkEts2Nav.SpeechPlayback | M:LinkEts2Nav.Play
 LinkEts2Nav.NavigationActions -> LinkEts2Nav.SpeechPlayback | M:LinkEts2Nav.Playback.SpeechTemplate.CreateInstance -> LinkEts2Nav.Playback.SpeechInstance
 LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.SpeechPlayback | M:LinkEts2Nav.Playback.SpeechTemplate.Create -> LinkEts2Nav.Playback.SpeechTemplate
 LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.SpeechPlayback | M:LinkEts2Nav.Playback.SpeechTemplate.CreateInstance -> LinkEts2Nav.Playback.SpeechInstance
+# Only Main starts game input, synchronizes frames and reads the two session event streams.
+LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.Start(System.Threading.CancellationToken,System.Action{System.Exception},System.Action{System.Action}) -> LinkEts2Nav.Input.GameInputSession
+LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.SubscribeSaveLoads -> LinkEts2Nav.Input.GameInputSession.SessionEventSubscription
+LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.SubscribeReconnects -> LinkEts2Nav.Input.GameInputSession.SessionEventSubscription
+LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.SessionEventSubscription.ReadNew -> bool
+LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.SessionEventSubscription.Dispose -> void
+LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.SynchronizeFrame -> bool
 # Diagnostics v1.0.0 (docs/tasks/diagnostics/v1.0.0.md). Only Main starts and stops the recorder. Only UI subscribes and saves.
 LinkEts2Nav -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.Start(System.String) -> LinkEts2Nav.Diagnostics.DiagnosticRecorder
 LinkEts2Nav -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.Stop -> string?

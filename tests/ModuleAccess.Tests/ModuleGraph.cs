@@ -10,10 +10,11 @@ internal static class ModuleGraph
     // Direct references from docs/project-references.md. Keep this independent of the project files.
     private static readonly Module[] Modules =
     [
-        new("Diagnostics", "Diagnostics.DiagnosticRecorder"),
+        new("Diagnostics", "Diagnostics.DiagnosticLog"),
         new("GameDataManager", "Map.GameDataManager", "Diagnostics"),
         new("GameInput", "Input.GameInputSession", "Diagnostics"),
         new("NavigationRoute", "Route.NavigationRoute", "Diagnostics", "GameDataManager", "GameInput"),
+        new("Replay", "Replay.ReplayRecorder"),
         new("SpeechPlayback", "Playback.SpeechPlayback", "Diagnostics"),
         new("SpeechTrigger", "Trigger.SpeechTrigger", "Diagnostics", "GameInput", "NavigationRoute", "SpeechPlayback"),
         new("NavigationActions", "Actions.NavigationActionPlanner",
@@ -22,7 +23,7 @@ internal static class ModuleGraph
             "Diagnostics", "GameDataManager", "NavigationRoute", "SpeechPlayback", "SpeechTrigger"),
         new("Ui", "Ui.PluginUi", "Diagnostics", "SpeechPlayback"),
         new("Main", "Program", "Diagnostics", "GameDataManager", "GameInput", "NavigationActions",
-            "NavigationRoute", "SpeechPlayback", "SpeechTrigger", "TrafficWarnings", "Ui")
+            "NavigationRoute", "Replay", "SpeechPlayback", "SpeechTrigger", "TrafficWarnings", "Ui")
     ];
 
     private sealed record Module(string Name, string Entry, params string[] References);
@@ -70,7 +71,7 @@ internal static class ModuleGraph
             {
                 "SpeechPlayback" => $"_ = typeof({type}); _ = new {type}();",
                 "GameInput" => $"_ = typeof({type}); _ = new {type}(default, null, null);",
-                "Diagnostics" => $"_ = typeof({type}); _ = new {type}((string)null); _ = new {type}(null, null, 1);",
+                "Diagnostics" => $"_ = typeof({type}); _ = new {type}((string)null, default, null); _ = new LinkEts2Nav.Diagnostics.ModuleLogger(null, null);",
                 _ => $"_ = typeof({type});"
             };
             return CSharpSyntaxTree.ParseText($"class Probe{target.Name} {{ void Read() {{ {body} }} }}",

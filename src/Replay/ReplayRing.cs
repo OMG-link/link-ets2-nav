@@ -1,6 +1,6 @@
 using System.Buffers.Text;
 
-namespace LinkEts2Nav.Diagnostics;
+namespace LinkEts2Nav.Replay;
 
 // The caller serializes access using the session's file lock.
 internal sealed class ReplayRing(Stream file, int capacity)
@@ -114,7 +114,7 @@ internal sealed class ReplayRing(Stream file, int capacity)
     // in place so even a frame crossing the physical end can be copied in order.
     internal static void Recover(Stream source, Stream destination)
     {
-        if (source.Length > DiagnosticRecorder.ReplayCapacity)
+        if (source.Length > ReplayRecorder.ReplayCapacity)
             throw new InvalidDataException("The replay ring exceeds its maximum size.");
 
         var bytes = new byte[(int)source.Length];

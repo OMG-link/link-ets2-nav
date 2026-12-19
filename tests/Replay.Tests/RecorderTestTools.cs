@@ -1,24 +1,24 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using LinkEts2Nav.Diagnostics;
+using LinkEts2Nav.Replay;
 
-namespace Diagnostics.Tests;
+namespace Replay.Tests;
 
 internal static class RecorderTestTools
 {
     internal static readonly JsonElement Value = JsonSerializer.SerializeToElement(new { field = "内容" });
     internal static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(10);
 
-    internal static JsonElement Payload(int bytes, string module, RecordKind kind = RecordKind.State)
+    internal static JsonElement Payload(int bytes, string module)
     {
         var empty = JsonSerializer.SerializeToElement("");
-        var overhead = new RecordFrame(kind, DateTimeOffset.UtcNow, module, empty).Length;
+        var overhead = new RecordFrame(Guid.Empty, 0, DateTimeOffset.UtcNow, module, empty).Length;
         return JsonSerializer.SerializeToElement(new string('a', checked((int)(bytes - overhead))));
     }
 
     internal static JsonElement[] ReadSaved(string path) =>
-        ReadFrames(File.ReadAllBytes(Path.Combine(path, DiagnosticRecorder.ReplayFileName)));
+        ReadFrames(File.ReadAllBytes(Path.Combine(path, ReplayRecorder.ReplayFileName)));
 
     internal static JsonElement[] ReadFrames(byte[] bytes)
     {
@@ -45,7 +45,7 @@ internal static class RecorderTestTools
 
     internal sealed class TestDirectory : IDisposable
     {
-        private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("diagnostics-test-");
+        private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("replay-test-");
         internal string Path => directory.FullName;
         internal string At(string name) => System.IO.Path.Combine(Path, name);
         public void Dispose() => directory.Delete(recursive: true);

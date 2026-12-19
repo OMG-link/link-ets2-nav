@@ -14,27 +14,25 @@ LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.Subs
 LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.SessionEventSubscription.ReadNew -> bool
 LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.SessionEventSubscription.Dispose -> void
 LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.SynchronizeFrame -> bool
-# Diagnostics v1.0.0 (docs/tasks/diagnostics/v1.0.0.md). Only Main starts and stops the recorder. Only UI subscribes and saves.
-LinkEts2Nav -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.Start(System.String) -> LinkEts2Nav.Diagnostics.DiagnosticRecorder
-LinkEts2Nav -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.Stop -> string?
-LinkEts2Nav.Ui -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.Subscribe(System.Action{System.String,System.Text.Json.JsonElement}) -> void
-LinkEts2Nav.Ui -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.SaveReplay(System.String,System.String) -> void
-# All plugin modules are approved to submit diagnostic and state records.
-LinkEts2Nav -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.RecordDiagnostic(System.String,System.Text.Json.JsonElement) -> bool
-LinkEts2Nav -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.RecordState(System.String,System.Text.Json.JsonElement) -> bool
-LinkEts2Nav.GameDataManager -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.RecordDiagnostic(System.String,System.Text.Json.JsonElement) -> bool
-LinkEts2Nav.GameDataManager -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.RecordState(System.String,System.Text.Json.JsonElement) -> bool
-LinkEts2Nav.GameInput -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.RecordDiagnostic(System.String,System.Text.Json.JsonElement) -> bool
-LinkEts2Nav.GameInput -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.RecordState(System.String,System.Text.Json.JsonElement) -> bool
-LinkEts2Nav.NavigationActions -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.RecordDiagnostic(System.String,System.Text.Json.JsonElement) -> bool
-LinkEts2Nav.NavigationActions -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.RecordState(System.String,System.Text.Json.JsonElement) -> bool
-LinkEts2Nav.NavigationRoute -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.RecordDiagnostic(System.String,System.Text.Json.JsonElement) -> bool
-LinkEts2Nav.NavigationRoute -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.RecordState(System.String,System.Text.Json.JsonElement) -> bool
-LinkEts2Nav.SpeechPlayback -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.RecordDiagnostic(System.String,System.Text.Json.JsonElement) -> bool
-LinkEts2Nav.SpeechPlayback -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.RecordState(System.String,System.Text.Json.JsonElement) -> bool
-LinkEts2Nav.SpeechTrigger -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.RecordDiagnostic(System.String,System.Text.Json.JsonElement) -> bool
-LinkEts2Nav.SpeechTrigger -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.RecordState(System.String,System.Text.Json.JsonElement) -> bool
-LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.RecordDiagnostic(System.String,System.Text.Json.JsonElement) -> bool
-LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.RecordState(System.String,System.Text.Json.JsonElement) -> bool
-LinkEts2Nav.Ui -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.RecordDiagnostic(System.String,System.Text.Json.JsonElement) -> bool
-LinkEts2Nav.Ui -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticRecorder.RecordState(System.String,System.Text.Json.JsonElement) -> bool
+# Diagnostic log (docs/patches/split-diagnostics-replay.md). Only Main owns the session.
+LinkEts2Nav -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Start(System.String,System.Guid,System.Func{System.Int64}) -> LinkEts2Nav.Diagnostics.DiagnosticLog
+LinkEts2Nav -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Stop -> void
+# Module loggers bind the module name at registration.
+LinkEts2Nav -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.ModuleLogger
+LinkEts2Nav -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
+LinkEts2Nav.GameDataManager -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.ModuleLogger
+LinkEts2Nav.GameDataManager -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
+LinkEts2Nav.GameInput -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.ModuleLogger
+LinkEts2Nav.GameInput -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
+LinkEts2Nav.NavigationActions -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.ModuleLogger
+LinkEts2Nav.NavigationActions -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
+LinkEts2Nav.NavigationRoute -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.ModuleLogger
+LinkEts2Nav.NavigationRoute -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
+LinkEts2Nav.SpeechPlayback -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.ModuleLogger
+LinkEts2Nav.SpeechPlayback -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
+LinkEts2Nav.SpeechTrigger -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.ModuleLogger
+LinkEts2Nav.SpeechTrigger -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
+LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.ModuleLogger
+LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
+LinkEts2Nav.Ui -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.ModuleLogger
+LinkEts2Nav.Ui -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void

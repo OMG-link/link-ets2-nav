@@ -3,9 +3,7 @@ using System.Buffers;
 using System.Text;
 using System.Text.Json;
 
-namespace LinkEts2Nav.Diagnostics;
-
-internal enum RecordKind { Diagnostic, State }
+namespace LinkEts2Nav.Replay;
 
 // A record starts with ASCII RS and an eight-digit hexadecimal byte length,
 // followed by a JSON object and LF. RS cannot occur literally in valid JSON.
@@ -21,11 +19,11 @@ internal sealed class RecordFrame
     private readonly byte[] content;
     private static readonly byte[] Ending = "}\n"u8.ToArray();
 
-    internal RecordFrame(RecordKind kind, DateTimeOffset receivedAt, string module, JsonElement value)
+    internal RecordFrame(Guid sessionId, long frame, DateTimeOffset receivedAt, string module, JsonElement value)
     {
-        var type = kind == RecordKind.Diagnostic ? "diagnostic" : "state";
         prefix = Encoding.UTF8.GetBytes(
-            $"\u001e00000000{{\"sequence\":\"0000000000000000\",\"type\":\"{type}\",\"receivedAt\":\"{receivedAt:O}\",\"module\":{JsonSerializer.Serialize(module)},\"content\":");
+            $"\u001e00000000{{\"sequence\":\"0000000000000000\",\"type\":\"state\",\"sessionId\":\"{sessionId:D}\",\"frame\":{frame}," +
+            $"\"receivedAt\":\"{receivedAt:O}\",\"module\":{JsonSerializer.Serialize(module)},\"content\":");
         content = Encoding.UTF8.GetBytes(value.GetRawText());
         Length = (long)prefix.Length + content.Length + Ending.Length;
         if (!Utf8Formatter.TryFormat((uint)Length, prefix.AsSpan(1, 8), out _, new StandardFormat('X', 8)))
@@ -39,13 +37,6 @@ internal sealed class RecordFrame
         if (!Utf8Formatter.TryFormat(sequence, prefix.AsSpan(SequenceOffset, SequenceSize), out _,
                 new StandardFormat('X', SequenceSize)))
             throw new InvalidOperationException("Could not encode the record sequence.");
-    }
-
-    internal void WriteTo(Stream destination)
-    {
-        destination.Write(prefix);
-        destination.Write(content);
-        destination.Write(Ending);
     }
 
     internal void WriteTo(ReplayRing destination)

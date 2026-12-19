@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <Compile Include="../CrossModule/MainDiagnostics/SessionLoggingTests.cs" Link="SessionLoggingTests.cs" />
     <ProjectReference Include="../../src/Main/LinkEts2Nav.csproj" />
     <ProjectReference Include="../../src/Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
   </ItemGroup>

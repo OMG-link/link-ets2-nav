@@ -17,6 +17,8 @@ public sealed class ModuleCallTests
     [Theory]
     [InlineData("TruckLib", "GameDataManager")]
     [InlineData("TruckLib.HashFs", "GameDataManager")]
+    [InlineData("Serilog", "Diagnostics")]
+    [InlineData("Serilog.Sinks.File", "Diagnostics")]
     [InlineData("SoundFlow.Codecs.FFMpeg", "SpeechPlayback")]
     [InlineData("Microsoft.AspNetCore.Hosting", "Ui")]
     [InlineData("ETS2LA.Game", null)]
@@ -242,19 +244,18 @@ public sealed class ModuleCallTests
     [InlineData("LinkEts2Nav.SpeechPlayback")]
     [InlineData("LinkEts2Nav.SpeechTrigger")]
     [InlineData("LinkEts2Nav.TrafficWarnings")]
+    [InlineData("LinkEts2Nav.Replay")]
     public async Task DiagnosticCallsAndMethodReferencesUseApprovedScope(string caller)
     {
         (string name, string invocation, string reference, bool allowed)[] cases =
         [
-            ("Start", "DiagnosticRecorder.Start(path)", "Func<string, DiagnosticRecorder> method = DiagnosticRecorder.Start",
-                caller == "LinkEts2Nav"),
-            ("Stop", "recorder.Stop()", "Func<string?> method = recorder.Stop", caller == "LinkEts2Nav"),
-            ("RecordDiagnostic", "recorder.RecordDiagnostic(path, data)", "Func<string, JsonElement, bool> method = recorder.RecordDiagnostic", true),
-            ("Subscribe", "recorder.Subscribe(callback)", "Action<Action<string, JsonElement>> method = recorder.Subscribe",
-                caller == "LinkEts2Nav.Ui"),
-            ("SaveReplay", "recorder.SaveReplay(path, null)", "Action<string, string?> method = recorder.SaveReplay",
-                caller == "LinkEts2Nav.Ui"),
-            ("RecordState", "recorder.RecordState(path, data)", "Func<string, JsonElement, bool> method = recorder.RecordState", true)
+            ("Start", "DiagnosticLog.Start(path, default, currentFrame)",
+                "Func<string, Guid, Func<long>, DiagnosticLog> method = DiagnosticLog.Start", caller == "LinkEts2Nav"),
+            ("Stop", "diagnostics.Stop()", "Action method = diagnostics.Stop", caller == "LinkEts2Nav"),
+            ("Register", "diagnostics.Register(path)", "Func<string, ModuleLogger> method = diagnostics.Register",
+                caller != "LinkEts2Nav.Replay"),
+            ("Write", "log.Write(DiagnosticLevel.Information, path)",
+                "Action<DiagnosticLevel, string, object?[]> method = log.Write", caller != "LinkEts2Nav.Replay")
         ];
 
         foreach (var (name, invocation, reference, allowed) in cases)
@@ -268,52 +269,36 @@ public sealed class ModuleCallTests
             });
         }
 
-        var internalCall = DiagnosticCaller(caller, "recorder.RecordModuleException(path, path, null!);");
+        var internalCall = DiagnosticCaller(caller, "_ = new ModuleLogger(diagnostics, path);");
         Assert.Contains(internalCall.GetDiagnostics(TestContext.Current.CancellationToken), error => error.Id == "CS0122");
     }
 
     [Fact]
-    public async Task MainCannotUseTheOldVoidStopSignature()
-    {
-        var old = CSharpCompilation.Create("LinkEts2Nav.Diagnostics",
-            [CSharpSyntaxTree.ParseText("""
-                namespace LinkEts2Nav.Diagnostics;
-                public sealed class DiagnosticRecorder { internal DiagnosticRecorder() { } public void Stop() { } }
-                """, cancellationToken: TestContext.Current.CancellationToken)], Runtime, Library);
-        var caller = DiagnosticCaller("LinkEts2Nav", "recorder.Stop(); Action stop = recorder.Stop; _ = stop;",
-            old.ToMetadataReference());
-        var errors = await Analyze(caller);
-        Assert.Equal(2, errors.Length);
-        Assert.All(errors, error => Assert.Equal("NAV001", error.Id));
-    }
-
-    [Fact]
-    public async Task RecorderCannotHaveAPublicParameterlessConstructor()
+    public async Task LogCannotHaveAPublicParameterlessConstructor()
     {
         var module = CSharpCompilation.Create("LinkEts2Nav.Diagnostics",
-            [CSharpSyntaxTree.ParseText("public sealed class DiagnosticRecorder { public DiagnosticRecorder() { } }",
+            [CSharpSyntaxTree.ParseText("public sealed class DiagnosticLog { public DiagnosticLog() { } }",
                 cancellationToken: TestContext.Current.CancellationToken)],
             Runtime, Library);
         Assert.Equal("NAV002", Assert.Single(await Analyze(module)).Id);
     }
 
-    private static CSharpCompilation DiagnosticCaller(string caller, string body, MetadataReference? recorder = null)
+    private static CSharpCompilation DiagnosticCaller(string caller, string body)
     {
         var source = $$"""
             #nullable enable
             using System;
-            using System.Text.Json;
             using LinkEts2Nav.Diagnostics;
             class Caller
             {
-                void Run(DiagnosticRecorder recorder, string path, JsonElement data, Action<string, JsonElement> callback)
+                void Run(DiagnosticLog diagnostics, ModuleLogger log, string path, Func<long> currentFrame)
                 {
                     {{body}}
                 }
             }
             """;
         return CSharpCompilation.Create(caller, [CSharpSyntaxTree.ParseText(source)],
-            [.. Runtime, recorder ?? MetadataReference.CreateFromFile(typeof(DiagnosticRecorder).Assembly.Location)],
+            [.. Runtime, MetadataReference.CreateFromFile(typeof(DiagnosticLog).Assembly.Location)],
             Library.WithMetadataImportOptions(MetadataImportOptions.All));
     }
 

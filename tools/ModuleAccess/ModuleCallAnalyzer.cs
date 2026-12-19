@@ -66,6 +66,7 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
             string? owner = name switch
             {
                 _ when InFamily(name, "TruckLib") => "LinkEts2Nav.GameDataManager",
+                _ when InFamily(name, "Serilog") => "LinkEts2Nav.Diagnostics",
                 _ when InFamily(name, "SoundFlow") => "LinkEts2Nav.SpeechPlayback",
                 _ when InFamily(name, "Microsoft.AspNetCore") => "LinkEts2Nav.Ui",
                 _ => null

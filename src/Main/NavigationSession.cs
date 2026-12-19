@@ -9,6 +9,7 @@ internal sealed class NavigationSession
     private readonly ManualResetEventSlim wake;
     private readonly Stack<Action> cleanup = new();
     private ExceptionDispatchInfo? failure;
+    private long frameNumber;
 
     private NavigationSession(ManualResetEventSlim wake, CancellationToken stopping)
     {
@@ -17,6 +18,8 @@ internal sealed class NavigationSession
     }
 
     internal CancellationToken Stopping { get; }
+    internal Guid Id { get; } = Guid.NewGuid();
+    internal long CurrentFrame() => Interlocked.Read(ref frameNumber);
 
     // The application exit request survives a restart. Everything else belongs to one session.
     internal static void Run(CancellationToken exit, Action<NavigationSession> initialize)
@@ -108,6 +111,7 @@ internal sealed class NavigationSession
             while (!wake.IsSet)
             {
                 var next = Environment.TickCount64 + intervalMs;
+                Interlocked.Increment(ref frameNumber);
                 frame();
                 var remaining = next - Environment.TickCount64;
                 if (remaining > 0) wake.Wait((int)remaining);

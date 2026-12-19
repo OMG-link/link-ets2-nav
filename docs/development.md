@@ -21,7 +21,7 @@ git submodule update --init --recursive
 
 ## 工程结构
 
-`src/` 下的十个模块各自编译。[主逻辑](../src/Main/LinkEts2Nav.csproj)生成 `LinkEts2Nav.exe`。共用源码放在 `src/Shared/`，由使用它的工程显式引入。导航资源放在 `assets/navigation/`。
+`src/` 下的[各模块](project-references.md)独立编译。[主逻辑](../src/Main/LinkEts2Nav.csproj)生成 `LinkEts2Nav.exe`。共用源码放在 `src/Shared/`，由使用它的工程显式引入。导航资源放在 `assets/navigation/`。
 
 工程只引用[引用图](project-references.md)中直接使用的模块。例如规划模块引用了导航路线与定位，仍然无法通过它引用游戏输入与会话。
 
@@ -52,7 +52,7 @@ var template = Create<SpeechTemplate>();
 
 ### 外部依赖（NAV003）
 
-只有游戏输入与会话可以用 `MemoryMappedFile.OpenExisting` 或 `CreateOrOpen` 打开命名共享内存。TruckLib、SoundFlow、ASP.NET Core 分别限 GDM、语音播放、UI 直接使用。各模块均禁止引用 ETS2LA 宿主程序集。
+只有游戏输入与会话可以用 `MemoryMappedFile.OpenExisting` 或 `CreateOrOpen` 打开命名共享内存。TruckLib、SoundFlow、ASP.NET Core、Serilog 分别限 GDM、语音播放、UI、诊断日志直接使用。各模块均禁止引用 ETS2LA 宿主程序集。
 
 ## 维护依赖
 

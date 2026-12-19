@@ -1,10 +1,10 @@
 using System.Diagnostics;
 using System.Text.Json;
-using LinkEts2Nav.Diagnostics;
+using LinkEts2Nav.Replay;
 using Xunit;
-using static Diagnostics.Tests.RecorderTestTools;
+using static Replay.Tests.RecorderTestTools;
 
-namespace Diagnostics.Tests;
+namespace Replay.Tests;
 
 internal static class Program
 {
@@ -16,9 +16,9 @@ internal static class Program
         try
         {
             var wrapped = bool.Parse(wrap);
-            var file = new FileStream(Path.Combine(directory, DiagnosticRecorder.RingFileName),
+            var file = new FileStream(Path.Combine(directory, ReplayRecorder.RingFileName),
                 FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, bufferSize: 4096);
-            var recorder = new DiagnosticRecorder(new MemoryStream(), file, CrashLayout.Capacity(wrapped));
+            var recorder = new ReplayRecorder(file, CrashLayout.Capacity(wrapped));
             CrashLayout.Write(recorder, wrapped);
             Console.WriteLine("ready");
             Console.In.ReadLine();
@@ -37,7 +37,7 @@ internal static class CrashLayout
     internal const int OrdinarySize = 250;
     internal static int Capacity(bool wrap) => wrap ? 3 * OrdinarySize + 10 : 2 * OrdinarySize;
 
-    internal static void Write(DiagnosticRecorder recorder, bool wrap)
+    internal static void Write(ReplayRecorder recorder, bool wrap)
     {
         Assert.True(recorder.RecordState("A", Payload(OrdinarySize, "A")));
         Assert.True(recorder.RecordState("B", Payload(OrdinarySize, "B")));
@@ -82,7 +82,7 @@ public sealed class ReplayRingTests
             await process.WaitForExitAsync(TestContext.Current.CancellationToken);
         }
 
-        using var ring = File.OpenRead(temp.At(DiagnosticRecorder.RingFileName));
+        using var ring = File.OpenRead(temp.At(ReplayRecorder.RingFileName));
         using var recovered = new MemoryStream();
         ReplayRing.Recover(ring, recovered);
         var records = ReadFrames(recovered.ToArray());
@@ -99,7 +99,7 @@ public sealed class ReplayRingTests
     {
         using var temp = new TestDirectory();
         var file = new ControlledStream();
-        var recorder = new DiagnosticRecorder(new MemoryStream(), file, CrashLayout.Capacity(wrap));
+        var recorder = new ReplayRecorder(file, CrashLayout.Capacity(wrap));
         var size = CrashLayout.OrdinarySize;
         Assert.True(recorder.RecordState("A", Payload(size, "A")));
         Assert.True(recorder.RecordState("B", Payload(size, "B")));
@@ -141,50 +141,39 @@ public sealed class ReplayRingTests
             Assert.Equal(["Z"], Modules(ReadSaved(temp.At("full"))));
         }
 
-        Assert.Null(recorder.Stop());
+        recorder.Stop();
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void SingleRecordAtRealCapacityFitsAndOneMoreByteIsReported(bool diagnostic)
+    [Fact]
+    public void SingleRecordAtRealCapacityFitsAndOneMoreByteIsReported()
     {
         using var temp = new TestDirectory();
-        var recorder = DiagnosticRecorder.Start(temp.Path);
+        var recorder = ReplayRecorder.Start(temp.Path, Guid.NewGuid(), () => 0);
         const string module = "A";
-        var capacity = DiagnosticRecorder.ReplayCapacity;
-        var kind = diagnostic ? RecordKind.Diagnostic : RecordKind.State;
-        var overhead = new RecordFrame(kind, DateTimeOffset.UtcNow, module, JsonSerializer.SerializeToElement("")).Length;
+        var capacity = ReplayRecorder.ReplayCapacity;
+        var overhead = new RecordFrame(Guid.Empty, 0, DateTimeOffset.UtcNow, module, JsonSerializer.SerializeToElement("")).Length;
         var content = new byte[checked((int)(capacity + 1 - overhead + 2))];
         Array.Fill(content, (byte)'a');
         content[0] = content[^2] = content[^1] = (byte)'"';
         try
         {
             using (var exact = JsonDocument.Parse(content.AsMemory(0, content.Length - 1)))
-                Assert.True(Submit(exact.RootElement));
+                Assert.True(recorder.RecordState(module, exact.RootElement));
 
-            Assert.Equal(capacity, new FileInfo(temp.At(DiagnosticRecorder.RingFileName)).Length);
+            Assert.Equal(capacity, new FileInfo(temp.At(ReplayRecorder.RingFileName)).Length);
             content[^2] = (byte)'a';
             using (var oversized = JsonDocument.Parse(content.AsMemory()))
-                Assert.False(Submit(oversized.RootElement));
+                Assert.False(recorder.RecordState(module, oversized.RootElement));
 
             recorder.SaveReplay(temp.At("saved"), null);
-            var failure = Assert.Single(ReadSaved(temp.At("saved")));
-            Assert.Equal("Diagnostics", failure.GetProperty("module").GetString());
-            var reason = failure.GetProperty("content").GetProperty("reason").GetString();
-            Assert.Contains("100000001", reason);
-            Assert.Contains("100000000", reason);
-            var logSize = new FileInfo(temp.At(DiagnosticRecorder.DiagnosticFileName)).Length;
-            Assert.Equal(new FileInfo(Path.Combine(temp.At("saved"), DiagnosticRecorder.ReplayFileName)).Length
-                + (diagnostic ? 2L * capacity + 1 : 0), logSize);
+            // A rejected record cannot displace the only valid state with an error message.
+            var saved = Path.Combine(temp.At("saved"), ReplayRecorder.ReplayFileName);
+            Assert.Equal(capacity, new FileInfo(saved).Length);
         }
         finally
         {
             recorder.Stop();
         }
-
-        bool Submit(JsonElement value) =>
-            diagnostic ? recorder.RecordDiagnostic(module, value) : recorder.RecordState(module, value);
     }
 
     [Fact]
@@ -194,13 +183,13 @@ public sealed class ReplayRingTests
         using var output = new MemoryStream();
         var ring = new ReplayRing(disk, 4096);
         var now = DateTimeOffset.UtcNow;
-        var old = new RecordFrame(RecordKind.Diagnostic, now.AddHours(-12), "old", Value);
+        var old = new RecordFrame(Guid.Empty, 0, now.AddHours(-12), "old", Value);
         old.SetSequence(1);
         ring.Append(old);
         ring.CopyTo(output);
         var before = output.ToArray();
 
-        var recent = new RecordFrame(RecordKind.State, now, "recent", Value);
+        var recent = new RecordFrame(Guid.Empty, 0, now, "recent", Value);
         recent.SetSequence(2);
         ring.Append(recent);
         output.SetLength(0);
@@ -210,23 +199,22 @@ public sealed class ReplayRingTests
     }
 
     [Fact]
-    public void RetainsExactlyOneHundredMegabytesAndKeepsAppendingDiagnostics()
+    public void RetainsExactlyOneHundredMegabytesOfStates()
     {
         using var temp = new TestDirectory();
-        var recorder = DiagnosticRecorder.Start(temp.Path);
+        var recorder = ReplayRecorder.Start(temp.Path, Guid.NewGuid(), () => 0);
         try
         {
             const int length = 1_000_000;
-            var diagnostic = Payload(length, "A", RecordKind.Diagnostic);
             var state = Payload(length, "B");
             for (var index = 0; index < 100; index++)
-                Assert.True(index % 2 == 0 ? recorder.RecordDiagnostic("A", diagnostic) : recorder.RecordState("B", state));
+                Assert.True(recorder.RecordState("B", state));
 
-            Assert.Equal(DiagnosticRecorder.ReplayCapacity, new FileInfo(temp.At(DiagnosticRecorder.RingFileName)).Length);
+            Assert.Equal(ReplayRecorder.ReplayCapacity, new FileInfo(temp.At(ReplayRecorder.RingFileName)).Length);
             recorder.SaveReplay(temp.At("full"), null);
-            using (var exported = File.OpenRead(Path.Combine(temp.At("full"), DiagnosticRecorder.ReplayFileName)))
+            using (var exported = File.OpenRead(Path.Combine(temp.At("full"), ReplayRecorder.ReplayFileName)))
             {
-                Assert.Equal(DiagnosticRecorder.ReplayCapacity, exported.Length);
+                Assert.Equal(ReplayRecorder.ReplayCapacity, exported.Length);
                 for (var index = 1; index <= 100; index++)
                 {
                     exported.Position = (index - 1L) * length + RecordFrame.SequenceOffset;
@@ -236,19 +224,18 @@ public sealed class ReplayRingTests
                 }
             }
 
-            for (var index = 0; index < 51; index++)
-                Assert.True(recorder.RecordDiagnostic("A", diagnostic));
-
-            using var diagnostics = new FileStream(temp.At(DiagnosticRecorder.DiagnosticFileName), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            Assert.Equal(101L * length, diagnostics.Length);
-            diagnostics.Position = RecordFrame.SequenceOffset;
-            var first = new byte[RecordFrame.SequenceSize];
-            diagnostics.ReadExactly(first);
-            Assert.Equal("0000000000000001", System.Text.Encoding.ASCII.GetString(first));
+            Assert.True(recorder.RecordState("B", state));
+            recorder.SaveReplay(temp.At("rotated"), null);
+            using var rotated = File.OpenRead(Path.Combine(temp.At("rotated"), ReplayRecorder.ReplayFileName));
+            Assert.Equal(ReplayRecorder.ReplayCapacity, rotated.Length);
+            rotated.Position = RecordFrame.SequenceOffset;
+            var oldest = new byte[RecordFrame.SequenceSize];
+            rotated.ReadExactly(oldest);
+            Assert.Equal("0000000000000002", System.Text.Encoding.ASCII.GetString(oldest));
         }
         finally
         {
-            Assert.Null(recorder.Stop());
+            recorder.Stop();
         }
     }
 }

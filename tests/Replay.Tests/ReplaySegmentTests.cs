@@ -111,6 +111,106 @@ public sealed class ReplaySegmentTests
     }
 
     [Fact]
+    public void AFileInUseDuringRestartDoesNotCostAnyRecentSegments()
+    {
+        using var temp = new TestDirectory();
+        var first = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => 0, 10000, null);
+        try
+        {
+            Assert.True(first.SaveKeyframe([("Main", Bytes(1500))]));
+            Assert.True(first.SaveKeyframe([("Main", Bytes(1000))]));
+            Assert.True(first.Key());
+        }
+        finally { first.Stop(); }
+        var a = temp.At("part-00000000.lnr");
+        var b = temp.At("part-00000001.lnr");
+        var contentsA = File.ReadAllBytes(a);
+        var contentsB = File.ReadAllBytes(b);
+        using (File.Open(b, FileMode.Open, FileAccess.Read, FileShare.None))
+            StartAndStop();
+        StartAndStop();
+
+        Assert.Equal(contentsA, File.ReadAllBytes(a));
+        Assert.Equal(contentsB, File.ReadAllBytes(b));
+        Assert.Equal(4, Directory.GetFiles(temp.Path, "*.lnr").Length);
+
+        void StartAndStop()
+        {
+            var recorder = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => 0, 10000, null);
+            try { Assert.True(recorder.Key()); }
+            finally { recorder.Stop(); }
+        }
+    }
+
+    [Fact]
+    public void CleanupWaitsForTheFirstSuccessfulKeyframeAndCountsAllSessions()
+    {
+        using var temp = new TestDirectory();
+        FillHistory(temp);
+        var file = new ControlledStream { BeforeFlush = () => throw new IOException("Injected failure") };
+        var recorder = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => 0, 10000, _ => file);
+        try
+        {
+            Assert.False(recorder.Key());
+            Assert.Equal(5, Directory.GetFiles(temp.Path, "*.lnr").Length);
+            file.BeforeFlush = null;
+            Assert.True(recorder.Key());
+            Assert.False(File.Exists(temp.At("part-00000000.lnr")));
+            Assert.False(File.Exists(temp.At("part-00000001.lnr")));
+            Assert.Equal(3, Directory.GetFiles(temp.Path, "*.lnr").Length);
+        }
+        finally { recorder.Stop(); }
+    }
+
+    [Fact]
+    public void CleanupStopsAtALockedSegmentAndRetriesOnTheNextRotation()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Requires mandatory Windows file sharing.");
+            return;
+        }
+
+        using var temp = new TestDirectory();
+        FillHistory(temp);
+        var recorder = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => 0, 10000, null);
+        try
+        {
+            var locked = temp.At("part-00000001.lnr");
+            using (File.Open(locked, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Assert.True(recorder.SaveKeyframe([("Main", Bytes(1500))]));
+                Assert.False(File.Exists(temp.At("part-00000000.lnr")));
+                Assert.Equal(5, Directory.GetFiles(temp.Path, "*.lnr").Length);
+            }
+            Assert.True(recorder.SaveKeyframe([("Main", Bytes(1000))]));
+            Assert.True(File.Exists(locked));
+            Assert.True(recorder.Key());
+            Assert.False(File.Exists(locked));
+            Assert.False(File.Exists(temp.At("part-00000002.lnr")));
+            Assert.Equal(4, Directory.GetFiles(temp.Path, "*.lnr").Length);
+            recorder.SaveReplay(temp.At("saved"), null);
+            Assert.Equal(3, ReadSaved(temp.At("saved")).Length);
+        }
+        finally { recorder.Stop(); }
+    }
+
+    // Five sessions with a combined 10,000 closed bytes and a final 4,000-byte segment.
+    private static void FillHistory(TestDirectory temp)
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            var recorder = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => 0, 10000, null);
+            try
+            {
+                Assert.True(recorder.SaveKeyframe([("Main", Bytes(2000))]));
+                Assert.True(recorder.SaveKeyframe([("Main", Bytes(i == 4 ? 2000 : 500))]));
+            }
+            finally { recorder.Stop(); }
+        }
+    }
+
+    [Fact]
     public void GroupCanReachTheExactLimitWithAnEndRecordBeforeTheNextKeyframe()
     {
         using var temp = new TestDirectory();

@@ -17,7 +17,7 @@ git submodule update --init --recursive
 .\scripts\dev.ps1 -Action Run -SelfTest
 ```
 
-用 `.\scripts\dev.ps1 -Action Run` 启动，或在 VS Code 中按 F5 调试。按 Ctrl+C 退出。`%LOCALAPPDATA%\LinkEts2Nav` 下的 `Diagnostics` 保存日志，`Replay` 保存回放分片，`Replay\previous` 保存上一轮非空分片。`-SelfTest` 在临时目录中验证启动、诊断和录制后退出。
+用 `.\scripts\dev.ps1 -Action Run` 启动，或在 VS Code 中按 F5 调试。按 Ctrl+C 退出。`%LOCALAPPDATA%\LinkEts2Nav` 下的 `Diagnostics` 保存日志，`Replay` 按容量滚动保留各次会话的回放分片。导出只包含本次会话。`-SelfTest` 在临时目录中验证启动、诊断和录制后退出。
 
 ## 工程结构
 

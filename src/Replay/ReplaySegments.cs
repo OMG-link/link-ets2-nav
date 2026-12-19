@@ -1,3 +1,5 @@
+using LinkEts2Nav.Shared;
+
 namespace LinkEts2Nav.Replay;
 
 // All accesses, including export, are serialized by ReplayRecorder.
@@ -10,13 +12,16 @@ internal sealed class ReplaySegments
         internal long Complete;
     }
 
+    // History shares the retention budget. Only this session's streams participate in export.
+    private readonly Queue<FileInfo> history = new();
     private readonly Queue<Segment> parts = new();
+    private readonly StorageWarning cleanupWarning = new("旧回放");
     private readonly string directory;
     private readonly Guid session;
     private readonly int budget;
     private readonly Func<string, Stream> create;
     private Segment? current;
-    private int nextPart;
+    private long nextPart;
     private long groupStart;
     private long sequence;
     private long? pendingFrame;
@@ -28,36 +33,27 @@ internal sealed class ReplaySegments
         this.session = session;
         this.budget = budget;
         this.create = create ?? Open;
-        Directory.CreateDirectory(directory);
-        BackUpPreviousSession(directory);
+        var folder = Directory.CreateDirectory(directory);
+        foreach (var (number, file) in ExistingSegments(folder).OrderBy(item => item.Number))
+        {
+            history.Enqueue(file);
+            nextPart = number + 1;
+        }
     }
 
     private static FileStream Open(string path) =>
         new(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete, bufferSize: 1);
 
-    private static IEnumerable<string> SegmentPaths(string directory) =>
-        Directory.EnumerateFiles(directory, "part-*.lnr")
-            .Where(path => Path.GetFileName(path) is { Length: 17 } name &&
-                name.AsSpan(5, 8).IndexOfAnyExceptInRange('0', '9') < 0);
+    private static string SegmentName(long number) => $"part-{number:D8}.lnr";
 
-    private static void BackUpPreviousSession(string directory)
+    private static IEnumerable<(long Number, FileInfo File)> ExistingSegments(DirectoryInfo folder)
     {
-        // Only rotate our own numbered files. Leave exported folders and unrelated files alone.
-        var names = SegmentPaths(directory).Order(StringComparer.Ordinal).ToArray();
-        if (names.Length == 0) return;
-
-        var previous = Path.Combine(directory, "previous");
-        var hasData = names.Any(path => new FileInfo(path).Length > 0);
-        if (hasData)
+        foreach (var file in folder.EnumerateFiles("part-*.lnr"))
         {
-            Directory.CreateDirectory(previous);
-            foreach (var old in SegmentPaths(previous))
-                File.Delete(old);
-        }
-        foreach (var name in names)
-        {
-            if (new FileInfo(name).Length == 0) File.Delete(name);
-            else File.Move(name, Path.Combine(previous, Path.GetFileName(name)));
+            var name = file.Name;
+            if (name.Length >= 17 && long.TryParse(name.AsSpan(5..^4), out var number) &&
+                number >= 0 && name == SegmentName(number))
+                yield return (number, file);
         }
     }
 
@@ -89,6 +85,7 @@ internal sealed class ReplaySegments
             }
 
             var file = current!.File;
+            var firstKeyframe = keyframe && current.Complete == 0;
             file.Position = file.Length;
             record.Write(file, session, sequence + 1, frame);
             sequence++;
@@ -99,6 +96,7 @@ internal sealed class ReplaySegments
             {
                 current.Complete = file.Position;
                 pendingFrame = null;
+                if (firstKeyframe) TrimClosedSegments();
             }
             return true;
         }
@@ -112,21 +110,41 @@ internal sealed class ReplaySegments
 
     private void OpenNextSegment()
     {
-        // This budget covers closed segments. Only an incoming keyframe can trigger eviction.
-        var retained = parts.Sum(part => part.Complete);
-        while (retained > budget)
-        {
-            var old = parts.Peek();
-            File.Delete(old.Path);
-            parts.Dequeue();
-            retained -= old.Complete;
-            old.File.Dispose();
-        }
-
-        var path = Path.Combine(directory, $"part-{nextPart:D8}.lnr");
+        var path = Path.Combine(directory, SegmentName(nextPart));
         current = new Segment(path, create(path));
         parts.Enqueue(current);
         nextPart++;
+    }
+
+    private void TrimClosedSegments()
+    {
+        try
+        {
+            var retained = history.Sum(file => file.Length) + parts.Sum(part => part.Complete) - current!.Complete;
+            while (retained > budget)
+            {
+                if (history.TryPeek(out var file))
+                {
+                    var length = file.Length;
+                    file.Delete();
+                    history.Dequeue();
+                    retained -= length;
+                }
+                else
+                {
+                    var old = parts.Peek();
+                    File.Delete(old.Path);
+                    parts.Dequeue();
+                    retained -= old.Complete;
+                    old.File.Dispose();
+                }
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // Leave the oldest undeleted segment at the head. Never sacrifice newer data instead.
+            cleanupWarning.Report($"清理旧分片失败，将在下次新建分片时重试。{error.Message}");
+        }
     }
 
     internal void CopyTo(Stream destination)

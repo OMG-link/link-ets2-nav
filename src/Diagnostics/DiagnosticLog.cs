@@ -53,14 +53,15 @@ public sealed class DiagnosticLog
     }
 
     internal ILogger? ForModule(string name) =>
-        logger?.ForContext(new ModuleContext(sessionId, name, currentFrame));
+        logger?.ForContext(new ModuleContext(sessionId, name));
 
     internal void Write(ILogger? source, DiagnosticLevel level, string messageTemplate, object?[] values)
     {
+        var frame = currentFrame();
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(stopped, this);
-            source?.Write(level switch
+            source?.ForContext(new FrameContext(frame)).Write(level switch
             {
                 DiagnosticLevel.Debug => LogEventLevel.Debug,
                 DiagnosticLevel.Information => LogEventLevel.Information,
@@ -86,7 +87,7 @@ public sealed class DiagnosticLog
     }
 
     // A message can describe another module or frame. Keep the header independent of those properties.
-    private sealed class ModuleContext(Guid sessionId, string name, Func<long> currentFrame) : ILogEventEnricher
+    private sealed class ModuleContext(Guid sessionId, string name) : ILogEventEnricher
     {
         private readonly LogEventProperty session = new("NavSession", new ScalarValue(sessionId));
         private readonly LogEventProperty module = new("NavModule", new ScalarValue(name));
@@ -95,8 +96,13 @@ public sealed class DiagnosticLog
         {
             entry.AddOrUpdateProperty(session);
             entry.AddOrUpdateProperty(module);
-            entry.AddOrUpdateProperty(properties.CreateProperty("NavFrame", currentFrame()));
         }
+    }
+
+    private sealed class FrameContext(long frame) : ILogEventEnricher
+    {
+        public void Enrich(LogEvent entry, ILogEventPropertyFactory properties) =>
+            entry.AddOrUpdateProperty(properties.CreateProperty("NavFrame", frame));
     }
 
     // Keep Serilog's failure reporting local to this session, including failures during file rotation.

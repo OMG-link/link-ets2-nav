@@ -40,6 +40,54 @@ public sealed class DiagnosticLogTests : IDisposable
     }
 
     [Fact]
+    public async Task AWriterWaitingForTheLogLockRetainsItsSubmissionFrame()
+    {
+        var frame = 87L;
+        var reads = 0;
+        var formatting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var captured = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        var diagnostics = DiagnosticLog.Start(directory.FullName, Guid.NewGuid(), () =>
+        {
+            var value = Interlocked.Read(ref frame);
+            if (Interlocked.Increment(ref reads) == 2) captured.TrySetResult();
+            return value;
+        });
+        var input = diagnostics.Register("GameInput");
+        var map = diagnostics.Register("GDM");
+        var token = TestContext.Current.CancellationToken;
+        var first = Task.Run(() => input.Write(DiagnosticLevel.Debug, "Holding {$Value}",
+            new BlockingValue(formatting, release)), token);
+        var second = Task.CompletedTask;
+        try
+        {
+            await formatting.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            second = Task.Run(() => map.Write(DiagnosticLevel.Debug, "Queued"), token);
+            await captured.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            Interlocked.Exchange(ref frame, 88);
+        }
+        finally
+        {
+            release.Set();
+            try { await Task.WhenAll(first, second); }
+            finally { diagnostics.Stop(); }
+        }
+
+        var lines = directory.GetFiles("*.log").SelectMany(file => File.ReadLines(file.FullName));
+        Assert.Contains(lines, line => line.EndsWith("[87] [GDM] Queued"));
+    }
+
+    private sealed class BlockingValue(TaskCompletionSource formatting, ManualResetEventSlim release)
+    {
+        public override string ToString()
+        {
+            formatting.TrySetResult();
+            release.Wait(TimeSpan.FromSeconds(15));
+            return "log lock";
+        }
+    }
+
+    [Fact]
     public void BlockedFileWriteReportsOnceAndDoesNotStopTheCaller()
     {
         if (!OperatingSystem.IsWindows())

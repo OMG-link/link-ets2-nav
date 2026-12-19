@@ -46,7 +46,7 @@ public sealed class ReplayRecorderTests
     }
 
     [Fact]
-    public void ANewSessionKeepsThePreviousNonemptyReplayAndUnrelatedFiles()
+    public void HistoryStaysInPlaceButOnlyTheCurrentSessionIsExported()
     {
         using var temp = new TestDirectory();
         var old = ReplayRecorder.Start(temp.Path, Guid.NewGuid(), () => 0);
@@ -57,14 +57,21 @@ public sealed class ReplayRecorderTests
         var unrelated = temp.At("part-unrelate.lnr");
         File.WriteAllText(unrelated, "keep");
         ReplayRecorder.Start(temp.Path, Guid.NewGuid(), () => 0).Stop();
-        var fresh = ReplayRecorder.Start(temp.Path, Guid.NewGuid(), () => 0);
+        var session = Guid.NewGuid();
+        var fresh = ReplayRecorder.Start(temp.Path, session, () => 0);
         try
         {
             Assert.Throws<ReplaySaveException>(() => fresh.SaveReplay(temp.At("empty"), null));
             Assert.True(fresh.Key());
+            fresh.SaveReplay(temp.At("saved"), null);
         }
         finally { fresh.Stop(); }
-        Assert.Equal(original, File.ReadAllBytes(Path.Combine(temp.Path, "previous", Path.GetFileName(path))));
+        var row = Assert.Single(ReadSaved(temp.At("saved")));
+        Assert.Equal(session, row.Session);
+        Assert.Equal(1, row.Sequence);
+        Assert.Equal(original, File.ReadAllBytes(path));
+        Assert.True(File.Exists(temp.At("part-00000001.lnr")));
+        Assert.False(Directory.Exists(temp.At("previous")));
         Assert.Equal("keep", File.ReadAllText(unrelated));
     }
 

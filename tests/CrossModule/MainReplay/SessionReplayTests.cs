@@ -27,12 +27,14 @@ public sealed class SessionReplayTests : IDisposable
         });
 
         Assert.Equal(2, ids.Distinct().Count());
-        CheckSession(Path.Combine(directory.FullName, "previous"), ids[0]);
-        CheckSession(directory.FullName, ids[1]);
+        var parts = directory.GetFiles("*.lnr").OrderBy(file => file.Name).ToArray();
+        Assert.Equal(2, parts.Length);
+        CheckSession(parts[0].FullName, ids[0]);
+        CheckSession(parts[1].FullName, ids[1]);
 
-        static void CheckSession(string directory, Guid expected)
+        static void CheckSession(string path, Guid expected)
         {
-            var records = ReplayFile.Read(Assert.Single(Directory.GetFiles(directory, "*.lnr")));
+            var records = ReplayFile.Read(path);
             Assert.All(records, record => Assert.Equal(expected, record.Session));
             Assert.Equal([0L, 1L], records.Select(record => record.Frame));
             Assert.Equal(new byte[] { 1, 3 }, records.Select(record => record.Kind));

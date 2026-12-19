@@ -13,6 +13,7 @@ try
         _ => throw new ArgumentException("Specify --samples <directory> or --managed-only.")
     };
 
+    GameLogAcceptance.Run();
     FrameAndLists();
     foreach (var afterCopy in new[] { false, true })
         foreach (var eventFirst in new[] { false, true })

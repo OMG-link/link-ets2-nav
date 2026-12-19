@@ -10,7 +10,7 @@ internal static class GameSample
     internal const ulong RenderTime = 110;
     internal const float Speed = 10;
 
-    internal static byte[] Full(bool pressure = false) => Message(0x10, writer =>
+    internal static byte[] Full(bool pressure = false, string userDirectory = "saves") => Message(0x10, writer =>
     {
         writer.Write((byte)63);
         if (pressure)
@@ -60,7 +60,7 @@ internal static class GameSample
             writer.Write(i + .25f);
         }
 
-        foreach (var value in new[] { "eut2", "1.62.4.3", "game/bin/eurotrucks2.exe", "game", "saves", "1.62.0" })
+        foreach (var value in new[] { "eut2", "1.62.4.3", "game/bin/eurotrucks2.exe", "game", userDirectory, "1.62.0" })
             Text(writer, value);
         writer.Write(0x10001u);
         writer.Write(0x10012u);

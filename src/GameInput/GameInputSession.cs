@@ -12,6 +12,8 @@ internal sealed partial class GameInputSession
     private readonly GameStateReceiver receiver;
     private readonly Task receiving;
     private GameInputFrame? frame;
+    private GameLogTail? log;
+    private bool connectedOnce;
     private bool stopped;
 
     internal GameInputSession(CancellationToken stopping, Action<Exception> reportException,
@@ -23,10 +25,25 @@ internal sealed partial class GameInputSession
         Trains = new(gate);
         JobCancellations = new(gate);
         JobDeliveries = new(gate);
+        SaveLoads = new(gate);
+        Reconnects = new(gate);
 
         receiver = new(new GamePipeReceiver(pipeName), gate);
-        receiving = receiver.RunAsync(() => { }, () => { }, (_, gameEvent) => Append(gameEvent),
-            stopping, reportException);
+        GameLogTail? preparedLog = null;
+        receiving = receiver.RunAsync(OnConnected, () => { }, (_, gameEvent) =>
+        {
+            if (preparedLog is not null)
+            {
+                Volatile.Write(ref log, preparedLog);
+                preparedLog = null;
+            }
+            Append(gameEvent);
+        }, stopping, reportException, state =>
+        {
+            // Capture the existing end of the log at the first usable full message, before taking the frame lock.
+            if (log is null && state.Game?.UserDirectory is { Length: > 0 } directory)
+                preparedLog = new(directory);
+        });
         onStop(Stop);
     }
 
@@ -35,27 +52,52 @@ internal sealed partial class GameInputSession
         get { lock (gate) return frame; }
     }
 
+    internal bool IsGameAvailable => Frame is not null;
+
     internal EventStream<GameFine> Fines { get; }
     internal EventStream<GameToll> Tolls { get; }
     internal EventStream<GameFerry> Ferries { get; }
     internal EventStream<GameTrain> Trains { get; }
     internal EventStream<GameJobCancelled> JobCancellations { get; }
     internal EventStream<GameJobDelivered> JobDeliveries { get; }
+    internal EventStream<GameSaveLoaded> SaveLoads { get; }
+    internal EventStream<GameReconnected> Reconnects { get; }
 
     internal void SynchronizeFrame()
     {
-        lock (gate)
+        while (true)
         {
-            ObjectDisposedException.ThrowIf(stopped, this);
-            frame = receiver.State is { } state ? new GameInputFrame(state) : null;
-            Fines.Publish();
-            Tolls.Publish();
-            BeforePublishingFerries();
-            Ferries.Publish();
-            Trains.Publish();
-            JobCancellations.Publish();
-            JobDeliveries.Publish();
+            var currentLog = Volatile.Read(ref log);
+            var saveLoads = currentLog?.ReadNew() ?? [];
+            lock (gate)
+            {
+                ObjectDisposedException.ThrowIf(stopped, this);
+                // The first full message may have installed the log while this frame was starting.
+                if (!ReferenceEquals(currentLog, log))
+                    continue;
+
+                foreach (var saveLoad in saveLoads)
+                    SaveLoads.Append(saveLoad);
+                frame = receiver.State is { } state ? new GameInputFrame(state, currentLog?.Snapshot() ?? default) : null;
+                Fines.Publish();
+                Tolls.Publish();
+                BeforePublishingFerries();
+                Ferries.Publish();
+                Trains.Publish();
+                JobCancellations.Publish();
+                JobDeliveries.Publish();
+                SaveLoads.Publish();
+                Reconnects.Publish();
+                return;
+            }
         }
+    }
+
+    private void OnConnected()
+    {
+        if (connectedOnce)
+            Reconnects.Append(new());
+        connectedOnce = true;
     }
 
     private void Append(GameEvent? gameEvent)
@@ -86,12 +128,15 @@ internal sealed partial class GameInputSession
             {
                 stopped = true;
                 frame = null;
+                Volatile.Write(ref log, null);
                 Fines.Clear();
                 Tolls.Clear();
                 Ferries.Clear();
                 Trains.Clear();
                 JobCancellations.Clear();
                 JobDeliveries.Clear();
+                SaveLoads.Clear();
+                Reconnects.Clear();
             }
         }
     }

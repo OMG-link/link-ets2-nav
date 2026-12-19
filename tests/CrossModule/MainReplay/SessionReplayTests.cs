@@ -58,13 +58,13 @@ public sealed class SessionReplayTests : IDisposable
         var saved = Path.Combine(directory.FullName, "export");
         try
         {
-            Assert.True(recording.SaveKeyframe(0));
+            recording.SaveKeyframe(0);
             for (frame = 1; frame <= 51; ++frame)
             {
                 if (frame == 50)
                 {
-                    Assert.True(recorder.AppendData("GameInput", [1]));
-                    Assert.True(recorder.AppendData("GameDataManager", [2]));
+                    recorder.AppendData("GameInput", [1]);
+                    recorder.AppendData("GameDataManager", [2]);
                 }
                 recording.FinishFrame(frame, 1000 + frame);
             }
@@ -84,8 +84,11 @@ public sealed class SessionReplayTests : IDisposable
         Assert.Equal(50, entries[^2].Entries[1].Data.Single());
     }
 
-    [Fact]
-    public void DiskErrorDuringInputTriggersOneReplacementKeyframeAndNoPartialFrame()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public void FrameEndWriteFailureStopsTheSessionWithoutRetryOrRestart(bool restart)
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -93,31 +96,39 @@ public sealed class SessionReplayTests : IDisposable
             return;
         }
 
-        long frame = 0;
-        var recorder = ReplayRecorder.Start(directory.FullName, Guid.NewGuid(), () => frame);
-        var recording = new SessionRecording(recorder, []);
-        var saved = Path.Combine(directory.FullName, "saved");
-        try
+        using var exit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var captures = new List<long>();
+        var frames = new List<long>();
+        var sessions = 0;
+        var locked = false;
+        Assert.ThrowsAny<IOException>(() => NavigationSession.Run(exit.Token, session =>
         {
-            Assert.True(recording.SaveKeyframe(0));
-            frame++;
-            Assert.True(recorder.AppendData("GameInput", [1]));
-            using (var blocker = Assert.Single(directory.GetFiles("*.lnr"))
-                .Open(FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            Assert.Equal(1, ++sessions);
+            session.StartRecording(directory.FullName, ("GameInput", () =>
             {
+                captures.Add(session.CurrentFrame());
+                return new byte[] { 1 };
+            }));
+            FileStream? blocker = null;
+            session.OnStop(() => blocker?.Dispose());
+            session.StartMainLoop(() =>
+            {
+                frames.Add(session.CurrentFrame());
+                Assert.Single(frames);
+                // Keep the next write blocked until the main loop has unwound.
+                blocker = Assert.Single(directory.GetFiles("*.lnr"))
+                    .Open(FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 blocker.Lock(blocker.Length, 4096);
-                Assert.False(recorder.AppendData("GameDataManager", [2]));
-            }
-            recording.FinishFrame(frame, 1001);
-            frame++;
-            recording.FinishFrame(frame, 1002);
-            recorder.SaveReplay(saved, null);
-        }
-        finally { recorder.Stop(); }
+                locked = true;
+                if (restart) session.RequestRestart();
+            });
+        }));
 
-        var rows = ReplayFile.Read(Path.Combine(saved, "replay.log"));
-        Assert.Equal([0L, 1L, 2L], rows.Select(row => row.Frame));
-        Assert.Equal(new byte[] { 1, 1, 3 }, rows.Select(row => row.Kind));
+        Assert.True(locked);
+        Assert.Equal([0L], captures);
+        Assert.Equal([1L], frames);
+        var row = Assert.Single(ReplayFile.Read(Assert.Single(directory.GetFiles("*.lnr")).FullName));
+        Assert.Equal(0, row.Frame);
     }
 
     public void Dispose() => directory.Delete(recursive: true);

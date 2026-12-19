@@ -15,17 +15,17 @@ public sealed class ReplayRecorderTests
         try
         {
             Assert.Throws<ReplaySaveException>(() => recorder.SaveReplay(temp.At("empty"), null));
-            Assert.True(recorder.SaveKeyframe([("Main", new byte[] { 0 }), ("GameInput", Value)]));
+            recorder.SaveKeyframe([("Main", new byte[] { 0 }), ("GameInput", Value)]);
             frame = 1;
             var input = Enumerable.Range(0, 256).Select(i => (byte)i).ToArray();
-            Assert.True(recorder.AppendData("GameInput", input));
-            Assert.True(recorder.AppendData("GameDataManager", "LNR1"u8));
+            recorder.AppendData("GameInput", input);
+            recorder.AppendData("GameDataManager", "LNR1"u8);
             recorder.SaveReplay(temp.At("during"), null);
             Assert.Single(ReadSaved(temp.At("during")));
-            Assert.True(recorder.AppendData("Main", [1]));
-            Assert.True(recorder.Key());
+            recorder.AppendData("Main", [1]);
+            recorder.Key();
             frame = 2;
-            Assert.True(recorder.AppendData("Main", [2]));
+            recorder.AppendData("Main", [2]);
             recorder.SaveReplay(temp.At("saved"), null);
             var saved = ReadSaved(temp.At("saved"));
             Assert.Equal([0L, 1L, 1L, 1L, 1L, 2L], saved.Select(row => row.Frame));
@@ -50,7 +50,7 @@ public sealed class ReplayRecorderTests
     {
         using var temp = new TestDirectory();
         var old = ReplayRecorder.Start(temp.Path, Guid.NewGuid(), () => 0);
-        try { Assert.True(old.Key()); }
+        try { old.Key(); }
         finally { old.Stop(); }
         var path = Assert.Single(Directory.GetFiles(temp.Path, "*.lnr"));
         var original = File.ReadAllBytes(path);
@@ -62,7 +62,7 @@ public sealed class ReplayRecorderTests
         try
         {
             Assert.Throws<ReplaySaveException>(() => fresh.SaveReplay(temp.At("empty"), null));
-            Assert.True(fresh.Key());
+            fresh.Key();
             fresh.SaveReplay(temp.At("saved"), null);
         }
         finally { fresh.Stop(); }
@@ -76,17 +76,26 @@ public sealed class ReplayRecorderTests
     }
 
     [Fact]
-    public void FailureToCreateTheDirectoryDisablesOnlyThisSession()
+    public void FailureToCreateTheDirectoryFailsStartup()
     {
         using var temp = new TestDirectory();
         var path = temp.At("obstacle");
         File.WriteAllText(path, "keep");
-        var disabled = ReplayRecorder.Start(path, Guid.NewGuid(), () => 0);
-        Assert.False(disabled.Key());
-        Assert.False(disabled.AppendData("Main", []));
-        Assert.Throws<ReplaySaveException>(() => disabled.SaveReplay(temp.At("saved"), null));
-        disabled.Stop();
+        Assert.ThrowsAny<IOException>(() => ReplayRecorder.Start(path, Guid.NewGuid(), () => 0));
         Assert.Equal("keep", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void AnAppendBeforeTheInitialKeyframeThrows()
+    {
+        using var temp = new TestDirectory();
+        var recorder = ReplayRecorder.Start(temp.Path, Guid.NewGuid(), () => 0);
+        try
+        {
+            Assert.Throws<InvalidOperationException>(() => recorder.AppendData("GameInput", Value));
+            Assert.Empty(Directory.GetFiles(temp.Path));
+        }
+        finally { recorder.Stop(); }
     }
 
     [Theory]
@@ -94,46 +103,39 @@ public sealed class ReplayRecorderTests
     [InlineData("end")]
     [InlineData("keyframe")]
     [InlineData("flush")]
-    public void FailedWritesCannotProduceAPartialFrameOrKeyframe(string operation)
+    public void WriteFailurePropagatesTheOriginalExceptionAndLeavesOnlyCompleteRecordsForExport(string operation)
     {
         using var temp = new TestDirectory();
         var file = new ControlledStream();
         long frame = 0;
         var recorder = WithStream(temp.Path, file, () => frame);
-        Assert.True(recorder.Key());
+        recorder.Key();
         frame = 1;
-        Assert.True(recorder.AppendData("GameInput", Value));
-        if (operation == "keyframe") Assert.True(recorder.AppendData("Main", [1]));
+        recorder.AppendData("GameInput", Value);
+        if (operation == "keyframe") recorder.AppendData("Main", [1]);
+        var failure = new IOException($"Injected {operation} failure");
         if (operation == "flush")
-            file.BeforeFlush = () => throw new IOException("Injected flush failure");
+            file.BeforeFlush = () => throw failure;
         else
             file.BeforeWrite = bytes =>
             {
                 file.BeforeWrite = null;
                 file.Write(bytes[..^1]);
-                throw new IOException("Injected short write");
+                throw failure;
             };
-        var result = operation switch
+        try
         {
-            "keyframe" => recorder.Key("incomplete"),
-            "end" => recorder.AppendData("Main", [1]),
-            _ => recorder.AppendData("GameDataManager", Value)
-        };
-        Assert.False(result);
-        file.BeforeFlush = null;
-        Assert.False(recorder.AppendData("Main", [1]));
-        recorder.SaveReplay(temp.At("before"), null);
-        Assert.Equal(operation == "keyframe" ? 3 : 1, ReadSaved(temp.At("before")).Length);
-        Assert.True(recorder.Key("restored"));
-        frame = 2;
-        Assert.True(recorder.AppendData("Main", [2]));
-        recorder.SaveReplay(temp.At("after"), null);
-        var saved = ReadSaved(temp.At("after"));
-        Assert.Equal(operation == "keyframe" ? 5 : 3, saved.Length);
-        Assert.Equal("restored", saved[^2].Entries.Single().Module);
-        Assert.Equal(2, saved[^1].Frame);
-        Assert.Equal(file.Length, ReplayRecord.RecoverLength(file));
-        recorder.Stop();
+            var error = Assert.Throws<IOException>(() =>
+            {
+                if (operation == "keyframe") recorder.Key("incomplete");
+                else if (operation == "end") recorder.AppendData("Main", [1]);
+                else recorder.AppendData("GameDataManager", Value);
+            });
+            Assert.Same(failure, error);
+            recorder.SaveReplay(temp.At("saved"), null);
+            Assert.Equal(operation == "keyframe" ? 3 : 1, ReadSaved(temp.At("saved")).Length);
+        }
+        finally { recorder.Stop(); }
     }
 
     [Fact]
@@ -142,12 +144,12 @@ public sealed class ReplayRecorderTests
         using var temp = new TestDirectory();
         var file = new ControlledStream();
         var recorder = WithStream(temp.Path, file);
-        Assert.True(recorder.Key());
+        recorder.Key();
         file.BeforeRead = () => throw new IOException("Injected read failure");
         Assert.Throws<ReplaySaveException>(() => recorder.SaveReplay(temp.At("saved"), null));
         Assert.Empty(Directory.EnumerateFileSystemEntries(temp.Path));
         file.BeforeRead = null;
-        Assert.True(recorder.Key("other"));
+        recorder.Key("other");
         recorder.SaveReplay(temp.At("saved"), null);
         Assert.Equal(2, ReadSaved(temp.At("saved")).Length);
         recorder.Stop();

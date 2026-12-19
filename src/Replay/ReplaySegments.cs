@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using LinkEts2Nav.Shared;
 
 namespace LinkEts2Nav.Replay;
@@ -25,7 +26,6 @@ internal sealed class ReplaySegments
     private long groupStart;
     private long sequence;
     private long? pendingFrame;
-    private bool needsKeyframe = true;
 
     internal ReplaySegments(string directory, Guid session, int budget, Func<string, Stream>? create)
     {
@@ -59,52 +59,43 @@ internal sealed class ReplaySegments
 
     internal bool HasRecords => parts.Any(part => part.Complete > 0);
 
-    internal bool Write(long frame, ReplayRecord record)
+    internal void Write(long frame, ReplayRecord record)
     {
         var keyframe = record.Kind == RecordKind.Keyframe;
-        if (!keyframe && needsKeyframe) return false;
-        if (pendingFrame is { } pending && !needsKeyframe && (frame != pending || keyframe))
+        if (pendingFrame is { } pending && (frame != pending || keyframe))
             throw new InvalidOperationException($"第 {pending} 帧尚未结束。");
 
-        try
+        var limit = budget / 5;
+        var size = record.Size;
+        if (!keyframe)
         {
-            var limit = budget / 5;
-            var size = record.Size + (keyframe ? 0 : current!.File.Length - groupStart);
-            if (size > limit)
-                throw new InvalidOperationException(
-                    $"回放第 {frame} 帧所在组预计占用 {size} 字节，超过单组上限 {limit} 字节。");
-
-            if (keyframe)
-            {
-                // Discard an incomplete input frame or a partial write before starting a new group.
-                if (current is not null && current.File.Length != current.Complete)
-                    current.File.SetLength(current.Complete);
-                if (current is null || current.Complete > limit)
-                    OpenNextSegment();
-                groupStart = current!.Complete;
-            }
-
-            var file = current!.File;
-            var firstKeyframe = keyframe && current.Complete == 0;
-            file.Position = file.Length;
-            record.Write(file, session, sequence + 1, frame);
-            sequence++;
-            needsKeyframe = false;
-            if (record.Kind == RecordKind.Input)
-                pendingFrame = frame;
-            else
-            {
-                current.Complete = file.Position;
-                pendingFrame = null;
-                if (firstKeyframe) TrimClosedSegments();
-            }
-            return true;
+            if (current is null)
+                throw new InvalidOperationException("追加回放数据前须先保存全局关键帧。");
+            size += current.File.Length - groupStart;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        if (size > limit)
+            throw new InvalidOperationException(
+                $"回放第 {frame} 帧所在组预计占用 {size} 字节，超过单组上限 {limit} 字节。");
+
+        if (keyframe)
         {
-            // Even if the disk recovers immediately, Main must not seal a frame with missing inputs.
-            needsKeyframe = true;
-            throw;
+            if (current is null || current.Complete > limit)
+                OpenNextSegment();
+            groupStart = current!.Complete;
+        }
+
+        var file = current!.File;
+        var firstKeyframe = keyframe && current.Complete == 0;
+        file.Position = file.Length;
+        record.Write(file, session, sequence + 1, frame);
+        sequence++;
+        if (record.Kind == RecordKind.Input)
+            pendingFrame = frame;
+        else
+        {
+            current.Complete = file.Position;
+            pendingFrame = null;
+            if (firstKeyframe) TrimClosedSegments();
         }
     }
 
@@ -166,12 +157,15 @@ internal sealed class ReplaySegments
 
     internal void Close()
     {
-        Exception? failure = null;
+        ExceptionDispatchInfo? failure = null;
         foreach (var part in parts)
         {
             try { part.File.Dispose(); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { failure ??= error; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                failure ??= ExceptionDispatchInfo.Capture(error);
+            }
         }
-        if (failure is not null) throw failure;
+        failure?.Throw();
     }
 }

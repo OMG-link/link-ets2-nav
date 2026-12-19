@@ -12,7 +12,7 @@ public sealed class ReplayRecorder
     private readonly object fileLock = new();
     private readonly StorageWarning warning = new("回放");
     private readonly Func<long> currentFrame;
-    private readonly ReplaySegments? segments;
+    private readonly ReplaySegments segments;
     private int active;
     private bool saving;
     private bool stopping;
@@ -25,32 +25,23 @@ public sealed class ReplayRecorder
         int budget, Func<string, Stream>? create)
     {
         this.currentFrame = currentFrame;
-        try { segments = new ReplaySegments(directory, sessionId, budget, create); }
-        catch (Exception error) when (IsFileError(error))
-        {
-            warning.Report($"本轮回放无法录制。{error.Message}");
-        }
+        segments = new ReplaySegments(directory, sessionId, budget, create);
     }
 
-    public bool SaveKeyframe(IReadOnlyList<(string Module, ReadOnlyMemory<byte> Data)> states) =>
+    public void SaveKeyframe(IReadOnlyList<(string Module, ReadOnlyMemory<byte> Data)> states) =>
         Write(new ReplayRecord(states));
 
-    public bool AppendData(string module, ReadOnlySpan<byte> data) =>
+    public void AppendData(string module, ReadOnlySpan<byte> data) =>
         Write(new ReplayRecord(module, data));
 
-    private bool Write(ReplayRecord record)
+    private void Write(ReplayRecord record)
     {
         Admit();
         try
         {
             var frame = currentFrame();
             lock (fileLock)
-                return segments?.Write(frame, record) ?? false;
-        }
-        catch (Exception error) when (IsFileError(error))
-        {
-            warning.Report($"回放漏记。{error.Message}");
-            return false;
+                segments.Write(frame, record);
         }
         finally { Release(); }
     }
@@ -78,7 +69,7 @@ public sealed class ReplayRecorder
 
     private void Export(string directory, string? comment)
     {
-        if (segments is null || !segments.HasRecords)
+        if (!segments.HasRecords)
             throw new ReplaySaveException("当前会话没有可保存的回放。");
 
         string target;
@@ -170,8 +161,7 @@ public sealed class ReplayRecorder
             while (active != 0) Monitor.Wait(lifetime);
             if (closed) return;
             closed = true;
-            try { segments?.Close(); }
-            catch (Exception error) when (IsFileError(error)) { warning.Report(error.Message); }
+            segments.Close();
         }
     }
 

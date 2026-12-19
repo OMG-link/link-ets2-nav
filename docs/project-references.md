@@ -25,8 +25,9 @@ flowchart TB
         Route ---->|位置、SDK 路线快照| Input
 
         Main["主逻辑"] -->|初始化、帧同步、存档加载、重新连接游戏| Input
-        Main -->|启动、停止录制| Log["诊断与录制"]
-        UI["UI"] -->|订阅诊断、保存回放| Log
+        Main -->|启动、停止日志| Log["诊断日志"]
+        Main -->|启停、帧末、全局关键帧| Replay["录制与回放"]
+        UI["UI"] -->|保存回放| Replay
         UI -->|管理语音包| Synthesis
     end
     Game["游戏侧插件<br/>LinkEts2Nav.Game.dll"] -.->|消息型命名管道| Input
@@ -34,13 +35,14 @@ flowchart TB
     style Plan fill:transparent,stroke:#94a3b8,stroke-dasharray:4 3
 ```
 
-图中省略两组重复连线。主逻辑直接引用其余模块，负责启动和停止各模块。导航程序中除「诊断与录制」外的模块都直接引用它，可按[已批准的调用范围](tasks/diagnostics/v1.0.0.md#已批准的对外接口)提交诊断和状态记录。
+图中省略重复连线。主逻辑直接引用其余模块，负责启动和停止各模块。主逻辑和各业务模块直接引用诊断日志、录制与回放，按[接口说明](patches/split-diagnostics-replay.md)注册日志记录器、追加各自的回放数据。
 
 按[当前工程清单](../tests/ModuleAccess.Tests/ModuleGraph.cs)，语音合成和语音播放仍共用 [SpeechPlayback](../src/SpeechPlayback/SpeechPlayback.cs) 工程。
 
 - **游戏侧通信。** 游戏侧插件的 [C++ 发送端](../dependencies/ets2la-plugin/src/game_pipe_sender.cpp)创建管道。游戏输入与会话的 [C# 接收端](../src/GameInput/GamePipeReceiver.cs)主动连接，按发送顺序接收消息。
 - **会话重启。** 仅主逻辑可调用 [`GameInputSession.Start`](../src/GameInput/GameInputSession.cs)，通过 `SubscribeSaveLoads()` 和 `SubscribeReconnects()` 分别订阅存档加载、重新连接游戏事件。[每个插件帧](../src/Main/NavigationSession.cs)先调用 `SynchronizeFrame()`，再读取两份回执。即使尚在等待重连首包，收到任一事件也要重启会话。
-- **诊断与录制。** 仅主逻辑可启动和停止录制。仅 UI 可订阅最新诊断、响应用户请求保存回放。
+- **诊断日志。** 仅主逻辑可启停日志。各模块写入时自动附上会话 ID 和插件帧序号。
+- **录制与回放。** 各模块自行调用 `AppendData`。主逻辑追加帧末记录，收齐各模块状态后一次调用 `SaveKeyframe`。仅 UI 可调用 `SaveReplay`。
 - **地图读取。** GDM 使用 TruckLib 读取地图文件。
 - **跨帧比较。** 需要比较前后两个插件帧的模块自行保存所需状态。交通规则与预警比较导航路线行进状态，按实际驶过的道路维护国家和限速类别。
 - **语音计划。** 语音触发定义四元组和两种条件，语音合成定义模板和实例。两个规划模块向语音播放申请系列ID，同系列共用一个ID。提交计划时传入序列标识符和四元组。

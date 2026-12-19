@@ -1,7 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <StartupObject>Diagnostics.Tests.Program</StartupObject>
-  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
   </ItemGroup>

@@ -26,8 +26,14 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
         DiagnosticSeverity.Error, isEnabledByDefault: true,
         customTags: [WellKnownDiagnosticTags.NotConfigurable]);
 
+    private static readonly DiagnosticDescriptor ReplaySource = new(
+        "NAV004", "Replay data must identify its caller",
+        "Call AppendData directly with the constant module name '{0}'", "Architecture",
+        DiagnosticSeverity.Error, isEnabledByDefault: true,
+        customTags: [WellKnownDiagnosticTags.NotConfigurable]);
+
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        [Denied, PublicParameterlessConstructor, ExternalDependency];
+        [Denied, PublicParameterlessConstructor, ExternalDependency, ReplaySource];
 
     public override void Initialize(AnalysisContext context)
     {
@@ -66,6 +72,7 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
             string? owner = name switch
             {
                 _ when InFamily(name, "TruckLib") => "LinkEts2Nav.GameDataManager",
+                _ when InFamily(name, "Serilog") => "LinkEts2Nav.Diagnostics",
                 _ when InFamily(name, "SoundFlow") => "LinkEts2Nav.SpeechPlayback",
                 _ when InFamily(name, "Microsoft.AspNetCore") => "LinkEts2Nav.Ui",
                 _ => null
@@ -143,7 +150,21 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
 
         var key = $"{caller} -> {owner} | {Signature(definition)}";
         if (!approvals.Contains(key))
+        {
             context.ReportDiagnostic(Diagnostic.Create(Denied, context.Operation.Syntax.GetLocation(), key));
+            return;
+        }
+
+        // Main's record closes a frame. A method group would defer the name until after this check.
+        if (owner == "LinkEts2Nav.Replay" && definition.Name == "AppendData" &&
+            definition.ContainingType.ToDisplayString() == "LinkEts2Nav.Replay.ReplayRecorder")
+        {
+            var expected = caller == "LinkEts2Nav" ? "Main" : caller!.Substring("LinkEts2Nav.".Length);
+            var argument = (context.Operation as IInvocationOperation)?.Arguments
+                .FirstOrDefault(a => a.Parameter?.Ordinal == 0);
+            if (argument?.Value.ConstantValue is not { HasValue: true, Value: string module } || module != expected)
+                context.ReportDiagnostic(Diagnostic.Create(ReplaySource, context.Operation.Syntax.GetLocation(), expected));
+        }
     }
 
     private static string Signature(IMethodSymbol method)

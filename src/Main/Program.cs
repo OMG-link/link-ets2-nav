@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.Json;
 using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Input;
 
@@ -39,7 +38,7 @@ internal static class Program
             }
 
             var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return Run(Path.Combine(root, "LinkEts2Nav", "Diagnostics"), check: false);
+            return Run(Path.Combine(root, "LinkEts2Nav"), check: false);
         }
         catch (Exception error)
         {
@@ -60,24 +59,16 @@ internal static class Program
         Console.CancelKeyPress += RequestStop;
         try
         {
-            var result = 0;
+            var logPath = Path.Combine(directory, "Diagnostics");
+            SessionRecording? recording = null;
             NavigationSession.Run(exit.Token, session =>
             {
-                var recorder = DiagnosticRecorder.Start(directory);
-                session.OnStop(() =>
-                {
-                    if (recorder.Stop() is not { } summary) return;
-                    Console.Error.WriteLine(summary);
-                    result = 1;
-                });
+                var diagnostics = DiagnosticLog.Start(logPath, session.Id, session.CurrentFrame);
+                session.OnStop(diagnostics.Stop);
+                var log = diagnostics.Register("Main");
+                log.Write(DiagnosticLevel.Information, "Navigation session started");
 
-                var started = JsonSerializer.SerializeToElement(new { status = "started" });
-                if (!recorder.RecordDiagnostic("Main", started))
-                {
-                    result = 1;
-                    exit.Cancel();
-                    return;
-                }
+                recording = session.StartRecording(Path.Combine(directory, "Replay"));
 
                 // The self-test must leave the game's pipe free for a running instance.
                 if (check)
@@ -91,11 +82,24 @@ internal static class Program
 
                 var input = GameInputSession.Start(session.Stopping, session.ReportException, session.OnStop);
                 session.StartGameLoop(input);
-                Console.WriteLine("诊断与录制、游戏输入已启动，导航功能尚未接入。按 Ctrl+C 退出。");
+                Console.WriteLine("游戏输入已启动，导航功能尚未接入。按 Ctrl+C 退出。");
             });
 
-            if (check && result == 0) Console.WriteLine("启动及诊断写入自检通过。");
-            return result;
+            if (check)
+            {
+                if (!Directory.Exists(logPath) || !Directory.EnumerateFiles(logPath, "*.log").Any(file => new FileInfo(file).Length > 0))
+                {
+                    Console.Error.WriteLine("诊断写入自检失败。");
+                    return 1;
+                }
+                if (recording?.LastCompleteFrame != 1)
+                {
+                    Console.Error.WriteLine("回放写入自检失败。");
+                    return 1;
+                }
+                Console.WriteLine("启动、诊断及回放写入自检通过。");
+            }
+            return 0;
         }
         finally
         {

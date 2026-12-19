@@ -6,6 +6,7 @@
     <Project Path="src/Main/LinkEts2Nav.csproj" />
     <Project Path="src/NavigationActions/LinkEts2Nav.NavigationActions.csproj" />
     <Project Path="src/NavigationRoute/LinkEts2Nav.NavigationRoute.csproj" />
+    <Project Path="src/Replay/LinkEts2Nav.Replay.csproj" />
     <Project Path="src/SpeechPlayback/LinkEts2Nav.SpeechPlayback.csproj" />
     <Project Path="src/SpeechTrigger/LinkEts2Nav.SpeechTrigger.csproj" />
     <Project Path="src/TrafficWarnings/LinkEts2Nav.TrafficWarnings.csproj" />
@@ -21,6 +22,7 @@
     <Project Path="tests/Main.Tests/Main.Tests.csproj" />
     <Project Path="tests/MapIO.Tests/MapIO.Tests.csproj" />
     <Project Path="tests/ModuleAccess.Tests/ModuleAccess.Tests.csproj" />
+    <Project Path="tests/Replay.Tests/Replay.Tests.csproj" />
     <Project Path="tests/Shared.Tests/Shared.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">

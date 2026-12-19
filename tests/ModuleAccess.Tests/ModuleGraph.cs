@@ -10,19 +10,20 @@ internal static class ModuleGraph
     // Direct references from docs/project-references.md. Keep this independent of the project files.
     private static readonly Module[] Modules =
     [
-        new("Diagnostics", "Diagnostics.DiagnosticRecorder"),
-        new("GameDataManager", "Map.GameDataManager", "Diagnostics"),
-        new("GameInput", "Input.GameInputSession", "Diagnostics"),
-        new("NavigationRoute", "Route.NavigationRoute", "Diagnostics", "GameDataManager", "GameInput"),
-        new("SpeechPlayback", "Playback.SpeechPlayback", "Diagnostics"),
-        new("SpeechTrigger", "Trigger.SpeechTrigger", "Diagnostics", "GameInput", "NavigationRoute", "SpeechPlayback"),
+        new("Diagnostics", "Diagnostics.DiagnosticLog"),
+        new("GameDataManager", "Map.GameDataManager", "Diagnostics", "Replay"),
+        new("GameInput", "Input.GameInputSession", "Diagnostics", "Replay"),
+        new("NavigationRoute", "Route.NavigationRoute", "Diagnostics", "Replay", "GameDataManager", "GameInput"),
+        new("Replay", "Replay.ReplayRecorder"),
+        new("SpeechPlayback", "Playback.SpeechPlayback", "Diagnostics", "Replay"),
+        new("SpeechTrigger", "Trigger.SpeechTrigger", "Diagnostics", "Replay", "GameInput", "NavigationRoute", "SpeechPlayback"),
         new("NavigationActions", "Actions.NavigationActionPlanner",
-            "Diagnostics", "GameDataManager", "NavigationRoute", "SpeechPlayback", "SpeechTrigger"),
+            "Diagnostics", "Replay", "GameDataManager", "NavigationRoute", "SpeechPlayback", "SpeechTrigger"),
         new("TrafficWarnings", "Warnings.TrafficWarningPlanner",
-            "Diagnostics", "GameDataManager", "NavigationRoute", "SpeechPlayback", "SpeechTrigger"),
-        new("Ui", "Ui.PluginUi", "Diagnostics", "SpeechPlayback"),
+            "Diagnostics", "Replay", "GameDataManager", "NavigationRoute", "SpeechPlayback", "SpeechTrigger"),
+        new("Ui", "Ui.PluginUi", "Diagnostics", "Replay", "SpeechPlayback"),
         new("Main", "Program", "Diagnostics", "GameDataManager", "GameInput", "NavigationActions",
-            "NavigationRoute", "SpeechPlayback", "SpeechTrigger", "TrafficWarnings", "Ui")
+            "NavigationRoute", "Replay", "SpeechPlayback", "SpeechTrigger", "TrafficWarnings", "Ui")
     ];
 
     private sealed record Module(string Name, string Entry, params string[] References);
@@ -70,7 +71,8 @@ internal static class ModuleGraph
             {
                 "SpeechPlayback" => $"_ = typeof({type}); _ = new {type}();",
                 "GameInput" => $"_ = typeof({type}); _ = new {type}(default, null, null);",
-                "Diagnostics" => $"_ = typeof({type}); _ = new {type}((string)null); _ = new {type}(null, null, 1);",
+                "Replay" => $"_ = typeof({type}); _ = new {type}((string)null, default, null, 100, null);",
+                "Diagnostics" => $"_ = typeof({type}); _ = new {type}((string)null, default, null); _ = new LinkEts2Nav.Diagnostics.ModuleLogger(null, null);",
                 _ => $"_ = typeof({type});"
             };
             return CSharpSyntaxTree.ParseText($"class Probe{target.Name} {{ void Read() {{ {body} }} }}",
@@ -86,7 +88,7 @@ internal static class ModuleGraph
         {
             var failures = errors.Where(e => e.Location.SourceTree?.FilePath == target.Name).ToArray();
             Assert.Equal(target.Name == "Diagnostics" ? 2 : 1, failures.Length);
-            if (target.Name is "SpeechPlayback" or "Diagnostics" or "GameInput")
+            if (target.Name is "SpeechPlayback" or "Diagnostics" or "GameInput" or "Replay")
                 Assert.All(failures, error => Assert.Contains(
                     error.Location.SourceTree!.GetRoot(TestContext.Current.CancellationToken)
                         .FindToken(error.Location.SourceSpan.Start).Parent!.AncestorsAndSelf(),

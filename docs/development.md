@@ -17,11 +17,11 @@ git submodule update --init --recursive
 .\scripts\dev.ps1 -Action Run -SelfTest
 ```
 
-用 `.\scripts\dev.ps1 -Action Run` 启动，或在 VS Code 中按 F5 调试。按 Ctrl+C 退出。诊断文件保存在 `%LOCALAPPDATA%\LinkEts2Nav\Diagnostics`。`-SelfTest` 只在临时目录中启动、写一条诊断并退出。
+用 `.\scripts\dev.ps1 -Action Run` 启动，或在 VS Code 中按 F5 调试。按 Ctrl+C 退出。`%LOCALAPPDATA%\LinkEts2Nav` 下的 `Diagnostics` 保存日志，`Replay` 按容量滚动保留各次会话的回放分片。导出只包含本次会话。`-SelfTest` 在临时目录中验证启动、诊断和录制后退出。
 
 ## 工程结构
 
-`src/` 下的十个模块各自编译。[主逻辑](../src/Main/LinkEts2Nav.csproj)生成 `LinkEts2Nav.exe`。共用源码放在 `src/Shared/`，由使用它的工程显式引入。导航资源放在 `assets/navigation/`。
+`src/` 下的[各模块](project-references.md)独立编译。[主逻辑](../src/Main/LinkEts2Nav.csproj)生成 `LinkEts2Nav.exe`。共用源码放在 `src/Shared/`，由使用它的工程显式引入。导航资源放在 `assets/navigation/`。
 
 工程只引用[引用图](project-references.md)中直接使用的模块。例如规划模块引用了导航路线与定位，仍然无法通过它引用游戏输入与会话。
 
@@ -52,7 +52,11 @@ var template = Create<SpeechTemplate>();
 
 ### 外部依赖（NAV003）
 
-只有游戏输入与会话可以用 `MemoryMappedFile.OpenExisting` 或 `CreateOrOpen` 打开命名共享内存。TruckLib、SoundFlow、ASP.NET Core 分别限 GDM、语音播放、UI 直接使用。各模块均禁止引用 ETS2LA 宿主程序集。
+只有游戏输入与会话可以用 `MemoryMappedFile.OpenExisting` 或 `CreateOrOpen` 打开命名共享内存。TruckLib、SoundFlow、ASP.NET Core、Serilog 分别限 GDM、语音播放、UI、诊断日志直接使用。各模块均禁止引用 ETS2LA 宿主程序集。
+
+### 回放来源（NAV004）
+
+直接调用 [`ReplayRecorder.AppendData`](patches/split-diagnostics-replay.md#录制与回放)，以调用工程后缀作为模块名常量，如 `"GameInput"`。只有主逻辑可用 `"Main"` 结束一帧。方法引用和运行时计算的模块名会被拒绝。
 
 ## 维护依赖
 

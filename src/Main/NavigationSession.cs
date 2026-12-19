@@ -119,12 +119,11 @@ internal sealed class NavigationSession
         const int intervalMs = 200;
         try
         {
+            if (wake.IsSet) return;
+            recording?.SaveKeyframe(CurrentFrame());
             while (!wake.IsSet)
             {
                 var next = Environment.TickCount64 + intervalMs;
-                // Write frame zero here and retry failed snapshots before advancing the game state.
-                if (recording?.NeedsKeyframe == true)
-                    recording.SaveKeyframe(CurrentFrame());
                 var startedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 var number = Interlocked.Increment(ref frameNumber);
                 frame();

@@ -9,9 +9,8 @@ internal sealed class SessionRecording(ReplayRecorder recorder,
 {
     private const int KeyframeInterval = 50;
     internal long LastCompleteFrame { get; private set; }
-    internal bool NeedsKeyframe { get; private set; } = true;
 
-    internal bool SaveKeyframe(long frame)
+    internal void SaveKeyframe(long frame)
     {
         var states = new (string Module, ReadOnlyMemory<byte> Data)[sources.Count + 1];
         var main = new byte[sizeof(long)];
@@ -22,18 +21,16 @@ internal sealed class SessionRecording(ReplayRecorder recorder,
             var source = sources[i];
             states[i + 1] = (source.Module, source.Capture());
         }
-        NeedsKeyframe = !recorder.SaveKeyframe(states);
-        return !NeedsKeyframe;
+        recorder.SaveKeyframe(states);
     }
 
     internal void FinishFrame(long frame, long startedAt)
     {
         Span<byte> end = stackalloc byte[sizeof(long)];
         BinaryPrimitives.WriteInt64LittleEndian(end, startedAt);
-        var complete = recorder.AppendData("Main", end);
-        if (complete) LastCompleteFrame = frame;
-        // A failed append also rejects the end marker. Recover at the current frame boundary.
-        if (!NeedsKeyframe && (!complete || frame % KeyframeInterval == 0))
+        recorder.AppendData("Main", end);
+        LastCompleteFrame = frame;
+        if (frame % KeyframeInterval == 0)
             SaveKeyframe(frame);
     }
 }

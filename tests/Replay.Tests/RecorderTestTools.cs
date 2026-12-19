@@ -12,7 +12,7 @@ internal static class RecorderTestTools
     internal static ReplayRecorder WithStream(string directory, Stream stream, Func<long>? frame = null) =>
         new(directory, Guid.NewGuid(), frame ?? (() => 0), 50000, _ => stream);
 
-    internal static bool Key(this ReplayRecorder recorder, string name = "Main") =>
+    internal static void Key(this ReplayRecorder recorder, string name = "Main") =>
         recorder.SaveKeyframe([(name, Value)]);
 
     internal static IEnumerable<string> Modules(ReplayFile[] records) =>
@@ -54,6 +54,7 @@ internal static class RecorderTestTools
         internal WriteCheck? BeforeWrite { get; set; }
         internal Action? BeforeRead { get; set; }
         internal Action? BeforeFlush { get; set; }
+        internal Action? AfterClose { get; set; }
 
         public override void Write(ReadOnlySpan<byte> buffer)
         {
@@ -72,6 +73,12 @@ internal static class RecorderTestTools
         {
             BeforeFlush?.Invoke();
             base.Flush();
+        }
+
+        public override void Close()
+        {
+            base.Close();
+            AfterClose?.Invoke();
         }
     }
 }

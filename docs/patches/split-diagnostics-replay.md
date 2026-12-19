@@ -45,9 +45,9 @@ public sealed class ReplayRecorder
     // 5
     public void Stop();
     // 6a
-    public bool SaveKeyframe(IReadOnlyList<(string Module, ReadOnlyMemory<byte> Data)> states);
+    public void SaveKeyframe(IReadOnlyList<(string Module, ReadOnlyMemory<byte> Data)> states);
     // 6b
-    public bool AppendData(string module, ReadOnlySpan<byte> data);
+    public void AppendData(string module, ReadOnlySpan<byte> data);
     // 7
     public void SaveReplay(string directory, string? comment);
 }
@@ -70,7 +70,7 @@ recorder.SaveKeyframe([("Main", mainState), ("GameInput", inputState)]);
 
 [编译检查 NAV004](../../tools/ModuleAccess/ModuleCallAnalyzer.cs) 要求直接调用 6b，模块名为调用工程的后缀常量，如 `GameInput`、`GameDataManager`。主逻辑使用 `Main`，专用于帧末记录。
 
-两接口同步写入原始字节，成功返回 `true`，文件写入失败返回 `false`。本帧任一追加失败时，录制与回放拒绝该帧的帧末记录并返回 `false`。主逻辑在下一帧开始前补录全局关键帧，录制与回放在关键帧写入成功后恢复追加。
+两接口同步写入原始字节，写入失败时直接抛出原异常。主循环线程上报异常并退出，主逻辑停止导航程序。
 
 7 沿用[原有导出规则](../tasks/diagnostics/v1.0.0.md#文件与导出)中 `SaveReplay` 的目录和备注约定。只导出本次会话，按录制顺序合并仍保留的完整记录。本次会话无可用记录或保存失败时向 UI 抛出 `ReplaySaveException`。
 
@@ -85,7 +85,7 @@ recorder.SaveKeyframe([("Main", mainState), ("GameInput", inputState)]);
 
 按文件实际字节数验收，包含记录头尾。若已有 4 个 25 MB 的旧分片，当前分片可连续写入两组各 20 MB 的数据，总计 140 MB。下次新建分片时删掉最早的两片，旧分片剩 90 MB。
 
-验收覆盖全局关键帧自身超限和追加数据后超限两种情况。超过上限 1 字节即抛出异常，保留此前的完整帧，不走漏记补帧流程。
+验收覆盖全局关键帧自身超限和追加数据后超限两种情况。超过上限 1 字节即抛出异常，保留此前的完整帧。
 
 ### 文件格式
 
@@ -101,6 +101,6 @@ recorder.SaveKeyframe([("Main", mainState), ("GameInput", inputState)]);
 
 主逻辑提供 [`NavigationSession.CurrentFrame`](../../src/Main/NavigationSession.cs) 作为 `currentFrame`。诊断日志在 `Write` 入口、等待日志锁前读取并固定插件帧序号。6a 和 6b 在调用时读取帧号。同一帧的普通数据、帧末记录及随后的全局关键帧都在进入下一帧前提交，共用帧号。
 
-启动或写入遇到文件故障时，受影响的模块报告故障，导航和另一模块继续运行。`Stop()` 等待已接纳的请求结束，释放文件。
+录制初始化、写入或关闭失败时，异常传给主逻辑。诊断日志写入失败时，由诊断日志报告故障，导航继续运行。`Stop()` 等待已接纳的请求结束，释放文件。
 
 [`SessionRecording`](../../src/Main/SessionRecording.cs) 在首帧前和每 50 帧结束后保存全局关键帧。当前主程序在关键帧中保存主逻辑的帧序号，在帧末记录中保存帧开始时间。各模块的业务数据、UI 保存按钮和回放驱动由后续任务接入。

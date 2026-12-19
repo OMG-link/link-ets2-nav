@@ -10,9 +10,11 @@ namespace LinkEts2Nav.Input;
 [SupportedOSPlatform("windows")]
 internal sealed class GameLogTail
 {
+    internal const int ReadBlockSize = 8192;
     private const int AnchorSize = 256;
+
     private readonly string path;
-    private readonly byte[] buffer = new byte[8192];
+    private readonly byte[] buffer = new byte[ReadBlockSize];
     private readonly byte[] firstBytes = new byte[AnchorSize];
     private readonly byte[] lastBytes = new byte[AnchorSize];
     private readonly ArrayBufferWriter<byte> incompleteLine = new();
@@ -21,26 +23,29 @@ internal sealed class GameLogTail
     private long historyEnd;
     private long position;
     private long anchoredEnd;
-    private int firstCount;
-    private int lastCount;
 
     internal GameLogTail(string userDirectory)
     {
         path = Path.Combine(userDirectory, "game.log.txt");
-        if (!TryOpen(out var initial))
+        try
         {
-            // Even with an exclusive writer, file metadata can mark the history boundary.
-            try { anchoredEnd = historyEnd = new FileInfo(path).Length; }
-            catch (IOException error) when (error is FileNotFoundException or DirectoryNotFoundException) { }
-            return;
+            // File metadata can mark the history boundary even when the writer holds the log exclusively.
+            historyEnd = new FileInfo(path).Length;
+            using var initial = OpenLog();
+            if (initial is not null)
+            {
+                historyEnd = RandomAccess.GetLength(initial);
+                identity = ReadIdentity(initial);
+                CaptureAnchors(initial, historyEnd);
+            }
         }
-        using (initial)
+        catch (IOException error) when (IsMissing(error))
         {
-            if (initial is null)
-                return;
-            identity = ReadIdentity(initial);
-            historyEnd = RandomAccess.GetLength(initial);
-            CaptureAnchors(initial, historyEnd);
+            // The log has not been created yet.
+        }
+        catch (Exception error) when (IsTemporarilyLocked(error))
+        {
+            // Keep the recorded end so deferred reads still distinguish history from new lines.
         }
     }
 
@@ -48,27 +53,25 @@ internal sealed class GameLogTail
 
     internal IReadOnlyList<GameSaveLoaded> ReadNew()
     {
-        if (!TryOpen(out var file))
-            return [];
-
-        using (file)
+        List<GameSaveLoaded>? events = null;
+        try
         {
+            using var file = OpenLog();
             if (file is null)
             {
-                if (identity.HasValue || anchoredEnd != 0)
+                if (identity.HasValue || historyEnd != 0)
                     Reset(null);
                 return [];
             }
 
             var currentIdentity = ReadIdentity(file);
             var end = RandomAccess.GetLength(file);
-            if ((identity.HasValue && identity != currentIdentity) || end < anchoredEnd || !AnchorsMatch(file))
+            if ((identity.HasValue && identity != currentIdentity) ||
+                end < Math.Max(historyEnd, position) || !AnchorsMatch(file))
                 Reset(currentIdentity);
             else
                 identity = currentIdentity;
 
-            List<GameSaveLoaded>? events = null;
-            var previousPosition = position;
             while (position < end)
             {
                 var bytesRead = RandomAccess.Read(file, buffer.AsSpan(0, (int)Math.Min(buffer.Length, end - position)), position);
@@ -95,63 +98,71 @@ internal sealed class GameLogTail
                 position += bytesRead;
             }
 
-            if (position != previousPosition)
+            if (position != anchoredEnd)
                 CaptureAnchors(file, position);
-
-            return events is null ? [] : events;
         }
+        catch (Exception error) when (IsTemporarilyLocked(error))
+        {
+            // Keep completed blocks, including buffered line bytes and any events already parsed.
+        }
+
+        return events is null ? [] : events;
     }
 
-    private bool TryOpen(out SafeFileHandle? file)
+    private SafeFileHandle? OpenLog()
     {
         try
         {
-            file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            return true;
+            return File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         }
-        catch (IOException error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        catch (IOException error) when (IsMissing(error))
         {
-            file = null;
-            return true;
-        }
-        catch (IOException error) when (error.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021))
-        {
-            // A writer may briefly hold the path or a byte range exclusively during replacement.
-            file = null;
-            return false;
+            return null;
         }
     }
+
+    private static bool IsMissing(IOException error) => error is FileNotFoundException or DirectoryNotFoundException;
+
+    private static bool IsTemporarilyLocked(Exception error) => error switch
+    {
+        IOException => error.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021),
+        Win32Exception native => native.NativeErrorCode is 32 or 33,
+        _ => false
+    };
 
     private void Reset(FileIdentity? fileIdentity)
     {
         identity = fileIdentity;
         parser = new();
         historyEnd = position = anchoredEnd = 0;
-        firstCount = lastCount = 0;
         incompleteLine.Clear();
     }
 
     private void CaptureAnchors(SafeFileHandle file, long end)
     {
-        anchoredEnd = end;
         var length = (int)Math.Min(AnchorSize, end);
-        firstCount = ReadAvailable(file, firstBytes.AsSpan(0, length), 0);
-        lastCount = ReadAvailable(file, lastBytes.AsSpan(0, length), end - length);
+        Span<byte> first = stackalloc byte[length];
+        Span<byte> last = stackalloc byte[length];
+        if (ReadAvailable(file, first, 0) != length || ReadAvailable(file, last, end - length) != length)
+            return;
+
+        // Replace both anchors only after both reads succeed.
+        first.CopyTo(firstBytes);
+        last.CopyTo(lastBytes);
+        anchoredEnd = end;
     }
 
     private bool AnchorsMatch(SafeFileHandle file)
     {
         // Length alone misses a truncate followed by a rewrite before the next plugin frame.
-        Span<byte> probe = stackalloc byte[AnchorSize];
-        return Matches(file, probe, firstBytes.AsSpan(0, firstCount), 0) &&
-            Matches(file, probe, lastBytes.AsSpan(0, lastCount), anchoredEnd - Math.Min(AnchorSize, anchoredEnd));
+        var length = (int)Math.Min(AnchorSize, anchoredEnd);
+        Span<byte> probe = stackalloc byte[length];
+        return Matches(file, probe, firstBytes.AsSpan(0, length), 0) &&
+            Matches(file, probe, lastBytes.AsSpan(0, length), anchoredEnd - length);
     }
 
-    private static bool Matches(SafeFileHandle file, Span<byte> probe, ReadOnlySpan<byte> expected, long offset)
-    {
-        var slice = probe[..expected.Length];
-        return ReadAvailable(file, slice, offset) == expected.Length && slice.SequenceEqual(expected);
-    }
+    private static bool Matches(SafeFileHandle file, Span<byte> probe, ReadOnlySpan<byte> expected, long offset) =>
+        ReadAvailable(file, probe, offset) == expected.Length && probe.SequenceEqual(expected);
 
     private static int ReadAvailable(SafeFileHandle file, Span<byte> bytes, long offset)
     {

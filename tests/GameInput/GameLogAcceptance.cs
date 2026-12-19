@@ -17,6 +17,9 @@ internal static class GameLogAcceptance
         CommunicationStatusAndReconnect();
         RestoreAndRebuild();
         ReadIncrementally();
+        InitializationWhileLocked();
+        OpenOrCompareWhileLocked();
+        LaterBlockWhileLocked();
         ActiveModRounds();
         MapAndArchiveRounds();
         Console.WriteLine("Game log and session acceptance passed.");
@@ -197,26 +200,162 @@ internal static class GameLogAcceptance
         Check.Equal(0, session.SaveLoads.ReadNew(saves).Count);
     }
 
+    private static void InitializationWhileLocked()
+    {
+        const string revision = "historical";
+        using var log = new LogFixture();
+        log.AppendLines(BuildRevision(revision), Save);
+        using var pipe = new GamePipeSession();
+        var session = pipe.Session;
+        using var saves = session.SaveLoads.Subscribe();
+
+        using (var writer = log.OpenWriter())
+        {
+            writer.Lock(0, 1);
+            ConnectWithLog(pipe, log);
+            AssertLockedFrame(pipe, expectedRevision: null);
+            Check.Equal(0, session.SaveLoads.ReadNew(saves).Count);
+
+            LogFixture.AppendText(writer, LogFixture.Lines(InitialSave));
+            session.SynchronizeFrame();
+            AssertLockedFrame(pipe, expectedRevision: null);
+            Check.Equal(0, session.SaveLoads.ReadNew(saves).Count);
+        }
+
+        session.SynchronizeFrame();
+        AssertLockedFrame(pipe, revision);
+        Check.Equal(InitialSave, session.SaveLoads.ReadNew(saves).Single().Text);
+        session.SynchronizeFrame();
+        Check.Equal(0, session.SaveLoads.ReadNew(saves).Count);
+    }
+
+    private static void OpenOrCompareWhileLocked()
+    {
+        const string revision = "original";
+        using var log = new LogFixture();
+        log.AppendLines(BuildRevision(revision));
+        using var pipe = new GamePipeSession();
+        var session = pipe.Session;
+        using var saves = session.SaveLoads.Subscribe();
+        ConnectWithLog(pipe, log);
+        AssertLockedFrame(pipe, revision);
+
+        using (var writer = log.OpenWriter(FileShare.None))
+        {
+            LogFixture.AppendText(writer, LogFixture.Lines(InitialSave));
+            session.SynchronizeFrame();
+            AssertLockedFrame(pipe, revision);
+            Check.Equal(0, session.SaveLoads.ReadNew(saves).Count);
+        }
+        session.SynchronizeFrame();
+        Check.Equal(InitialSave, session.SaveLoads.ReadNew(saves).Single().Text);
+
+        using (var writer = log.OpenWriter())
+        {
+            writer.Lock(0, 1);
+            LogFixture.AppendText(writer, LogFixture.Lines(Save));
+            session.SynchronizeFrame();
+            AssertLockedFrame(pipe, revision);
+            Check.Equal(0, session.SaveLoads.ReadNew(saves).Count);
+        }
+        session.SynchronizeFrame();
+        AssertLockedFrame(pipe, revision);
+        Check.Equal(Save, session.SaveLoads.ReadNew(saves).Single().Text);
+        session.SynchronizeFrame();
+        Check.Equal(0, session.SaveLoads.ReadNew(saves).Count);
+    }
+
+    private static void LaterBlockWhileLocked()
+    {
+        const string revision = "updated";
+        using var log = new LogFixture();
+        log.AppendLines(BuildRevision("original"));
+        using var pipe = new GamePipeSession();
+        var session = pipe.Session;
+        using var saves = session.SaveLoads.Subscribe();
+        ConnectWithLog(pipe, log);
+        AssertLockedFrame(pipe, "original");
+
+        const string eventA = "Loading save. A";
+        const string eventB = "Loading game state from initial save";
+        const int split = 18;
+        var first = LogFixture.Lines(BuildRevision(revision), eventA);
+        var partial = Timestamp + eventB[..split];
+        first += new string(' ', GameLogTail.ReadBlockSize - first.Length - 2 - partial.Length) + "\r\n" + partial;
+        var second = eventB[split..] + "\r\n";
+        second += new string(' ', GameLogTail.ReadBlockSize - second.Length - 2) + "\r\n";
+        Check.Equal(GameLogTail.ReadBlockSize, Encoding.UTF8.GetByteCount(first));
+        Check.Equal(GameLogTail.ReadBlockSize, Encoding.UTF8.GetByteCount(second));
+
+        using (var writer = log.OpenWriter())
+        {
+            var start = writer.Length;
+            LogFixture.AppendText(writer, first + second);
+            writer.Lock(start + GameLogTail.ReadBlockSize, GameLogTail.ReadBlockSize);
+
+            session.SynchronizeFrame();
+            AssertLockedFrame(pipe, revision);
+            Check.Equal(eventA, session.SaveLoads.ReadNew(saves).Single().Text);
+
+            session.SynchronizeFrame();
+            AssertLockedFrame(pipe, revision);
+            Check.Equal(0, session.SaveLoads.ReadNew(saves).Count);
+        }
+
+        session.SynchronizeFrame();
+        AssertLockedFrame(pipe, revision);
+        Check.Equal(eventB, session.SaveLoads.ReadNew(saves).Single().Text);
+        session.SynchronizeFrame();
+        Check.Equal(0, session.SaveLoads.ReadNew(saves).Count);
+    }
+
+    private static void AssertLockedFrame(GamePipeSession pipe, string? expectedRevision)
+    {
+        Check.Equal(true, pipe.Session.IsGameAvailable);
+        Check.Equal(expectedRevision, Frame(pipe.Session).ProfileConfiguration.BuildRevision.Value);
+        Check.Equal(0, pipe.ReportCount);
+    }
+
+    private static string BuildRevision(string revision) =>
+        $"Euro Truck Simulator 2 init ver.1.62.4.2s (rev. {revision})";
+
     private static void ActiveModRounds()
     {
         using var log = new LogFixture();
+        var rounds = new[]
+        {
+            new[] { FirstMod, "mods/local/latest.scs", SecondMod },
+            new[] { "mods/local/universal.scs", SecondMod, FirstMod },
+            new[] { SecondMod, FirstMod, "mods/local/Map, signs.scs" },
+            new[] { "mods/local/road_v1,62.scs", FirstMod, SecondMod }
+        };
         using (var pipe = new GamePipeSession())
         {
             var session = pipe.Session;
             log.AppendLines(PreviewMounts());
             ConnectWithLog(pipe, log);
             Check.Equal(false, Frame(session).ProfileConfiguration.Mods.Known);
-            log.AppendLines(ModsRound(FirstMod, SecondMod, LocalMod));
-            log.AppendLines(PreviewMounts());
-            session.SynchronizeFrame();
-            var first = AssertMods(Frame(session), 3, FirstMod, SecondMod, LocalMod);
+            foreach (var round in rounds)
+            {
+                log.AppendLines(ModsRound(round));
+                log.AppendLines(PreviewMounts());
+                session.SynchronizeFrame();
+                AssertMods(Frame(session), 3, round);
+            }
+        }
+
+        using (var pipe = new GamePipeSession())
+        {
+            var session = pipe.Session;
+            ConnectWithLog(pipe, log);
+            var restored = AssertMods(Frame(session), 3, rounds[^1]);
 
             log.AppendLines("[mods] Active 0 mods (local: 0, workshop: 0)", "[ufs] mod pool: 0 packs, 0 files, 0 dirs");
             log.AppendLines(PreviewMounts());
             session.SynchronizeFrame();
             AssertMods(Frame(session), 0);
-            Check.Sequence(new[] { FirstMod, SecondMod, LocalMod }, first.Paths);
-            Check.Reject<NotSupportedException>(() => ((IList<string>)first.Paths).Clear());
+            Check.Sequence(rounds[^1], restored.Paths);
+            Check.Reject<NotSupportedException>(() => ((IList<string>)restored.Paths).Clear());
         }
 
         using (var pipe = new GamePipeSession())
@@ -225,6 +364,7 @@ internal static class GameLogAcceptance
             AssertMods(Frame(pipe.Session), 0);
         }
     }
+
 
     private static void MapAndArchiveRounds()
     {
@@ -330,16 +470,8 @@ internal static class GameLogAcceptance
         ["[mods] Active 3 mods (local: 1, workshop: 2)",
             "[mods] Active workshop mod ID 10 (name: First, version: 1.0, author: )",
             "[mods] Active workshop mod ID 20 (name: Second, version: 1.0, author: )",
-            "[mods] Active local mod mod-local (name: Local, version: , author: )",
-            Mount(FirstMod, "mod"), // No matching mount confirmation for this preview.
-            .. PreviewMounts(),
-            .. paths.SelectMany(path => new[] { Mount(path, "mod"), ConfirmMod(path switch
-            {
-                FirstMod => "mod_workshop_package.000000000000000A",
-                SecondMod => "mod_workshop_package.0000000000000014",
-                LocalMod => "mod-local",
-                _ => throw new ArgumentException("Unknown sample mod path.", nameof(paths))
-            }) }),
+            "[mods] Active local mod reported, package (name: Local, version: , author: )",
+            .. paths.Select(path => Mount(path, "mod")),
             "game"];
 
     private static string[] PreviewMounts() =>
@@ -358,8 +490,20 @@ internal static class GameLogAcceptance
         internal string DirectoryPath => directory.FullName;
         private string LogPath => Path.Combine(DirectoryPath, "game.log.txt");
 
-        internal void AppendLines(params string[] lines) =>
-            AppendText(string.Concat(lines.Select(line => Timestamp + line + "\r\n")));
+        internal static string Lines(params string[] lines) =>
+            string.Concat(lines.Select(line => Timestamp + line + "\r\n"));
+
+        internal void AppendLines(params string[] lines) => AppendText(Lines(lines));
+
+        internal FileStream OpenWriter(FileShare share = FileShare.ReadWrite | FileShare.Delete) =>
+            new(LogPath, FileMode.Open, FileAccess.ReadWrite, share);
+
+        internal static void AppendText(FileStream writer, string text)
+        {
+            writer.Seek(0, SeekOrigin.End);
+            writer.Write(Encoding.UTF8.GetBytes(text));
+            writer.Flush();
+        }
 
         internal void AppendText(string text) => File.AppendAllText(LogPath, text);
 

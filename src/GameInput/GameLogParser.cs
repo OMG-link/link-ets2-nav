@@ -17,21 +17,17 @@ internal sealed partial class GameLogParser
     private readonly List<GameLogArchive> archives = [];
     private readonly Dictionary<string, HashSet<string>> mountsSinceSummary = new(StringComparer.Ordinal);
     private readonly List<string> extraSectorSources = [];
-    private readonly HashSet<string> activePackages = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, (long Order, string Path)> pendingModMounts = new(StringComparer.OrdinalIgnoreCase);
-    private readonly SortedDictionary<long, string> modPaths = [];
+    private readonly List<string> modPaths = [];
     private Reported<string?> buildRevision;
     private Reported<GameLogMap?> map;
     private bool archivesReported;
     private int? modCount;
     private string? loadingMap;
-    private long nextModMount;
-    private bool trackingMods;
 
     internal GameLogConfiguration Snapshot() => new(buildRevision,
         map.Value is { } loaded ? new(true, loaded with { ExtraSectorSources = Freeze(loaded.ExtraSectorSources) }) : default,
         archivesReported ? new(true, Freeze(archives)) : default,
-        modCount is int count ? new(true, new(count, Freeze(modPaths.Values))) : default);
+        modCount is int count ? new(true, new(count, Freeze(modPaths))) : default);
 
     internal GameSaveLoaded? Parse(string line)
     {
@@ -48,7 +44,6 @@ internal sealed partial class GameLogParser
         {
             loadingMap = start.Groups[1].Value;
             extraSectorSources.Clear();
-            trackingMods = false;
         }
         else if (loadingMap is not null && text.StartsWith("Loading external map sectors from: ", StringComparison.Ordinal))
         {
@@ -67,8 +62,8 @@ internal sealed partial class GameLogParser
         {
             var path = mount.Groups[1].Value;
             var pool = mount.Groups[2].Value;
-            if (pool == "mod")
-                RecordModMount(path);
+            if (pool == "mod" && modCount is int count && modPaths.Count < count)
+                modPaths.Add(path);
             else if (IsOfficialPool(pool) && path.EndsWith(".scs", StringComparison.OrdinalIgnoreCase))
                 RecordArchive(pool, path);
         }
@@ -79,30 +74,7 @@ internal sealed partial class GameLogParser
         else if (ActiveMods().Match(text) is { Success: true } mods)
         {
             modCount = Count(mods.Groups[1].Value);
-            activePackages.Clear();
-            pendingModMounts.Clear();
             modPaths.Clear();
-            nextModMount = 0;
-            trackingMods = modCount != 0;
-        }
-        else if (trackingMods && ActivePackage().Match(text) is { Success: true } active)
-        {
-            var workshopId = active.Groups[1];
-            activePackages.Add(workshopId.Success
-                ? WorkshopPackage(ulong.Parse(workshopId.Value, CultureInfo.InvariantCulture))
-                : active.Groups[2].Value);
-        }
-        else if (trackingMods && ModMounted().Match(text) is { Success: true } confirmed)
-        {
-            var package = confirmed.Groups[1].Value;
-            if (pendingModMounts.Remove(package, out var mountEntry) && activePackages.Remove(package))
-                modPaths.Add(mountEntry.Order, mountEntry.Path);
-            if (modPaths.Count == modCount)
-                trackingMods = false;
-        }
-        else if (text == "game" || text.StartsWith("game ", StringComparison.Ordinal))
-        {
-            trackingMods = false;
         }
 
         return null;
@@ -138,35 +110,7 @@ internal sealed partial class GameLogParser
                 mounted?.Contains(archive.Name) != true);
     }
 
-    private void RecordModMount(string path)
-    {
-        if (!trackingMods)
-            return;
-
-        // Local package names come from the file/directory. Workshop paths contain the logged decimal ID.
-        var name = FileName(path);
-        var stem = Path.GetFileNameWithoutExtension(name);
-        if (activePackages.Contains(name))
-            pendingModMounts[name] = (nextModMount++, path);
-        else if (activePackages.Contains(stem))
-            pendingModMounts[stem] = (nextModMount++, path);
-        else
-        {
-            foreach (var part in path.Split('/', '\\'))
-            {
-                if (!ulong.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out var id))
-                    continue;
-                var package = WorkshopPackage(id);
-                if (!activePackages.Contains(package))
-                    continue;
-                pendingModMounts[package] = (nextModMount++, path);
-                break;
-            }
-        }
-    }
-
     private static int Count(string value) => int.Parse(value, CultureInfo.InvariantCulture);
-    private static string WorkshopPackage(ulong id) => $"mod_workshop_package.{id:X16}";
     private static string FileName(string path) => path[(path.LastIndexOfAny(['/', '\\']) + 1)..];
     private static bool IsOfficialPool(string pool) => pool is "core" or "scs" or "dlc";
     private static bool IsDlc(string name) => name.StartsWith("dlc_", StringComparison.OrdinalIgnoreCase);
@@ -192,10 +136,4 @@ internal sealed partial class GameLogParser
 
     [GeneratedRegex(@"^\[mods\] Active (\d+) mods?(?: \(|$)", RegexOptions.CultureInvariant)]
     private static partial Regex ActiveMods();
-
-    [GeneratedRegex(@"^\[mods\] Active (?:workshop mod ID (\d+)|local mod (.+?))(?: \(name:|$)", RegexOptions.CultureInvariant)]
-    private static partial Regex ActivePackage();
-
-    [GeneratedRegex(@"^\[mod_package_manager\] Mod .* has been mounted\. \(package_name: ([^,]+),", RegexOptions.CultureInvariant)]
-    private static partial Regex ModMounted();
 }

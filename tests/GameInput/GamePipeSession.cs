@@ -11,6 +11,7 @@ internal sealed class GamePipeSession : IDisposable
     private readonly string name = $"LinkEts2Nav.GameInput.Test.{Guid.NewGuid():N}";
     private readonly CancellationTokenSource exit = new();
     private readonly BlockingCollection<(byte Type, GameState? State)> commits = new();
+    private readonly SemaphoreSlim connections = new(0);
     private readonly Task navigation;
     private NamedPipeServerStream? pipe;
 
@@ -25,6 +26,7 @@ internal sealed class GamePipeSession : IDisposable
     {
         var initialized = new TaskCompletionSource<(GameInputSession, CancellationToken)>();
         GameStateReceiver.Committed = (type, state) => commits.Add((type, state));
+        GameStateReceiver.Connected = () => connections.Release();
         navigation = Task.Factory.StartNew(() =>
         {
             try
@@ -54,6 +56,8 @@ internal sealed class GamePipeSession : IDisposable
         pipe = new NamedPipeServerStream(name, PipeDirection.Out, 1, PipeTransmissionMode.Message,
             PipeOptions.Asynchronous, 0, 128 * 1024);
         pipe.WaitForConnectionAsync().WaitAsync(Timeout).GetAwaiter().GetResult();
+        if (!connections.Wait(Timeout))
+            throw new TimeoutException("The game receiver did not observe the pipe connection.");
     }
 
     internal void Send(byte[] message) =>
@@ -100,6 +104,7 @@ internal sealed class GamePipeSession : IDisposable
         {
             ClosePipe();
             GameStateReceiver.Committed = null;
+            GameStateReceiver.Connected = null;
             GameStateReceiver.Validated = null;
             GameStateReceiver.Disconnecting = null;
             GameStateReceiver.Disconnected = null;
@@ -108,6 +113,7 @@ internal sealed class GamePipeSession : IDisposable
             GameInputFrame.Copying = null;
             exit.Dispose();
             commits.Dispose();
+            connections.Dispose();
         }
     }
 }

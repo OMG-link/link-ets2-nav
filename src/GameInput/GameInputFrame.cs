@@ -9,7 +9,7 @@ internal sealed partial class GameInputFrame
     private readonly IReadOnlyDictionary<byte, GameConfiguration?>? vehicles;
     private readonly IReadOnlyDictionary<GameLightId, IReadOnlyList<GameLight>>? lightsById;
 
-    internal GameInputFrame(GameState state)
+    internal GameInputFrame(GameState state, GameLogConfiguration profileConfiguration)
     {
         Telemetry = state.Telemetry with
         {
@@ -22,6 +22,7 @@ internal sealed partial class GameInputFrame
                 configuration.ToDictionary(entry => entry.Key, entry => CopyConfiguration(entry.Value)));
         }
         Game = state.Game is { } game ? game with { } : null;
+        ProfileConfiguration = profileConfiguration;
         Job = new(state.Job.Known, CopyConfiguration(state.Job.Value));
         Route = CopyList(state.Route);
         Lights = CopyList(state.Lights);
@@ -40,6 +41,7 @@ internal sealed partial class GameInputFrame
 
     internal GameTelemetry Telemetry { get; }
     internal GameInformation? Game { get; }
+    internal GameLogConfiguration ProfileConfiguration { get; }
     internal Reported<GameConfiguration?> Truck => Vehicle(GameProtocolFields.Truck);
     internal Reported<GameConfiguration?> Controls => Vehicle(GameProtocolFields.Controls);
     internal Reported<GameConfiguration?> Shifter => Vehicle(GameProtocolFields.Shifter);

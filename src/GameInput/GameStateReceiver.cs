@@ -11,10 +11,11 @@ internal sealed partial class GameStateReceiver(GamePipeReceiver pipe, object? s
     internal GameState? State => decoder.State;
 
     internal Task RunAsync(Action connected, Action disconnected, Action<GamePipeMessage, GameEvent?> accepted,
-        CancellationToken stopping, Action<Exception> reportException) =>
+        CancellationToken stopping, Action<Exception> reportException, Action<GameState>? prepareSnapshot = null) =>
         pipe.RunAsync(() =>
         {
             lock (gate) connected();
+            AfterConnect();
         }, () =>
         {
             BeforeDisconnectLock();
@@ -27,6 +28,8 @@ internal sealed partial class GameStateReceiver(GamePipeReceiver pipe, object? s
         }, message =>
         {
             var decoded = decoder.DecodeAndValidate(message);
+            if (decoded is GameStateSnapshot snapshot)
+                prepareSnapshot?.Invoke(snapshot.Value);
             AfterValidation(message);
             lock (gate)
             {
@@ -38,6 +41,7 @@ internal sealed partial class GameStateReceiver(GamePipeReceiver pipe, object? s
 
     partial void AfterValidation(GamePipeMessage message);
     partial void AfterCommit(GamePipeMessage message);
+    partial void AfterConnect();
     partial void BeforeDisconnectLock();
     partial void AfterDisconnect();
 }

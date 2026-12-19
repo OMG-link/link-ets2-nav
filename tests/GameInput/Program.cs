@@ -15,6 +15,7 @@ try
 
     GameLogAcceptance.Run();
     GameLoopAcceptance.Run();
+    GameReplayAcceptance.Run(samples);
     FrameAndLists();
     foreach (var afterCopy in new[] { false, true })
         foreach (var eventFirst in new[] { false, true })

@@ -49,9 +49,9 @@ internal sealed class GameLogTail
         }
     }
 
-    internal GameLogConfiguration Snapshot() => parser.Snapshot();
+    internal GameLogParser Parser => parser;
 
-    internal IReadOnlyList<GameSaveLoaded> ReadNew()
+    internal IReadOnlyList<GameSaveLoaded> ReadNew(Action<GameLogInput>? record = null)
     {
         List<GameSaveLoaded>? events = null;
         try
@@ -60,7 +60,7 @@ internal sealed class GameLogTail
             if (file is null)
             {
                 if (identity.HasValue || historyEnd != 0)
-                    Reset(null);
+                    Reset(null, record);
                 return [];
             }
 
@@ -68,7 +68,7 @@ internal sealed class GameLogTail
             var end = RandomAccess.GetLength(file);
             if ((identity.HasValue && identity != currentIdentity) ||
                 end < Math.Max(historyEnd, position) || !AnchorsMatch(file))
-                Reset(currentIdentity);
+                Reset(currentIdentity, record);
             else
                 identity = currentIdentity;
 
@@ -77,8 +77,8 @@ internal sealed class GameLogTail
                 var bytesRead = RandomAccess.Read(file, buffer.AsSpan(0, (int)Math.Min(buffer.Length, end - position)), position);
                 if (bytesRead == 0)
                 {
-                    Reset(null);
-                    return [];
+                    Reset(null, record);
+                    break;
                 }
 
                 var bytes = buffer.AsSpan(0, bytesRead);
@@ -88,8 +88,10 @@ internal sealed class GameLogTail
                     var lineEnd = lineStart + newline;
                     incompleteLine.Write(bytes[lineStart..lineEnd]);
                     var line = Encoding.UTF8.GetString(incompleteLine.WrittenSpan).TrimEnd('\r');
+                    var history = position + lineEnd < historyEnd;
                     var gameEvent = parser.Parse(line);
-                    if (gameEvent.HasValue && position + lineEnd >= historyEnd)
+                    record?.Invoke(new(history ? GameLogInputKind.History : GameLogInputKind.NewLine, line));
+                    if (gameEvent.HasValue && !history)
                         (events ??= []).Add(gameEvent.Value);
                     incompleteLine.Clear();
                     lineStart = lineEnd + 1;
@@ -130,12 +132,13 @@ internal sealed class GameLogTail
         _ => false
     };
 
-    private void Reset(FileIdentity? fileIdentity)
+    private void Reset(FileIdentity? fileIdentity, Action<GameLogInput>? record)
     {
         identity = fileIdentity;
         parser = new();
         historyEnd = position = anchoredEnd = 0;
         incompleteLine.Clear();
+        record?.Invoke(new(GameLogInputKind.Reset));
     }
 
     private void CaptureAnchors(SafeFileHandle file, long end)

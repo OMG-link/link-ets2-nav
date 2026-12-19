@@ -75,9 +75,18 @@ internal sealed class NavigationSession
 
     internal SessionRecording StartRecording(string directory,
         params (string Module, Func<ReadOnlyMemory<byte>> Capture)[] sources)
+        => ConfigureRecording(StartRecorder(directory), sources);
+
+    internal ReplayRecorder StartRecorder(string directory)
     {
         var recorder = ReplayRecorder.Start(directory, Id, CurrentFrame);
         OnStop(recorder.Stop);
+        return recorder;
+    }
+
+    internal SessionRecording ConfigureRecording(ReplayRecorder recorder,
+        params (string Module, Func<ReadOnlyMemory<byte>> Capture)[] sources)
+    {
         recording = new SessionRecording(recorder, sources);
         return recording;
     }
@@ -92,19 +101,29 @@ internal sealed class NavigationSession
 
         StartMainLoop(() =>
         {
-            var available = input.SynchronizeFrame();
-            // Reconnection is visible even while waiting for the new connection's first snapshot.
-            var saveLoaded = saves.ReadNew();
-            var reconnected = reconnects.ReadNew();
-            if (saveLoaded || reconnected)
-            {
+            if (RunGameFrame(input, saves, reconnects, static () => { }))
                 RequestRestart();
-                return;
-            }
-
-            if (!available) return;
         });
     }
+
+    [SupportedOSPlatform("windows")]
+    internal static bool RunGameFrame(GameInputSession input, GameInputSession.SessionEventSubscription saves,
+        GameInputSession.SessionEventSubscription reconnects, Action continueFrame)
+    {
+        var available = input.SynchronizeFrame();
+        // Reconnection is visible even while waiting for the new connection's first snapshot.
+        var saveLoaded = saves.ReadNew();
+        var reconnected = reconnects.ReadNew();
+        if (saveLoaded || reconnected)
+            return true;
+        if (available)
+            continueFrame();
+        return false;
+    }
+
+    internal void SetReplayFrame(long frame) => Interlocked.Exchange(ref frameNumber, frame);
+
+    internal bool IsStopping() => wake.IsSet;
 
     internal void StartMainLoop(Action frame)
     {

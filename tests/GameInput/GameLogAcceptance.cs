@@ -494,7 +494,7 @@ internal static class GameLogAcceptance
     private static string Mount(string path, string pool = "scs") => $"[fs] device {path} mounted to {pool} pool.";
     private static string Summary(string pool, int packs) => $"[ufs] {pool} pool: {packs} packs, 20 files, 4 dirs";
 
-    private sealed class LogFixture : IDisposable
+    internal sealed class LogFixture : IDisposable
     {
         private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("LinkEts2Nav-GameLog-");
         internal string DirectoryPath => directory.FullName;

@@ -4,7 +4,7 @@ using System.Text;
 
 namespace LinkEts2Nav.Replay;
 
-internal enum RecordKind : byte { Keyframe = 1, Input = 2, FrameEnd = 3 }
+public enum RecordKind : byte { Keyframe = 1, Input = 2, FrameEnd = 3 }
 
 // Each record is self-contained. Its length includes the header and the trailing length.
 // A payload may contain any byte, including the magic or an entire nested record.
@@ -12,7 +12,7 @@ internal readonly ref struct ReplayRecord
 {
     internal const int HeaderSize = 4 + 4 + 16 + 8 + 8 + 1 + 4;
     internal const int EnvelopeSize = HeaderSize + sizeof(int);
-    private static ReadOnlySpan<byte> Magic => "LNR1"u8;
+    internal static ReadOnlySpan<byte> Magic => "LNR1"u8;
 
     private readonly IReadOnlyList<(string Module, ReadOnlyMemory<byte> Data)>? states;
     private readonly string? module;

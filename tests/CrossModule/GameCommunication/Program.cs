@@ -119,10 +119,8 @@ void Accepted(GamePipeMessage message, GameEvent? gameEvent, object? profile = n
 {
     if (sample is not null)
     {
-        sample.Write(message.Payload.Length + 2);
-        sample.Write((byte)3);
-        sample.Write(message.Type);
-        sample.Write(message.Payload.Span);
+        sample.Write(message.Raw.Length);
+        sample.Write(message.Raw.Span);
     }
     var wire = message.Payload.Length <= 100 ? Convert.ToHexString(message.Payload.Span) : "";
     var mask = message.Type == 0x11 ? message.Payload.Span[0] : 0;

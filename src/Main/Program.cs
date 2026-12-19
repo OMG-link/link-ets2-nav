@@ -11,11 +11,22 @@ internal static class Program
         if (Console.IsOutputRedirected) Console.OutputEncoding = Encoding.UTF8;
         if (args is ["--help"])
         {
-            Console.WriteLine("LinkEts2Nav [--check]  使用 --check 在临时目录自检后退出。");
+            Console.WriteLine("LinkEts2Nav [--check | --replay <文件> [--from-frame <帧号>]]");
+            Console.WriteLine("使用 --check 在临时目录自检。使用 --replay 回放导出的 replay.log。");
             return 0;
         }
 
-        if (args.Length != 0 && args is not ["--check"])
+        string? replay = null;
+        long? startFrame = null;
+        if (args is ["--replay", var path])
+            replay = path;
+        else if (args is ["--replay", var replayPath, "--from-frame", var start] &&
+            long.TryParse(start, out var number) && number >= 0)
+        {
+            replay = replayPath;
+            startFrame = number;
+        }
+        else if (args.Length != 0 && args is not ["--check"])
         {
             Console.Error.WriteLine("无法识别启动参数，请使用 --help 查看用法。");
             return 2;
@@ -38,7 +49,7 @@ internal static class Program
             }
 
             var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return Run(Path.Combine(root, "LinkEts2Nav"), check: false);
+            return Run(Path.Combine(root, "LinkEts2Nav"), check: false, replay, startFrame);
         }
         catch (Exception error)
         {
@@ -47,7 +58,7 @@ internal static class Program
         }
     }
 
-    private static int Run(string directory, bool check)
+    private static int Run(string directory, bool check, string? replay = null, long? startFrame = null)
     {
         using var exit = new CancellationTokenSource();
         void RequestStop(object? sender, ConsoleCancelEventArgs args)
@@ -68,11 +79,22 @@ internal static class Program
                 var log = diagnostics.Register("Main");
                 log.Write(DiagnosticLevel.Information, "Navigation session started");
 
-                recording = session.StartRecording(Path.Combine(directory, "Replay"));
+                if (replay is not null)
+                {
+                    if (!OperatingSystem.IsWindows())
+                        throw new PlatformNotSupportedException("游戏输入仅支持 Windows。");
+                    var playback = GameInputSession.StartReplay(session.OnStop, diagnostics);
+                    ReplayPlayback.Run(replay, startFrame, playback, session.SetReplayFrame, static () => { }, session.IsStopping);
+                    exit.Cancel();
+                    return;
+                }
+
+                var recorder = session.StartRecorder(Path.Combine(directory, "Replay"));
 
                 // The self-test must leave the game's pipe free for a running instance.
                 if (check)
                 {
+                    recording = session.ConfigureRecording(recorder);
                     session.StartMainLoop(exit.Cancel);
                     return;
                 }
@@ -80,7 +102,8 @@ internal static class Program
                 if (!OperatingSystem.IsWindows())
                     throw new PlatformNotSupportedException("游戏输入仅支持 Windows。");
 
-                var input = GameInputSession.Start(session.Stopping, session.ReportException, session.OnStop);
+                var input = GameInputSession.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics);
+                recording = session.ConfigureRecording(recorder, (GameInputSession.ModuleName, input.CaptureKeyframe));
                 session.StartGameLoop(input);
                 Console.WriteLine("游戏输入已启动，导航功能尚未接入。按 Ctrl+C 退出。");
             });

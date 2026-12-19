@@ -1,0 +1,582 @@
+using System.Text;
+using LinkEts2Nav.Input;
+using LinkEts2Nav.Replay;
+using LogFixture = LinkEts2Nav.Tests.GameLogAcceptance.LogFixture;
+
+namespace LinkEts2Nav.Tests;
+
+internal static class GameReplayAcceptance
+{
+    private const string Module = GameInputSession.ModuleName;
+    private const string Save = "Loading save. Replay sample";
+    private const string Initial = "Loading game state from initial save";
+    private const string MapStart = "Map '/map/europe.mbd' loading started ....";
+    private const string Preview = "[fs] device mods/example.scs mounted to mod pool.";
+
+    internal static void Run(string? samples)
+    {
+        BoundariesAndCorrections();
+        HistoricalLines(locked: false);
+        HistoricalLines(locked: true);
+        RecordingFailure();
+        RetentionAndMissingKeyframe();
+        Capacity(samples);
+        if (samples is not null)
+        {
+            NativeRoundTrip(samples, "v3-capacity-and-indices");
+            NativeRoundTrip(samples, "v3-events-and-availability");
+        }
+        Console.WriteLine("Game input recording and replay acceptance passed.");
+    }
+
+    private static void BoundariesAndCorrections()
+    {
+        using var log = new LogFixture();
+        log.AppendLines("[mods] Active 2 mods", Preview,
+            "[hashfs] def.scs: Created and validated, 1 entries (old)",
+            "[fs] device install/def.scs mounted to scs pool.",
+            "[hashfs] dlc_east.scs: Created and validated, 1 entries (east)",
+            MapStart, "Loading external map sectors from: /map/event2023");
+        log.AppendText("00:10:17.557 : " + Save);
+
+        using var recording = new Recording();
+        using (var pipe = new GamePipeSession(recording.Recorder))
+        using (var events = new Observations(pipe.Session))
+        {
+            var input = pipe.Session;
+            var full = GameSample.Full(userDirectory: log.DirectoryPath);
+            pipe.Connect();
+            pipe.Commit(full);
+            recording.Begin(input);
+
+            recording.Frame(input, events);
+            log.AppendText("\r\n");
+            var speedBefore = GameSample.ChangeSpeed(12);
+            var cargo = GameSample.Cargo(available: false);
+            var fineBefore = GameSample.Event(0x20, time: 201);
+            var toll = GameSample.Event(0x21, time: 201);
+            pipe.Commit(speedBefore);
+            pipe.Commit(cargo);
+            pipe.Commit(fineBefore);
+            pipe.Commit(toll);
+            recording.Frame(input, events);
+
+            while (recording.Number < 49)
+                recording.Frame(input, events);
+
+            var speed = GameSample.ChangeSpeed(55);
+            var lists = GameSample.ChangeLists();
+            var fineAfter = GameSample.Event(0x20, speed: 55, time: 202);
+            pipe.Commit(speed);
+            using var validated = new ManualResetEventSlim();
+            GameStateReceiver.Validated = type =>
+            {
+                if (type == 0x11)
+                    validated.Set();
+            };
+            GameInputSession.Publishing = () =>
+            {
+                pipe.Send(lists);
+                Check.Wait(validated);
+            };
+            try
+            {
+                recording.Frame(input, events, afterSync: () =>
+                {
+                    pipe.ExpectCommit(0x11);
+                    pipe.Commit(fineAfter);
+                    recording.Recorder.AppendData("GameDataManager", [2]);
+                });
+            }
+            finally
+            {
+                GameStateReceiver.Validated = null;
+                GameInputSession.Publishing = null;
+            }
+
+            log.AppendLines("[fs] device mods/other.scs mounted to mod pool.",
+                "[fs] device install/dlc_east.scs mounted to scs pool.", "[ufs] scs pool: 2 packs, 2 files, 0 dirs",
+                "Map loaded");
+            recording.Frame(input, events);
+            using var disconnected = new ManualResetEventSlim();
+            GameStateReceiver.Disconnected = disconnected.Set;
+            pipe.ClosePipe();
+            Check.Wait(disconnected);
+            while (recording.Number < 100)
+                recording.Frame(input, events);
+
+            log.AppendLines(Initial);
+            recording.Frame(input, events);
+            log.ReplaceWith(LogFixture.Lines(Save));
+            recording.Frame(input, events);
+            pipe.Connect();
+            recording.Frame(input, events);
+            pipe.Commit(GameSample.NewConnection());
+            recording.Frame(input, events);
+            GameStateReceiver.Disconnected = null;
+
+            var records = recording.Export();
+            var frames = records.Where(record => record.Kind == RecordKind.Input && record.Entries.ContainsKey(Module))
+                .ToDictionary(record => record.Frame, record => GameReplayData.DecodeFrame(record.Entries[Module]));
+            VerifyPipe(frames[1], [GamePipeInputKind.Connected, GamePipeInputKind.Message], full);
+            VerifyPipe(frames[2], Enumerable.Repeat(GamePipeInputKind.Message, 4).ToArray(),
+                speedBefore, cargo, fineBefore, toll);
+            VerifyPipe(frames[50], [GamePipeInputKind.Message], speed);
+            VerifyPipe(frames[51], [GamePipeInputKind.Message, GamePipeInputKind.Message], lists, fineAfter);
+            VerifyPipe(frames[52], [GamePipeInputKind.Disconnected]);
+            VerifyPipe(frames[103], [GamePipeInputKind.Connected]);
+            Check.Equal(false, frames.ContainsKey(3));
+            Check.Sequence(new[] { Module, "GameDataManager", "Main" }, records.Where(r => r.Frame == 50 && r.Kind != RecordKind.Keyframe)
+                .Select(r => r.Entries.Keys.Single()));
+
+            Check.Equal(new GameLogInput(GameLogInputKind.NewLine, "00:10:17.557 : " + Save), frames[2].Log.Single());
+            Check.Sequence(new[] { GameLogInputKind.Reset, GameLogInputKind.NewLine }, frames[102].Log.Select(row => row.Kind));
+            Check.Equal(new GameConnection(false, false), Checkpoint(records, 0).Connection);
+            Check.Equal(4, Checkpoint(records, 50).State!.Route.Value!.Count);
+            Check.Equal(55f, Checkpoint(records, 50).State!.Telemetry.Speed.Value);
+            Check.Equal(new GameConnection(true, false), Checkpoint(records, 100).Connection);
+            Check.Equal(2, Checkpoint(records, 100).Parser.Snapshot().Mods.Value!.Paths.Count);
+            Check.Equal(true, recording.Observations[104].Available);
+
+            // The test driver continues after restart signals to verify the later input and checkpoints.
+            File.Delete(Path.Combine(log.DirectoryPath, "game.log.txt"));
+            Check.Equal("", WithWarnings(() => ReplayEveryStart(recording, records)));
+            Check.Equal("", WithWarnings(() => Replay(recording, ReplaceInput(records, 1, frame =>
+            {
+                var items = frame.Pipe.ToArray();
+                // After the four fixed telemetry fields, speed and navigation distance are both six-byte fields.
+                var reordered = items[1].Message.ToArray();
+                const int firstChannel = 3 + 2 + 10 + 3 + 10 + 10;
+                var first = reordered.AsSpan(firstChannel, 6).ToArray();
+                reordered.AsSpan(firstChannel + 6, 6).CopyTo(reordered.AsSpan(firstChannel, 6));
+                first.CopyTo(reordered.AsSpan(firstChannel + 6, 6));
+                items[1] = items[1] with { Message = reordered };
+                return frame with { Pipe = items };
+            }), 0)));
+
+            var speedWarnings = WithWarnings(() => Replay(recording, ReplaceInput(records, 50, frame =>
+                frame with { Pipe = [new(GamePipeInputKind.Message, GameSample.ChangeSpeed(77))] }), 0, differentFrame: 50));
+            Check.Equal(true, speedWarnings.Contains("GameInput", StringComparison.Ordinal) &&
+                speedWarnings.Contains("50", StringComparison.Ordinal) && speedWarnings.Contains("游戏状态", StringComparison.Ordinal));
+
+            var mapWarnings = WithWarnings(() => Replay(recording, ReplaceInput(records, 1, frame =>
+                frame with
+                {
+                    Log = frame.Log.Select(row => row.Line?.EndsWith(MapStart, StringComparison.Ordinal) == true
+                        ? row with { Line = row.Line.Replace("/map/europe.mbd", "/map/changed.mbd", StringComparison.Ordinal) }
+                        : row).ToArray()
+                }), 0, differentProgressFrom: 1));
+            Check.Equal(true, mapWarnings.Contains("GameInput", StringComparison.Ordinal) &&
+                mapWarnings.Contains("50", StringComparison.Ordinal) && mapWarnings.Contains("日志解析进度", StringComparison.Ordinal));
+        }
+    }
+
+    private static void HistoricalLines(bool locked)
+    {
+        using var log = new LogFixture();
+        var history = new[] { "[mods] Active 1 mods", Save, "ordinary text", Preview };
+        log.AppendLines(history);
+        using var recording = new Recording();
+        using var pipe = new GamePipeSession(recording.Recorder);
+        using var events = new Observations(pipe.Session);
+        recording.Begin(pipe.Session);
+        pipe.Connect();
+        recording.Frame(pipe.Session, events);
+        var full = GameSample.Full(userDirectory: log.DirectoryPath);
+        using (var writer = log.OpenWriter())
+        {
+            if (locked)
+                writer.Lock(0, 1);
+            pipe.Commit(full);
+            if (locked)
+                recording.Frame(pipe.Session, events);
+            LogFixture.AppendText(writer, LogFixture.Lines(Initial));
+        }
+        recording.Frame(pipe.Session, events);
+        recording.Frame(pipe.Session, events);
+
+        var records = recording.Export();
+        var inputs = records.Where(record => record.Kind == RecordKind.Input).Select(record =>
+            (record.Frame, Data: GameReplayData.DecodeFrame(record.Entries[Module]))).ToArray();
+        Check.Equal(locked ? 3 : 2, inputs.Length);
+        var logged = inputs.Last().Data.Log;
+        Check.Equal(locked ? 3L : 2L, inputs.Last().Frame);
+        var expected = LogFixture.Lines(history.Append(Initial).ToArray()).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        Check.Sequence(expected, logged.Select(item => item.Line!));
+        Check.Sequence(history.Select(_ => GameLogInputKind.History).Append(GameLogInputKind.NewLine), logged.Select(item => item.Kind));
+        Check.Sequence(new[] { Initial }, recording.Observations[inputs.Last().Frame].Saves);
+        File.Delete(Path.Combine(log.DirectoryPath, "game.log.txt"));
+        Check.Equal("", WithWarnings(() => ReplayEveryStart(recording, records)));
+
+        using var playback = new Playback();
+        var sequence = new List<long>();
+        ReplayPlayback.Run(recording.Path, null, playback.Input, sequence.Add, () => { }, static () => false);
+        Check.Sequence(Enumerable.Range(0, (int)inputs.Last().Frame + 1).Select(i => (long)i), sequence);
+        Check.Equal(1, playback.Input.Frame!.ProfileConfiguration.Mods.Value!.Paths.Count);
+    }
+
+    private static void RecordingFailure()
+    {
+        using var temp = new ReplayDirectory();
+        using var exit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Exception? original = null;
+        IOException? reported = null;
+        var frames = 0;
+        try
+        {
+            NavigationSession.Run(exit.Token, owner =>
+            {
+                var recorder = owner.StartRecorder(temp.Directory.FullName);
+                var pipe = new GamePipeSession(recorder);
+                owner.OnStop(pipe.Dispose);
+                pipe.Connect();
+                pipe.Commit(GameSample.Full());
+                owner.ConfigureRecording(recorder, (Module, pipe.Session.CaptureKeyframe));
+                FileStream? blocker = null;
+                owner.OnStop(() => blocker?.Dispose());
+                owner.StartMainLoop(() =>
+                {
+                    ++frames;
+                    blocker = temp.Directory.GetFiles("*.lnr").Single().Open(FileMode.Open, FileAccess.Read,
+                        FileShare.ReadWrite | FileShare.Delete);
+                    blocker.Lock(blocker.Length, 4096);
+                    try { pipe.Session.SynchronizeFrame(); }
+                    catch (IOException error) { original = error; throw; }
+                });
+            });
+        }
+        catch (IOException error)
+        {
+            reported = error;
+        }
+
+        Check.Equal(1, frames);
+        Check.Same(Check.Present(original), Check.Present(reported));
+        var records = ReplayReader.Read(temp.Directory.GetFiles("*.lnr").Single().FullName).ToArray();
+        Check.Equal(RecordKind.Keyframe, records.Single().Kind);
+        Check.Equal(0L, records.Single().Frame);
+    }
+
+    private static void RetentionAndMissingKeyframe()
+    {
+        using var recording = new Recording();
+        using var pipe = new GamePipeSession(recording.Recorder);
+        using var events = new Observations(pipe.Session);
+        recording.Begin(pipe.Session);
+        // Two groups fit in one segment. Enough groups exercise the real rolling budget.
+        var padding = new byte[10_100_000];
+        for (var frame = 1; frame <= 601; frame++)
+            recording.Frame(pipe.Session, events, afterSync: frame % 50 == 1
+                ? () => recording.Recorder.AppendData("GameDataManager", padding) : null);
+
+        var first = ReplayReader.Read(recording.ExportPath()).First();
+        Check.Equal(RecordKind.Keyframe, first.Kind);
+        Check.Equal(true, first.Frame > 0);
+        using (var playback = new Playback())
+        {
+            var frames = new List<long>();
+            ReplayPlayback.Run(recording.Path, null, playback.Input, frames.Add, () => { }, static () => false);
+            Check.Equal(first.Frame, frames[0]);
+            Check.Equal(601L, frames[^1]);
+        }
+
+        using var missing = new Recording();
+        missing.Recorder.SaveKeyframe([("Main", new byte[8])]);
+        using var unstartable = new Playback();
+        Check.Reject<InvalidDataException>(() => ReplayPlayback.Run(missing.ExportPath(), null, unstartable.Input,
+            _ => { }, () => { }, static () => false));
+    }
+
+    private static void Capacity(string? samples)
+    {
+        using var log = new LogFixture();
+        log.AppendLines(Enumerable.Range(0, 2000).Select(number => $"Startup line {number}: {new string('x', 100)}").ToArray());
+        var messages = samples is null ? [GameSample.Full(pressure: true, userDirectory: log.DirectoryPath)] :
+            NativeSamples.Read(samples, "v3-capacity-and-indices").ToArray();
+        if (samples is not null)
+        {
+            // Point only this copy of the pressure snapshot at the temporary test log.
+            var snapshot = (GameStateSnapshot)new GameStateDecoder().DecodeAndValidate(GamePipeMessage.Parse(messages[0]));
+            var info = snapshot.Value.Game! with { UserDirectory = log.DirectoryPath };
+            snapshot.Value.Apply(new(null, null, default, 0, default, null, info, default));
+            messages[0] = GameStateEncoder.Encode(new(snapshot.Value, default));
+        }
+
+        using var recording = new Recording();
+        using var pipe = new GamePipeSession(recording.Recorder);
+        using var events = new Observations(pipe.Session);
+        recording.Begin(pipe.Session);
+        pipe.Connect();
+        pipe.Commit(messages[0]);
+        for (var frame = 1; frame <= 100; frame++)
+        {
+            if (frame > 1 && frame <= messages.Length)
+                pipe.Commit(messages[frame - 1]);
+            else if (frame > 1)
+                pipe.Commit(GameSample.ChangeSpeed(frame));
+            recording.Frame(pipe.Session, events);
+        }
+        var records = recording.Export();
+        Check.Equal(new FileInfo(recording.Path).Length, records.Sum(EncodedLength));
+        for (var index = 0; index < 2; index++)
+        {
+            var group = records.Where(record => record.Kind == RecordKind.Keyframe
+                ? record.Frame == index * 50 : record.Frame > index * 50 && record.Frame <= (index + 1) * 50).ToArray();
+            var gameBytes = group.Sum(record => record.Entries.TryGetValue(Module, out var payload)
+                ? 8 + Encoding.UTF8.GetByteCount(Module) + payload.Length : 0);
+            var bytes = group.Sum(EncodedLength);
+            Check.Equal(true, bytes < 20_000_000);
+            Console.WriteLine($"GameInput replay group {index + 1}: {gameBytes} GameInput entry bytes, {bytes} total encoded bytes.");
+        }
+        Check.Equal(2000, GameReplayData.DecodeFrame(records.Single(record => record.Frame == 1 && record.Kind == RecordKind.Input)
+            .Entries[Module]).Log.Count(input => input.Kind == GameLogInputKind.History));
+        Check.Equal("", WithWarnings(() => ReplayEveryStart(recording, records)));
+    }
+
+    private static void NativeRoundTrip(string samples, string name)
+    {
+        using var recording = new Recording();
+        using var pipe = new GamePipeSession(recording.Recorder);
+        using var observed = new Observations(pipe.Session);
+        recording.Begin(pipe.Session);
+        pipe.Connect();
+        var raw = NativeSamples.Read(samples, name).ToArray();
+        foreach (var message in raw)
+        {
+            pipe.Commit(message);
+            recording.Frame(pipe.Session, observed);
+        }
+
+        var records = recording.Export();
+        var messages = records.Where(record => record.Kind == RecordKind.Input)
+            .SelectMany(record => GameReplayData.DecodeFrame(record.Entries[Module]).Pipe)
+            .Where(item => item.Kind == GamePipeInputKind.Message).Select(item => item.Message.ToArray());
+        Check.Sequence(raw, messages, (left, right) => left.AsSpan().SequenceEqual(right));
+        Check.Equal("", WithWarnings(() => ReplayEveryStart(recording, records)));
+    }
+
+    private static void ReplayEveryStart(Recording recording, ReplayRow[] rows)
+    {
+        foreach (var start in rows.Where(row => row.Kind == RecordKind.Keyframe))
+            Replay(recording, rows, start.Frame);
+    }
+
+    private static void Replay(Recording recording, ReplayRow[] rows, long start, long differentFrame = -1,
+        long differentProgressFrom = long.MaxValue)
+    {
+        using var playback = new Playback();
+        var input = playback.Input;
+        using var events = new Observations(input);
+        var first = Array.FindIndex(rows, row => row.Kind == RecordKind.Keyframe && row.Frame == start);
+        var executed = 0L;
+        foreach (var row in rows.Skip(first))
+        {
+            switch (row.Kind)
+            {
+                case RecordKind.Keyframe:
+                    var checkpoint = row.Entries[Module];
+                    var prior = input.Frame;
+                    var equal = input.CaptureKeyframe().Span.SequenceEqual(checkpoint.Span);
+                    input.RestoreReplayKeyframe(row.Frame, checkpoint);
+                    Check.Sequence(checkpoint.ToArray(), input.CaptureKeyframe().ToArray());
+                    if (row.Frame != start && equal)
+                        Check.Same(prior, input.Frame);
+                    break;
+                case RecordKind.Input when row.Entries.TryGetValue(Module, out var data):
+                    var previous = input.CaptureKeyframe();
+                    input.AcceptReplayInput(data);
+                    Check.Sequence(previous.ToArray(), input.CaptureKeyframe().ToArray());
+                    break;
+                case RecordKind.FrameEnd:
+                    var available = input.SynchronizeFrame();
+                    var actual = events.Capture(available);
+                    var expected = recording.Observations[row.Frame];
+                    Compare(expected, actual, row.Frame == differentFrame,
+                        row.Frame >= differentProgressFrom && row.Frame <= 50);
+                    executed++;
+                    break;
+            }
+        }
+        Check.Equal(recording.Number - start, executed);
+    }
+
+    private static void Compare(Observation expected, Observation actual, bool skipGame, bool skipProgress)
+    {
+        VerifyStatusAndEvents(expected, actual);
+        var first = new GameReplayReader(expected.State);
+        var second = new GameReplayReader(actual.State);
+        for (var field = 0; field < 3; field++)
+            Check.Equal(first.Byte(), second.Byte());
+        var expectedState = first.Bytes();
+        var actualState = second.Bytes();
+        if (!skipGame)
+            Check.Sequence(expectedState.ToArray(), actualState.ToArray());
+        Check.Sequence(first.Bytes().ToArray(), second.Bytes().ToArray());
+        var expectedProgress = first.Bytes();
+        var actualProgress = second.Bytes();
+        if (!skipProgress)
+            Check.Sequence(expectedProgress.ToArray(), actualProgress.ToArray());
+    }
+
+    private static void VerifyStatusAndEvents(Observation expected, Observation actual)
+    {
+        Check.Equal(expected.Available, actual.Available);
+        Check.Equal(expected.Reconnects, actual.Reconnects);
+        Check.Sequence(expected.Saves, actual.Saves);
+        Check.Equal(expected.Events.Length, actual.Events.Length);
+        for (var i = 0; i < expected.Events.Length; i++)
+        {
+            var first = expected.Events[i];
+            var second = actual.Events[i];
+            Check.Equal(first with { Telemetry = first.Telemetry with { Channels = null } },
+                second with { Telemetry = second.Telemetry with { Channels = null } });
+            var channels = first.Telemetry.Channels;
+            var replayed = second.Telemetry.Channels;
+            Check.Equal(channels?.Count, replayed?.Count);
+            if (channels is not null)
+                foreach (var entry in channels)
+                {
+                    Check.Equal(true, replayed!.TryGetValue(entry.Key, out var value));
+                    Check.Equal(entry.Value, value);
+                }
+        }
+    }
+
+    private static GameInputKeyframe Checkpoint(ReplayRow[] rows, long frame) =>
+        GameInputKeyframe.Decode(rows.Single(row => row.Frame == frame && row.Kind == RecordKind.Keyframe).Entries[Module]);
+
+    private static ReplayRow[] ReplaceInput(ReplayRow[] records, long frame, Func<GameReplayFrame, GameReplayFrame> edit) =>
+        records.Select(row =>
+        {
+            if (row.Frame != frame || row.Kind != RecordKind.Input || !row.Entries.TryGetValue(Module, out var data))
+                return row;
+            var changed = edit(GameReplayData.DecodeFrame(data));
+            var entries = new Dictionary<string, ReadOnlyMemory<byte>>(row.Entries)
+            {
+                [Module] = GameReplayData.EncodeFrame(changed.Pipe, changed.Log)
+            };
+            return row with { Entries = entries };
+        }).ToArray();
+
+    private static void VerifyPipe(GameReplayFrame frame, GamePipeInputKind[] kinds, params byte[][] messages)
+    {
+        Check.Sequence(kinds, frame.Pipe.Select(input => input.Kind));
+        Check.Sequence(messages, frame.Pipe.Where(input => input.Kind == GamePipeInputKind.Message)
+            .Select(input => input.Message.ToArray()), (left, right) => left.AsSpan().SequenceEqual(right));
+    }
+
+    private static long EncodedLength(ReplayRow row) => 49L + row.Entries.Sum(entry =>
+        8 + Encoding.UTF8.GetByteCount(entry.Key) + entry.Value.Length);
+
+    private static string WithWarnings(Action operation)
+    {
+        var original = Console.Error;
+        using var captured = new StringWriter();
+        Console.SetError(captured);
+        try { operation(); }
+        finally { Console.SetError(original); }
+        return captured.ToString();
+    }
+
+    private sealed record ReplayRow(long Frame, RecordKind Kind, IReadOnlyDictionary<string, ReadOnlyMemory<byte>> Entries);
+    private sealed record Observation(bool Available, ReadOnlyMemory<byte> State, GameEvent[] Events, string[] Saves,
+        int Reconnects);
+
+    private sealed class Observations(GameInputSession input) : IDisposable
+    {
+        private readonly GameInputSession.EventStream<GameFine>.Subscription fines = input.Fines.Subscribe();
+        private readonly GameInputSession.EventStream<GameToll>.Subscription tolls = input.Tolls.Subscribe();
+        private readonly GameInputSession.EventStream<GameFerry>.Subscription ferries = input.Ferries.Subscribe();
+        private readonly GameInputSession.EventStream<GameTrain>.Subscription trains = input.Trains.Subscribe();
+        private readonly GameInputSession.EventStream<GameJobCancelled>.Subscription cancelled = input.JobCancellations.Subscribe();
+        private readonly GameInputSession.EventStream<GameJobDelivered>.Subscription delivered = input.JobDeliveries.Subscribe();
+        private readonly GameInputSession.EventStream<GameSaveLoaded>.Subscription saves = input.SaveLoads.Subscribe();
+        private readonly GameInputSession.EventStream<GameReconnected>.Subscription reconnects = input.Reconnects.Subscribe();
+
+        internal Observation Capture(bool available) => new(available, input.CaptureKeyframe(),
+            [.. input.Fines.ReadNew(fines), .. input.Tolls.ReadNew(tolls), .. input.Ferries.ReadNew(ferries),
+                .. input.Trains.ReadNew(trains), .. input.JobCancellations.ReadNew(cancelled),
+                .. input.JobDeliveries.ReadNew(delivered)],
+            input.SaveLoads.ReadNew(saves).Select(record => record.Text).ToArray(), input.Reconnects.ReadNew(reconnects).Count);
+
+        public void Dispose()
+        {
+            reconnects.Dispose();
+            saves.Dispose();
+            delivered.Dispose();
+            cancelled.Dispose();
+            trains.Dispose();
+            ferries.Dispose();
+            tolls.Dispose();
+            fines.Dispose();
+        }
+    }
+
+    private sealed class Recording : IDisposable
+    {
+        private readonly ReplayDirectory directory = new();
+        private readonly SessionRecording recording;
+        internal ReplayRecorder Recorder { get; }
+        internal Dictionary<long, Observation> Observations { get; } = [];
+        internal long Number { get; private set; }
+        internal string Path => System.IO.Path.Combine(directory.Directory.FullName, "export", "replay.log");
+        private Func<ReadOnlyMemory<byte>>? capture;
+
+        internal Recording()
+        {
+            Recorder = ReplayRecorder.Start(directory.Directory.FullName, Guid.NewGuid(), () => Number);
+            recording = new(Recorder, [(Module, () => capture!())]);
+        }
+
+        internal void Begin(GameInputSession input)
+        {
+            capture = input.CaptureKeyframe;
+            recording.SaveKeyframe(0);
+        }
+
+        internal void Frame(GameInputSession input, Observations receipts, Action? afterSync = null)
+        {
+            Number++;
+            var available = input.SynchronizeFrame();
+            Observations.Add(Number, receipts.Capture(available));
+            afterSync?.Invoke();
+            recording.FinishFrame(Number, 1000 + Number);
+        }
+
+        internal string ExportPath()
+        {
+            Recorder.SaveReplay(System.IO.Path.GetDirectoryName(Path)!, null);
+            return Path;
+        }
+
+        internal ReplayRow[] Export() => ReplayReader.Read(ExportPath())
+            .Select(row => new ReplayRow(row.Frame, row.Kind, row.Entries)).ToArray();
+
+        public void Dispose()
+        {
+            Recorder.Stop();
+            directory.Dispose();
+        }
+    }
+
+    private sealed class Playback : IDisposable
+    {
+        private readonly Action stop;
+        internal GameInputSession Input { get; }
+
+        internal Playback()
+        {
+            Action? cleanup = null;
+            Input = GameInputSession.StartReplay(action => cleanup = action);
+            stop = cleanup!;
+        }
+
+        public void Dispose() => stop();
+    }
+
+    private sealed class ReplayDirectory : IDisposable
+    {
+        internal DirectoryInfo Directory { get; } = System.IO.Directory.CreateTempSubdirectory("game-input-replay-");
+        public void Dispose() => Directory.Delete(recursive: true);
+    }
+}

@@ -6,13 +6,33 @@ using Microsoft.Win32.SafeHandles;
 
 namespace LinkEts2Nav.Input;
 
-internal readonly record struct GamePipeMessage(byte Type, ReadOnlyMemory<byte> Payload);
+internal readonly record struct GamePipeMessage
+{
+    internal const int HeaderSize = 2;
+    internal const int MaxMessageSize = 128 * 1024;
+
+    private GamePipeMessage(ReadOnlyMemory<byte> raw) => Raw = raw;
+
+    internal ReadOnlyMemory<byte> Raw { get; }
+    internal byte Type => Raw.Span[1];
+    internal ReadOnlyMemory<byte> Payload => Raw[HeaderSize..];
+
+    internal static GamePipeMessage Parse(ReadOnlyMemory<byte> raw)
+    {
+        if (raw.Length < HeaderSize)
+            throw new InvalidDataException("The game pipe message header is incomplete.");
+        var header = raw.Span;
+        if (header[0] != 3)
+            throw new InvalidDataException($"Unsupported game pipe protocol version: {header[0]}.");
+        if (header[1] is not (0x00 or 0x10 or 0x11 or (>= 0x20 and <= 0x25)))
+            throw new InvalidDataException($"Unsupported game pipe message type: {header[1]}.");
+        return new(raw);
+    }
+}
 
 [SupportedOSPlatform("windows")]
 internal sealed partial class GamePipeReceiver(string pipeName = "LinkEts2Nav.Game")
 {
-    private const int HeaderSize = 2;
-    private const int MaxMessageSize = 128 * 1024;
     private const int ReadChunkSize = 16 * 1024;
 
     internal async Task RunAsync(
@@ -21,7 +41,7 @@ internal sealed partial class GamePipeReceiver(string pipeName = "LinkEts2Nav.Ga
     {
         try
         {
-            var message = new byte[MaxMessageSize];
+            var message = new byte[GamePipeMessage.MaxMessageSize];
             while (true)
             {
                 stopping.ThrowIfCancellationRequested();
@@ -83,7 +103,7 @@ internal sealed partial class GamePipeReceiver(string pipeName = "LinkEts2Nav.Ga
                 return;
 
             length += read;
-            if (length == MaxMessageSize && !pipe.IsMessageComplete)
+            if (length == GamePipeMessage.MaxMessageSize && !pipe.IsMessageComplete)
                 throw new InvalidDataException("The game pipe message exceeds 128 KiB.");
 
             if (!pipe.IsMessageComplete)
@@ -92,14 +112,7 @@ internal sealed partial class GamePipeReceiver(string pipeName = "LinkEts2Nav.Ga
                 continue;
             }
 
-            if (length < HeaderSize)
-                throw new InvalidDataException("The game pipe message header is incomplete.");
-            if (message[0] != 3)
-                throw new InvalidDataException($"Unsupported game pipe protocol version: {message[0]}.");
-            if (message[1] is not (0x00 or 0x10 or 0x11 or (>= 0x20 and <= 0x25)))
-                throw new InvalidDataException($"Unsupported game pipe message type: {message[1]}.");
-
-            receive(new(message[1], message.AsSpan(HeaderSize, length - HeaderSize).ToArray()));
+            receive(GamePipeMessage.Parse(message.AsSpan(0, length).ToArray()));
             length = 0;
         }
     }

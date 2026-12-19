@@ -34,6 +34,8 @@ internal static class GameLoopAcceptance
                 var pipe = new NamedPipeServerStream(name, PipeDirection.Out, 1, PipeTransmissionMode.Message,
                     PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 session.OnStop(pipe.Dispose);
+                var recording = session.StartRecording(Path.Combine(directory.FullName, "Replay"));
+                session.OnStop(() => Check.Equal(session.CurrentFrame(), recording.LastCompleteFrame));
                 var input = new GameInputSession(session.Stopping, session.ReportException, session.OnStop, name);
                 session.StartGameLoop(input);
                 Check.Wait(pipe.WaitForConnectionAsync(exit.Token));
@@ -51,13 +53,12 @@ internal static class GameLoopAcceptance
                 }
             });
             Check.Equal(3, sessions);
-            Console.WriteLine("Main loop restarted on a new save and on reconnect before the first snapshot.");
+            Console.WriteLine("Main recorded the final frame before restarting on save load and reconnect.");
         }
         finally
         {
             GameInputFrame.Copying = null;
-            File.Delete(path);
-            directory.Delete();
+            directory.Delete(recursive: true);
         }
     }
 }

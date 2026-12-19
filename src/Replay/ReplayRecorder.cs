@@ -1,107 +1,61 @@
-using System.Text.Json;
 using LinkEts2Nav.Shared;
 
 namespace LinkEts2Nav.Replay;
 
-internal sealed class ReplayRecorder
+public sealed class ReplayRecorder
 {
     internal const int ReplayCapacity = 100_000_000;
-    internal const string RingFileName = "replay.ring";
     internal const string ReplayFileName = "replay.log";
     internal const string CommentFileName = "comment.txt";
 
     private readonly object lifetime = new();
     private readonly object fileLock = new();
     private readonly StorageWarning warning = new("回放");
-    private readonly Guid sessionId;
     private readonly Func<long> currentFrame;
-    private readonly int capacity;
-    private readonly Stream? ringFile;
-    private readonly ReplayRing? ring;
-    private long sequence;
+    private readonly ReplaySegments? segments;
     private int active;
     private bool saving;
     private bool stopping;
     private bool closed;
 
-    internal static ReplayRecorder Start(string directory, Guid sessionId, Func<long> currentFrame) =>
-        new(directory, sessionId, currentFrame);
+    public static ReplayRecorder Start(string directory, Guid sessionId, Func<long> currentFrame) =>
+        new(directory, sessionId, currentFrame, ReplayCapacity, null);
 
-    private ReplayRecorder(string directory, Guid sessionId, Func<long> currentFrame)
+    internal ReplayRecorder(string directory, Guid sessionId, Func<long> currentFrame,
+        int budget, Func<string, Stream>? create)
     {
-        this.sessionId = sessionId;
         this.currentFrame = currentFrame;
-        capacity = ReplayCapacity;
-        try
-        {
-            ringFile = OpenSessionFile(directory);
-            ring = new ReplayRing(ringFile, capacity);
-        }
+        try { segments = new ReplaySegments(directory, sessionId, budget, create); }
         catch (Exception error) when (IsFileError(error))
         {
             warning.Report($"本轮回放无法录制。{error.Message}");
         }
     }
 
-    internal ReplayRecorder(Stream file, int capacity)
-    {
-        currentFrame = () => 0;
-        this.capacity = capacity;
-        ringFile = file;
-        ring = new ReplayRing(file, capacity);
-    }
+    public bool SaveKeyframe(IReadOnlyList<(string Module, ReadOnlyMemory<byte> Data)> states) =>
+        Write(new ReplayRecord(states));
 
-    private static FileStream OpenSessionFile(string directory)
-    {
-        Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, RingFileName);
-        try
-        {
-            if (File.GetAttributes(path).HasFlag(FileAttributes.Directory))
-                throw new IOException("录制文件路径指向目录。");
-            if (new FileInfo(path).Length > 0)
-                File.Move(path, path + ".bak", overwrite: true);
-        }
-        catch (FileNotFoundException)
-        {
-            // The first session has no file to back up.
-        }
+    public bool AppendData(string module, ReadOnlySpan<byte> data) =>
+        Write(new ReplayRecord(module, data));
 
-        return new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.Read, bufferSize: 1);
-    }
-
-    internal bool RecordState(string module, JsonElement state)
+    private bool Write(ReplayRecord record)
     {
         Admit();
         try
         {
-            if (ring is null) return false;
-            var frame = new RecordFrame(sessionId, currentFrame(), DateTimeOffset.UtcNow, module, state);
-            if (frame.Length > capacity)
-            {
-                warning.Report($"回放漏记一条状态，记录大小为 {frame.Length} 字节，上限为 {capacity} 字节。");
-                return false;
-            }
-
+            var frame = currentFrame();
             lock (fileLock)
-            {
-                frame.SetSequence(++sequence);
-                ring.Append(frame);
-            }
-            return true;
+                return segments?.Write(frame, record) ?? false;
         }
         catch (Exception error) when (IsFileError(error))
         {
-            warning.Report($"回放漏记一条状态。{error.Message}");
+            warning.Report($"回放漏记。{error.Message}");
             return false;
         }
-        finally
-        {
-            Release();
-        }
+        finally { Release(); }
     }
 
-    internal void SaveReplay(string directory, string? comment)
+    public void SaveReplay(string directory, string? comment)
     {
         Admit(save: true);
         try
@@ -124,7 +78,7 @@ internal sealed class ReplayRecorder
 
     private void Export(string directory, string? comment)
     {
-        if (ring is null || !ring.HasRecords)
+        if (segments is null || !segments.HasRecords)
             throw new ReplaySaveException("当前会话没有可保存的回放。");
 
         string target;
@@ -154,7 +108,7 @@ internal sealed class ReplayRecorder
             Directory.CreateDirectory(temporary);
             created = true;
             using (var destination = new FileStream(replayPath, FileMode.CreateNew, FileAccess.Write))
-                ring.CopyTo(destination);
+                segments.CopyTo(destination);
             if (comment is not null)
                 File.WriteAllText(commentPath, comment);
             try
@@ -208,7 +162,7 @@ internal sealed class ReplayRecorder
         }
     }
 
-    internal void Stop()
+    public void Stop()
     {
         lock (lifetime)
         {
@@ -216,7 +170,7 @@ internal sealed class ReplayRecorder
             while (active != 0) Monitor.Wait(lifetime);
             if (closed) return;
             closed = true;
-            try { ringFile?.Dispose(); }
+            try { segments?.Close(); }
             catch (Exception error) when (IsFileError(error)) { warning.Report(error.Message); }
         }
     }

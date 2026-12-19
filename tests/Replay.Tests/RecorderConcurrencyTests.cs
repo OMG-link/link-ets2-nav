@@ -11,7 +11,7 @@ public sealed class RecorderConcurrencyTests
     {
         using var temp = new TestDirectory();
         var replay = new ControlledStream();
-        var recorder = new ReplayRecorder(replay, 4096);
+        var recorder = WithStream(temp.Path, replay);
         using var write = new Pause();
         using var read = new Pause();
         replay.BeforeWrite = _ =>
@@ -25,7 +25,7 @@ public sealed class RecorderConcurrencyTests
             read.Wait();
         };
 
-        var initial = Run(() => recorder.RecordState("initial", Value));
+        var initial = Run(() => recorder.Key("initial"));
         await write.Entered;
         const string comment = "中文备注\r\n 第二行 ";
         var first = Run(() => recorder.SaveReplay(temp.At("first"), comment));
@@ -35,7 +35,7 @@ public sealed class RecorderConcurrencyTests
 
         await read.Entered;
         await RejectSecondSave();
-        var state = Run(() => recorder.RecordState("state", Value));
+        var state = Run(() => recorder.Key("state"));
         await Pending(state);
         Assert.False(Directory.Exists(temp.At("first")));
         read.Unblock();
@@ -47,7 +47,7 @@ public sealed class RecorderConcurrencyTests
         Assert.Equal(comment, File.ReadAllText(Path.Combine(temp.At("first"), ReplayRecorder.CommentFileName)));
         Assert.Throws<ReplaySaveException>(() => recorder.SaveReplay(temp.At("first"), "replace"));
         Assert.Equal(["initial"], Modules(ReadSaved(temp.At("first"))));
-        Assert.True(recorder.RecordState("retry", Value));
+        Assert.True(recorder.Key("retry"));
         recorder.SaveReplay(temp.At("retried"), new string('备', 4000));
         Assert.Equal(3, ReadSaved(temp.At("retried")).Length);
         Assert.Throws<ReplaySaveException>(() => recorder.SaveReplay(temp.At("long"), new string('备', 4001)));
@@ -71,13 +71,13 @@ public sealed class RecorderConcurrencyTests
     {
         using var temp = new TestDirectory();
         var replay = new ControlledStream();
-        var recorder = new ReplayRecorder(replay, 4096);
+        var recorder = WithStream(temp.Path, replay);
         using var paused = new Pause();
         if (stage == "write")
             replay.BeforeWrite = _ => paused.Wait();
         else
         {
-            Assert.True(recorder.RecordState("initial", Value));
+            Assert.True(recorder.Key("initial"));
             replay.BeforeRead = paused.Wait;
         }
 
@@ -86,7 +86,7 @@ public sealed class RecorderConcurrencyTests
             if (stage == "save")
                 recorder.SaveReplay(temp.At("saved"), null);
             else
-                Assert.True(recorder.RecordState("initial", Value));
+                Assert.True(recorder.Key("initial"));
         });
         await paused.Entered;
 
@@ -101,7 +101,7 @@ public sealed class RecorderConcurrencyTests
         var stoppingThread = await started.Task.WaitAsync(TestTimeout, TestContext.Current.CancellationToken);
         Assert.True(SpinWait.SpinUntil(() => stoppingThread.ThreadState.HasFlag(ThreadState.WaitSleepJoin), TestTimeout));
 
-        Assert.Throws<ObjectDisposedException>(() => recorder.RecordState("new", Value));
+        Assert.Throws<ObjectDisposedException>(() => recorder.AppendData("new", Value));
         Assert.Throws<ObjectDisposedException>(() => recorder.SaveReplay(temp.At("new"), null));
         await Pending(stop);
         paused.Unblock();

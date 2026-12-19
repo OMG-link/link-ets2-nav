@@ -1,6 +1,7 @@
 using System.Runtime.ExceptionServices;
 using System.Runtime.Versioning;
 using LinkEts2Nav.Input;
+using LinkEts2Nav.Replay;
 
 namespace LinkEts2Nav;
 
@@ -10,6 +11,7 @@ internal sealed class NavigationSession
     private readonly Stack<Action> cleanup = new();
     private ExceptionDispatchInfo? failure;
     private long frameNumber;
+    private SessionRecording? recording;
 
     private NavigationSession(ManualResetEventSlim wake, CancellationToken stopping)
     {
@@ -71,6 +73,15 @@ internal sealed class NavigationSession
         catch (Exception error) { ReportException(error); }
     }
 
+    internal SessionRecording StartRecording(string directory,
+        params (string Module, Func<ReadOnlyMemory<byte>> Capture)[] sources)
+    {
+        var recorder = ReplayRecorder.Start(directory, Id, CurrentFrame);
+        OnStop(recorder.Stop);
+        recording = new SessionRecording(recorder, sources);
+        return recording;
+    }
+
     [SupportedOSPlatform("windows")]
     internal void StartGameLoop(GameInputSession input)
     {
@@ -111,8 +122,13 @@ internal sealed class NavigationSession
             while (!wake.IsSet)
             {
                 var next = Environment.TickCount64 + intervalMs;
-                Interlocked.Increment(ref frameNumber);
+                // Write frame zero here and retry failed snapshots before advancing the game state.
+                if (recording?.NeedsKeyframe == true)
+                    recording.SaveKeyframe(CurrentFrame());
+                var startedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                var number = Interlocked.Increment(ref frameNumber);
                 frame();
+                recording?.FinishFrame(number, startedAt);
                 var remaining = next - Environment.TickCount64;
                 if (remaining > 0) wake.Wait((int)remaining);
             }

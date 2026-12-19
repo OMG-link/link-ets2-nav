@@ -302,6 +302,65 @@ public sealed class ModuleCallTests
             Library.WithMetadataImportOptions(MetadataImportOptions.All));
     }
 
+    [Theory]
+    [InlineData("Main")]
+    [InlineData("GameInput")]
+    [InlineData("GameDataManager")]
+    [InlineData("Ui")]
+    [InlineData("NavigationRoute")]
+    [InlineData("NavigationActions")]
+    [InlineData("TrafficWarnings")]
+    [InlineData("SpeechTrigger")]
+    [InlineData("SpeechPlayback")]
+    [InlineData("Diagnostics")]
+    public async Task ReplayPermissionsFollowTheCallerAndTheModuleName(string module)
+    {
+        var errors = await ReplayCalls(module, $$"""
+            _ = ReplayRecorder.Start(path, default, frame);
+            recorder.Stop();
+            recorder.SaveKeyframe(states);
+            recorder.SaveReplay(path, null);
+            const string name = "{{module}}";
+            recorder.AppendData(data: default, module: name);
+            """);
+        var expected = module switch { "Main" => 1, "Ui" => 3, "Diagnostics" => 5, _ => 4 };
+        Assert.Equal(expected, errors.Length);
+        Assert.All(errors, error => Assert.Equal("NAV001", error.Id));
+    }
+
+    [Theory]
+    [InlineData("GameInput", "recorder.AppendData(\"Main\", default);")]
+    [InlineData("Main", "recorder.AppendData(\"GameInput\", default);")]
+    [InlineData("Ui", "recorder.AppendData(data: default, module: \"GameInput\");")]
+    [InlineData("GameInput", "recorder.AppendData(path, default);")]
+    [InlineData("GameInput", "var callback = recorder.AppendData; _ = callback;")]
+    public async Task ReplayModuleNameMustBeVerifiableAtCompileTime(string module, string body)
+    {
+        var error = Assert.Single(await ReplayCalls(module, body));
+        Assert.Equal("NAV004", error.Id);
+        Assert.Contains($"'{module}'", error.GetMessage());
+    }
+
+    private static Task<ImmutableArray<Diagnostic>> ReplayCalls(string module, string body)
+    {
+        var source = $$"""
+            using System;
+            using System.Collections.Generic;
+            using LinkEts2Nav.Replay;
+            class Caller
+            {
+                void Run(ReplayRecorder recorder, string path, Func<long> frame,
+                    IReadOnlyList<(string Module, ReadOnlyMemory<byte> Data)> states)
+                {
+                    {{body}}
+                }
+            }
+            """;
+        var caller = module == "Main" ? "LinkEts2Nav" : "LinkEts2Nav." + module;
+        var replay = MetadataReference.CreateFromFile(typeof(LinkEts2Nav.Replay.ReplayRecorder).Assembly.Location);
+        return Analyze(CSharpCompilation.Create(caller, [CSharpSyntaxTree.ParseText(source)], [.. Runtime, replay], Library));
+    }
+
     internal static readonly MetadataReference[] Runtime =
     [
         MetadataReference.CreateFromFile(typeof(object).Assembly.Location),

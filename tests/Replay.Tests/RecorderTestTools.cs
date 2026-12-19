@@ -1,47 +1,22 @@
-using System.Globalization;
-using System.Text;
-using System.Text.Json;
 using LinkEts2Nav.Replay;
 
 namespace Replay.Tests;
 
 internal static class RecorderTestTools
 {
-    internal static readonly JsonElement Value = JsonSerializer.SerializeToElement(new { field = "内容" });
     internal static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(10);
+    internal static readonly byte[] Value = [0x00, 0x1e, 0xff, 0x0a];
+    internal static ReplayFile[] ReadSaved(string path) =>
+        ReplayFile.Read(Path.Combine(path, ReplayRecorder.ReplayFileName));
 
-    internal static JsonElement Payload(int bytes, string module)
-    {
-        var empty = JsonSerializer.SerializeToElement("");
-        var overhead = new RecordFrame(Guid.Empty, 0, DateTimeOffset.UtcNow, module, empty).Length;
-        return JsonSerializer.SerializeToElement(new string('a', checked((int)(bytes - overhead))));
-    }
+    internal static ReplayRecorder WithStream(string directory, Stream stream, Func<long>? frame = null) =>
+        new(directory, Guid.NewGuid(), frame ?? (() => 0), 50000, _ => stream);
 
-    internal static JsonElement[] ReadSaved(string path) =>
-        ReadFrames(File.ReadAllBytes(Path.Combine(path, ReplayRecorder.ReplayFileName)));
+    internal static bool Key(this ReplayRecorder recorder, string name = "Main") =>
+        recorder.SaveKeyframe([(name, Value)]);
 
-    internal static JsonElement[] ReadFrames(byte[] bytes)
-    {
-        var records = new List<JsonElement>();
-        var offset = 0;
-        while (offset < bytes.Length)
-        {
-            if (bytes[offset] != RecordFrame.Marker)
-                throw new InvalidDataException("Missing record marker.");
-
-            var length = int.Parse(Encoding.ASCII.GetString(bytes, offset + 1, 8), NumberStyles.HexNumber);
-            using var record = JsonDocument.Parse(bytes.AsMemory(offset + RecordFrame.HeaderSize, length - RecordFrame.HeaderSize));
-            records.Add(record.RootElement.Clone());
-            offset += length;
-        }
-        return records.ToArray();
-    }
-
-    internal static IEnumerable<string?> Modules(IEnumerable<JsonElement> frames) =>
-        frames.Select(record => record.GetProperty("module").GetString());
-
-    internal static IEnumerable<long> Sequences(IEnumerable<JsonElement> frames) =>
-        frames.Select(record => Convert.ToInt64(record.GetProperty("sequence").GetString(), 16));
+    internal static IEnumerable<string> Modules(ReplayFile[] records) =>
+        records.SelectMany(record => record.Entries.Select(entry => entry.Module));
 
     internal sealed class TestDirectory : IDisposable
     {

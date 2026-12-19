@@ -1,5 +1,4 @@
 using LinkEts2Nav.Replay;
-using Xunit;
 using static Replay.Tests.RecorderTestTools;
 
 namespace Replay.Tests;
@@ -7,107 +6,143 @@ namespace Replay.Tests;
 public sealed class ReplayRecorderTests
 {
     [Fact]
-    public void EachSessionStartsEmptyAndKeepsThePreviousNonemptyRing()
+    public void BinaryInputsAreCommittedOnlyByTheMatchingEndAndSnapshotsAreIndependent()
     {
         using var temp = new TestDirectory();
-        var ring = temp.At(ReplayRecorder.RingFileName);
-        byte[]? previous = null;
-        for (var round = 0; round < 3; round++)
+        long frame = 0;
+        var session = Guid.NewGuid();
+        var recorder = ReplayRecorder.Start(temp.Path, session, () => frame);
+        try
         {
-            var id = Guid.NewGuid();
-            var frame = 0L;
-            var recorder = ReplayRecorder.Start(temp.Path, id, () => frame);
-            var destination = temp.At($"saved-{round}");
-            try
-            {
-                Assert.Equal(0, new FileInfo(ring).Length);
-                if (previous is null) Assert.False(File.Exists(ring + ".bak"));
-                else Assert.Equal(previous, File.ReadAllBytes(ring + ".bak"));
-
-                Assert.Throws<ReplaySaveException>(() => recorder.SaveReplay(destination, null));
-                Assert.True(recorder.RecordState("GameInput", Value));
-                frame = 42;
-                Assert.True(recorder.RecordState("Main", Value));
-                recorder.SaveReplay(destination, null);
-                var saved = ReadSaved(destination);
-                Assert.Equal(["GameInput", "Main"], Modules(saved));
-                Assert.Equal([1L, 2L], Sequences(saved));
-                Assert.Equal([0L, 42L], saved.Select(row => row.GetProperty("frame").GetInt64()));
-                Assert.All(saved, row => Assert.Equal(id, row.GetProperty("sessionId").GetGuid()));
-            }
-            finally { recorder.Stop(); }
-            Assert.Throws<ObjectDisposedException>(() => recorder.RecordState("old", Value));
-            previous = File.ReadAllBytes(ring);
+            Assert.Throws<ReplaySaveException>(() => recorder.SaveReplay(temp.At("empty"), null));
+            Assert.True(recorder.SaveKeyframe([("Main", new byte[] { 0 }), ("GameInput", Value)]));
+            frame = 1;
+            var input = Enumerable.Range(0, 256).Select(i => (byte)i).ToArray();
+            Assert.True(recorder.AppendData("GameInput", input));
+            Assert.True(recorder.AppendData("GameDataManager", "LNR1"u8));
+            recorder.SaveReplay(temp.At("during"), null);
+            Assert.Single(ReadSaved(temp.At("during")));
+            Assert.True(recorder.AppendData("Main", [1]));
+            Assert.True(recorder.Key());
+            frame = 2;
+            Assert.True(recorder.AppendData("Main", [2]));
+            recorder.SaveReplay(temp.At("saved"), null);
+            var saved = ReadSaved(temp.At("saved"));
+            Assert.Equal([0L, 1L, 1L, 1L, 1L, 2L], saved.Select(row => row.Frame));
+            Assert.Equal([1L, 2L, 3L, 4L, 5L, 6L], saved.Select(row => row.Sequence));
+            Assert.Equal(new byte[] { 1, 2, 2, 3, 1, 3 }, saved.Select(row => row.Kind));
+            Assert.All(saved, row => Assert.Equal(session, row.Session));
+            Assert.Equal(Value, saved[0].Entries[1].Data);
+            Assert.Equal(input, saved[1].Entries.Single().Data);
+            Assert.Equal("GameDataManager", saved[2].Entries.Single().Module);
+            Assert.Equal("LNR1"u8.ToArray(), saved[2].Entries.Single().Data);
+            Assert.False(File.Exists(Path.Combine(temp.At("saved"), "comment.txt")));
+            Assert.Single(ReadSaved(temp.At("during")));
         }
-        Assert.Empty(Directory.EnumerateFiles(temp.Path, "*.log"));
+        finally { recorder.Stop(); }
+        Assert.Throws<ObjectDisposedException>(() => recorder.Key());
+        Assert.Throws<ObjectDisposedException>(() => recorder.AppendData("Main", []));
+        recorder.Stop();
     }
 
     [Fact]
-    public void EmptyAndMissingFilesLeaveTheBackupAlone()
+    public void ANewSessionKeepsThePreviousNonemptyReplayAndUnrelatedFiles()
     {
         using var temp = new TestDirectory();
-        var ring = temp.At(ReplayRecorder.RingFileName);
-        File.WriteAllText(ring + ".bak", "previous ring");
+        var old = ReplayRecorder.Start(temp.Path, Guid.NewGuid(), () => 0);
+        try { Assert.True(old.Key()); }
+        finally { old.Stop(); }
+        var path = Assert.Single(Directory.GetFiles(temp.Path, "*.lnr"));
+        var original = File.ReadAllBytes(path);
+        var unrelated = temp.At("part-unrelate.lnr");
+        File.WriteAllText(unrelated, "keep");
         ReplayRecorder.Start(temp.Path, Guid.NewGuid(), () => 0).Stop();
-        ReplayRecorder.Start(temp.Path, Guid.NewGuid(), () => 0).Stop();
-        Assert.Equal("previous ring", File.ReadAllText(ring + ".bak"));
+        var fresh = ReplayRecorder.Start(temp.Path, Guid.NewGuid(), () => 0);
+        try
+        {
+            Assert.Throws<ReplaySaveException>(() => fresh.SaveReplay(temp.At("empty"), null));
+            Assert.True(fresh.Key());
+        }
+        finally { fresh.Stop(); }
+        Assert.Equal(original, File.ReadAllBytes(Path.Combine(temp.Path, "previous", Path.GetFileName(path))));
+        Assert.Equal("keep", File.ReadAllText(unrelated));
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void FailedStartPreservesPreviousDataAndAllowsANewSession(bool failBackup)
+    [Fact]
+    public void FailureToCreateTheDirectoryDisablesOnlyThisSession()
     {
         using var temp = new TestDirectory();
-        var ring = temp.At(ReplayRecorder.RingFileName);
-        var obstacle = failBackup ? ring + ".bak" : ring;
-        var previous = failBackup ? ring : ring + ".bak";
-        File.WriteAllText(previous, "previous ring");
-        Directory.CreateDirectory(obstacle);
-        var disabled = ReplayRecorder.Start(temp.Path, Guid.NewGuid(), () => 0);
-        Assert.False(disabled.RecordState("Main", Value));
+        var path = temp.At("obstacle");
+        File.WriteAllText(path, "keep");
+        var disabled = ReplayRecorder.Start(path, Guid.NewGuid(), () => 0);
+        Assert.False(disabled.Key());
+        Assert.False(disabled.AppendData("Main", []));
         Assert.Throws<ReplaySaveException>(() => disabled.SaveReplay(temp.At("saved"), null));
         disabled.Stop();
-        Assert.Equal("previous ring", File.ReadAllText(previous));
-        Directory.Delete(obstacle);
-        var restarted = ReplayRecorder.Start(temp.Path, Guid.NewGuid(), () => 0);
-        try { Assert.True(restarted.RecordState("Main", Value)); }
-        finally { restarted.Stop(); }
-        Assert.Equal("previous ring", File.ReadAllText(ring + ".bak"));
+        Assert.Equal("keep", File.ReadAllText(path));
     }
 
     [Theory]
-    [InlineData("write")]
-    [InlineData("clear")]
+    [InlineData("input")]
+    [InlineData("end")]
+    [InlineData("keyframe")]
     [InlineData("flush")]
-    [InlineData("export")]
-    public void FileFailureIsReportedToCallerAndLaterOperationsSucceed(string operation)
+    public void FailedWritesCannotProduceAPartialFrameOrKeyframe(string operation)
     {
         using var temp = new TestDirectory();
         var file = new ControlledStream();
-        var recorder = new ReplayRecorder(file, 1024);
-        var saved = temp.At("saved");
-        Assert.True(recorder.RecordState("A", Payload(512, "A")));
-        if (operation == "export")
-        {
-            file.BeforeRead = () => throw new IOException("Injected read failure");
-            Assert.Throws<ReplaySaveException>(() => recorder.SaveReplay(saved, null));
-            Assert.Empty(Directory.EnumerateFileSystemEntries(temp.Path));
-            file.BeforeRead = null;
-        }
+        long frame = 0;
+        var recorder = WithStream(temp.Path, file, () => frame);
+        Assert.True(recorder.Key());
+        frame = 1;
+        Assert.True(recorder.AppendData("GameInput", Value));
+        if (operation == "keyframe") Assert.True(recorder.AppendData("Main", [1]));
+        if (operation == "flush")
+            file.BeforeFlush = () => throw new IOException("Injected flush failure");
         else
+            file.BeforeWrite = bytes =>
+            {
+                file.BeforeWrite = null;
+                file.Write(bytes[..^1]);
+                throw new IOException("Injected short write");
+            };
+        var result = operation switch
         {
-            if (operation == "flush")
-                file.BeforeFlush = () => throw new IOException("Injected flush failure");
-            else
-                file.BeforeWrite = _ => throw new IOException("Injected write failure");
-            Assert.False(recorder.RecordState("B", operation == "clear" ? Payload(600, "B") : Value));
-            file.BeforeWrite = null;
-            file.BeforeFlush = null;
-        }
-        Assert.True(recorder.RecordState("C", Value));
-        recorder.SaveReplay(saved, null);
-        Assert.Equal(operation == "clear" ? ["C"] : new[] { "A", "C" }, Modules(ReadSaved(saved)));
+            "keyframe" => recorder.Key("incomplete"),
+            "end" => recorder.AppendData("Main", [1]),
+            _ => recorder.AppendData("GameDataManager", Value)
+        };
+        Assert.False(result);
+        file.BeforeFlush = null;
+        Assert.False(recorder.AppendData("Main", [1]));
+        recorder.SaveReplay(temp.At("before"), null);
+        Assert.Equal(operation == "keyframe" ? 3 : 1, ReadSaved(temp.At("before")).Length);
+        Assert.True(recorder.Key("restored"));
+        frame = 2;
+        Assert.True(recorder.AppendData("Main", [2]));
+        recorder.SaveReplay(temp.At("after"), null);
+        var saved = ReadSaved(temp.At("after"));
+        Assert.Equal(operation == "keyframe" ? 5 : 3, saved.Length);
+        Assert.Equal("restored", saved[^2].Entries.Single().Module);
+        Assert.Equal(2, saved[^1].Frame);
+        Assert.Equal(file.Length, ReplayRecord.RecoverLength(file));
+        recorder.Stop();
+    }
+
+    [Fact]
+    public void FailedExportCleansUpAndDoesNotInterruptRecording()
+    {
+        using var temp = new TestDirectory();
+        var file = new ControlledStream();
+        var recorder = WithStream(temp.Path, file);
+        Assert.True(recorder.Key());
+        file.BeforeRead = () => throw new IOException("Injected read failure");
+        Assert.Throws<ReplaySaveException>(() => recorder.SaveReplay(temp.At("saved"), null));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(temp.Path));
+        file.BeforeRead = null;
+        Assert.True(recorder.Key("other"));
+        recorder.SaveReplay(temp.At("saved"), null);
+        Assert.Equal(2, ReadSaved(temp.At("saved")).Length);
         recorder.Stop();
     }
 }

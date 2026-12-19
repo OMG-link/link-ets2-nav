@@ -33,7 +33,7 @@ log.Write(DiagnosticLevel.Warning, "Sector {SectorId} took {ElapsedMs} ms", id, 
 
 仅诊断日志模块引用 Serilog。按天滚动，单个文件达到 10 MB 后另开文件，保留最近 7 个文件。
 
-## 录制与回放（待讨论）
+## 录制与回放
 
 由 `LinkEts2Nav.Replay` 提供。仅主逻辑可调用 4、5、6a。各业务模块和主逻辑可调用 6b。仅 UI 可调用 7。
 
@@ -68,9 +68,9 @@ recorder.AppendData("Main", frameEndBytes);
 recorder.SaveKeyframe([("Main", mainState), ("GameInput", inputState)]);
 ```
 
-建议对 6b 增加[编译检查](../../tools/ModuleAccess/ModuleCallAnalyzer.cs)，要求模块名与调用工程一致。`Main` 的追加专用于帧末记录。
+[编译检查 NAV004](../../tools/ModuleAccess/ModuleCallAnalyzer.cs) 要求直接调用 6b，模块名为调用工程的后缀常量，如 `GameInput`、`GameDataManager`。主逻辑使用 `Main`，专用于帧末记录。
 
-两接口同步写入原始字节，成功返回 `true`，文件写入失败返回 `false`。本帧任一追加失败时，录制与回放记下漏记的帧号，拒绝写入该帧的帧末记录并返回 `false`。主逻辑在下一帧开始前补录全局关键帧。
+两接口同步写入原始字节，成功返回 `true`，文件写入失败返回 `false`。本帧任一追加失败时，录制与回放拒绝该帧的帧末记录并返回 `false`。主逻辑在下一帧开始前补录全局关键帧，录制与回放在关键帧写入成功后恢复追加。
 
 7 沿用[原有导出规则](../tasks/diagnostics/v1.0.0.md#文件与导出)中 `SaveReplay` 的目录和备注约定。按录制顺序合并各分片中的完整记录。无可用记录或保存失败时向 UI 抛出 `ReplaySaveException`。
 
@@ -83,9 +83,17 @@ recorder.SaveKeyframe([("Main", mainState), ("GameInput", inputState)]);
 - 写入全局关键帧前，若当前分片已超过总预算的 1/5，则新建分片。恰好等于 1/5 时继续追加。
 - 仅在新建分片时清理旧分片。按从旧到新的顺序整片删除，直到本轮会话的旧分片合计不超过总预算。
 
-按文件实际字节数验收，建议将分片头计入首组。若已有 4 个 25 MB 的旧分片，当前分片可连续写入两组各 20 MB 的数据，总计 140 MB。下次新建分片时删掉最早的两片，旧分片剩 90 MB。
+按文件实际字节数验收，包含记录头尾。若已有 4 个 25 MB 的旧分片，当前分片可连续写入两组各 20 MB 的数据，总计 140 MB。下次新建分片时删掉最早的两片，旧分片剩 90 MB。
 
 验收覆盖全局关键帧自身超限和追加数据后超限两种情况。超过上限 1 字节即抛出异常，保留此前的完整帧，不走漏记补帧流程。
+
+### 文件格式
+
+[`ReplayRecord`](../../src/Replay/ReplayRecord.cs) 按小端序写入。分片和导出的 `replay.log` 都是二进制记录序列。每条依次包含以下内容。
+
+- `LNR1`、总字节数（含头尾，Int32）、会话 ID（Guid）、写入序号和插件帧序号（均为 Int64）、种类（1 字节，1 全局关键帧、2 普通数据、3 帧末）、条目数（Int32）。
+- 每个条目依次写模块名和内容的字节数（均为 Int32）、UTF-8 模块名、原始内容。帧末内容为帧开始时的 Unix 毫秒数（Int64）。
+- 末尾重复总字节数。中途退出后用 `ReplayRecord.RecoverLength` 找到最后一个完整关键帧或帧末记录的末尾。
 
 ## 会话
 
@@ -95,4 +103,4 @@ recorder.SaveKeyframe([("Main", mainState), ("GameInput", inputState)]);
 
 启动或写入遇到文件故障时，受影响的模块报告故障，导航和另一模块继续运行。`Stop()` 等待已接纳的请求结束，释放文件。
 
-目前主逻辑已接入诊断日志。录制与回放保留原有状态记录和导出能力供模块内验证，4 至 7 暂未对外开放。
+[`SessionRecording`](../../src/Main/SessionRecording.cs) 在首帧前和每 50 帧结束后保存全局关键帧。当前主程序在关键帧中保存主逻辑的帧序号，在帧末记录中保存帧开始时间。各模块的业务数据、UI 保存按钮和回放驱动由后续任务接入。

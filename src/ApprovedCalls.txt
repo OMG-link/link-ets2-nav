@@ -36,3 +36,17 @@ LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnosti
 LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
 LinkEts2Nav.Ui -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.ModuleLogger
 LinkEts2Nav.Ui -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
+# Replay (docs/patches/split-diagnostics-replay.md). Only Main writes keyframes and frame ends.
+LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.Start(System.String,System.Guid,System.Func{System.Int64}) -> LinkEts2Nav.Replay.ReplayRecorder
+LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.Stop -> void
+LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.SaveKeyframe(System.Collections.Generic.IReadOnlyList{System.ValueTuple{System.String,System.ReadOnlyMemory{System.Byte}}}) -> bool
+LinkEts2Nav.Ui -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.SaveReplay(System.String,System.String) -> void
+LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> bool
+LinkEts2Nav.GameDataManager -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> bool
+LinkEts2Nav.GameInput -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> bool
+LinkEts2Nav.NavigationActions -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> bool
+LinkEts2Nav.NavigationRoute -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> bool
+LinkEts2Nav.SpeechPlayback -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> bool
+LinkEts2Nav.SpeechTrigger -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> bool
+LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> bool
+LinkEts2Nav.Ui -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> bool

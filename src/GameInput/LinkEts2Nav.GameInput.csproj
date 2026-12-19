@@ -3,5 +3,6 @@
   <ItemGroup>
     <Compile Include="../Shared/EventBuffer.cs" Link="Shared/EventBuffer.cs" />
     <ProjectReference Include="../Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
+    <ProjectReference Include="../Replay/LinkEts2Nav.Replay.csproj" />
   </ItemGroup>
 </Project>

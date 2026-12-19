@@ -10,5 +10,6 @@
     <Compile Include="../../src/GameInput/Game*.cs" Link="GameInput/%(Filename)%(Extension)" />
     <Compile Include="../../src/Shared/EventBuffer.cs" Link="EventBuffer.cs" />
     <Compile Include="../../src/Main/NavigationSession.cs" Link="NavigationSession.cs" />
+    <Compile Include="../CrossModule/MainGameInput/GameLoopAcceptance.cs" Link="GameLoopAcceptance.cs" />
   </ItemGroup>
 </Project>

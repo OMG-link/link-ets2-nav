@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using LinkEts2Nav.ModuleAccess;
 using LinkEts2Nav.Diagnostics;
+using LinkEts2Nav.Input;
 using System.Text.Json;
 using LinkEts2Nav.Playback;
 using Microsoft.CodeAnalysis;
@@ -202,6 +203,33 @@ public sealed class ModuleCallTests
         var error = Assert.Single(errors);
         Assert.Equal("NAV001", error.Id);
         Assert.Contains($"[{modifier}] ->", error.GetMessage());
+    }
+
+    [Theory]
+    [InlineData("LinkEts2Nav")]
+    [InlineData("LinkEts2Nav.NavigationRoute")]
+    [InlineData("LinkEts2Nav.SpeechTrigger")]
+    public async Task OnlyMainCanRunGameInputAndSubscribeToSessionEvents(string caller)
+    {
+        var source = CSharpSyntaxTree.ParseText("""
+            using LinkEts2Nav.Input;
+            class Caller
+            {
+                void Run()
+                {
+                    var input = GameInputSession.Start(default, null, null);
+                    var saves = input.SubscribeSaveLoads();
+                    var reconnects = input.SubscribeReconnects();
+                    input.SynchronizeFrame();
+                    saves.ReadNew();
+                    reconnects.Dispose();
+                }
+            }
+            """, cancellationToken: TestContext.Current.CancellationToken);
+        var module = MetadataReference.CreateFromFile(typeof(GameInputSession).Assembly.Location);
+        var errors = await Analyze(CSharpCompilation.Create(caller, [source], [.. Runtime, module], Library));
+        Assert.Equal(caller == "LinkEts2Nav" ? 0 : 6, errors.Length);
+        Assert.All(errors, error => Assert.Equal("NAV001", error.Id));
     }
 
     [Theory]

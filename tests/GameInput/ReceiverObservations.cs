@@ -9,7 +9,7 @@ internal sealed partial class GameInputFrame
 }
 
 [SupportedOSPlatform("windows")]
-internal sealed partial class GameInputSession
+public sealed partial class GameInputSession
 {
     internal static Action? Publishing;
     internal static Action? WaitingForReceiver;

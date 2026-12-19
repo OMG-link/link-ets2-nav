@@ -32,16 +32,20 @@ internal static class GameLogAcceptance
         var session = pipe.Session;
         using var saves = session.SaveLoads.Subscribe();
         using var reconnects = session.Reconnects.Subscribe();
+        using var saveReceipt = session.SubscribeSaveLoads();
+        using var reconnectReceipt = session.SubscribeReconnects();
 
-        session.SynchronizeFrame();
+        Check.Equal(false, session.SynchronizeFrame());
         Check.Equal(false, session.IsGameAvailable);
         pipe.Connect();
-        session.SynchronizeFrame();
+        Check.Equal(false, session.SynchronizeFrame());
         Check.Equal(false, session.IsGameAvailable);
         Check.Equal(0, session.Reconnects.ReadNew(reconnects).Count);
         pipe.Commit(GameSample.Full(userDirectory: log.DirectoryPath));
-        session.SynchronizeFrame();
+        Check.Equal(true, session.SynchronizeFrame());
         Check.Equal(true, session.IsGameAvailable);
+        Check.Equal(false, saveReceipt.ReadNew());
+        Check.Equal(false, reconnectReceipt.ReadNew());
         var frame = Frame(session);
         Check.Equal(true, frame.Telemetry.Paused);
         Check.Equal(false, frame.Telemetry.Placement.Known);
@@ -53,14 +57,20 @@ internal static class GameLogAcceptance
         pipe.ClosePipe();
         Check.Wait(disconnected);
         log.AppendLines(Save);
-        session.SynchronizeFrame();
+        Check.Equal(false, session.SynchronizeFrame());
         Check.Equal(false, session.IsGameAvailable);
+        Check.Equal(true, saveReceipt.ReadNew());
+        Check.Equal(false, saveReceipt.ReadNew());
+        Check.Equal(false, reconnectReceipt.ReadNew());
         Check.Equal(Save, session.SaveLoads.ReadNew(saves).Single().Text);
         Check.Equal(0, session.Reconnects.ReadNew(reconnects).Count);
 
         pipe.Connect();
-        session.SynchronizeFrame();
+        Check.Equal(false, session.SynchronizeFrame());
         Check.Equal(false, session.IsGameAvailable);
+        Check.Equal(false, saveReceipt.ReadNew());
+        Check.Equal(true, reconnectReceipt.ReadNew());
+        Check.Equal(false, reconnectReceipt.ReadNew());
         Check.Equal(1, session.Reconnects.ReadNew(reconnects).Count);
         session.SynchronizeFrame();
         Check.Equal(0, session.Reconnects.ReadNew(reconnects).Count);

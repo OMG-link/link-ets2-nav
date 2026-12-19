@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using LinkEts2Nav.Diagnostics;
+using LinkEts2Nav.Input;
 
 namespace LinkEts2Nav;
 
@@ -78,11 +79,19 @@ internal static class Program
                     return;
                 }
 
-                // Exercise one frame in the self-test. There is no game input to poll yet.
+                // The self-test must leave the game's pipe free for a running instance.
                 if (check)
+                {
                     session.StartMainLoop(exit.Cancel);
-                else
-                    Console.WriteLine("诊断与录制已启动，导航功能尚未接入。按 Ctrl+C 退出。");
+                    return;
+                }
+
+                if (!OperatingSystem.IsWindows())
+                    throw new PlatformNotSupportedException("游戏输入仅支持 Windows。");
+
+                var input = GameInputSession.Start(session.Stopping, session.ReportException, session.OnStop);
+                session.StartGameLoop(input);
+                Console.WriteLine("诊断与录制、游戏输入已启动，导航功能尚未接入。按 Ctrl+C 退出。");
             });
 
             if (check && result == 0) Console.WriteLine("启动及诊断写入自检通过。");

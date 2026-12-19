@@ -14,6 +14,7 @@ try
     };
 
     GameLogAcceptance.Run();
+    GameLoopAcceptance.Run();
     FrameAndLists();
     foreach (var afterCopy in new[] { false, true })
         foreach (var eventFirst in new[] { false, true })

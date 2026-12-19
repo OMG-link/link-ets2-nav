@@ -69,6 +69,7 @@ internal static class ModuleGraph
             var body = target.Name switch
             {
                 "SpeechPlayback" => $"_ = typeof({type}); _ = new {type}();",
+                "GameInput" => $"_ = typeof({type}); _ = new {type}(default, null, null);",
                 "Diagnostics" => $"_ = typeof({type}); _ = new {type}((string)null); _ = new {type}(null, null, 1);",
                 _ => $"_ = typeof({type});"
             };
@@ -85,7 +86,7 @@ internal static class ModuleGraph
         {
             var failures = errors.Where(e => e.Location.SourceTree?.FilePath == target.Name).ToArray();
             Assert.Equal(target.Name == "Diagnostics" ? 2 : 1, failures.Length);
-            if (target.Name is "SpeechPlayback" or "Diagnostics")
+            if (target.Name is "SpeechPlayback" or "Diagnostics" or "GameInput")
                 Assert.All(failures, error => Assert.Contains(
                     error.Location.SourceTree!.GetRoot(TestContext.Current.CancellationToken)
                         .FindToken(error.Location.SourceSpan.Start).Parent!.AncestorsAndSelf(),

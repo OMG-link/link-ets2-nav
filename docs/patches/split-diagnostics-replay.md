@@ -35,7 +35,7 @@ log.Write(DiagnosticLevel.Warning, "Sector {SectorId} took {ElapsedMs} ms", id, 
 
 ## 录制与回放（待讨论）
 
-由 `LinkEts2Nav.Replay` 提供。仅主逻辑可调用 4、5，所有业务模块和主逻辑可调用 6，仅 UI 可调用 7。
+由 `LinkEts2Nav.Replay` 提供。仅主逻辑可调用 4、5、6a。各业务模块和主逻辑可调用 6b。仅 UI 可调用 7。
 
 ```csharp
 public sealed class ReplayRecorder
@@ -44,17 +44,33 @@ public sealed class ReplayRecorder
     public static ReplayRecorder Start(string directory, Guid sessionId, Func<long> currentFrame);
     // 5
     public void Stop();
-    // 6 见下文
+    // 6a
+    public bool SaveKeyframe(IReadOnlyList<(string Module, ReadOnlyMemory<byte> Data)> states);
+    // 6b
+    public bool AppendData(string module, ReadOnlySpan<byte> data);
     // 7
     public void SaveReplay(string directory, string? comment);
 }
 ```
 
-6 建议以一整个插件帧或全局关键帧为写入单位，具体接口待定。
+**6a 保存全局关键帧。** 各模块编码自己的恢复状态。主逻辑收齐各模块和自身的状态后，一次提交整个列表。整条写入成功后才可用于恢复。初始关键帧对应第 0 帧。第 N 帧结束后保存的关键帧从第 N+1 帧开始回放。
 
-- 主逻辑确定帧号和帧的种类。普通帧保存本帧实际消费的输入，空帧也保留。第 N 帧结束后的全局关键帧用来从第 N+1 帧开始回放。
-- 各模块编解码自己的内容。录制与回放按模块和长度保存原始字节。管道消息可直接写入，省去 Base64 转换。
-- 主逻辑确认各模块提交完毕后整帧生效。文件写入失败导致漏记时，通知主逻辑补录全局关键帧。滚动覆盖或中途退出后，从完整的全局关键帧恢复。
+**6b 追加普通数据。** 各模块在插件帧内自行追加实际消费的输入，录制与回放按调用顺序逐条写入。主逻辑最后用同一接口追加帧末记录，携带帧开始时间。空帧和提前结束的帧也要写帧末记录。回放时只在收到同一帧号的帧末记录后执行该帧。
+
+第 50 帧的调用示例。假设本帧只有游戏输入与会话提供外部输入，帧末保存全局关键帧。
+
+```csharp
+// GameInput
+recorder.AppendData("GameInput", inputBytes);
+
+// Main
+recorder.AppendData("Main", frameEndBytes);
+recorder.SaveKeyframe([("Main", mainState), ("GameInput", inputState)]);
+```
+
+建议对 6b 增加[编译检查](../../tools/ModuleAccess/ModuleCallAnalyzer.cs)，要求模块名与调用工程一致。`Main` 的追加专用于帧末记录。
+
+两接口同步写入原始字节，成功返回 `true`，文件写入失败返回 `false`。本帧任一追加失败时，录制与回放记下漏记的帧号，拒绝写入该帧的帧末记录并返回 `false`。主逻辑在下一帧开始前补录全局关键帧。
 
 7 沿用[原有导出规则](../tasks/diagnostics/v1.0.0.md#文件与导出)中 `SaveReplay` 的目录和备注约定。按录制顺序合并各分片中的完整记录。无可用记录或保存失败时向 UI 抛出 `ReplaySaveException`。
 
@@ -62,20 +78,20 @@ public sealed class ReplayRecorder
 
 每个分片是一个顺序追加的文件。总保存预算至少为单组最大编码字节数的 5 倍。初值沿用 [`ReplayRecorder.ReplayCapacity`](../../src/Replay/ReplayRecorder.cs) 的 100 MB，各模块确定录制内容后核算。
 
-- 每组从一个全局关键帧开始，到下一个全局关键帧之前结束。整组保存在同一分片，插件帧逐帧写入。
-- 写入全局关键帧或插件帧前检查本组累计大小。恰好占总预算的 1/5 时允许写入。超过时在写入前抛出异常，报告帧号、预计组大小和上限。由开发者核查预算和录制内容。
+- 每组从一个全局关键帧开始，到下一个全局关键帧之前结束。整组保存在同一分片。
+- 写入全局关键帧或追加每条数据前检查所属组的累计大小。恰好占总预算的 1/5 时允许写入。超过时在写入前抛出异常，报告帧号、预计组大小和上限。由开发者核查预算和录制内容。
 - 写入全局关键帧前，若当前分片已超过总预算的 1/5，则新建分片。恰好等于 1/5 时继续追加。
 - 仅在新建分片时清理旧分片。按从旧到新的顺序整片删除，直到本轮会话的旧分片合计不超过总预算。
 
 按文件实际字节数验收，建议将分片头计入首组。若已有 4 个 25 MB 的旧分片，当前分片可连续写入两组各 20 MB 的数据，总计 140 MB。下次新建分片时删掉最早的两片，旧分片剩 90 MB。
 
-验收覆盖全局关键帧自身超限和追加插件帧后超限两种情况。超过上限 1 字节即抛出异常，保留此前的完整帧，不走漏记补帧流程。
+验收覆盖全局关键帧自身超限和追加数据后超限两种情况。超过上限 1 字节即抛出异常，保留此前的完整帧，不走漏记补帧流程。
 
 ## 会话
 
 主逻辑每轮会话创建一个新 ID，并维护插件帧序号。初始化为第 0 帧，进入每个插件帧时加一。
 
-`Func<long> currentFrame` 是主逻辑提供的只读函数。第 40 帧发起的异步任务在第 42 帧提交日志，日志标记为第 42 帧。回放以主逻辑确定的帧号为准，若逐帧显式传入，4 号启动接口可省去这个参数。
+主逻辑提供 [`NavigationSession.CurrentFrame`](../../src/Main/NavigationSession.cs) 作为 `currentFrame`。诊断日志按提交时的插件帧序号标记。6a 和 6b 在调用时读取帧号。同一帧的普通数据、帧末记录及随后的全局关键帧都在进入下一帧前提交，共用帧号。
 
 启动或写入遇到文件故障时，受影响的模块报告故障，导航和另一模块继续运行。`Stop()` 等待已接纳的请求结束，释放文件。
 

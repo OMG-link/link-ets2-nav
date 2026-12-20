@@ -1,6 +1,7 @@
 using System.Text;
 using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Input;
+using LinkEts2Nav.Ui;
 
 namespace LinkEts2Nav;
 
@@ -104,6 +105,7 @@ internal static class Program
 
                 var input = GameInputSession.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics);
                 recording = session.ConfigureRecording(recorder, (GameInputSession.ModuleName, input.CaptureKeyframe));
+                PluginUi.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics, input);
                 session.StartGameLoop(input);
                 Console.WriteLine("游戏输入已启动，导航功能尚未接入。按 Ctrl+C 退出。");
             });

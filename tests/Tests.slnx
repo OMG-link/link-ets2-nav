@@ -5,4 +5,5 @@
   <Project Path="ModuleAccess.Tests/ModuleAccess.Tests.csproj" />
   <Project Path="Replay.Tests/Replay.Tests.csproj" />
   <Project Path="Shared.Tests/Shared.Tests.csproj" />
+  <Project Path="Ui.Tests/Ui.Tests.csproj" />
 </Solution>

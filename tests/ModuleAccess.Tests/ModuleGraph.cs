@@ -21,7 +21,7 @@ internal static class ModuleGraph
             "Diagnostics", "Replay", "GameDataManager", "NavigationRoute", "SpeechPlayback", "SpeechTrigger"),
         new("TrafficWarnings", "Warnings.TrafficWarningPlanner",
             "Diagnostics", "Replay", "GameDataManager", "NavigationRoute", "SpeechPlayback", "SpeechTrigger"),
-        new("Ui", "Ui.PluginUi", "Diagnostics", "Replay", "SpeechPlayback"),
+        new("Ui", "Ui.UiRequests", "Diagnostics", "GameInput", "Replay"),
         new("Main", "Program", "Diagnostics", "GameDataManager", "GameInput", "NavigationActions",
             "NavigationRoute", "Replay", "SpeechPlayback", "SpeechTrigger", "TrafficWarnings", "Ui")
     ];

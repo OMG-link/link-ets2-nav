@@ -237,8 +237,32 @@ public sealed class ModuleCallTests
         var diagnostics = MetadataReference.CreateFromFile(typeof(DiagnosticLog).Assembly.Location);
         var errors = await Analyze(CSharpCompilation.Create(caller, [source],
             [.. Runtime, module, replay, diagnostics], Library));
-        Assert.Equal(caller == "LinkEts2Nav" ? 0 : 7, errors.Length);
+        Assert.Equal(caller == "LinkEts2Nav" ? 0 : caller == "LinkEts2Nav.Ui" ? 6 : 7, errors.Length);
         Assert.All(errors, error => Assert.Equal("NAV001", error.Id));
+    }
+
+    [Theory]
+    [InlineData("LinkEts2Nav", true)]
+    [InlineData("LinkEts2Nav.GameInput", false)]
+    [InlineData("LinkEts2Nav.NavigationRoute", false)]
+    public async Task OnlyMainCanStartUi(string caller, bool allowed)
+    {
+        var ui = typeof(LinkEts2Nav.Ui.PluginUi);
+        Assert.Equal(typeof(void), Assert.Single(ui.GetMethods(), method => method.Name == "Start").ReturnType);
+        var source = CSharpSyntaxTree.ParseText("""
+            using LinkEts2Nav.Ui;
+            class Caller
+            {
+                void Run() => PluginUi.Start(default, null, null, null, null, null);
+            }
+            """, cancellationToken: TestContext.Current.CancellationToken);
+        var errors = await Analyze(CSharpCompilation.Create(caller, [source],
+            [.. Runtime, MetadataReference.CreateFromFile(ui.Assembly.Location),
+             MetadataReference.CreateFromFile(typeof(GameInputSession).Assembly.Location),
+             MetadataReference.CreateFromFile(typeof(ReplayRecorder).Assembly.Location),
+             MetadataReference.CreateFromFile(typeof(DiagnosticLog).Assembly.Location)], Library));
+        if (allowed) Assert.Empty(errors);
+        else Assert.Equal("NAV001", Assert.Single(errors).Id);
     }
 
     [Theory]

@@ -1,7 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
+    <ProjectReference Include="../GameInput/LinkEts2Nav.GameInput.csproj" />
     <ProjectReference Include="../Replay/LinkEts2Nav.Replay.csproj" />
-    <ProjectReference Include="../SpeechPlayback/LinkEts2Nav.SpeechPlayback.csproj" />
+    <EmbeddedResource Include="Assets/index.html;Assets/replay.css;Assets/replay.js;../../docs/tasks/ui/replay-page.png"
+                      LogicalName="Ui.%(Filename)%(Extension)" />
+    <InternalsVisibleTo Include="Ui.Tests" />
   </ItemGroup>
 </Project>

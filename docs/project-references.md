@@ -28,7 +28,7 @@ flowchart TB
         Main -->|启动、停止日志| Log["诊断日志"]
         Main -->|启停、帧末、全局关键帧| Replay["录制与回放"]
         UI["UI"] -->|保存回放| Replay
-        UI -->|管理语音包| Synthesis
+        UI -->|查询游戏可用性| Input
     end
     Game["游戏侧插件<br/>LinkEts2Nav.Game.dll"] -.->|消息型命名管道| Input
     style Nav fill:transparent,stroke:#94a3b8

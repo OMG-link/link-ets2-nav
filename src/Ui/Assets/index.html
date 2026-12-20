@@ -3,105 +3,58 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
-  <title>导航设置 · Link ETS2 Nav</title>
-  <link rel="stylesheet" href="/settings.css">
-  <script defer src="/settings.js"></script>
+  <title>驾驶回放 · Link ETS2 Nav</title>
+  <link rel="stylesheet" href="/replay.css">
+  <script defer src="/replay.js"></script>
 </head>
 <body>
-  <header><div class="shell brand"><span class="mark" aria-hidden="true">↗</span> Link ETS2 Nav</div></header>
-  <main class="shell">
-    <h1>导航设置</h1>
-    <p id="connection" role="alert" hidden></p>
-    <section class="status" aria-labelledby="status-title">
-      <div><h2 id="status-title">导航状态</h2><p id="navigation">正在连接宿主…</p><p id="next" class="help" hidden></p></div>
-      <div class="route"><span>游戏路线</span><strong id="route">等待连接</strong></div>
-    </section>
-    <div class="panels">
-      <section aria-labelledby="generate-title" class="panel">
-        <h2 id="generate-title">生成语音包</h2>
-        <p>生成时会从当前车辆附近回放模拟路线。</p>
-        <p class="intro">用实际播报记录生成常用提示，优先覆盖预算内经常听到的语句。</p>
-        <form id="generation-form" autocomplete="off">
-          <fieldset id="generation-fields">
-            <label for="source">合成来源</label>
-            <select id="source">
-              <option value="local">内置 Kokoro（本机）</option>
-              <option value="api">自定义语音 API</option>
-              <option value="qwen">Qwen（支持录音切分）</option>
-            </select>
-            <p class="help" id="local-help">使用本机语音设置中的模型、音色和线程数。</p>
-            <label for="speech-budget">最多生成多少个字／单词</label>
-            <input id="speech-budget" class="number" type="text" inputmode="numeric" pattern="[0-9]+" value="10000" required aria-describedby="budget-help">
-            <p class="help" id="budget-help">每个汉字、单词和完整数字各计 1，空格和标点不计。复用有效录音不消耗预算。</p>
-            <fieldset id="key-fields" disabled hidden>
-              <label for="api-key" id="api-key-label">API 密钥</label>
-              <input id="api-key" type="password" autocomplete="off" maxlength="8192">
-            </fieldset>
-            <fieldset id="api-fields" disabled hidden>
-              <label for="endpoint">API 地址</label>
-              <input id="endpoint" type="url" placeholder="https://api.example.com/v1/audio/speech" required maxlength="2048">
-              <div class="pair">
-                <div><label for="model">模型</label><input id="model" required maxlength="256" placeholder="服务提供的模型名"></div>
-                <div><label for="voice">音色</label><input id="voice" required maxlength="256" placeholder="音色名称或 ID"></div>
-              </div>
-              <details>
-                <summary>高级请求设置</summary>
-                <label for="request-template">请求 JSON</label>
-                <textarea id="request-template" class="code" rows="5" maxlength="32768" spellcheck="false" aria-describedby="template-help"></textarea>
-                <p class="help" id="template-help">留空使用默认请求。自定义模板可将字段值写成 <code>{{text}}</code>、<code>{{model}}</code> 或 <code>{{voice}}</code>。</p>
-                <div class="pair">
-                  <div><label for="auth-header">认证请求头</label><input id="auth-header" value="Authorization" maxlength="256"></div>
-                  <div><label for="auth-prefix">密钥前缀</label><input id="auth-prefix" value="Bearer " maxlength="256"></div>
-                </div>
-              </details>
-            </fieldset>
-            <label for="output-directory">保存目录</label>
-            <input id="output-directory" maxlength="4096" placeholder="留空使用本次合成配置的默认目录">
-            <button id="generate" type="submit" class="primary">检查保存目录</button>
-          </fieldset>
-        </form>
-        <dialog id="generation-confirm">
-          <form method="dialog">
-            <h3>确认保存目录</h3>
-            <p id="generation-path" class="code"></p>
-            <fieldset id="existing-pack" hidden>
-              <legend>目录内已有语音包</legend>
-              <label><input type="radio" name="existing-mode" value="reuse" checked> 复用已有音频</label>
-              <label><input type="radio" name="existing-mode" value="replace"> 重新生成并替换</label>
-            </fieldset>
-            <button value="cancel">取消</button>
-            <button value="generate" class="primary">生成并选用</button>
-          </form>
-        </dialog>
-        <div class="job" id="job" hidden>
-          <progress id="progress" aria-label="语音包生成进度"></progress>
-          <p id="job-message" role="status" aria-live="polite"></p>
-          <p id="job-usage" hidden></p>
-          <button id="cancel" type="button" hidden>取消生成</button>
-        </div>
-      </section>
-      <aside>
-        <section class="panel" aria-labelledby="pack-title">
-          <h2 id="pack-title">使用已有语音包</h2>
-          <p class="intro">填写本机含有语音清单的目录，可以使用相对于宿主的路径。</p>
-          <form id="import-form" autocomplete="off">
-            <label for="directory">语音包目录</label><input id="directory" required maxlength="4096" placeholder="Assets/LinkEts2Nav/SpeechPack">
-            <button id="import-pack" type="submit">校验并选用</button>
-          </form>
-          <p id="pack-info" class="foot"></p><p id="pack-message" role="status" class="feedback" hidden></p>
-        </section>
-        <section id="replay-section" class="panel" aria-labelledby="replay-title" hidden>
-          <h2 id="replay-title">保存驾驶回放</h2>
-          <form id="replay-form" autocomplete="off">
-            <label for="comment">备注 <small>可选</small></label>
-            <textarea id="comment" rows="3" maxlength="4000" placeholder="描述刚才的驾驶情况"></textarea>
-            <button id="save-replay" type="submit">保存回放</button>
-          </form>
-          <p id="replay-message" role="status" class="feedback" hidden></p>
-        </section>
-      </aside>
+  <header class="site-header">
+    <span class="brand"><span class="brand-mark" aria-hidden="true"></span>Link ETS2 Nav</span>
+    <div class="connection">
+      <span>仅本机访问</span>
+      <span id="game-status" class="game-status" role="status">正在获取游戏状态…</span>
     </div>
+  </header>
+  <main>
+    <div class="hero">
+      <div class="illustration" aria-hidden="true"></div>
+      <h1>驾驶回放</h1>
+      <p>保存本次会话的近期驾驶记录。</p>
+    </div>
+    <form id="replay-form">
+      <fieldset id="replay-fields">
+        <div class="remark-label">
+          <label for="comment">备注 <span>（选填）</span></label>
+          <span id="comment-count">0 / 4,000</span>
+        </div>
+        <textarea id="comment" maxlength="4000" aria-describedby="comment-count" placeholder="写下刚才发生了什么"></textarea>
+        <div class="directory">
+          <div>
+            <h2>保存位置</h2>
+            <p id="selected-directory">正在获取默认位置…</p>
+          </div>
+          <button id="change-directory" type="button" class="link-button">更改<span aria-hidden="true"> ›</span></button>
+        </div>
+        <button id="save" type="submit" class="primary">保存最近回放</button>
+      </fieldset>
+      <p id="save-result" role="status" hidden></p>
+    </form>
   </main>
+  <dialog id="directory-dialog" aria-labelledby="directory-title">
+    <form id="directory-form" method="dialog">
+      <h2 id="directory-title">更改保存位置</h2>
+      <label class="choice"><input type="radio" name="location" value="default"> 默认位置</label>
+      <p id="dialog-default"></p>
+      <label class="choice"><input type="radio" name="location" value="custom"> 自定义目录</label>
+      <div id="custom-location" hidden>
+        <label for="custom-directory">文件夹完整路径</label>
+        <input type="text" id="custom-directory" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="dialog-buttons">
+        <button id="cancel-directory" type="button">取消</button>
+        <button type="submit" class="primary">确认</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

@@ -4,7 +4,7 @@
 
 ## 开发环境
 
-Windows x64、Git、.NET 10 SDK。推荐使用 VS Code 和 C# Dev Kit。
+Windows x64、Git、.NET 10 SDK。仅安装运行时的环境还需要 ASP.NET Core 10 Runtime 来启动导航程序。推荐使用 VS Code 和 C# Dev Kit。
 
 在仓库根目录执行以下命令。
 

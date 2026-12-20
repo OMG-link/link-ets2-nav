@@ -1,0 +1,125 @@
+:root {
+  color-scheme: light;
+  font: 100%/1.55 "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: #182c49;
+  background: #eef3fa;
+  --blue: #2158ed;
+  --muted: #526986;
+  --border: #c8d4e4;
+}
+
+* { box-sizing: border-box; }
+body { max-width: 76rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); }
+.site-header, .connection, .brand, .remark-label, .directory, .dialog-buttons {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.site-header {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-bottom: clamp(1rem, 3vw, 2rem);
+}
+.brand { font-size: 1.4rem; font-weight: 750; }
+.brand-mark {
+  width: 2.3rem;
+  height: 2.3rem;
+  display: grid;
+  place-items: center;
+  background: var(--blue);
+  border-radius: 0.75rem;
+}
+.brand-mark::after {
+  content: "";
+  background: white;
+  width: 1.4rem;
+  height: 1.4rem;
+  clip-path: polygon(50% 0%, 100% 100%, 50% 75%, 0% 100%);
+}
+.connection { flex-wrap: wrap; color: var(--muted); font-size: 0.9rem; }
+.game-status { padding-inline-start: 0.75rem; border-inline-start: 1px solid var(--border); }
+.game-status[data-state="connected"] { color: #166338; }
+
+main {
+  overflow: hidden;
+  border-radius: clamp(1rem, 3vw, 2rem);
+  background: white;
+  box-shadow: 0 1rem 3rem #17335712;
+}
+.hero {
+  position: relative;
+  isolation: isolate;
+  padding: clamp(1.5rem, 5vw, 4rem);
+  min-height: 12rem;
+  display: grid;
+  place-content: center start;
+}
+.illustration {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 auto;
+  width: 60%;
+  /* Align the illustration region in the supplied design with the hero's right edge. */
+  background: url("/replay-page.png") 74.63% 17.38% / 240.36% 454.65% no-repeat;
+  mask-image: linear-gradient(to right, transparent, black 28%);
+}
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(2rem, 4vw, 3.3rem); line-height: 1.2; margin-bottom: 0.55rem; }
+h2, .remark-label label { font-size: 1.15rem; font-weight: 700; }
+.hero p, .remark-label span, .directory p, #dialog-default { color: var(--muted); }
+.hero p { font-size: 1.05rem; }
+#replay-form { padding: clamp(1.5rem, 5vw, 4rem); }
+fieldset { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+.remark-label, .directory { justify-content: space-between; }
+.remark-label { margin-bottom: 0.6rem; }
+.remark-label span { font-weight: 400; font-size: 0.95rem; }
+#comment-count { white-space: nowrap; font-variant-numeric: tabular-nums; }
+textarea, input[type="text"] {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+  background: #f7f9fc;
+  padding: 0.8rem;
+  color: inherit;
+  font: inherit;
+}
+textarea { display: block; min-height: 9.5rem; resize: vertical; }
+textarea::placeholder { color: #657b97; }
+.directory { margin: 1.8rem 0 2.25rem; }
+.directory > div { min-width: 0; }
+.directory p, #save-result, #dialog-default { overflow-wrap: anywhere; }
+button {
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  padding: 0.55rem 0.9rem;
+  background: white;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 650;
+}
+button:disabled { cursor: wait; opacity: 0.7; }
+:focus-visible { outline: 3px solid #1a55dc; outline-offset: 3px; }
+.link-button { border-color: transparent; color: #164ed6; white-space: nowrap; }
+.primary { border-color: var(--blue); background: var(--blue); color: white; }
+button:hover:not(:disabled) { filter: brightness(0.93); }
+#save { width: 100%; min-height: 3.3rem; font-size: 1.2rem; }
+#save-result { margin-top: 0.85rem; color: #166338; }
+#save-result[data-error="true"] { color: #a12727; }
+dialog {
+  width: min(30rem, calc(100% - 2rem));
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  padding: 1.5rem;
+  color: inherit;
+}
+dialog::backdrop { background: #14253e66; }
+.choice { display: block; margin-top: 1rem; font-weight: 600; }
+#dialog-default, #custom-location { margin: 0.35rem 0 0 1.45rem; }
+#custom-location label { display: block; margin-bottom: 0.3rem; }
+.dialog-buttons { justify-content: flex-end; margin-top: 1.5rem; }
+
+@media (max-width: 40rem) {
+  .hero { min-height: 0; }
+  .illustration { display: none; }
+}

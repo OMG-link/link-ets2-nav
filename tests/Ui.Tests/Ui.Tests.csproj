@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Ui/LinkEts2Nav.Ui.csproj" />
+    <ProjectReference Include="../../src/Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
+    <ProjectReference Include="../../src/Replay/LinkEts2Nav.Replay.csproj" />
+  </ItemGroup>
+</Project>

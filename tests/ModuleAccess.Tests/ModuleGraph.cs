@@ -61,7 +61,7 @@ internal static class ModuleGraph
 
     private static void CheckInternalAccess(Module caller, Dictionary<string, MetadataReference> binaries)
     {
-        // Give the caller every other DLL so a missing reference cannot masquerade as access control.
+        // Probe only other modules, but include the caller's DLL to resolve its types in their signatures.
         // Public module types can be named by their callers. Their constructors stay module-local.
         var others = Modules.Where(m => m != caller).ToArray();
         var attempts = others.Select(target =>
@@ -79,7 +79,7 @@ internal static class ModuleGraph
                 path: target.Name);
         });
         var compilation = CSharpCompilation.Create(AssemblyName(caller.Name), attempts,
-            [.. ModuleCallTests.Runtime, .. others.Select(m => binaries[m.Name])],
+            [.. ModuleCallTests.Runtime, .. binaries.Values],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, metadataImportOptions: MetadataImportOptions.All));
         var errors = compilation.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();

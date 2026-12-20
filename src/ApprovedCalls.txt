@@ -12,7 +12,6 @@ LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.Subs
 LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.SubscribeReconnects -> LinkEts2Nav.Input.GameInputSession.SessionEventSubscription
 LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.SessionEventSubscription.ReadNew -> bool
 LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.SessionEventSubscription.Dispose -> void
-LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.SynchronizeFrame -> bool
 # Diagnostic log (docs/patches/split-diagnostics-replay.md). Only Main owns the session.
 LinkEts2Nav -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Start(System.String,System.Guid,System.Func{System.Int64}) -> LinkEts2Nav.Diagnostics.DiagnosticLog
 LinkEts2Nav -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Stop -> void
@@ -62,3 +61,7 @@ LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayReader.Read(Syste
 # GameInput v1.2.1 restart marker approved for Main.
 # Manually approved enum access via ReplayReader.Read: LinkEts2Nav -> LinkEts2Nav.Replay | F:LinkEts2Nav.Replay.RecordKind.PluginRestart
 LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendPluginRestart -> void
+
+# GameInput v1.2.2 frame synchronization and availability approved for Main.
+LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.SynchronizeFrame -> void
+LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.GetGameAvailability -> bool

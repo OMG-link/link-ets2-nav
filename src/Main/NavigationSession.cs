@@ -110,13 +110,13 @@ internal sealed partial class NavigationSession
     internal static bool RunGameFrame(GameInputSession input, GameInputSession.SessionEventSubscription saves,
         GameInputSession.SessionEventSubscription reconnects, Action continueFrame)
     {
-        var available = input.SynchronizeFrame();
+        input.SynchronizeFrame();
         // Reconnection is visible even while waiting for the new connection's first snapshot.
         var saveLoaded = saves.ReadNew();
         var reconnected = reconnects.ReadNew();
         if (saveLoaded || reconnected)
             return true;
-        if (available)
+        if (input.GetGameAvailability())
             continueFrame();
         return false;
     }

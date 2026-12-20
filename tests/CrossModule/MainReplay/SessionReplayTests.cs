@@ -116,7 +116,8 @@ public sealed class SessionReplayTests : IDisposable
         Assert.ThrowsAny<IOException>(() => NavigationSession.Run(exit.Token, session =>
         {
             Assert.Equal(1, ++sessions);
-            session.StartRecording(directory.FullName, ("GameInput", () =>
+            var recorder = session.StartRecorder(directory.FullName);
+            session.ConfigureRecording(recorder, ("GameInput", () =>
             {
                 captures.Add(session.CurrentFrame());
                 return new byte[] { 1 };

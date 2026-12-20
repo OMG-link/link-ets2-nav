@@ -77,10 +77,6 @@ internal sealed partial class NavigationSession
         catch (Exception error) { ReportException(error); }
     }
 
-    internal SessionRecording StartRecording(string directory,
-        params (string Module, Func<ReadOnlyMemory<byte>> Capture)[] sources)
-        => ConfigureRecording(StartRecorder(directory), sources);
-
     internal ReplayRecorder StartRecorder(string directory)
     {
         var recorder = ReplayRecorder.Start(directory, Id, CurrentFrame);

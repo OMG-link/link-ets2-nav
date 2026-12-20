@@ -26,6 +26,7 @@ internal sealed class ReplaySegments
     private long groupStart;
     private long sequence;
     private long? pendingFrame;
+    private long? lastFrameEnd;
 
     internal ReplaySegments(string directory, Guid session, int budget, Func<string, Stream>? create)
     {
@@ -64,6 +65,8 @@ internal sealed class ReplaySegments
         var keyframe = record.Kind == RecordKind.Keyframe;
         if (pendingFrame is { } pending && (frame != pending || keyframe))
             throw new InvalidOperationException($"第 {pending} 帧尚未结束。");
+        if (record.Kind == RecordKind.PluginRestart && lastFrameEnd != frame)
+            throw new InvalidOperationException($"插件重启记录必须紧随同一帧的帧末记录。当前帧为 {frame}。");
 
         var limit = budget / 5;
         var size = record.Size;
@@ -89,6 +92,7 @@ internal sealed class ReplaySegments
         file.Position = file.Length;
         record.Write(file, session, sequence + 1, frame);
         sequence++;
+        lastFrameEnd = record.Kind == RecordKind.FrameEnd ? frame : null;
         if (record.Kind == RecordKind.Input)
             pendingFrame = frame;
         else

@@ -59,3 +59,6 @@ LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.Rest
 LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.Start(System.Threading.CancellationToken,System.Action{System.Exception},System.Action{System.Action},LinkEts2Nav.Replay.ReplayRecorder,LinkEts2Nav.Diagnostics.DiagnosticLog) -> LinkEts2Nav.Input.GameInputSession
 LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.StartReplay(System.Action{System.Action},LinkEts2Nav.Diagnostics.DiagnosticLog) -> LinkEts2Nav.Input.GameInputSession
 LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayReader.Read(System.String) -> System.Collections.Generic.IEnumerable<(long Frame, LinkEts2Nav.Replay.RecordKind Kind, System.Collections.Generic.IReadOnlyDictionary<string, System.ReadOnlyMemory<byte>> Entries)>
+
+# GameInput v1.2.1 restart marker approved for Main.
+LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendPluginRestart -> void

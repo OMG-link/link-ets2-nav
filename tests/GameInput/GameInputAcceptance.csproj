@@ -15,5 +15,6 @@
     <ProjectReference Include="../../src/Replay/LinkEts2Nav.Replay.csproj" />
     <ProjectReference Include="../../src/Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
     <Compile Include="../CrossModule/MainGameInput/GameLoopAcceptance.cs" Link="GameLoopAcceptance.cs" />
+    <Compile Include="../Replay.Tests/ReplayFile.cs" Link="ReplayFile.cs" />
   </ItemGroup>
 </Project>

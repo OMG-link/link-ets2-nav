@@ -34,6 +34,8 @@ public sealed class ReplayRecorder
     public void AppendData(string module, ReadOnlySpan<byte> data) =>
         Write(new ReplayRecord(module, data));
 
+    public void AppendPluginRestart() => Write(ReplayRecord.PluginRestart());
+
     private void Write(ReplayRecord record)
     {
         Admit();

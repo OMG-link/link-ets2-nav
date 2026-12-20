@@ -211,7 +211,7 @@ internal static class GameReplayAcceptance
         using var playback = new Playback();
         var sequence = new List<long>();
         ReplayPlayback.Run(recording.Path, null, playback.Input, sequence.Add, () => { }, static () => false);
-        Check.Sequence(Enumerable.Range(0, (int)inputs.Last().Frame + 1).Select(i => (long)i), sequence);
+        Check.Sequence(Enumerable.Range(0, (int)recording.Number + 1).Select(i => (long)i), sequence);
         Check.Equal(1, playback.Input.Frame!.ProfileConfiguration.Mods.Value!.Paths.Count);
     }
 

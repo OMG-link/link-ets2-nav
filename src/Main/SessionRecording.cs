@@ -24,13 +24,15 @@ internal sealed class SessionRecording(ReplayRecorder recorder,
         recorder.SaveKeyframe(states);
     }
 
-    internal void FinishFrame(long frame, long startedAt)
+    internal void FinishFrame(long frame, long startedAt, bool restart = false)
     {
         Span<byte> end = stackalloc byte[sizeof(long)];
         BinaryPrimitives.WriteInt64LittleEndian(end, startedAt);
         recorder.AppendData("Main", end);
         LastCompleteFrame = frame;
-        if (frame % KeyframeInterval == 0)
+        if (restart)
+            recorder.AppendPluginRestart();
+        else if (frame % KeyframeInterval == 0)
             SaveKeyframe(frame);
     }
 }

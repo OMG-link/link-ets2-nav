@@ -4,7 +4,7 @@ using System.Text;
 
 namespace LinkEts2Nav.Replay;
 
-public enum RecordKind : byte { Keyframe = 1, Input = 2, FrameEnd = 3 }
+public enum RecordKind : byte { Keyframe = 1, Input = 2, FrameEnd = 3, PluginRestart = 4 }
 
 // Each record is self-contained. Its length includes the header and the trailing length.
 // A payload may contain any byte, including the magic or an entire nested record.
@@ -31,12 +31,17 @@ internal readonly ref struct ReplayRecord
     }
 
     internal ReplayRecord(string module, ReadOnlySpan<byte> data)
+        : this(module, data, module == "Main" ? RecordKind.FrameEnd : RecordKind.Input) { }
+
+    private ReplayRecord(string module, ReadOnlySpan<byte> data, RecordKind kind)
     {
         this.module = module;
         this.data = data;
-        Kind = module == "Main" ? RecordKind.FrameEnd : RecordKind.Input;
+        Kind = kind;
         Size = EnvelopeSize + EntrySize(module, data.Length);
     }
+
+    internal static ReplayRecord PluginRestart() => new("Main", [], RecordKind.PluginRestart);
 
     private static long EntrySize(string module, int dataLength)
     {
@@ -102,7 +107,7 @@ internal readonly ref struct ReplayRecord
             var size = BinaryPrimitives.ReadInt32LittleEndian(header[4..]);
             if (!header.StartsWith(Magic) || size < EnvelopeSize || size > end - start) break;
             var kind = (RecordKind)header[40];
-            if (kind is not (RecordKind.Input or RecordKind.FrameEnd or RecordKind.Keyframe) ||
+            if (kind is not (RecordKind.Input or RecordKind.FrameEnd or RecordKind.Keyframe or RecordKind.PluginRestart) ||
                 (start == 0 && kind != RecordKind.Keyframe)) break;
             source.Position = start + size - footer.Length;
             source.ReadExactly(footer);

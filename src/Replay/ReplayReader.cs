@@ -29,7 +29,7 @@ public static class ReplayReader
             var kind = (RecordKind)header[40];
             var count = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(41));
             if (next <= 0 || frame < 0 || (session.HasValue && (id != session || next - 1 != sequence)) ||
-                kind is not (RecordKind.Keyframe or RecordKind.Input or RecordKind.FrameEnd) ||
+                kind is not (RecordKind.Keyframe or RecordKind.Input or RecordKind.FrameEnd or RecordKind.PluginRestart) ||
                 (kind == RecordKind.Keyframe ? count < 1 : count != 1))
                 throw new InvalidDataException("回放记录的会话、序号或条目数无效。");
             session = id;
@@ -37,7 +37,10 @@ public static class ReplayReader
 
             var body = new byte[length - header.Length];
             stream.ReadExactly(body);
-            yield return (frame, kind, ReadEntries(body, length, count));
+            var entries = ReadEntries(body, length, count);
+            if (kind == RecordKind.PluginRestart && (!entries.TryGetValue("Main", out var marker) || !marker.IsEmpty))
+                throw new InvalidDataException("插件重启记录必须包含一个空的 Main 条目。");
+            yield return (frame, kind, entries);
         }
     }
 

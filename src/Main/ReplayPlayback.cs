@@ -14,10 +14,21 @@ internal static class ReplayPlayback
         using var saveLoads = input.SubscribeSaveLoads();
         using var reconnects = input.SubscribeReconnects();
         long? current = null;
+        var afterFrameEnd = false;
         foreach (var (frame, kind, entries) in ReplayReader.Read(path))
         {
             if (stopping())
                 return;
+
+            if (kind == RecordKind.PluginRestart)
+            {
+                if (current is null)
+                    continue;
+                if (!afterFrameEnd || frame != current)
+                    throw new InvalidDataException("插件重启记录与最近结束的插件帧不一致。");
+                return;
+            }
+            afterFrameEnd = false;
 
             if (kind == RecordKind.Keyframe)
             {
@@ -56,8 +67,8 @@ internal static class ReplayPlayback
                 throw new InvalidDataException("回放帧末记录缺少帧开始时间。");
             setFrame(frame);
             current = frame;
-            if (NavigationSession.RunGameFrame(input, saveLoads, reconnects, executeFrame))
-                return;
+            NavigationSession.RunGameFrame(input, saveLoads, reconnects, executeFrame);
+            afterFrameEnd = true;
         }
 
         if (current is null && !stopping())

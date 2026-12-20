@@ -35,15 +35,13 @@ internal static class GameLogAcceptance
         using var saveReceipt = session.SubscribeSaveLoads();
         using var reconnectReceipt = session.SubscribeReconnects();
 
-        Check.Equal(false, session.SynchronizeFrame());
-        Check.Equal(false, session.IsGameAvailable);
+        Check.Equal(false, session.GetGameAvailability());
+        Synchronize(everConnected: false, connected: false, available: false);
         pipe.Connect();
-        Check.Equal(false, session.SynchronizeFrame());
-        Check.Equal(false, session.IsGameAvailable);
+        Synchronize(everConnected: true, connected: true, available: false);
         Check.Equal(0, session.Reconnects.ReadNew(reconnects).Count);
         pipe.Commit(GameSample.Full(userDirectory: log.DirectoryPath));
-        Check.Equal(true, session.SynchronizeFrame());
-        Check.Equal(true, session.IsGameAvailable);
+        Synchronize(everConnected: true, connected: true, available: true);
         Check.Equal(false, saveReceipt.ReadNew());
         Check.Equal(false, reconnectReceipt.ReadNew());
         var frame = Frame(session);
@@ -57,8 +55,7 @@ internal static class GameLogAcceptance
         pipe.ClosePipe();
         Check.Wait(disconnected);
         log.AppendLines(Save);
-        Check.Equal(false, session.SynchronizeFrame());
-        Check.Equal(false, session.IsGameAvailable);
+        Synchronize(everConnected: true, connected: false, available: false);
         Check.Equal(true, saveReceipt.ReadNew());
         Check.Equal(false, saveReceipt.ReadNew());
         Check.Equal(false, reconnectReceipt.ReadNew());
@@ -66,8 +63,7 @@ internal static class GameLogAcceptance
         Check.Equal(0, session.Reconnects.ReadNew(reconnects).Count);
 
         pipe.Connect();
-        Check.Equal(false, session.SynchronizeFrame());
-        Check.Equal(false, session.IsGameAvailable);
+        Synchronize(everConnected: true, connected: true, available: false);
         Check.Equal(false, saveReceipt.ReadNew());
         Check.Equal(true, reconnectReceipt.ReadNew());
         Check.Equal(false, reconnectReceipt.ReadNew());
@@ -75,11 +71,19 @@ internal static class GameLogAcceptance
         session.SynchronizeFrame();
         Check.Equal(0, session.Reconnects.ReadNew(reconnects).Count);
         pipe.Commit(GameSample.Full(userDirectory: log.DirectoryPath));
-        session.SynchronizeFrame();
-        Check.Equal(true, session.IsGameAvailable);
+        Synchronize(everConnected: true, connected: true, available: true);
         Check.Equal(0, session.SaveLoads.ReadNew(saves).Count);
         Check.Equal(0, session.Reconnects.ReadNew(reconnects).Count);
         GameStateReceiver.Disconnected = null;
+
+        void Synchronize(bool everConnected, bool connected, bool available)
+        {
+            session.SynchronizeFrame();
+            Check.Equal(available, session.GetGameAvailability());
+            Check.Equal(available, session.IsGameAvailable);
+            Check.Equal(available, session.Frame is not null);
+            Check.Equal(new GameConnection(everConnected, connected), session.FrameSnapshot.Connection);
+        }
     }
 
     private static void RestoreAndRebuild()

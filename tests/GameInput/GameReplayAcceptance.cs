@@ -16,6 +16,7 @@ internal static class GameReplayAcceptance
     internal static void Run(string? samples)
     {
         BoundariesAndCorrections();
+        AvailabilityAtKeyframe();
         HistoricalLines(locked: false);
         HistoricalLines(locked: true);
         RecordingFailure();
@@ -27,6 +28,63 @@ internal static class GameReplayAcceptance
             NativeRoundTrip(samples, "v3-events-and-availability");
         }
         Console.WriteLine("Game input recording and replay acceptance passed.");
+    }
+
+    private static void AvailabilityAtKeyframe()
+    {
+        using var recording = new Recording();
+        using var pipe = new GamePipeSession(recording.Recorder);
+        var input = pipe.Session;
+        using var events = new Observations(input);
+        recording.Begin(input);
+        while (recording.Number < 49)
+            recording.Frame(input, events);
+
+        pipe.Connect();
+        pipe.Commit(GameSample.Full());
+        using var disconnected = new ManualResetEventSlim();
+        GameStateReceiver.Disconnected = disconnected.Set;
+        recording.Frame(input, events, afterSync: () =>
+        {
+            pipe.ClosePipe();
+            Check.Wait(disconnected);
+            Check.Equal(true, input.GetGameAvailability());
+        });
+        GameStateReceiver.Disconnected = null;
+        recording.Frame(input, events);
+
+        var rows = recording.Export();
+        var checkpoint = Checkpoint(rows, 50);
+        Check.Equal(new GameConnection(true, true), checkpoint.Connection);
+        Check.Equal(10f, checkpoint.State!.Telemetry.Speed.Value);
+        Check.Equal(false, recording.Observations[49].Available);
+        Check.Equal(true, recording.Observations[50].Available);
+        Check.Equal(false, recording.Observations[51].Available);
+        Check.Equal("", WithWarnings(() => ReplayEveryStart(recording, rows)));
+
+        var missingFull = ReplaceInput(rows, 50, frame => frame with
+        {
+            Pipe = frame.Pipe.Where(item => item.Kind != GamePipeInputKind.Message).ToArray()
+        });
+        using var playback = new Playback();
+        var replay = playback.Input;
+        replay.RestoreReplayKeyframe(0, rows.Single(row => row.Kind == RecordKind.Keyframe && row.Frame == 0).Entries[Module]);
+        foreach (var row in missingFull.Where(row => row.Kind == RecordKind.FrameEnd && row.Frame < 50))
+            replay.SynchronizeFrame();
+        replay.AcceptReplayInput(missingFull.Single(row => row.Frame == 50 && row.Kind == RecordKind.Input).Entries[Module]);
+        replay.SynchronizeFrame();
+        Check.Equal(new GameConnection(true, true), replay.FrameSnapshot.Connection);
+        Check.Equal(false, replay.GetGameAvailability());
+        Check.Equal<GameInputFrame?>(null, replay.Frame);
+        var keyframe = rows.Single(row => row.Frame == 50 && row.Kind == RecordKind.Keyframe).Entries[Module];
+        var warning = WithWarnings(() => replay.RestoreReplayKeyframe(50, keyframe));
+        Check.Equal(true, warning.Contains("游戏状态", StringComparison.Ordinal));
+        Check.Equal(true, replay.GetGameAvailability());
+        Check.Equal(10f, Check.Present(replay.Frame).Telemetry.Speed.Value);
+        replay.AcceptReplayInput(rows.Single(row => row.Frame == 51 && row.Kind == RecordKind.Input).Entries[Module]);
+        replay.SynchronizeFrame();
+        Check.Equal(false, replay.GetGameAvailability());
+        Check.Equal<GameInputFrame?>(null, replay.Frame);
     }
 
     private static void BoundariesAndCorrections()
@@ -378,6 +436,9 @@ internal static class GameReplayAcceptance
                     var prior = input.Frame;
                     var equal = input.CaptureKeyframe().Span.SequenceEqual(checkpoint.Span);
                     input.RestoreReplayKeyframe(row.Frame, checkpoint);
+                    var expectedFrame = GameInputKeyframe.Decode(checkpoint);
+                    Check.Equal(expectedFrame.Connection, input.FrameSnapshot.Connection);
+                    Check.Equal(expectedFrame.State is not null, input.GetGameAvailability());
                     Check.Sequence(checkpoint.ToArray(), input.CaptureKeyframe().ToArray());
                     if (row.Frame != start && equal)
                         Check.Same(prior, input.Frame);
@@ -388,8 +449,8 @@ internal static class GameReplayAcceptance
                     Check.Sequence(previous.ToArray(), input.CaptureKeyframe().ToArray());
                     break;
                 case RecordKind.FrameEnd:
-                    var available = input.SynchronizeFrame();
-                    var actual = events.Capture(available);
+                    input.SynchronizeFrame();
+                    var actual = events.Capture();
                     var expected = recording.Observations[row.Frame];
                     Compare(expected, actual, row.Frame == differentFrame,
                         row.Frame >= differentProgressFrom && row.Frame <= 50);
@@ -493,7 +554,7 @@ internal static class GameReplayAcceptance
         private readonly GameInputSession.EventStream<GameSaveLoaded>.Subscription saves = input.SaveLoads.Subscribe();
         private readonly GameInputSession.EventStream<GameReconnected>.Subscription reconnects = input.Reconnects.Subscribe();
 
-        internal Observation Capture(bool available) => new(available, input.CaptureKeyframe(),
+        internal Observation Capture() => new(input.GetGameAvailability(), input.CaptureKeyframe(),
             [.. input.Fines.ReadNew(fines), .. input.Tolls.ReadNew(tolls), .. input.Ferries.ReadNew(ferries),
                 .. input.Trains.ReadNew(trains), .. input.JobCancellations.ReadNew(cancelled),
                 .. input.JobDeliveries.ReadNew(delivered)],
@@ -537,8 +598,8 @@ internal static class GameReplayAcceptance
         internal void Frame(GameInputSession input, Observations receipts, Action? afterSync = null)
         {
             Number++;
-            var available = input.SynchronizeFrame();
-            Observations.Add(Number, receipts.Capture(available));
+            input.SynchronizeFrame();
+            Observations.Add(Number, receipts.Capture());
             afterSync?.Invoke();
             recording.FinishFrame(Number, 1000 + Number);
         }

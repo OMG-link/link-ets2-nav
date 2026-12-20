@@ -165,9 +165,11 @@ internal static class GameLoopAcceptance
             });
 
             Check.Sequence(new long[] { 0, 50 }, captures);
-            var last = ReplayFile.Read(directory.GetFiles("*.lnr").Single().FullName).TakeLast(2);
+            var path = directory.GetFiles("*.lnr").Single().FullName;
+            var last = ReplayFile.Read(path).TakeLast(2);
             Check.Sequence(new byte[] { 3, 1 }, last.Select(row => row.Kind));
             Check.Sequence(new long[] { 50, 50 }, last.Select(row => row.Frame));
+            VerifyPlayback(path, 50, continued: available ? 50 : 0, finalAvailable: available);
         }
         finally
         {
@@ -205,7 +207,7 @@ internal static class GameLoopAcceptance
             Check.Sequence(Enumerable.Range(1, (int)target).Select(i => (long)i), synchronized);
             Check.Sequence(Enumerable.Range(1, (int)continued).Select(i => (long)i), ran);
             Check.Equal(target, frame);
-            Check.Equal(finalAvailable, input.IsGameAvailable);
+            Check.Equal(finalAvailable, input.GetGameAvailability());
         }
         finally
         {

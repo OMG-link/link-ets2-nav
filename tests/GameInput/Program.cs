@@ -120,6 +120,7 @@ static void SynchronizationBoundary(bool afterCopy, bool eventFirst)
     pipe.Connect();
     pipe.Commit(GameSample.Full());
     pipe.Commit(GameSample.Event(0x20));
+    var previous = session.FrameSnapshot;
     using var locked = new ManualResetEventSlim();
     using var release = new ManualResetEventSlim();
     using var validated = new ManualResetEventSlim();
@@ -145,6 +146,7 @@ static void SynchronizationBoundary(bool afterCopy, bool eventFirst)
     try
     {
         Check.Wait(locked);
+        Check.Wait(Task.Run(() => VerifyPublishedFrame(session, previous, available: false)));
         pipe.Send(eventFirst ? ferry : update);
         pipe.Send(eventFirst ? update : ferry);
         Check.Wait(validated);
@@ -162,6 +164,10 @@ static void SynchronizationBoundary(bool afterCopy, bool eventFirst)
 
     pipe.ExpectCommit(eventFirst ? (byte)0x22 : (byte)0x11);
     pipe.ExpectCommit(eventFirst ? (byte)0x11 : (byte)0x22);
+    Check.Distinct(previous, session.FrameSnapshot);
+    Check.Equal(true, session.GetGameAvailability());
+    Check.Equal(false, previous.IsGameAvailable);
+    Check.Equal<GameInputFrame?>(null, previous.Frame);
     Check.Equal(10f, Check.Present(session.Frame).Telemetry.Speed.Value);
     Check.Equal(10f, session.Fines.ReadNew(fineReceipt).Single().Telemetry.Speed.Value);
     Check.Equal(0, session.Ferries.ReadNew(ferryReceipt).Count);
@@ -228,8 +234,11 @@ static void DisconnectAndRebuild()
         pipe.Connect();
         previous.SynchronizeFrame();
         Check.Equal<GameInputFrame?>(null, previous.Frame);
+        var waiting = previous.FrameSnapshot;
         pipe.Commit(GameSample.Full());
+        Check.Wait(Task.Run(() => VerifyPublishedFrame(previous, waiting, available: false)));
         previous.SynchronizeFrame();
+        var published = previous.FrameSnapshot;
         var oldFrame = Check.Present(previous.Frame);
         pipe.Commit(GameSample.Event(0x20));
 
@@ -237,15 +246,21 @@ static void DisconnectAndRebuild()
         GameStateReceiver.Disconnected = disconnected.Set;
         pipe.ClosePipe();
         Check.Wait(disconnected);
-        Check.Same(oldFrame, previous.Frame);
+        Check.Wait(Task.Run(() => VerifyPublishedFrame(previous, published, available: true)));
         previous.SynchronizeFrame();
         Check.Equal<GameInputFrame?>(null, previous.Frame);
+        Check.Equal(false, previous.GetGameAvailability());
+        Check.Equal(new GameConnection(true, false), previous.FrameSnapshot.Connection);
+        Check.Equal(new GameConnection(true, true), published.Connection);
+        Check.Equal(true, published.IsGameAvailable);
+        Check.Same(oldFrame, published.Frame);
         var fine = previous.Fines.ReadNew(oldReceipt).Single();
         Check.Equal(10f, fine.Telemetry.Speed.Value);
 
         pipe.Connect();
         previous.SynchronizeFrame();
         Check.Equal<GameInputFrame?>(null, previous.Frame);
+        Check.Equal(false, previous.GetGameAvailability());
         pipe.Commit(GameSample.NewConnection());
         pipe.Commit(GameSample.Event(0x20, speed: 60, time: 201));
         previous.SynchronizeFrame();
@@ -263,10 +278,21 @@ static void DisconnectAndRebuild()
     using (var pipe = new GamePipeSession())
     {
         Check.Equal<GameInputFrame?>(null, previous.Frame);
+        Check.Equal(false, previous.GetGameAvailability());
         Check.Reject<ObjectDisposedException>(() => previous.Fines.ReadNew(oldReceipt));
         Check.Reject<ArgumentException>(() => pipe.Session.Fines.ReadNew(oldReceipt));
         using var receipt = pipe.Session.Fines.Subscribe();
         Check.Equal(0, pipe.Session.Fines.ReadNew(receipt).Count);
+    }
+}
+
+static void VerifyPublishedFrame(GameInputSession session, GameInputSession.PublishedFrame expected, bool available)
+{
+    for (var query = 0; query < 16; query++)
+    {
+        Check.Same(expected, session.FrameSnapshot);
+        Check.Same(expected.Frame, session.Frame);
+        Check.Equal(available, session.GetGameAvailability());
     }
 }
 

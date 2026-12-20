@@ -212,8 +212,10 @@ public sealed class ModuleCallTests
     [InlineData("LinkEts2Nav")]
     [InlineData("LinkEts2Nav.NavigationRoute")]
     [InlineData("LinkEts2Nav.SpeechTrigger")]
+    [InlineData("LinkEts2Nav.Ui")]
     public async Task OnlyMainCanRunGameInputAndSubscribeToSessionEvents(string caller)
     {
+        Assert.Equal(typeof(void), typeof(GameInputSession).GetMethod(nameof(GameInputSession.SynchronizeFrame))!.ReturnType);
         var source = CSharpSyntaxTree.ParseText("""
             using LinkEts2Nav.Input;
             class Caller
@@ -224,6 +226,7 @@ public sealed class ModuleCallTests
                     var saves = input.SubscribeSaveLoads();
                     var reconnects = input.SubscribeReconnects();
                     input.SynchronizeFrame();
+                    _ = input.GetGameAvailability();
                     saves.ReadNew();
                     reconnects.Dispose();
                 }
@@ -234,7 +237,7 @@ public sealed class ModuleCallTests
         var diagnostics = MetadataReference.CreateFromFile(typeof(DiagnosticLog).Assembly.Location);
         var errors = await Analyze(CSharpCompilation.Create(caller, [source],
             [.. Runtime, module, replay, diagnostics], Library));
-        Assert.Equal(caller == "LinkEts2Nav" ? 0 : 6, errors.Length);
+        Assert.Equal(caller == "LinkEts2Nav" ? 0 : 7, errors.Length);
         Assert.All(errors, error => Assert.Equal("NAV001", error.Id));
     }
 

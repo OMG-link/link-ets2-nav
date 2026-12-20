@@ -20,11 +20,10 @@ public sealed partial class GameInputSession
     private List<GamePipeInput>? pendingPipe;
     private GameReplayFrame? pendingReplay;
     private bool hasReplayKeyframe;
-    private GameInputFrame? frame;
+    private PublishedFrame publishedFrame = new(default, null);
     private GameLogTail? log;
     private GameLogParser frameLog = new();
     private GameConnection connection;
-    private GameConnection frameConnection;
     private bool stopped;
 
     public static GameInputSession Start(CancellationToken stopping, Action<Exception> reportException,
@@ -82,12 +81,10 @@ public sealed partial class GameInputSession
         onStop(Stop);
     }
 
-    internal GameInputFrame? Frame
-    {
-        get { lock (gate) return frame; }
-    }
-
-    internal bool IsGameAvailable => Frame is not null;
+    internal PublishedFrame FrameSnapshot => Volatile.Read(ref publishedFrame);
+    internal GameInputFrame? Frame => FrameSnapshot.Frame;
+    internal bool IsGameAvailable => FrameSnapshot.IsGameAvailable;
+    public bool GetGameAvailability() => IsGameAvailable;
 
     internal EventStream<GameFine> Fines { get; }
     internal EventStream<GameToll> Tolls { get; }
@@ -109,14 +106,16 @@ public sealed partial class GameInputSession
     }
 
     // A reconnect can be published before the new connection has sent its first snapshot.
-    public bool SynchronizeFrame()
+    public void SynchronizeFrame()
     {
         if (replayDecoder is not null)
-            return SynchronizeReplayFrame(replayDecoder);
+        {
+            SynchronizeReplayFrame(replayDecoder);
+            return;
+        }
 
         List<GameLogInput>? logInputs = recorder is null ? null : [];
         List<GamePipeInput>? pipeInputs = null;
-        bool available;
         while (true)
         {
             var currentLog = Volatile.Read(ref log);
@@ -130,7 +129,7 @@ public sealed partial class GameInputSession
 
                 foreach (var saveLoad in saveLoads)
                     SaveLoads.Append(saveLoad);
-                available = PublishFrame(receiver!.State, currentLog?.Parser ?? frameLog);
+                PublishFrame(receiver!.State, currentLog?.Parser ?? frameLog);
                 if (pendingPipe is { Count: > 0 })
                 {
                     pipeInputs = pendingPipe;
@@ -142,23 +141,20 @@ public sealed partial class GameInputSession
 
         if (pipeInputs is not null || logInputs is { Count: > 0 })
             recorder!.AppendData(ModuleName, GameReplayData.EncodeFrame(pipeInputs ?? [], logInputs ?? []));
-        return available;
     }
 
     public ReadOnlyMemory<byte> CaptureKeyframe()
     {
-        GameConnection snapshotConnection;
-        GameInputFrame? snapshot;
+        PublishedFrame snapshot;
         GameLogParser parser;
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(stopped, this);
             // The log parser advances only in SynchronizeFrame, never in a live receive callback.
-            snapshotConnection = frameConnection;
-            snapshot = frame;
+            snapshot = FrameSnapshot;
             parser = frameLog;
         }
-        return GameInputKeyframe.Encode(snapshotConnection, snapshot, parser);
+        return GameInputKeyframe.Encode(snapshot.Connection, snapshot.Frame, parser);
     }
 
     public void AcceptReplayInput(ReadOnlyMemory<byte> data)
@@ -184,8 +180,9 @@ public sealed partial class GameInputSession
             if (hasReplayKeyframe)
             {
                 var differences = new List<string>();
-                if (frameConnection != checkpoint.Connection) differences.Add("连接状态");
-                if (!GameInputKeyframe.EqualState(frame, checkpoint.State)) differences.Add("游戏状态");
+                var snapshot = FrameSnapshot;
+                if (snapshot.Connection != checkpoint.Connection) differences.Add("连接状态");
+                if (!GameInputKeyframe.EqualState(snapshot.Frame, checkpoint.State)) differences.Add("游戏状态");
                 if (!frameLog.EncodeConfiguration().AsSpan().SequenceEqual(checkpoint.Parser.EncodeConfiguration()))
                     differences.Add("日志资料");
                 if (!frameLog.EncodeProgress().AsSpan().SequenceEqual(checkpoint.Parser.EncodeProgress()))
@@ -199,14 +196,14 @@ public sealed partial class GameInputSession
             }
 
             hasReplayKeyframe = true;
-            connection = frameConnection = checkpoint.Connection;
+            connection = checkpoint.Connection;
             decoder.Restore(checkpoint.State);
             frameLog = checkpoint.Parser;
-            frame = checkpoint.State is { } state ? new GameInputFrame(state, frameLog.Snapshot()) : null;
+            Volatile.Write(ref publishedFrame, CopyFrame(checkpoint.State, frameLog));
         }
     }
 
-    private bool SynchronizeReplayFrame(GameStateDecoder decoder)
+    private void SynchronizeReplayFrame(GameStateDecoder decoder)
     {
         lock (gate)
         {
@@ -230,7 +227,7 @@ public sealed partial class GameInputSession
                 }
             }
 
-            return PublishFrame(decoder.State, parser);
+            PublishFrame(decoder.State, parser);
         }
     }
 
@@ -260,11 +257,12 @@ public sealed partial class GameInputSession
         }
     }
 
-    private bool PublishFrame(GameState? state, GameLogParser parser)
+    private PublishedFrame CopyFrame(GameState? state, GameLogParser parser) =>
+        new(connection, state is null ? null : new GameInputFrame(state, parser.Snapshot()));
+
+    private void PublishFrame(GameState? state, GameLogParser parser)
     {
-        frameConnection = connection;
-        frameLog = parser;
-        frame = state is null ? null : new(state, parser.Snapshot());
+        var snapshot = CopyFrame(state, parser);
         Fines.Publish();
         Tolls.Publish();
         BeforePublishingFerries();
@@ -274,7 +272,9 @@ public sealed partial class GameInputSession
         JobDeliveries.Publish();
         SaveLoads.Publish();
         Reconnects.Publish();
-        return frame is not null;
+        frameLog = parser;
+        // Readers keep seeing the previous snapshot until the frame and its events are ready.
+        Volatile.Write(ref publishedFrame, snapshot);
     }
 
     private void OnConnected()
@@ -318,7 +318,7 @@ public sealed partial class GameInputSession
             lock (gate)
             {
                 stopped = true;
-                frame = null;
+                Volatile.Write(ref publishedFrame, new(default, null));
                 frameLog = new();
                 pendingPipe = null;
                 pendingReplay = null;
@@ -338,6 +338,13 @@ public sealed partial class GameInputSession
 
     partial void BeforePublishingFerries();
     partial void BeforeWaitingForReceiver();
+
+    internal sealed class PublishedFrame(GameConnection connection, GameInputFrame? frame)
+    {
+        internal GameConnection Connection { get; } = connection;
+        internal GameInputFrame? Frame { get; } = frame;
+        internal bool IsGameAvailable { get; } = frame is not null;
+    }
 
     public sealed class SessionEventSubscription : IDisposable
     {

@@ -8,7 +8,7 @@ namespace LinkEts2Nav.Input;
 [SupportedOSPlatform("windows")]
 public sealed partial class GameInputSession
 {
-    public const string ModuleName = "GameInput";
+    internal const string ModuleName = "GameInput";
     private const int EventCapacity = 1024;
 
     private readonly object gate = new();

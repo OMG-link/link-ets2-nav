@@ -4,6 +4,7 @@ using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Input;
 using System.Text.Json;
 using LinkEts2Nav.Playback;
+using LinkEts2Nav.Replay;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -219,7 +220,7 @@ public sealed class ModuleCallTests
             {
                 void Run()
                 {
-                    var input = GameInputSession.Start(default, null, null);
+                    var input = GameInputSession.Start(default, null, null, null, null);
                     var saves = input.SubscribeSaveLoads();
                     var reconnects = input.SubscribeReconnects();
                     input.SynchronizeFrame();
@@ -229,7 +230,10 @@ public sealed class ModuleCallTests
             }
             """, cancellationToken: TestContext.Current.CancellationToken);
         var module = MetadataReference.CreateFromFile(typeof(GameInputSession).Assembly.Location);
-        var errors = await Analyze(CSharpCompilation.Create(caller, [source], [.. Runtime, module], Library));
+        var replay = MetadataReference.CreateFromFile(typeof(ReplayRecorder).Assembly.Location);
+        var diagnostics = MetadataReference.CreateFromFile(typeof(DiagnosticLog).Assembly.Location);
+        var errors = await Analyze(CSharpCompilation.Create(caller, [source],
+            [.. Runtime, module, replay, diagnostics], Library));
         Assert.Equal(caller == "LinkEts2Nav" ? 0 : 6, errors.Length);
         Assert.All(errors, error => Assert.Equal("NAV001", error.Id));
     }

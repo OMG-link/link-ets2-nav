@@ -28,9 +28,6 @@ public sealed partial class GameInputSession
     private bool stopped;
 
     public static GameInputSession Start(CancellationToken stopping, Action<Exception> reportException,
-        Action<Action> onStop) => new(stopping, reportException, onStop);
-
-    public static GameInputSession Start(CancellationToken stopping, Action<Exception> reportException,
         Action<Action> onStop, ReplayRecorder recorder, DiagnosticLog diagnostics) =>
         new(stopping, reportException, onStop, recorder: recorder, diagnostics: diagnostics);
 

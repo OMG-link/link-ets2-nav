@@ -116,6 +116,7 @@ document.querySelector("#replay-form").addEventListener("submit", async (event) 
       showResult(`已保存到 ${message}`, false);
       comment.value = "";
       updateCommentCount();
+      result.scrollIntoView({ block: "nearest", inline: "nearest" });
     } else {
       showResult(message, true);
     }

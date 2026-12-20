@@ -8,8 +8,6 @@ namespace LinkEts2Nav;
 [SupportedOSPlatform("windows")]
 internal static class ReplayPlayback
 {
-    internal const string GameInputModule = "GameInput";
-
     internal static void Run(string path, long? startFrame, GameInputSession input, Action<long> setFrame,
         Action executeFrame, Func<bool> stopping)
     {
@@ -25,7 +23,7 @@ internal static class ReplayPlayback
             {
                 if (current is null && startFrame is not null && startFrame != frame)
                     continue;
-                if (!entries.TryGetValue(GameInputModule, out var state) || state.IsEmpty ||
+                if (!entries.TryGetValue(GameInputSession.ModuleName, out var state) || state.IsEmpty ||
                     !entries.TryGetValue("Main", out var main) || main.Length != sizeof(long) ||
                     BinaryPrimitives.ReadInt64LittleEndian(main.Span) != frame)
                 {
@@ -49,7 +47,7 @@ internal static class ReplayPlayback
 
             if (kind == RecordKind.Input)
             {
-                if (entries.TryGetValue(GameInputModule, out var data))
+                if (entries.TryGetValue(GameInputSession.ModuleName, out var data))
                     input.AcceptReplayInput(data);
                 continue;
             }

@@ -103,7 +103,7 @@ internal static class Program
                     throw new PlatformNotSupportedException("游戏输入仅支持 Windows。");
 
                 var input = GameInputSession.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics);
-                recording = session.ConfigureRecording(recorder, (ReplayPlayback.GameInputModule, input.CaptureKeyframe));
+                recording = session.ConfigureRecording(recorder, (GameInputSession.ModuleName, input.CaptureKeyframe));
                 session.StartGameLoop(input);
                 Console.WriteLine("游戏输入已启动，导航功能尚未接入。按 Ctrl+C 退出。");
             });

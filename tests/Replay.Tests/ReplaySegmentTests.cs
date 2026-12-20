@@ -35,6 +35,42 @@ internal static class Program
 
 public sealed class ReplaySegmentTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RestartMarkerUsesTheGroupBudgetAndExtendsTheRecoverablePrefix(bool roomForMarker)
+    {
+        using var temp = new TestDirectory();
+        var state = new (string Module, ReadOnlyMemory<byte> Data)[] { ("Main", new byte[8]) };
+        var completeFrameSize = (int)(new ReplayRecord(state).Size + new ReplayRecord("Main", new byte[8]).Size);
+        var markerSize = (int)ReplayRecord.PluginRestart().Size;
+        var groupLimit = completeFrameSize + markerSize - (roomForMarker ? 0 : 1);
+        long frame = 0;
+        var recorder = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => frame, groupLimit * 5, null);
+        try
+        {
+            recorder.SaveKeyframe(state);
+            frame = 1;
+            Assert.Throws<InvalidOperationException>(recorder.AppendPluginRestart);
+            recorder.AppendData("Main", new byte[8]);
+            if (roomForMarker)
+                recorder.AppendPluginRestart();
+            else
+                Assert.Throws<InvalidOperationException>(recorder.AppendPluginRestart);
+            recorder.SaveReplay(temp.At("saved"), null);
+        }
+        finally { recorder.Stop(); }
+
+        var bytes = File.ReadAllBytes(temp.At("saved/replay.log"));
+        Assert.Equal(completeFrameSize + (roomForMarker ? markerSize : 0), bytes.Length);
+        Assert.Equal((long)bytes.Length, ReplayRecord.RecoverLength(new MemoryStream(bytes)));
+        var expected = roomForMarker ? new byte[] { 1, 3, 4 } : [1, 3];
+        Assert.Equal(expected, ReplayFile.Read(bytes).Select(record => record.Kind));
+        if (roomForMarker)
+            for (var size = completeFrameSize; size < bytes.Length; size++)
+                Assert.Equal((long)completeFrameSize, ReplayRecord.RecoverLength(new MemoryStream(bytes, 0, size)));
+    }
+
     [Fact]
     public async Task ProcessTerminationLeavesARecoverablePrefixWithoutTheOpenFrame()
     {

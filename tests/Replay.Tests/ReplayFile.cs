@@ -16,7 +16,8 @@ internal sealed record ReplayFile(Guid Session, long Sequence, long Frame, byte 
         while (file.Position < file.Length)
         {
             var start = file.Position;
-            Assert.Equal("LNR1"u8.ToArray(), reader.ReadBytes(4));
+            if (!reader.ReadBytes(4).AsSpan().SequenceEqual("LNR1"u8))
+                throw new InvalidDataException("Invalid replay record signature.");
             var length = reader.ReadInt32();
             var session = new Guid(reader.ReadBytes(16));
             var sequence = reader.ReadInt64();
@@ -29,8 +30,8 @@ internal sealed record ReplayFile(Guid Session, long Sequence, long Frame, byte 
                 var dataLength = reader.ReadInt32();
                 entries[i] = (Encoding.UTF8.GetString(reader.ReadBytes(nameLength)), reader.ReadBytes(dataLength));
             }
-            Assert.Equal(length, reader.ReadInt32());
-            Assert.Equal(start + length, file.Position);
+            if (length != reader.ReadInt32() || start + length != file.Position)
+                throw new InvalidDataException("Invalid replay record size.");
             result.Add(new ReplayFile(session, sequence, frame, kind, entries));
         }
         return result.ToArray();

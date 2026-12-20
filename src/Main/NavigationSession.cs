@@ -5,7 +5,7 @@ using LinkEts2Nav.Replay;
 
 namespace LinkEts2Nav;
 
-internal sealed class NavigationSession
+internal sealed partial class NavigationSession
 {
     private readonly ManualResetEventSlim wake;
     private readonly Stack<Action> cleanup = new();
@@ -54,7 +54,11 @@ internal sealed class NavigationSession
         }
     }
 
-    internal void RequestRestart() => wake.Set();
+    internal void RequestRestart()
+    {
+        BeforeRestart();
+        wake.Set();
+    }
 
     // Workers handle expected cancellation before reporting. Keep the first reported exception intact.
     internal void ReportException(Exception error)
@@ -75,9 +79,18 @@ internal sealed class NavigationSession
 
     internal SessionRecording StartRecording(string directory,
         params (string Module, Func<ReadOnlyMemory<byte>> Capture)[] sources)
+        => ConfigureRecording(StartRecorder(directory), sources);
+
+    internal ReplayRecorder StartRecorder(string directory)
     {
         var recorder = ReplayRecorder.Start(directory, Id, CurrentFrame);
         OnStop(recorder.Stop);
+        return recorder;
+    }
+
+    internal SessionRecording ConfigureRecording(ReplayRecorder recorder,
+        params (string Module, Func<ReadOnlyMemory<byte>> Capture)[] sources)
+    {
         recording = new SessionRecording(recorder, sources);
         return recording;
     }
@@ -92,21 +105,37 @@ internal sealed class NavigationSession
 
         StartMainLoop(() =>
         {
-            var available = input.SynchronizeFrame();
-            // Reconnection is visible even while waiting for the new connection's first snapshot.
-            var saveLoaded = saves.ReadNew();
-            var reconnected = reconnects.ReadNew();
-            if (saveLoaded || reconnected)
-            {
-                RequestRestart();
-                return;
-            }
-
-            if (!available) return;
+            BeforeGameFrame(CurrentFrame());
+            return RunGameFrame(input, saves, reconnects, static () => { });
         });
     }
 
-    internal void StartMainLoop(Action frame)
+    [SupportedOSPlatform("windows")]
+    internal static bool RunGameFrame(GameInputSession input, GameInputSession.SessionEventSubscription saves,
+        GameInputSession.SessionEventSubscription reconnects, Action continueFrame)
+    {
+        var available = input.SynchronizeFrame();
+        // Reconnection is visible even while waiting for the new connection's first snapshot.
+        var saveLoaded = saves.ReadNew();
+        var reconnected = reconnects.ReadNew();
+        if (saveLoaded || reconnected)
+            return true;
+        if (available)
+            continueFrame();
+        return false;
+    }
+
+    internal void SetReplayFrame(long frame) => Interlocked.Exchange(ref frameNumber, frame);
+
+    internal bool IsStopping() => wake.IsSet;
+
+    internal void StartMainLoop(Action frame) => StartMainLoop(() =>
+    {
+        frame();
+        return false;
+    });
+
+    internal void StartMainLoop(Func<bool> frame)
     {
         if (wake.IsSet) return;
         var thread = new Thread(() => RunFrames(frame)) { Name = "Navigation" };
@@ -114,9 +143,10 @@ internal sealed class NavigationSession
         OnStop(thread.Join);
     }
 
-    private void RunFrames(Action frame)
+    private void RunFrames(Func<bool> frame)
     {
-        const int intervalMs = 200;
+        var intervalMs = 200;
+        ConfigureFrameInterval(ref intervalMs);
         try
         {
             if (wake.IsSet) return;
@@ -126,8 +156,13 @@ internal sealed class NavigationSession
                 var next = Environment.TickCount64 + intervalMs;
                 var startedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 var number = Interlocked.Increment(ref frameNumber);
-                frame();
-                recording?.FinishFrame(number, startedAt);
+                var restart = frame();
+                recording?.FinishFrame(number, startedAt, restart);
+                if (restart)
+                {
+                    RequestRestart();
+                    return;
+                }
                 var remaining = next - Environment.TickCount64;
                 if (remaining > 0) wake.Wait((int)remaining);
             }
@@ -142,4 +177,8 @@ internal sealed class NavigationSession
             ReportException(error);
         }
     }
+
+    partial void ConfigureFrameInterval(ref int intervalMs);
+    partial void BeforeGameFrame(long frame);
+    partial void BeforeRestart();
 }

@@ -154,6 +154,8 @@ internal sealed class GameStateDecoder
 
     internal void Reset() => State = null;
 
+    internal void Restore(GameState? state) => State = state;
+
     internal DecodedGameMessage DecodeAndValidate(GamePipeMessage message)
     {
         var reader = new Reader(message.Payload.Span);

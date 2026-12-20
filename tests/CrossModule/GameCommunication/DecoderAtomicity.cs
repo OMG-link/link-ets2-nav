@@ -124,7 +124,8 @@ internal static class DecoderAtomicity
     private static GameEvent? Apply(GameStateDecoder decoder, byte type, string hex) =>
         decoder.Commit(decoder.DecodeAndValidate(Message(type, hex)));
 
-    private static GamePipeMessage Message(byte type, string hex) => new(type, Convert.FromHexString(hex));
+    private static GamePipeMessage Message(byte type, string hex) =>
+        GamePipeMessage.Parse(new byte[] { 3, type }.Concat(Convert.FromHexString(hex)).ToArray());
 
     private static void Require(bool condition, string message)
     {

@@ -50,3 +50,16 @@ LinkEts2Nav.SpeechPlayback -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRe
 LinkEts2Nav.SpeechTrigger -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
 LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
 LinkEts2Nav.Ui -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
+
+# GameInput v1.2.0 recording and replay calls approved for Main.
+# Manually approved constant access (NAV001 checks calls): LinkEts2Nav -> LinkEts2Nav.GameInput | F:LinkEts2Nav.Input.GameInputSession.ModuleName -> string
+LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.AcceptReplayInput(System.ReadOnlyMemory{System.Byte}) -> void
+LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.CaptureKeyframe -> System.ReadOnlyMemory<byte>
+LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.RestoreReplayKeyframe(System.Int64,System.ReadOnlyMemory{System.Byte}) -> void
+LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.Start(System.Threading.CancellationToken,System.Action{System.Exception},System.Action{System.Action},LinkEts2Nav.Replay.ReplayRecorder,LinkEts2Nav.Diagnostics.DiagnosticLog) -> LinkEts2Nav.Input.GameInputSession
+LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.StartReplay(System.Action{System.Action},LinkEts2Nav.Diagnostics.DiagnosticLog) -> LinkEts2Nav.Input.GameInputSession
+LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayReader.Read(System.String) -> System.Collections.Generic.IEnumerable<(long Frame, LinkEts2Nav.Replay.RecordKind Kind, System.Collections.Generic.IReadOnlyDictionary<string, System.ReadOnlyMemory<byte>> Entries)>
+
+# GameInput v1.2.1 restart marker approved for Main.
+# Manually approved enum access via ReplayReader.Read: LinkEts2Nav -> LinkEts2Nav.Replay | F:LinkEts2Nav.Replay.RecordKind.PluginRestart
+LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendPluginRestart -> void

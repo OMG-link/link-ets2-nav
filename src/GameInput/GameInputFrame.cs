@@ -39,6 +39,7 @@ internal sealed partial class GameInputFrame
         }
     }
 
+    internal IReadOnlyDictionary<byte, GameConfiguration?>? Vehicles => vehicles;
     internal GameTelemetry Telemetry { get; }
     internal GameInformation? Game { get; }
     internal GameLogConfiguration ProfileConfiguration { get; }

@@ -1,3 +1,5 @@
+using LinkEts2Nav.Diagnostics;
+using LinkEts2Nav.Replay;
 using LinkEts2Nav.Shared;
 using System.Runtime.Versioning;
 
@@ -6,22 +8,45 @@ namespace LinkEts2Nav.Input;
 [SupportedOSPlatform("windows")]
 public sealed partial class GameInputSession
 {
+    public const string ModuleName = "GameInput";
     private const int EventCapacity = 1024;
 
     private readonly object gate = new();
-    private readonly GameStateReceiver receiver;
-    private readonly Task receiving;
+    private readonly GameStateReceiver? receiver;
+    private readonly Task receiving = Task.CompletedTask;
+    private readonly ReplayRecorder? recorder;
+    private readonly ModuleLogger? logger;
+    private readonly GameStateDecoder? replayDecoder;
+    private List<GamePipeInput>? pendingPipe;
+    private GameReplayFrame? pendingReplay;
+    private bool hasReplayKeyframe;
     private GameInputFrame? frame;
     private GameLogTail? log;
-    private bool connectedOnce;
+    private GameLogParser frameLog = new();
+    private GameConnection connection;
+    private GameConnection frameConnection;
     private bool stopped;
 
     public static GameInputSession Start(CancellationToken stopping, Action<Exception> reportException,
         Action<Action> onStop) => new(stopping, reportException, onStop);
 
-    internal GameInputSession(CancellationToken stopping, Action<Exception> reportException,
-        Action<Action> onStop, string pipeName = "LinkEts2Nav.Game")
+    public static GameInputSession Start(CancellationToken stopping, Action<Exception> reportException,
+        Action<Action> onStop, ReplayRecorder recorder, DiagnosticLog diagnostics) =>
+        new(stopping, reportException, onStop, recorder: recorder, diagnostics: diagnostics);
+
+    public static GameInputSession StartReplay(Action<Action> onStop, DiagnosticLog? diagnostics = null)
     {
+        var session = new GameInputSession(diagnostics, replay: true);
+        onStop(session.Stop);
+        return session;
+    }
+
+    private GameInputSession(DiagnosticLog? diagnostics, bool replay)
+    {
+        logger = diagnostics?.Register(ModuleName);
+        if (replay)
+            replayDecoder = new();
+
         Fines = new(gate);
         Tolls = new(gate);
         Ferries = new(gate);
@@ -30,16 +55,26 @@ public sealed partial class GameInputSession
         JobDeliveries = new(gate);
         SaveLoads = new(gate);
         Reconnects = new(gate);
+    }
+
+    internal GameInputSession(CancellationToken stopping, Action<Exception> reportException,
+        Action<Action> onStop, string pipeName = "LinkEts2Nav.Game",
+        ReplayRecorder? recorder = null, DiagnosticLog? diagnostics = null) : this(diagnostics, replay: false)
+    {
+        this.recorder = recorder;
+        if (recorder is not null)
+            pendingPipe = [];
 
         receiver = new(new GamePipeReceiver(pipeName), gate);
         GameLogTail? preparedLog = null;
-        receiving = receiver.RunAsync(OnConnected, () => { }, (_, gameEvent) =>
+        receiving = receiver.RunAsync(OnConnected, OnDisconnected, (message, gameEvent) =>
         {
             if (preparedLog is not null)
             {
                 Volatile.Write(ref log, preparedLog);
                 preparedLog = null;
             }
+            pendingPipe?.Add(new(GamePipeInputKind.Message, message.Raw));
             Append(gameEvent);
         }, stopping, reportException, state =>
         {
@@ -79,10 +114,16 @@ public sealed partial class GameInputSession
     // A reconnect can be published before the new connection has sent its first snapshot.
     public bool SynchronizeFrame()
     {
+        if (replayDecoder is not null)
+            return SynchronizeReplayFrame(replayDecoder);
+
+        List<GameLogInput>? logInputs = recorder is null ? null : [];
+        List<GamePipeInput>? pipeInputs = null;
+        bool available;
         while (true)
         {
             var currentLog = Volatile.Read(ref log);
-            var saveLoads = currentLog?.ReadNew() ?? [];
+            var saveLoads = currentLog?.ReadNew(logInputs is null ? null : logInputs.Add) ?? [];
             lock (gate)
             {
                 ObjectDisposedException.ThrowIf(stopped, this);
@@ -92,26 +133,165 @@ public sealed partial class GameInputSession
 
                 foreach (var saveLoad in saveLoads)
                     SaveLoads.Append(saveLoad);
-                frame = receiver.State is { } state ? new GameInputFrame(state, currentLog?.Snapshot() ?? default) : null;
-                Fines.Publish();
-                Tolls.Publish();
-                BeforePublishingFerries();
-                Ferries.Publish();
-                Trains.Publish();
-                JobCancellations.Publish();
-                JobDeliveries.Publish();
-                SaveLoads.Publish();
-                Reconnects.Publish();
-                return frame is not null;
+                available = PublishFrame(receiver!.State, currentLog?.Parser ?? frameLog);
+                if (pendingPipe is { Count: > 0 })
+                {
+                    pipeInputs = pendingPipe;
+                    pendingPipe = [];
+                }
+                break;
             }
         }
+
+        if (pipeInputs is not null || logInputs is { Count: > 0 })
+            recorder!.AppendData(ModuleName, GameReplayData.EncodeFrame(pipeInputs ?? [], logInputs ?? []));
+        return available;
+    }
+
+    public ReadOnlyMemory<byte> CaptureKeyframe()
+    {
+        GameConnection snapshotConnection;
+        GameInputFrame? snapshot;
+        GameLogParser parser;
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(stopped, this);
+            // The log parser advances only in SynchronizeFrame, never in a live receive callback.
+            snapshotConnection = frameConnection;
+            snapshot = frame;
+            parser = frameLog;
+        }
+        return GameInputKeyframe.Encode(snapshotConnection, snapshot, parser);
+    }
+
+    public void AcceptReplayInput(ReadOnlyMemory<byte> data)
+    {
+        lock (gate)
+        {
+            RequireReplayDecoder();
+            if (!hasReplayKeyframe || pendingReplay is not null)
+                throw new InvalidDataException("GameInput replay requires an initial keyframe and at most one input per frame.");
+            pendingReplay = GameReplayData.DecodeFrame(data);
+        }
+    }
+
+    public void RestoreReplayKeyframe(long frameNumber, ReadOnlyMemory<byte> data)
+    {
+        lock (gate)
+        {
+            var decoder = RequireReplayDecoder();
+            if (data.IsEmpty || pendingReplay is not null)
+                throw new InvalidDataException("GameInput replay requires a complete keyframe at a frame boundary.");
+
+            var checkpoint = GameInputKeyframe.Decode(data);
+            if (hasReplayKeyframe)
+            {
+                var differences = new List<string>();
+                if (frameConnection != checkpoint.Connection) differences.Add("连接状态");
+                if (!GameInputKeyframe.EqualState(frame, checkpoint.State)) differences.Add("游戏状态");
+                if (!frameLog.EncodeConfiguration().AsSpan().SequenceEqual(checkpoint.Parser.EncodeConfiguration()))
+                    differences.Add("日志资料");
+                if (!frameLog.EncodeProgress().AsSpan().SequenceEqual(checkpoint.Parser.EncodeProgress()))
+                    differences.Add("日志解析进度");
+                if (differences.Count == 0)
+                    return;
+
+                var categories = string.Join("、", differences);
+                Console.Error.WriteLine($"警告：{ModuleName} 第 {frameNumber} 帧关键帧存在差异：{categories}。");
+                logger?.Write(DiagnosticLevel.Warning, "Replay keyframe {Frame} differed in {Categories}", frameNumber, categories);
+            }
+
+            hasReplayKeyframe = true;
+            connection = frameConnection = checkpoint.Connection;
+            decoder.Restore(checkpoint.State);
+            frameLog = checkpoint.Parser;
+            frame = checkpoint.State is { } state ? new GameInputFrame(state, frameLog.Snapshot()) : null;
+        }
+    }
+
+    private bool SynchronizeReplayFrame(GameStateDecoder decoder)
+    {
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(stopped, this);
+            if (!hasReplayKeyframe)
+                throw new InvalidDataException("GameInput replay requires an initial keyframe.");
+            var inputs = pendingReplay;
+            pendingReplay = null;
+
+            var parser = frameLog;
+            if (inputs is not null)
+            {
+                foreach (var item in inputs.Pipe)
+                    ReplayPipeInput(decoder, item);
+                foreach (var item in inputs.Log)
+                {
+                    if (item.Kind == GameLogInputKind.Reset)
+                        parser = new();
+                    else if (parser.Parse(item.Line!) is { } saveLoad && item.Kind == GameLogInputKind.NewLine)
+                        SaveLoads.Append(saveLoad);
+                }
+            }
+
+            return PublishFrame(decoder.State, parser);
+        }
+    }
+
+    private GameStateDecoder RequireReplayDecoder()
+    {
+        ObjectDisposedException.ThrowIf(stopped, this);
+        return replayDecoder ?? throw new InvalidOperationException("The game input session is live.");
+    }
+
+    private void ReplayPipeInput(GameStateDecoder decoder, GamePipeInput item)
+    {
+        switch (item.Kind)
+        {
+            case GamePipeInputKind.Connected when !connection.Connected:
+                OnConnected();
+                break;
+            case GamePipeInputKind.Message when connection.Connected && item.Message.Length <= GamePipeMessage.MaxMessageSize:
+                var message = GamePipeMessage.Parse(item.Message);
+                Append(decoder.Commit(decoder.DecodeAndValidate(message)));
+                break;
+            case GamePipeInputKind.Disconnected when connection.Connected:
+                decoder.Reset();
+                OnDisconnected();
+                break;
+            default:
+                throw new InvalidDataException("Invalid pipe input for the current GameInput connection.");
+        }
+    }
+
+    private bool PublishFrame(GameState? state, GameLogParser parser)
+    {
+        frameConnection = connection;
+        frameLog = parser;
+        frame = state is null ? null : new(state, parser.Snapshot());
+        Fines.Publish();
+        Tolls.Publish();
+        BeforePublishingFerries();
+        Ferries.Publish();
+        Trains.Publish();
+        JobCancellations.Publish();
+        JobDeliveries.Publish();
+        SaveLoads.Publish();
+        Reconnects.Publish();
+        return frame is not null;
     }
 
     private void OnConnected()
     {
-        if (connectedOnce)
+        if (connection.EverConnected)
             Reconnects.Append(new());
-        connectedOnce = true;
+        connection = new(true, true);
+        pendingPipe?.Add(new(GamePipeInputKind.Connected));
+    }
+
+    private void OnDisconnected()
+    {
+        connection = connection with { Connected = false };
+        pendingPipe?.Add(new(GamePipeInputKind.Disconnected));
     }
 
     private void Append(GameEvent? gameEvent)
@@ -142,6 +322,10 @@ public sealed partial class GameInputSession
             {
                 stopped = true;
                 frame = null;
+                frameLog = new();
+                pendingPipe = null;
+                pendingReplay = null;
+                replayDecoder?.Reset();
                 Volatile.Write(ref log, null);
                 Fines.Clear();
                 Tolls.Clear();

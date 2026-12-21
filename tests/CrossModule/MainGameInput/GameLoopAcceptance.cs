@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.Security.Cryptography;
+using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Input;
 using LinkEts2Nav.Replay;
 using Replay.Tests;
@@ -157,7 +159,7 @@ internal static class GameLoopAcceptance
 
                 NavigationSession.GameFrameStarting = frame =>
                 {
-                    if (frame == 50)
+                    if (frame == 51)
                         exit.Cancel();
                 };
                 NavigationSession.RunFramesWithoutDelay = true;
@@ -166,10 +168,12 @@ internal static class GameLoopAcceptance
 
             Check.Sequence(new long[] { 0, 50 }, captures);
             var path = directory.GetFiles("*.lnr").Single().FullName;
-            var last = ReplayFile.Read(path).TakeLast(2);
-            Check.Sequence(new byte[] { 3, 1 }, last.Select(row => row.Kind));
-            Check.Sequence(new long[] { 50, 50 }, last.Select(row => row.Frame));
-            VerifyPlayback(path, 50, continued: available ? 50 : 0, finalAvailable: available);
+            var last = ReplayFile.Read(path).TakeLast(3);
+            Check.Sequence(new byte[] { 3, 1, 3 }, last.Select(row => row.Kind));
+            Check.Sequence(new long[] { 50, 50, 51 }, last.Select(row => row.Frame));
+            VerifyPlayback(path, 51, continued: available ? 51 : 0, finalAvailable: available);
+            if (available)
+                CheckPlaybackStorage(path);
         }
         finally
         {
@@ -178,6 +182,128 @@ internal static class GameLoopAcceptance
             directory.Delete(recursive: true);
         }
     }
+
+    private static void CheckPlaybackStorage(string source)
+    {
+        var directory = Directory.CreateTempSubdirectory("PlaybackStorage-");
+        var diagnosticsPath = Path.Combine(directory.FullName, "Diagnostics");
+        var recorder = Path.Combine(directory.FullName, "Recorder");
+        var store = Path.Combine(recorder, "Replay");
+        try
+        {
+            Directory.CreateDirectory(recorder);
+            var from = Path.Combine(recorder, "source.log");
+            var damaged = Path.Combine(recorder, "damaged.log");
+            var saved = Directory.CreateDirectory(Path.Combine(recorder, "existing-copy"));
+            File.Copy(source, from);
+            File.Copy(source, Path.Combine(saved.FullName, "replay.log"));
+            File.WriteAllText(Path.Combine(saved.FullName, "comment.txt"), "existing copy");
+            var bytes = File.ReadAllBytes(from);
+            bytes[0] ^= 1;
+            File.WriteAllBytes(damaged, bytes);
+            string? originalReadError = null;
+            try { _ = ReplayReader.Read(damaged).First(); }
+            catch (InvalidDataException error) { originalReadError = error.Message; }
+            var damagedReadError = Check.Present(originalReadError);
+
+            // Repeat with no recording directory, with a file blocking that path,
+            // and with history that a new live segment would trim.
+            VerifyAllExits(damagedReadError);
+            File.WriteAllText(store, "blocks directory creation");
+            VerifyAllExits(damagedReadError);
+            File.Delete(store);
+            Directory.CreateDirectory(store);
+            using (var oversized = File.Create(Path.Combine(store, "part-00000010.lnr")))
+            {
+                oversized.Write("history"u8);
+                oversized.SetLength(100_000_001);
+            }
+            File.WriteAllBytes(Path.Combine(store, "part-00000011.lnr"), [1, 2, 3]);
+            VerifyAllExits(damagedReadError);
+        }
+        finally { directory.Delete(recursive: true); }
+
+        void VerifyAllExits(string damagedReadError)
+        {
+            var knownTime = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            foreach (var path in Directory.EnumerateFiles(recorder, "*", SearchOption.AllDirectories))
+                File.SetLastWriteTimeUtc(path, knownTime);
+            var before = Snapshot();
+            RunPlayback("source.log", null, cancel: false, expectedError: null);
+            RunPlayback("source.log", 50, cancel: false, expectedError: null);
+            RunPlayback("source.log", null, cancel: true, expectedError: null);
+            RunPlayback("damaged.log", null, cancel: false, expectedError: damagedReadError);
+            var after = Snapshot();
+            Check.Sequence(before.Select(item => item.Name), after.Select(item => item.Name));
+            foreach (var (original, current) in before.Zip(after))
+                Check.Equal(original, current);
+        }
+
+        void RunPlayback(string file, long? fromFrame, bool cancel, string? expectedError)
+        {
+            using var exit = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            var playing = new List<long>();
+            ReplayRecorder? playback = null;
+            var sessions = 0;
+            string? readError = null;
+            try
+            {
+                NavigationSession.Run(exit.Token, session =>
+                {
+                    ++sessions;
+                    var diagnostics = DiagnosticLog.Start(diagnosticsPath, session.Id, session.CurrentFrame);
+                    session.OnStop(diagnostics.Stop);
+                    diagnostics.Register("Main").Write(DiagnosticLevel.Information, "Playback storage acceptance");
+                    playback = ReplayRecorder.StartReplay();
+                    session.OnStop(playback.Stop);
+
+                    playback.SaveKeyframe([("Main", new byte[] { 0 })]);
+                    var input = GameInputSession.StartReplay(session.OnStop, diagnostics);
+                    ReplayPlayback.Run(Path.Combine(recorder, file), fromFrame, input, session.SetReplayFrame, () =>
+                    {
+                        playing.Add(session.CurrentFrame());
+                        playback.AppendData("GameInput", [1]);
+                        playback.AppendData("Main", [2]);
+                        if (cancel)
+                            exit.Cancel();
+                    }, session.IsStopping);
+
+                    Check.Reject<ReplaySaveException>(() =>
+                        playback.SaveReplay(Path.Combine(recorder, "unexpected-copy"), null));
+                    exit.Cancel();
+                });
+            }
+            catch (InvalidDataException error) { readError = error.Message; }
+
+            Check.Equal(1, sessions);
+            Check.Reject<ObjectDisposedException>(() => Check.Present(playback).AppendPluginRestart());
+            if (expectedError is not null)
+            {
+                Check.Equal(expectedError, readError);
+                Check.Equal(0, playing.Count);
+                return;
+            }
+
+            Check.Equal<string?>(null, readError);
+            var start = (int)(fromFrame ?? 0) + 1;
+            Check.Sequence(Enumerable.Range(start, cancel ? 1 : 52 - start).Select(frame => (long)frame), playing);
+            Check.Equal(true, Directory.EnumerateFiles(diagnosticsPath, "*.log").Any(file => new FileInfo(file).Length > 0));
+        }
+
+        (string Name, DateTime LastWrite, string? Content)[] Snapshot() =>
+            new DirectoryInfo(recorder).EnumerateFileSystemInfos("*", SearchOption.AllDirectories)
+                .OrderBy(item => item.FullName, StringComparer.Ordinal)
+                .Select(item => (Path.GetRelativePath(recorder, item.FullName), item is FileInfo ? item.LastWriteTimeUtc : default,
+                    item is FileInfo file ? Fingerprint(file) : null))
+                .ToArray();
+
+        static string Fingerprint(FileInfo file)
+        {
+            using var stream = file.OpenRead();
+            return Convert.ToHexString(SHA256.HashData(stream));
+        }
+    }
+
 
     private static void VerifyRestart(ReplayFile[] rows, Guid id, long frame)
     {

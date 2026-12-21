@@ -1,0 +1,171 @@
+using LinkEts2Nav.Replay;
+using static Replay.Tests.RecorderTestTools;
+
+namespace Replay.Tests;
+
+public sealed class PlaybackRecorderTests
+{
+    [Fact]
+    public void SameProducerSubmitsTheSameRecordsInBothModes()
+    {
+        using var temp = new TestDirectory();
+        long frame = 0;
+        var live = ReplayRecorder.Start(temp.At("live"), Guid.NewGuid(), () => frame);
+        var playback = ReplayRecorder.StartReplay();
+        try
+        {
+            var liveCalls = SubmitFrames(live);
+            var replayCalls = SubmitFrames(playback);
+            Assert.Equal(liveCalls, replayCalls);
+            Assert.Equal(55, liveCalls.Count);
+
+            var export = temp.At("saved");
+            live.SaveReplay(export, null);
+            var actual = ReplayReader.Read(Path.Combine(export, ReplayRecorder.ReplayFileName)).ToArray();
+            Assert.Equal(liveCalls, actual.Select(row =>
+                (row.Frame, row.Kind, Entries(row.Entries.Select(entry => (entry.Key, entry.Value))))));
+            Assert.Equal([(0L, RecordKind.Keyframe), (50L, RecordKind.Keyframe)],
+                actual.Where(row => row.Kind == RecordKind.Keyframe).Select(row => (row.Frame, row.Kind)));
+            Assert.Equal(RecordKind.PluginRestart, actual[^1].Kind);
+
+            var denied = temp.At("denied");
+            var empty = ReplayRecorder.Start(temp.At("empty"), Guid.NewGuid(), () => frame);
+            try
+            {
+                var noRecords = Assert.Throws<ReplaySaveException>(() => empty.SaveReplay(denied, null));
+                Assert.Equal(noRecords.Message,
+                    Assert.Throws<ReplaySaveException>(() => playback.SaveReplay(denied, null)).Message);
+            }
+            finally { empty.Stop(); }
+            Assert.False(Path.Exists(denied));
+        }
+        finally
+        {
+            playback.Stop();
+            live.Stop();
+        }
+
+        List<(long Frame, RecordKind Kind, string Payload)> SubmitFrames(ReplayRecorder recorder)
+        {
+            var calls = new List<(long, RecordKind, string)>();
+            frame = 0;
+            Keyframe();
+            for (frame = 1; frame <= 51; frame++)
+            {
+                if (frame == 50)
+                    Data("GameInput", Value, RecordKind.Input);
+                Data("Main", [(byte)frame], RecordKind.FrameEnd);
+                if (frame == 50)
+                    Keyframe();
+                if (frame == 51)
+                {
+                    calls.Add((frame, RecordKind.PluginRestart, Entries([("Main", ReadOnlyMemory<byte>.Empty)])));
+                    recorder.AppendPluginRestart();
+                }
+            }
+            return calls;
+
+            void Keyframe()
+            {
+                (string, ReadOnlyMemory<byte>)[] states = [("Main", new byte[] { (byte)frame }), ("GameInput", Value)];
+                calls.Add((frame, RecordKind.Keyframe, Entries(states)));
+                recorder.SaveKeyframe(states);
+            }
+
+            void Data(string module, byte[] data, RecordKind kind)
+            {
+                calls.Add((frame, kind, Entries([(module, data)])));
+                recorder.AppendData(module, data);
+            }
+        }
+
+        static string Entries(IEnumerable<(string Module, ReadOnlyMemory<byte> Data)> entries) =>
+            string.Join(",", entries.Select(entry => $"{entry.Module}={Convert.ToHexString(entry.Data.Span)}"));
+    }
+
+    [Fact]
+    public void PlaybackSkipsRecordConstructionAndAcceptsUnorderedAndOversizedSubmissionsUntilStopped()
+    {
+        using var temp = new TestDirectory();
+        var playback = ReplayRecorder.StartReplay();
+        try
+        {
+            playback.AppendData("GameInput", Value);
+            playback.AppendPluginRestart();
+            playback.AppendData("GameInput", new byte[ReplayRecorder.ReplayCapacity / 5 + 1]);
+            playback.AppendData(null!, []);
+            playback.SaveKeyframe(null!);
+        }
+        finally { playback.Stop(); }
+
+        playback.Stop();
+        Assert.Throws<ObjectDisposedException>(() => playback.SaveKeyframe(null!));
+        Assert.Throws<ObjectDisposedException>(() => playback.AppendData(null!, []));
+        Assert.Throws<ObjectDisposedException>(playback.AppendPluginRestart);
+        Assert.Throws<ObjectDisposedException>(() => playback.SaveReplay(temp.At("denied"), null));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(temp.Path));
+    }
+
+    [Fact]
+    public void InterleavingPlaybackDoesNotChangeLiveRotationOrTheNextSession()
+    {
+        using var temp = new TestDirectory();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var baseline = RunLive(temp.At("baseline"), interleave: false);
+        var interleaved = RunLive(temp.At("interleaved"), interleave: true);
+        Assert.Equal(baseline.Files, interleaved.Files);
+        Assert.Equal(baseline.FirstExport, interleaved.FirstExport);
+        Assert.Equal(baseline.NextExport, interleaved.NextExport);
+        Assert.True(interleaved.Files.Length < 16);
+        Assert.DoesNotContain("part-00000000.lnr", interleaved.Files);
+
+        (string[] Files, byte[] FirstExport, byte[] NextExport) RunLive(string path, bool interleave)
+        {
+            long frame = 0;
+            var recorder = new ReplayRecorder(path, first, () => frame, budget: 1500, create: null);
+            var playback = interleave ? ReplayRecorder.StartReplay() : null;
+            var firstCopy = Path.Combine(path, "first");
+            try
+            {
+                var state = new byte[110];
+                for (frame = 0; frame < 30; frame++)
+                {
+                    state[0] = (byte)frame;
+                    recorder.SaveKeyframe([("Main", state)]);
+                    recorder.AppendData("Main", [state[0]]);
+                    if (frame < 15)
+                    {
+                        playback?.AppendData("Main", Value);
+                        playback?.SaveKeyframe([("Main", state)]);
+                    }
+                    if (frame == 15 && playback is not null)
+                    {
+                        playback.Stop();
+                        playback.Stop();
+                        Assert.Throws<ObjectDisposedException>(() => playback.AppendData("Main", []));
+                    }
+                }
+                recorder.SaveReplay(firstCopy, null);
+            }
+            finally
+            {
+                playback?.Stop();
+                recorder.Stop();
+            }
+
+            var next = new ReplayRecorder(path, second, () => 0, budget: 1500, create: null);
+            var nextCopy = Path.Combine(path, "next");
+            try
+            {
+                next.Key();
+                next.SaveReplay(nextCopy, null);
+            }
+            finally { next.Stop(); }
+
+            var files = Directory.EnumerateFiles(path, "*.lnr").Select(file => Path.GetFileName(file)!).Order().ToArray();
+            return (files, File.ReadAllBytes(Path.Combine(firstCopy, ReplayRecorder.ReplayFileName)),
+                File.ReadAllBytes(Path.Combine(nextCopy, ReplayRecorder.ReplayFileName)));
+        }
+    }
+}

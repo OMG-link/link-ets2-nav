@@ -1,6 +1,7 @@
 using System.Text;
 using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Input;
+using LinkEts2Nav.Replay;
 using LinkEts2Nav.Ui;
 
 namespace LinkEts2Nav;
@@ -84,6 +85,8 @@ internal static class Program
                 {
                     if (!OperatingSystem.IsWindows())
                         throw new PlatformNotSupportedException("游戏输入仅支持 Windows。");
+                    var playbackRecorder = ReplayRecorder.StartReplay();
+                    session.OnStop(playbackRecorder.Stop);
                     var playback = GameInputSession.StartReplay(session.OnStop, diagnostics);
                     ReplayPlayback.Run(replay, startFrame, playback, session.SetReplayFrame, static () => { }, session.IsStopping);
                     exit.Cancel();

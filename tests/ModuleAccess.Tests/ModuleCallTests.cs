@@ -348,6 +348,9 @@ public sealed class ModuleCallTests
     {
         var errors = await ReplayCalls(module, $$"""
             _ = ReplayRecorder.Start(path, default, frame);
+            _ = ReplayRecorder.StartReplay();
+            Func<ReplayRecorder> startReplay = ReplayRecorder.StartReplay;
+            _ = startReplay;
             recorder.Stop();
             recorder.SaveKeyframe(states);
             recorder.SaveReplay(path, null);
@@ -355,7 +358,9 @@ public sealed class ModuleCallTests
             recorder.AppendData(data: default, module: name);
             """);
         var expected = module switch { "Main" => 1, "Ui" => 3, "Diagnostics" => 5, _ => 4 };
-        Assert.Equal(expected, errors.Length);
+        var startReplayErrors = errors.Where(error => error.GetMessage().Contains(".StartReplay")).ToArray();
+        Assert.Equal(module == "Main" ? 0 : 2, startReplayErrors.Length);
+        Assert.Equal(expected + startReplayErrors.Length, errors.Length);
         Assert.All(errors, error => Assert.Equal("NAV001", error.Id));
     }
 

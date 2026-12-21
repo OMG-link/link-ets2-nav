@@ -170,11 +170,19 @@ public sealed class ReplayPageTests
     private static void VerifyListenFailure(string directory, IPAddress address, bool exclusive,
         CancellationToken token)
     {
-        using var listener = new TcpListener(address, UiRequests.Port) { ExclusiveAddressUse = exclusive };
-        listener.Start();
-        using var probe = new TcpListener(IPAddress.Loopback, UiRequests.Port);
-        var socketError = Assert.Throws<SocketException>(probe.Start);
-        if (exclusive) Assert.Equal(SocketError.AccessDenied, socketError.SocketErrorCode);
+        // Windows rejects the second bind without a listener. Listening on IPAddress.Any
+        // would prompt for firewall access each time the test runs from a new path.
+        using var reservation = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
+        {
+            ExclusiveAddressUse = exclusive
+        };
+        reservation.Bind(new IPEndPoint(address, UiRequests.Port));
+        Assert.DoesNotContain(IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners(),
+            endpoint => endpoint.Port == UiRequests.Port);
+
+        using var probe = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        var socketError = Assert.Throws<SocketException>(() => probe.Bind(new IPEndPoint(IPAddress.Loopback, UiRequests.Port)));
+        Assert.Equal(exclusive ? SocketError.AccessDenied : SocketError.AddressAlreadyInUse, socketError.SocketErrorCode);
 
         var diagnostics = DiagnosticLog.Start(directory, Guid.NewGuid(), () => 0);
         try

@@ -71,7 +71,7 @@ internal static class ModuleGraph
             {
                 "SpeechPlayback" => $"_ = typeof({type}); _ = new {type}();",
                 "GameInput" => $"_ = typeof({type}); _ = new {type}(default, null, null);",
-                "Replay" => $"_ = typeof({type}); _ = new {type}((string)null, default, null, 100, null);",
+                "Replay" => $"_ = typeof({type}); _ = new {type}((string)null, default, null, 100, null); _ = new {type}();",
                 "Diagnostics" => $"_ = typeof({type}); _ = new {type}((string)null, default, null); _ = new LinkEts2Nav.Diagnostics.ModuleLogger(null, null);",
                 _ => $"_ = typeof({type});"
             };
@@ -87,7 +87,7 @@ internal static class ModuleGraph
         foreach (var target in others)
         {
             var failures = errors.Where(e => e.Location.SourceTree?.FilePath == target.Name).ToArray();
-            Assert.Equal(target.Name == "Diagnostics" ? 2 : 1, failures.Length);
+            Assert.Equal(target.Name is "Diagnostics" or "Replay" ? 2 : 1, failures.Length);
             if (target.Name is "SpeechPlayback" or "Diagnostics" or "GameInput" or "Replay")
                 Assert.All(failures, error => Assert.Contains(
                     error.Location.SourceTree!.GetRoot(TestContext.Current.CancellationToken)

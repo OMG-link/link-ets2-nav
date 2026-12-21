@@ -8,11 +8,12 @@ public sealed class ReplayRecorder
     internal const string ReplayFileName = "replay.log";
     internal const string CommentFileName = "comment.txt";
 
+    private const string NoReplay = "当前会话没有可保存的回放。";
+
     private readonly object lifetime = new();
     private readonly object fileLock = new();
     private readonly StorageWarning warning = new("回放");
-    private readonly Func<long> currentFrame;
-    private readonly ReplaySegments segments;
+    private readonly LiveRecording? live;
     private int active;
     private bool saving;
     private bool stopping;
@@ -21,31 +22,56 @@ public sealed class ReplayRecorder
     public static ReplayRecorder Start(string directory, Guid sessionId, Func<long> currentFrame) =>
         new(directory, sessionId, currentFrame, ReplayCapacity, null);
 
+    public static ReplayRecorder StartReplay() => new();
+
+    private ReplayRecorder() { }
+
+    private sealed record LiveRecording(ReplaySegments Segments, Func<long> CurrentFrame);
+
     internal ReplayRecorder(string directory, Guid sessionId, Func<long> currentFrame,
         int budget, Func<string, Stream>? create)
     {
-        this.currentFrame = currentFrame;
-        segments = new ReplaySegments(directory, sessionId, budget, create);
+        live = new(new ReplaySegments(directory, sessionId, budget, create), currentFrame);
     }
 
-    public void SaveKeyframe(IReadOnlyList<(string Module, ReadOnlyMemory<byte> Data)> states) =>
-        Write(new ReplayRecord(states));
-
-    public void AppendData(string module, ReadOnlySpan<byte> data) =>
-        Write(new ReplayRecord(module, data));
-
-    public void AppendPluginRestart() => Write(ReplayRecord.PluginRestart());
-
-    private void Write(ReplayRecord record)
+    public void SaveKeyframe(IReadOnlyList<(string Module, ReadOnlyMemory<byte> Data)> states)
     {
         Admit();
         try
         {
-            var frame = currentFrame();
-            lock (fileLock)
-                segments.Write(frame, record);
+            if (live is { } recording)
+                Write(recording, new ReplayRecord(states));
         }
         finally { Release(); }
+    }
+
+    public void AppendData(string module, ReadOnlySpan<byte> data)
+    {
+        Admit();
+        try
+        {
+            if (live is { } recording)
+                Write(recording, new ReplayRecord(module, data));
+        }
+        finally { Release(); }
+    }
+
+    public void AppendPluginRestart()
+    {
+        Admit();
+        try
+        {
+            if (live is { } recording)
+                Write(recording, ReplayRecord.PluginRestart());
+        }
+        finally { Release(); }
+    }
+
+    private void Write(LiveRecording recording, ReplayRecord record)
+    {
+        var frame = recording.CurrentFrame();
+        lock (fileLock)
+            recording.Segments.Write(frame, record);
     }
 
     public void SaveReplay(string directory, string? comment)
@@ -53,11 +79,14 @@ public sealed class ReplayRecorder
         Admit(save: true);
         try
         {
+            if (live is not { } recording)
+                throw new ReplaySaveException(NoReplay);
+
             if (comment?.Length > 4000)
                 throw new ReplaySaveException("回放备注最多可输入 4,000 个字符。");
 
             lock (fileLock)
-                Export(directory, comment);
+                Export(recording.Segments, directory, comment);
         }
         catch (Exception error) when (IsFileError(error))
         {
@@ -69,10 +98,10 @@ public sealed class ReplayRecorder
         }
     }
 
-    private void Export(string directory, string? comment)
+    private void Export(ReplaySegments segments, string directory, string? comment)
     {
         if (!segments.HasRecords)
-            throw new ReplaySaveException("当前会话没有可保存的回放。");
+            throw new ReplaySaveException(NoReplay);
 
         string target;
         try
@@ -163,7 +192,7 @@ public sealed class ReplayRecorder
             while (active != 0) Monitor.Wait(lifetime);
             if (closed) return;
             closed = true;
-            segments.Close();
+            live?.Segments.Close();
         }
     }
 

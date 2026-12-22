@@ -1,6 +1,12 @@
 using System.Numerics;
 using System.Reflection;
 using LinkEts2Nav.Map;
+using TruckLib;
+using TruckLib.HashFs;
+using PrefabDescriptor = TruckLib.Models.Ppd.PrefabDescriptor;
+using NativeMap = TruckLib.ScsMap.Map;
+using NativePrefab = TruckLib.ScsMap.Prefab;
+using NativeRoad = TruckLib.ScsMap.Road;
 
 namespace GameDataManager.Tests;
 
@@ -77,6 +83,81 @@ public sealed class MapReaderTests
             Assert.Contains("/map/test/sec+0000+0000.base", cause.Message);
         }
         finally { cleanup.Pop()(); }
+    }
+
+    [Fact]
+    public void ParsedGeometryMatchesNativeRoadAndPrefab()
+    {
+        using var fixture = new MapFixture();
+        var archive = fixture.CreateMap("geometry");
+        using var files = HashFsReader.Open(archive);
+        var nativeMap = NativeMap.Open(MapFixture.MapPath, files, [new(First.X, First.Z)]);
+        var nativeRoad = Assert.Single(nativeMap.MapItems.Values.OfType<NativeRoad>());
+        var nativePrefab = Assert.Single(nativeMap.MapItems.Values.OfType<NativePrefab>());
+        var nativePpd = PrefabDescriptor.Open(MapFixture.PpdPath, files);
+        Assert.Contains(nativePpd.Nodes, node => !node.InputLines.SequenceEqual(node.OutputLines));
+        Assert.Contains(nativePpd.NavCurves, curve => curve.PreviousLines.Count > 0 && curve.NextLines.Count > 0);
+
+        var cleanup = new Stack<Action>();
+        var reader = new ReplaySectorReadDriver(cleanup.Push);
+        reader.SetMapSource(fixture.Source(archive));
+        try
+        {
+            var result = Assert.Single(reader.ReadSectors([First]));
+            var road = Assert.Single(result.Roads);
+            Assert.Equal(nativeRoad.Uid, road.Uid);
+            Assert.Equal(nativeRoad.Node.Uid, road.StartNode.Uid);
+            Assert.Equal(nativeRoad.ForwardNode.Uid, road.EndNode.Uid);
+            Assert.NotEqual(nativeRoad.Node.Position.Y, nativeRoad.ForwardNode.Position.Y);
+            CheckCurve(road.Geometry, nativeRoad.Node.Position, nativeRoad.ForwardNode.Position,
+                nativeRoad.Node.Rotation, nativeRoad.ForwardNode.Rotation, nativeRoad.Length);
+
+            var prefab = Assert.Single(result.Prefabs);
+            Assert.Equal(nativePrefab.Uid, prefab.Uid);
+            Assert.Equal(nativePpd.Nodes.Count, prefab.Description.ControlNodes.Count);
+            Assert.Equal(nativePrefab.Nodes.Count, prefab.Interfaces.Count);
+            for (var i = 0; i < nativePrefab.Nodes.Count; i++)
+            {
+                var index = (i + nativePrefab.Origin) % nativePpd.Nodes.Count;
+                var expected = nativePpd.Nodes[index];
+                var control = prefab.Description.ControlNodes[index];
+                var port = prefab.Interfaces[nativePrefab.Nodes[i].Uid];
+                Assert.Same(control, port.ControlNode);
+                Assert.Equal(expected.Position, control.Position);
+                Assert.Equal(expected.Direction, control.Direction);
+                Assert.Equal(expected.InputLines, port.Inputs);
+                Assert.Equal(expected.OutputLines, port.Outputs);
+            }
+
+            var curves = prefab.Description.NavCurves;
+            Assert.Equal(nativePpd.NavCurves.Count, curves.Count);
+            for (var i = 0; i < curves.Count; i++)
+            {
+                var expected = nativePpd.NavCurves[i];
+                var actual = curves[i];
+                Assert.Equal(expected.PreviousLines, actual.PreviousLines);
+                Assert.Equal(expected.NextLines, actual.NextLines);
+                CheckCurve(actual.Geometry, expected.StartPosition, expected.EndPosition,
+                    expected.StartRotation, expected.EndRotation, expected.Length);
+            }
+        }
+        finally { cleanup.Pop()(); }
+
+        static void CheckCurve(Curve actual, Vector3 start, Vector3 end,
+            Quaternion startRotation, Quaternion endRotation, float nativeLength)
+        {
+            var startTangent = Vector3.Transform(-Vector3.UnitZ, startRotation) * nativeLength;
+            var endTangent = Vector3.Transform(-Vector3.UnitZ, endRotation) * nativeLength;
+            Assert.Equal(start, actual.StartPosition);
+            Assert.Equal(end, actual.EndPosition);
+            foreach (var t in new[] { 0f, 0.2f, 0.5f, 0.8f, 1f })
+            {
+                var position = HermiteSpline.Interpolate(start, end, startTangent, endTangent, t);
+                var tangent = HermiteSpline.Derivative(start, end, startTangent, endTangent, t);
+                Assert.InRange(Vector3.Distance(position, actual.PositionAt(t)), 0, 0.0001f);
+                Assert.InRange(Vector3.Distance(tangent, actual.TangentAt(t)), 0, 0.0001f);
+            }
+        }
     }
 
     [Fact]

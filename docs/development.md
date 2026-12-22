@@ -67,12 +67,6 @@ The repository pins the four forks as Git submodules. Run `git submodule update 
 
 The native build checks the x64 DLL and its two SCS telemetry exports. Run `.\scripts\dev.ps1 -Action TestGameCommunication` to build the Windows probes and test framing and game state communication without launching the game.
 
-## 实机录制
-
-先用 `BuildNative` 和 `Build` 构建 Release 版。退出游戏后运行 `.\scripts\Install-GamePlugin.ps1` 安装或更新 `LinkEts2Nav.Game.dll`。每次录制时运行 `.\scripts\Start-Recording.ps1`，再自行启动欧卡 2。两个脚本默认从游戏日志定位游戏，也可用 `-GameExe` 指定 `eurotrucks2.exe` 的完整路径。
-
-行驶结束后按 Ctrl+C 停止导航程序，及时从 `%LOCALAPPDATA%\LinkEts2Nav\Replay` 复制本次的全部 `part-*.lnr` 分片。每个正常关闭的分片都能单独用 `LinkEts2Nav.exe --replay <分片路径>` 回放。
-
 ## 回放与验收
 
 已有样本保存在 `tests/LinkEts2Nav.UnitTests/Fixtures/` 和 `tools/LinkEts2Nav.Probe/fixtures/`。旧版回放工具及配套测试在 `pre-rewrite` 标签对应的工作树中运行，使用方法见该版本的开发指南。

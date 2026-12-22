@@ -38,6 +38,9 @@ internal static class ModuleGraph
         var solution = XDocument.Load(Path.Combine(root, "LinkEts2Nav.slnx"));
         var listed = solution.Descendants("Project").Select(p => p.Attribute("Path")!.Value.Replace('\\', '/'));
         Assert.Equal(projects, listed.Where(p => p.StartsWith(sourceRoot, StringComparison.Ordinal)).Order());
+        var suite = XDocument.Load(Path.Combine(root, "tests", "Tests.slnx"));
+        var testProjects = suite.Descendants("Project").Select(p => "tests/" + p.Attribute("Path")!.Value.Replace('\\', '/'));
+        Assert.Equal(testProjects.Order(), listed.Where(p => p.StartsWith("tests/", StringComparison.Ordinal)).Order());
         var files = Directory.EnumerateFiles(Path.Combine(root, sourceRoot), "*.csproj", SearchOption.AllDirectories);
         Assert.Equal(projects, files.Select(p => Path.GetRelativePath(root, p).Replace('\\', '/')).Order());
 

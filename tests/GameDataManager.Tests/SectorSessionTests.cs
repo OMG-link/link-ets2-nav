@@ -104,10 +104,20 @@ public sealed class SectorSessionTests
             requests.RequestSector(0, 0);
             requests.RequestSector(1, 0);
 
+            var published = 0;
+            ((ISectorLoadCallbackRegistry)replay).RegisterSectorLoaded(0, 0, () => published++);
             ((IReplayInput)replay).AcceptReplayInput(live.Records[0]);
+            Assert.Equal(1, replayOpens[firstBase]);
+            var opensBeforeFrame = replayOpens.Values.Sum();
+            // The duplicate is already in the pending batch, but the sector is not yet public.
+            Assert.Throws<InvalidDataException>(() => ((IReplayInput)replay).AcceptReplayInput(live.Records[0]));
+            Assert.Equal(0, published);
             Assert.Empty(playback.Records);
             Assert.Equal(Checkpoint(map), ((IReplayState)replay).CaptureKeyframe().ToArray());
             replay.SynchronizeFrame();
+            Assert.Equal(opensBeforeFrame, replayOpens.Values.Sum());
+            Assert.Equal(1, published);
+            Assert.Equal(Checkpoint(map, (0, 0)), ((IReplayState)replay).CaptureKeyframe().ToArray());
 
             resumeSecond.Set();
             DriveUntil(gdm, () => live.Records.Count == 2 || !live.Errors.IsEmpty);
@@ -130,6 +140,52 @@ public sealed class SectorSessionTests
         {
             resumeFirst.Set();
             resumeSecond.Set();
+        }
+    }
+
+    [Fact]
+    public void MapOperationsAndCallbacksAllowConcurrentQueueAccess()
+    {
+        using var fixture = new MapFixture();
+        var map = fixture.Source(fixture.CreateMap("queue"));
+        using var harness = new Session();
+        var checkpoints = new List<string>();
+        var cleanup = new Stack<Action>();
+        try
+        {
+            var playback = Start();
+            playback.SynchronizeFrame();
+            ((ISectorLoadCallbackRegistry)playback).RegisterSectorLoaded(0, 0, () => CheckQueue(playback, "callback"));
+            ((IReplayInput)playback).AcceptReplayInput(Encode((0, 0)));
+            Assert.Equal(["query", "deliver", "read"], checkpoints);
+            playback.SynchronizeFrame();
+            Assert.Equal(["query", "deliver", "read", "callback"], checkpoints);
+
+            checkpoints.Clear();
+            ((IReplayState)Start()).RestoreReplayKeyframe(Checkpoint(map, (0, 0)));
+            Assert.Equal(["deliver", "read"], checkpoints);
+        }
+        finally
+        {
+            while (cleanup.TryPop(out var stop)) stop();
+        }
+
+        LinkEts2Nav.Map.GameDataManager Start()
+        {
+            LinkEts2Nav.Map.GameDataManager gdm = null!;
+            var reader = new ObservedMap(map, new ReplaySectorReadDriver(cleanup.Push,
+                files => { CheckQueue(gdm, "read"); return files; }), step => CheckQueue(gdm, step));
+            gdm = new(harness, harness, reader, _ => reader, cleanup.Push);
+            return gdm;
+        }
+
+        void CheckQueue(ISectorLoadCallbackRegistry callbacks, string step)
+        {
+            // A same-thread registration would also succeed inside a reentrant lock.
+            var registration = Task.Run(() => callbacks.RegisterSectorLoaded(9, 9, () => { })?.Dispose(),
+                TestContext.Current.CancellationToken);
+            Assert.True(registration.Wait(TimeSpan.FromSeconds(5)), $"Queue blocked during {step}.");
+            checkpoints.Add(step);
         }
     }
 
@@ -361,6 +417,25 @@ public sealed class SectorSessionTests
             BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(8 + i * 8), coordinates[i].Z);
         }
         return data;
+    }
+
+    private sealed class ObservedMap(MapSource source, IReplaySectorReadDriver reader, Action<string> observe)
+        : IOfficialMapSourceProvider, IReplaySectorReadDriver
+    {
+        public MapSource? GetOfficialMapSource()
+        {
+            observe("query");
+            return source;
+        }
+
+        public void SetMapSource(MapSource value)
+        {
+            observe("deliver");
+            reader.SetMapSource(value);
+        }
+
+        public void RequestSector(int x, int z) => reader.RequestSector(x, z);
+        public IReadOnlyList<SectorResult> ReadSectors(IReadOnlyList<SectorCoordinate> sectors) => reader.ReadSectors(sectors);
     }
 
     private sealed class ObservedFiles(IFileSystem source, Action<string> opened) : IFileSystem

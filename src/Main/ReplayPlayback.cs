@@ -128,7 +128,7 @@ internal static class ReplayPlayback
 
                 afterFrameEnd = false;
                 if (frame - 1 != current)
-                    throw new InvalidDataException($"回放第 {frame} 帧的输入或帧末记录的帧号不连续。");
+                    throw new InvalidDataException($"回放第 {frame} 帧的 {entries.Keys.Single()} 记录帧号不连续，上一帧为 {current}。");
                 if (kind == RecordKind.Input)
                 {
                     foreach (var module in session!.Modules)

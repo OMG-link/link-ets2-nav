@@ -100,8 +100,12 @@ public sealed class GameDataManager : ISectorLoadRequester, ISectorLoadCallbackR
         return null;
     }
 
+    // Observe the actual entry on this instance, even when there is no sector to publish.
+    internal Action? FrameSynchronizing { get; set; }
+
     public void SynchronizeFrame()
     {
+        FrameSynchronizing?.Invoke();
         List<SectorResult> results;
         lock (gate)
         {

@@ -17,31 +17,49 @@ public static class ReplayReader
         while (stream.Position < stream.Length)
         {
             var start = stream.Position;
-            stream.ReadExactly(header);
+            var read = stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
+            if (!header.AsSpan(0, read).StartsWith(ReplayRecord.Magic))
+                throw new InvalidDataException("回放记录的文件标记无效。");
+            // The header buffer is reused. Never report bytes left over from the previous record.
+            var frame = read >= 40 ? BinaryPrimitives.ReadInt64LittleEndian(header.AsSpan(32)) : -1;
+            if (read < header.Length)
+                throw RecordError(frame, new EndOfStreamException("回放记录头不完整。"));
             var length = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(4));
-            if (!header.AsSpan().StartsWith(ReplayRecord.Magic) || length < ReplayRecord.EnvelopeSize ||
-                length > ReplayRecorder.ReplayCapacity / 5 || length > stream.Length - start)
-                throw new InvalidDataException("回放记录的长度或文件标记无效。");
+            if (length < ReplayRecord.EnvelopeSize || length > ReplayRecorder.ReplayCapacity / 5 || length > stream.Length - start)
+                throw RecordError(frame, new InvalidDataException("回放记录的长度无效。"));
 
             var id = new Guid(header.AsSpan(8, 16));
             var next = BinaryPrimitives.ReadInt64LittleEndian(header.AsSpan(24));
-            var frame = BinaryPrimitives.ReadInt64LittleEndian(header.AsSpan(32));
             var kind = (RecordKind)header[40];
             var count = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(41));
             if (next <= 0 || frame < 0 || (session.HasValue && (id != session || next - 1 != sequence)) ||
                 kind is not (RecordKind.Keyframe or RecordKind.Input or RecordKind.FrameEnd or RecordKind.PluginRestart) ||
                 (kind == RecordKind.Keyframe ? count < 1 : count != 1))
-                throw new InvalidDataException("回放记录的会话、序号或条目数无效。");
+                throw RecordError(frame, new InvalidDataException("回放记录的会话、序号或条目数无效。"));
             session = id;
             sequence = next;
 
             var body = new byte[length - header.Length];
-            stream.ReadExactly(body);
-            var entries = ReadEntries(body, length, count);
-            if (kind == RecordKind.PluginRestart && (!entries.TryGetValue("Main", out var marker) || !marker.IsEmpty))
-                throw new InvalidDataException("插件重启记录必须包含一个空的 Main 条目。");
+            IReadOnlyDictionary<string, ReadOnlyMemory<byte>> entries;
+            try
+            {
+                stream.ReadExactly(body);
+                entries = ReadEntries(body, length, count);
+                if (kind == RecordKind.PluginRestart && (!entries.TryGetValue("Main", out var marker) || !marker.IsEmpty))
+                    throw new InvalidDataException("插件重启记录必须包含一个空的 Main 条目。");
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or DecoderFallbackException)
+            {
+                throw RecordError(frame, error);
+            }
             yield return (frame, kind, entries);
         }
+    }
+
+    private static InvalidDataException RecordError(long frame, Exception error)
+    {
+        var location = frame >= 0 ? $"回放第 {frame} 帧" : "回放记录";
+        return new InvalidDataException($"{location}解析失败。{error.Message}", error);
     }
 
     private static IReadOnlyDictionary<string, ReadOnlyMemory<byte>> ReadEntries(byte[] body, int length, int count)
@@ -59,12 +77,15 @@ public static class ReplayReader
             var nameLength = BinaryPrimitives.ReadInt32LittleEndian(remaining.Span);
             var dataLength = BinaryPrimitives.ReadInt32LittleEndian(remaining.Span[4..]);
             remaining = remaining[8..];
-            if (nameLength <= 0 || nameLength > remaining.Length || dataLength < 0 ||
-                dataLength > remaining.Length - nameLength)
-                throw new InvalidDataException("回放条目的长度无效。");
+            if (nameLength <= 0 || nameLength > remaining.Length)
+                throw new InvalidDataException("回放条目的模块名长度无效。");
             var name = Utf8.GetString(remaining.Span[..nameLength]);
-            if (string.IsNullOrWhiteSpace(name) || !entries.TryAdd(name, remaining.Slice(nameLength, dataLength)))
-                throw new InvalidDataException("回放条目缺少有效的模块名，或模块名重复。");
+            if (string.IsNullOrWhiteSpace(name))
+                throw new InvalidDataException("回放条目缺少有效的模块名。");
+            if (dataLength < 0 || dataLength > remaining.Length - nameLength)
+                throw new InvalidDataException($"{name} 条目的数据长度无效。");
+            if (!entries.TryAdd(name, remaining.Slice(nameLength, dataLength)))
+                throw new InvalidDataException($"回放条目的模块名 {name} 重复。");
             remaining = remaining[(nameLength + dataLength)..];
         }
         if (!remaining.IsEmpty)

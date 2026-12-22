@@ -94,12 +94,14 @@ public sealed class GdmReplayTests
                 ? row with { Entries = row.Entries.Where(entry => entry.Key != Gdm.ModuleName).ToDictionary() }
                 : row));
         var frames = new List<long>();
+        var synchronized = new List<long>();
         var recorder = ReplayRecorder.StartReplay();
         var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frames.LastOrDefault(), DiagnosticLevel.Error);
         try
         {
             ReplayPlayback.Run(path, null, Start, frames.Add, static () => false);
             Assert.Equal([50L, 51L, 52L], frames);
+            Assert.Equal([51L, 52L], synchronized);
             var error = Assert.Throws<InvalidDataException>(() => ReplayPlayback.Run(path, 0, Start, frames.Add,
                 static () => false));
             Assert.Contains("0", error.Message);
@@ -111,7 +113,117 @@ public sealed class GdmReplayTests
             diagnostics.Stop();
         }
 
-        ReplayFrameSession Start(Action<Action> onStop) => Program.StartReplayModules(onStop, recorder, diagnostics);
+        ReplayFrameSession Start(Action<Action> onStop)
+        {
+            var session = Program.StartReplayModules(onStop, recorder, diagnostics);
+            GetGdm(session).FrameSynchronizing = () => synchronized.Add(frames.Last());
+            return session;
+        }
+    }
+
+    private static Gdm GetGdm(ReplayFrameSession session) =>
+        Assert.IsType<Gdm>(session.Modules.Single(m => m.Name == Gdm.ModuleName).State);
+
+    [Theory]
+    [InlineData("save")]
+    [InlineData("disconnect")]
+    [InlineData("reconnect")]
+    public void ProductionReplayRunsGdmOncePerAvailableFrameAndSkipsTheFinalFrame(string reason)
+    {
+        using var recording = new Recording();
+        var lastInput = reason switch
+        {
+            "save" => GameReplayData.EncodeFrame([], [new(GameLogInputKind.NewLine, "Loading save. Replay")]),
+            "disconnect" => GameReplayData.EncodeFrame([new(GamePipeInputKind.Disconnected)], []),
+            "reconnect" => GameReplayData.EncodeFrame([new(GamePipeInputKind.Disconnected),
+                new(GamePipeInputKind.Connected), new(GamePipeInputKind.Message, GameSample.Full())], []),
+            _ => throw new ArgumentOutOfRangeException(nameof(reason))
+        };
+        var path = recording.WriteVariant(() => recording.Rows.Select(row =>
+            row.Frame == 51 && row.Kind == RecordKind.Input
+                ? row with { Entries = new Dictionary<string, ReadOnlyMemory<byte>> { [GameInputSession.ModuleName] = lastInput } }
+                : row).Where(row => row.Frame <= 51));
+        var frame = -1L;
+        var synchronized = new List<long>();
+        var published = new List<long>();
+        var recorder = ReplayRecorder.StartReplay();
+        var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frame, DiagnosticLevel.Error);
+        try
+        {
+            ReplayPlayback.Run(path, null, onStop =>
+            {
+                var session = Program.StartReplayModules(onStop, recorder, diagnostics);
+                var gdm = GetGdm(session);
+                gdm.FrameSynchronizing = () =>
+                {
+                    synchronized.Add(frame);
+                    if (frame == 1)
+                        ((ISectorLoadCallbackRegistry)gdm).RegisterSectorLoaded(0, 0, () => published.Add(frame));
+                };
+                return session;
+            }, next => frame = next, static () => false);
+            Assert.Equal(51, frame);
+            Assert.Equal(Enumerable.Range(1, 50).Select(n => (long)n), synchronized);
+            Assert.Equal([50L], published);
+        }
+        finally
+        {
+            recorder.Stop();
+            diagnostics.Stop();
+        }
+    }
+
+    [Fact]
+    public void InvalidEntryLengthReportsTheRecordFrameAndTheDecodedModule()
+    {
+        using var recording = new Recording();
+        var path = recording.WriteVariant(() => recording.Rows.Where(row => row.Frame <= 50));
+        var bytes = File.ReadAllBytes(path);
+        // The final record is the frame 50 checkpoint. Damage only the GDM data length.
+        var size = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(^sizeof(int)..));
+        var checkpoint = bytes.AsSpan(^size..);
+        var name = checkpoint.IndexOf("GameDataManager"u8);
+        Assert.True(name >= 8);
+        BinaryPrimitives.WriteInt32LittleEndian(checkpoint[(name - sizeof(int))..], int.MaxValue);
+        File.WriteAllBytes(path, bytes);
+
+        var result = Play(recording, path, null);
+        var error = Assert.IsType<InvalidDataException>(result.Error);
+        Assert.Contains("50", error.Message);
+        Assert.Contains(Gdm.ModuleName, error.Message);
+        Assert.IsType<InvalidDataException>(error.InnerException);
+        Assert.Equal(result.Sessions, result.Stopped);
+    }
+
+    [Fact]
+    public void DiscontinuousInputReportsTheOffendingRecordInsteadOfTheLastFrame()
+    {
+        using var recording = new Recording();
+        var path = recording.WriteVariant(() => recording.Rows.Where(row =>
+            row.Frame < 50 || row.Frame == 52 && (row.Kind == RecordKind.FrameEnd || row.Entries.ContainsKey(Gdm.ModuleName))));
+        var result = Play(recording, path, null);
+        var error = Assert.IsType<InvalidDataException>(result.Error);
+        Assert.Contains("52", error.Message);
+        Assert.Contains(Gdm.ModuleName, error.Message);
+        Assert.Equal(49, result.Frames.Last().Number);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(50L)]
+    public void DamagedMapReportsTheSameFrameAndModuleDuringInputAndRestore(long? start)
+    {
+        using var recording = new Recording();
+        var broken = recording.Map.CreateMap("damaged", corruptFirst: true);
+        File.Copy(broken, recording.Archive, overwrite: true);
+        var result = Play(recording, recording.Path, start);
+        var error = Assert.IsType<InvalidDataException>(result.Error);
+        Assert.Contains("50", error.Message);
+        Assert.Contains(Gdm.ModuleName, error.Message);
+        var readError = Assert.IsType<InvalidDataException>(error.InnerException);
+        Assert.Contains("sec+0000+0000", readError.Message);
+        Assert.IsType<EndOfStreamException>(readError.InnerException);
+        Assert.Equal(result.Sessions, result.Stopped);
     }
 
     [Theory]
@@ -288,13 +400,14 @@ public sealed class GdmReplayTests
     private sealed class Recording : IDisposable
     {
         internal MapFixture Map { get; } = new();
+        internal string Archive { get; }
         internal string Path { get; }
         internal ReplayRow[] Rows { get; }
         internal List<FrameObservation> Frames { get; } = [];
 
         internal Recording()
         {
-            var archive = Map.CreateMap("recorded");
+            Archive = Map.CreateMap("recorded");
             var directory = Map.Directory.CreateSubdirectory("recording");
             var cleanup = new Stack<Action>();
             var errors = new ConcurrentQueue<Exception>();
@@ -317,7 +430,7 @@ public sealed class GdmReplayTests
                 recording.SaveKeyframe(0);
                 for (frame = 1; frame <= 52; frame++)
                 {
-                    if (frame == 1) ((IReplayInput)input).AcceptReplayInput(InitialInput(archive));
+                    if (frame == 1) ((IReplayInput)input).AcceptReplayInput(InitialInput(Archive));
                     if (frame is 50 or 51)
                         ((IReplayInput)input).AcceptReplayInput(GameReplayData.EncodeFrame(
                             [new(GamePipeInputKind.Message, GameSample.Event(0x20, time: (ulong)frame))], []));

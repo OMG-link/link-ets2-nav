@@ -1,12 +1,13 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
+using LinkEts2Nav.Input;
 using LinkEts2Nav.Replay;
 using Microsoft.AspNetCore.Http;
 
 namespace LinkEts2Nav.Ui;
 
-internal sealed class UiRequests(Action<string, string?> saveReplay, Func<bool> gameAvailable,
+internal sealed class UiRequests(IReplayExporter recorder, IGameAvailability input,
     CancellationToken stopping, Action<Exception> reportException)
 {
     internal const int Port = 28571;
@@ -51,7 +52,7 @@ internal sealed class UiRequests(Action<string, string?> saveReplay, Func<bool> 
                     case "/replay.css": await Styles.Send(context); return;
                     case "/replay.js": await Script.Send(context); return;
                     case "/replay-page.png": await Illustration.Send(context); return;
-                    case "/game-connected": await response.WriteAsJsonAsync(gameAvailable()); return;
+                    case "/game-connected": await response.WriteAsJsonAsync(input.GetGameAvailability()); return;
                     case "/default-directory": await response.WriteAsJsonAsync(DefaultDirectory); return;
                 }
             }
@@ -167,7 +168,7 @@ internal sealed class UiRequests(Action<string, string?> saveReplay, Func<bool> 
             if (directory is null)
                 Directory.CreateDirectory(parent);
 
-            saveReplay(target, comment is "" ? null : comment);
+            recorder.SaveReplay(target, comment is "" ? null : comment);
         }
         catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
         {

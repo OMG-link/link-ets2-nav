@@ -1,15 +1,13 @@
-using LinkEts2Nav.Playback;
 using LinkEts2Nav.Replay;
 
 internal static class Planner
 {
-    internal static void Plan(SpeechPlayback playback, ReplayRecorder replay)
+    internal static void Plan(IReplayAppender replay, IReplayExporter exporter)
     {
-        var speech = SpeechTemplate.Create().CreateInstance();
         replay.AppendData("NavigationActions", default);
 #if CHECK_DENIED_CALL
         replay.AppendData("Main", default);
-        playback.Prepare(speech);
+        exporter.SaveReplay("forbidden", null);
         using var mapping = System.IO.MemoryMappedFiles.MemoryMappedFile.OpenExisting("TestOnly");
 #endif
     }

@@ -7,8 +7,18 @@ using MapSource = (string MapPath, System.Collections.Generic.IReadOnlyList<stri
 
 namespace LinkEts2Nav.Input;
 
+public interface IGameAvailability
+{
+    bool GetGameAvailability();
+}
+
+public interface IOfficialMapSourceProvider
+{
+    MapSource? GetOfficialMapSource();
+}
+
 [SupportedOSPlatform("windows")]
-public sealed partial class GameInputSession
+public sealed partial class GameInputSession : IGameAvailability, IOfficialMapSourceProvider
 {
     public const string ModuleName = "GameInput";
     private const int EventCapacity = 1024;
@@ -16,8 +26,8 @@ public sealed partial class GameInputSession
     private readonly object gate = new();
     private readonly GameStateReceiver? receiver;
     private readonly Task receiving = Task.CompletedTask;
-    private readonly ReplayRecorder recorder;
-    private readonly ModuleLogger logger;
+    private readonly IReplayAppender recorder;
+    private readonly IModuleLogger logger;
     private readonly Action<string, int, int> reportArchiveMismatch;
     private readonly GameStateDecoder? replayDecoder;
     private List<GamePipeInput> pendingPipe = [];
@@ -30,10 +40,10 @@ public sealed partial class GameInputSession
     private bool stopped;
 
     public static GameInputSession Start(CancellationToken stopping, Action<Exception> reportException,
-        Action<Action> onStop, ReplayRecorder recorder, DiagnosticLog diagnostics) =>
+        Action<Action> onStop, IReplayAppender recorder, IModuleLoggerRegistry diagnostics) =>
         new(stopping, reportException, onStop, recorder, diagnostics);
 
-    public static GameInputSession StartReplay(Action<Action> onStop, ReplayRecorder recorder, DiagnosticLog diagnostics)
+    public static GameInputSession StartReplay(Action<Action> onStop, IReplayAppender recorder, IModuleLoggerRegistry diagnostics)
     {
         ArgumentNullException.ThrowIfNull(onStop);
         var session = new GameInputSession(recorder, diagnostics, replay: true);
@@ -41,7 +51,7 @@ public sealed partial class GameInputSession
         return session;
     }
 
-    private GameInputSession(ReplayRecorder recorder, DiagnosticLog diagnostics, bool replay)
+    private GameInputSession(IReplayAppender recorder, IModuleLoggerRegistry diagnostics, bool replay)
     {
         ArgumentNullException.ThrowIfNull(recorder);
         ArgumentNullException.ThrowIfNull(diagnostics);
@@ -63,7 +73,7 @@ public sealed partial class GameInputSession
     }
 
     internal GameInputSession(CancellationToken stopping, Action<Exception> reportException,
-        Action<Action> onStop, ReplayRecorder recorder, DiagnosticLog diagnostics, string pipeName = "LinkEts2Nav.Game")
+        Action<Action> onStop, IReplayAppender recorder, IModuleLoggerRegistry diagnostics, string pipeName = "LinkEts2Nav.Game")
         : this(recorder, diagnostics, replay: false)
     {
         receiver = new(new GamePipeReceiver(pipeName), gate);
@@ -120,7 +130,6 @@ public sealed partial class GameInputSession
         {
             var data = GameReplayData.EncodeFrame(pipeInputs, logInputs);
             recorder.AppendData(ModuleName, data);
-            AfterSubmittingInputs(data);
         }
     }
 
@@ -363,7 +372,6 @@ public sealed partial class GameInputSession
 
     partial void BeforePublishingFerries();
     partial void BeforeWaitingForReceiver();
-    partial void AfterSubmittingInputs(ReadOnlyMemory<byte> data);
 
     internal sealed class PublishedFrame(GameConnection connection, GameInputFrame? frame, MapSource? officialMapSource = null)
     {

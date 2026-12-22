@@ -2,7 +2,17 @@ using LinkEts2Nav.Shared;
 
 namespace LinkEts2Nav.Replay;
 
-public sealed class ReplayRecorder
+public interface IReplayAppender
+{
+    void AppendData(string module, ReadOnlySpan<byte> data);
+}
+
+public interface IReplayExporter
+{
+    void SaveReplay(string directory, string? comment);
+}
+
+public sealed class ReplayRecorder : IReplayAppender, IReplayExporter
 {
     internal const int ReplayCapacity = 100_000_000;
     internal const string ReplayFileName = "replay.log";

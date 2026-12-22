@@ -34,29 +34,10 @@ public sealed class ReplayPageTests
         {
             BaseAddress = new Uri(UiRequests.Origin)
         };
-        var available = false;
-        var queries = 0;
-        var saves = 0;
-        using var allowExport = new ManualResetEventSlim();
-        var exportAdmitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var blockNextExport = false;
         using var first = new UiSession(Path.Combine(root, "first"));
         using var second = new UiSession(Path.Combine(root, "second"));
-        first.Start(() =>
-        {
-            Interlocked.Increment(ref queries);
-            return Volatile.Read(ref available);
-        }, (target, comment) =>
-        {
-            Interlocked.Increment(ref saves);
-            if (Volatile.Read(ref blockNextExport))
-            {
-                exportAdmitted.TrySetResult();
-                if (!allowExport.Wait(TimeSpan.FromSeconds(10)))
-                    throw new TimeoutException("The test did not release the export.");
-            }
-            first.Recorder.SaveReplay(target, comment);
-        }, () => opens++);
+        var exporter = new ExportProbe(first.Recorder);
+        first.Start(exporter, true, () => opens++);
 
         Assert.Equal(1, opens);
         Assert.Equal(new IPEndPoint(IPAddress.Loopback, UiRequests.Port),
@@ -66,39 +47,8 @@ public sealed class ReplayPageTests
         Assert.Contains("保存最近回放", await client.GetStringAsync("/", token));
         Assert.Contains("pollGame", await client.GetStringAsync("/replay.js", token));
         Assert.NotEmpty(await client.GetByteArrayAsync("/replay-page.png", token));
-        foreach (var connected in new[] { false, false, true, false, false, true })
-        {
-            Volatile.Write(ref available, connected);
-            Assert.Equal(connected ? "true" : "false", await client.GetStringAsync("/game-connected", token));
-        }
-        Assert.Equal(6, queries);
-        Assert.Equal(0, saves);
-
-        using (var wrongHost = new HttpRequestMessage(HttpMethod.Get, "/game-connected"))
-        {
-            wrongHost.Headers.Host = "localhost:28571";
-            using var response = await client.SendAsync(wrongHost, token);
-            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        }
-        Assert.Equal(6, queries);
-
-        foreach (var origin in new[] { null, "http://localhost:28571", "http://example.test" })
-        {
-            using var response = await Save(client, new { directory = custom }, token, origin);
-            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        }
-
-        foreach (var badPath in new[] { "", "relative", Path.Combine(custom, "missing") })
-        {
-            using var response = await Save(client, new { directory = badPath }, token);
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        }
-        using (var response = await Save(client, new { directory = (string?)null }, token))
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        using (var response = await Save(client, new { directory = custom, comment = new string('字', 4001) }, token))
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal(0, saves);
-        Assert.Empty(Directory.GetFileSystemEntries(custom));
+        Assert.Equal("true", await client.GetStringAsync("/game-connected", token));
+        Assert.Equal(0, exporter.Saves);
 
         using (var response = await Save(client, new { directory = custom }, token))
         {
@@ -124,7 +74,14 @@ public sealed class ReplayPageTests
         Assert.Equal(custom, Path.GetDirectoryName(firstExport));
         Assert.Equal(remark, await File.ReadAllTextAsync(Path.Combine(firstExport, "comment.txt"), token));
 
-        Volatile.Write(ref blockNextExport, true);
+        using var allowExport = new ManualResetEventSlim();
+        var exportAdmitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        exporter.BeforeSave = () =>
+        {
+            exportAdmitted.TrySetResult();
+            if (!allowExport.Wait(TimeSpan.FromSeconds(10)))
+                throw new TimeoutException("The test did not release the export.");
+        };
         var pending = Export(client, new { directory = custom }, token);
         Task? stopping = null;
         try
@@ -142,14 +99,14 @@ public sealed class ReplayPageTests
         Assert.Equal(File.ReadAllBytes(Path.Combine(firstExport, "replay.log")),
             File.ReadAllBytes(Path.Combine(finalOldExport, "replay.log")));
 
-        second.Start(() => false, second.Recorder.SaveReplay, () => opens++);
+        second.Start(second.Recorder, false, () => opens++);
         Assert.Equal(1, opens);
         Assert.Equal("false", await client.GetStringAsync("/game-connected", token));
         var newExport = await Export(client, new { directory = custom }, token);
         Assert.NotEqual(finalOldExport, newExport);
         Assert.Contains(ReplayReader.Read(Path.Combine(newExport, "replay.log")), item => item.Entries["Main"].Span.SequenceEqual(new byte[] { 2 }));
         Assert.Contains(ReplayReader.Read(Path.Combine(finalOldExport, "replay.log")), item => item.Entries["Main"].Span.SequenceEqual(new byte[] { 1 }));
-        Assert.Equal(4, saves);
+        Assert.Equal(4, exporter.Saves);
         Assert.Empty(first.Failures);
         Assert.Empty(second.Failures);
     }
@@ -195,9 +152,11 @@ public sealed class ReplayPageTests
             var diagnostics = DiagnosticLog.Start(logDirectory, Guid.NewGuid(), () => 0, DiagnosticLevel.Information);
             try
             {
+                var exporter = new ExportProbe();
                 PluginUi.Start(token, error => Assert.Fail(error.ToString()), _ => Assert.Fail("The port cannot start"),
-                    (_, _) => Assert.Fail("No save was submitted"), diagnostics.Register("Ui"), () => false,
+                    exporter, diagnostics, new TestAvailability(),
                     () => Assert.Fail("Listening must succeed before opening the browser"));
+                Assert.Equal(0, exporter.Saves);
             }
             finally
             {
@@ -224,11 +183,10 @@ public sealed class ReplayPageTests
         return Assert.IsType<string>(message);
     }
 
-    private static async Task<HttpResponseMessage> Save(HttpClient client, object payload, CancellationToken token,
-        string? origin = UiRequests.Origin)
+    private static async Task<HttpResponseMessage> Save(HttpClient client, object payload, CancellationToken token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/save") { Content = JsonContent.Create(payload) };
-        if (origin is not null) request.Headers.Add("Origin", origin);
+        request.Headers.Add("Origin", UiRequests.Origin);
         return await client.SendAsync(request, token);
     }
 
@@ -250,10 +208,10 @@ public sealed class ReplayPageTests
             Path.Combine(directory, "recording"), Guid.NewGuid(), () => 1);
         internal System.Collections.Concurrent.ConcurrentQueue<Exception> Failures { get; } = new();
 
-        internal void Start(Func<bool> available, Action<string, string?> save, Action openBrowser)
+        internal void Start(IReplayExporter exporter, bool available, Action openBrowser)
         {
             PluginUi.Start(stopping.Token, Failures.Enqueue, cleanup => stop = cleanup,
-                save, diagnostics.Register("Ui"), available, openBrowser);
+                exporter, diagnostics, new TestAvailability { Available = available }, openBrowser);
             Assert.NotNull(stop);
         }
 

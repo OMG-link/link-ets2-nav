@@ -2,11 +2,7 @@
 # Include all parameter modes in order if any parameter is by reference, e.g. [value, in].
 # Prefix a by-reference return type with ref or ref readonly.
 # Each new line requires developer approval.
-LinkEts2Nav.SpeechTrigger -> LinkEts2Nav.SpeechPlayback | M:LinkEts2Nav.Playback.SpeechPlayback.Prepare(LinkEts2Nav.Playback.SpeechInstance) -> void
-LinkEts2Nav.NavigationActions -> LinkEts2Nav.SpeechPlayback | M:LinkEts2Nav.Playback.SpeechTemplate.Create -> LinkEts2Nav.Playback.SpeechTemplate
-LinkEts2Nav.NavigationActions -> LinkEts2Nav.SpeechPlayback | M:LinkEts2Nav.Playback.SpeechTemplate.CreateInstance -> LinkEts2Nav.Playback.SpeechInstance
-LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.SpeechPlayback | M:LinkEts2Nav.Playback.SpeechTemplate.Create -> LinkEts2Nav.Playback.SpeechTemplate
-LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.SpeechPlayback | M:LinkEts2Nav.Playback.SpeechTemplate.CreateInstance -> LinkEts2Nav.Playback.SpeechInstance
+# Module interfaces and driver signatures: docs/patches/module-interfaces.md.
 # Only Main starts game input, synchronizes frames and reads the two session event streams.
 LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.SubscribeSaveLoads -> LinkEts2Nav.Input.GameInputSession.SessionEventSubscription
 LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.SubscribeReconnects -> LinkEts2Nav.Input.GameInputSession.SessionEventSubscription
@@ -16,47 +12,47 @@ LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.Sess
 LinkEts2Nav -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Start(System.String,System.Guid,System.Func{System.Int64},LinkEts2Nav.Diagnostics.DiagnosticLevel) -> LinkEts2Nav.Diagnostics.DiagnosticLog
 LinkEts2Nav -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Stop -> void
 # Module loggers bind the module name at registration.
-LinkEts2Nav -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.ModuleLogger
-LinkEts2Nav -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
-LinkEts2Nav.GameDataManager -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.ModuleLogger
-LinkEts2Nav.GameDataManager -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
-LinkEts2Nav.GameInput -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.ModuleLogger
-LinkEts2Nav.GameInput -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
-LinkEts2Nav.NavigationActions -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.ModuleLogger
-LinkEts2Nav.NavigationActions -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
-LinkEts2Nav.NavigationRoute -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.ModuleLogger
-LinkEts2Nav.NavigationRoute -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
-LinkEts2Nav.SpeechPlayback -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.ModuleLogger
-LinkEts2Nav.SpeechPlayback -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
-LinkEts2Nav.SpeechTrigger -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.ModuleLogger
-LinkEts2Nav.SpeechTrigger -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
-LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.ModuleLogger
-LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
-LinkEts2Nav.Ui -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.ModuleLogger
-LinkEts2Nav.Ui -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.ModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
+LinkEts2Nav -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.DiagnosticLog.Register(System.String) -> LinkEts2Nav.Diagnostics.IModuleLogger
+LinkEts2Nav -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
+LinkEts2Nav.GameDataManager -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLoggerRegistry.Register(System.String) -> LinkEts2Nav.Diagnostics.IModuleLogger
+LinkEts2Nav.GameDataManager -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
+LinkEts2Nav.GameInput -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLoggerRegistry.Register(System.String) -> LinkEts2Nav.Diagnostics.IModuleLogger
+LinkEts2Nav.GameInput -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
+LinkEts2Nav.NavigationActions -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLoggerRegistry.Register(System.String) -> LinkEts2Nav.Diagnostics.IModuleLogger
+LinkEts2Nav.NavigationActions -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
+LinkEts2Nav.NavigationRoute -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLoggerRegistry.Register(System.String) -> LinkEts2Nav.Diagnostics.IModuleLogger
+LinkEts2Nav.NavigationRoute -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
+LinkEts2Nav.SpeechPlayback -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLoggerRegistry.Register(System.String) -> LinkEts2Nav.Diagnostics.IModuleLogger
+LinkEts2Nav.SpeechPlayback -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
+LinkEts2Nav.SpeechTrigger -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLoggerRegistry.Register(System.String) -> LinkEts2Nav.Diagnostics.IModuleLogger
+LinkEts2Nav.SpeechTrigger -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
+LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLoggerRegistry.Register(System.String) -> LinkEts2Nav.Diagnostics.IModuleLogger
+LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
+LinkEts2Nav.Ui -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLoggerRegistry.Register(System.String) -> LinkEts2Nav.Diagnostics.IModuleLogger
+LinkEts2Nav.Ui -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
 # Replay (docs/patches/split-diagnostics-replay.md). Only Main writes keyframes and frame ends.
 LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.Start(System.String,System.Guid,System.Func{System.Int64}) -> LinkEts2Nav.Replay.ReplayRecorder
 # Replay v1.1.0 (docs/tasks/replay/v1.1.0.md).
 LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.StartReplay -> LinkEts2Nav.Replay.ReplayRecorder
 LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.Stop -> void
 LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.SaveKeyframe(System.Collections.Generic.IReadOnlyList{System.ValueTuple{System.String,System.ReadOnlyMemory{System.Byte}}}) -> void
-LinkEts2Nav.Ui -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.SaveReplay(System.String,System.String) -> void
+LinkEts2Nav.Ui -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.IReplayExporter.SaveReplay(System.String,System.String) -> void
 LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
-LinkEts2Nav.GameDataManager -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
-LinkEts2Nav.GameInput -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
-LinkEts2Nav.NavigationActions -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
-LinkEts2Nav.NavigationRoute -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
-LinkEts2Nav.SpeechPlayback -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
-LinkEts2Nav.SpeechTrigger -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
-LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
-LinkEts2Nav.Ui -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
+LinkEts2Nav.GameDataManager -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.IReplayAppender.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
+LinkEts2Nav.GameInput -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.IReplayAppender.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
+LinkEts2Nav.NavigationActions -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.IReplayAppender.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
+LinkEts2Nav.NavigationRoute -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.IReplayAppender.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
+LinkEts2Nav.SpeechPlayback -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.IReplayAppender.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
+LinkEts2Nav.SpeechTrigger -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.IReplayAppender.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
+LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.IReplayAppender.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
+LinkEts2Nav.Ui -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.IReplayAppender.AppendData(System.String,System.ReadOnlySpan{System.Byte}) -> void
 
 # GameInput v1.2.0 recording and replay calls approved for Main.
 # Manually approved constant access (NAV001 checks calls): LinkEts2Nav -> LinkEts2Nav.GameInput | F:LinkEts2Nav.Input.GameInputSession.ModuleName -> string
 LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.AcceptReplayInput(System.ReadOnlyMemory{System.Byte}) -> void
 LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.CaptureKeyframe -> System.ReadOnlyMemory<byte>
 LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.RestoreReplayKeyframe(System.Int64,System.ReadOnlyMemory{System.Byte}) -> void
-LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.Start(System.Threading.CancellationToken,System.Action{System.Exception},System.Action{System.Action},LinkEts2Nav.Replay.ReplayRecorder,LinkEts2Nav.Diagnostics.DiagnosticLog) -> LinkEts2Nav.Input.GameInputSession
+LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.Start(System.Threading.CancellationToken,System.Action{System.Exception},System.Action{System.Action},LinkEts2Nav.Replay.IReplayAppender,LinkEts2Nav.Diagnostics.IModuleLoggerRegistry) -> LinkEts2Nav.Input.GameInputSession
 LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayReader.Read(System.String) -> System.Collections.Generic.IEnumerable<(long Frame, LinkEts2Nav.Replay.RecordKind Kind, System.Collections.Generic.IReadOnlyDictionary<string, System.ReadOnlyMemory<byte>> Entries)>
 
 # GameInput v1.2.1 restart marker approved for Main.
@@ -68,8 +64,8 @@ LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.Sync
 LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.GetGameAvailability -> bool
 
 # UI v1.0.0 session startup and frame availability.
-LinkEts2Nav -> LinkEts2Nav.Ui | M:LinkEts2Nav.Ui.PluginUi.Start(System.Threading.CancellationToken,System.Action{System.Exception},System.Action{System.Action},LinkEts2Nav.Replay.ReplayRecorder,LinkEts2Nav.Diagnostics.DiagnosticLog,LinkEts2Nav.Input.GameInputSession) -> void
-LinkEts2Nav.Ui -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.GetGameAvailability -> bool
+LinkEts2Nav -> LinkEts2Nav.Ui | M:LinkEts2Nav.Ui.PluginUi.Start(System.Threading.CancellationToken,System.Action{System.Exception},System.Action{System.Action},LinkEts2Nav.Replay.IReplayExporter,LinkEts2Nav.Diagnostics.IModuleLoggerRegistry,LinkEts2Nav.Input.IGameAvailability) -> void
+LinkEts2Nav.Ui -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.IGameAvailability.GetGameAvailability -> bool
 
 # GameInput v1.3.0 replay startup replacement approved for Main.
-LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.StartReplay(System.Action{System.Action},LinkEts2Nav.Replay.ReplayRecorder,LinkEts2Nav.Diagnostics.DiagnosticLog) -> LinkEts2Nav.Input.GameInputSession
+LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.StartReplay(System.Action{System.Action},LinkEts2Nav.Replay.IReplayAppender,LinkEts2Nav.Diagnostics.IModuleLoggerRegistry) -> LinkEts2Nav.Input.GameInputSession

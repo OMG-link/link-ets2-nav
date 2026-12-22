@@ -1,5 +1,4 @@
 using System.Text;
-using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Input;
 using MapSource = (string MapPath, System.Collections.Generic.IReadOnlyList<string> ExtraSectorSources,
     System.Collections.Generic.IReadOnlyList<string> OfficialArchivePaths);
@@ -476,88 +475,83 @@ internal static class GameLogAcceptance
         const string core = "install/core.scs";
         const string replacement = "replacement/DEF.scs";
         using var log = new LogFixture();
-        var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => 0, DiagnosticLevel.Error);
-        try
+        using var pipe = new GamePipeSession();
+        var session = pipe.Session;
+        using var saves = session.SubscribeSaveLoads();
+        ConnectWithLog(pipe, log);
+
+        Update("Map loaded");
+        Check.Equal(null, session.GetOfficialMapSource());
+        Update(MapRound(map));
+        Check.Equal(null, session.GetOfficialMapSource());
+        Update(Summary("dlc", 0));
+        Check.Equal(null, session.GetOfficialMapSource());
+        Update(Mount(first), Mount(core, "core"), Summary("core", 1));
+        Check.Equal(null, session.GetOfficialMapSource());
+        Update(Mount(second), Summary("scs", 3));
+        Check.Equal(null, session.GetOfficialMapSource());
+        Update(Mount(third));
+        Check.Equal(null, session.GetOfficialMapSource());
+        Update(Summary("scs", 3), Summary("dlc", 0));
+        var old = session.GetOfficialMapSource();
+        AssertSource(old, map, [], [first, core, second, third]);
+
+        Update(Mount(replacement), Mount(LocalMod, "mod"), Validate("def.scs", "id"));
+        Check.Equal(null, session.GetOfficialMapSource());
+        Update(Summary("scs", 3), Summary("dlc", 1));
+        Check.Equal(null, session.GetOfficialMapSource());
+        Update(Mount("install/extra.scs"));
+        Update(Summary("scs", 3));
+        // Four mounts retained in scs and none in dlc. The reported sum still matches.
+        Check.Equal(null, session.GetOfficialMapSource());
+        Update(Summary("dlc", 0));
+        Check.Equal(null, session.GetOfficialMapSource());
+        Update(Summary("scs", 4));
+        var archives = new[] { core, second, third, replacement, "install/extra.scs" };
+        AssertSource(session.GetOfficialMapSource(), map, [], archives);
+        AssertSource(old, map, [], [first, core, second, third]);
+        Check.Reject<NotSupportedException>(() => ((IList<string>)old!.Value.OfficialArchivePaths).Clear());
+
+        Update("Map loaded", Save);
+        AssertSource(session.GetOfficialMapSource(), map, [], archives);
+        AssertSource(session.GetOfficialMapSource(), map, [], archives);
+        Check.Equal(true, session.GetGameAvailability());
+        Check.Equal(true, saves.ReadNew());
+        Check.Equal(false, saves.ReadNew());
+
+        var round = MapRound(map, "/map/extra", "/map/second");
+        foreach (var line in round[..^1])
         {
-            using var pipe = new GamePipeSession(diagnostics: diagnostics);
-            var session = pipe.Session;
-            using var saves = session.SubscribeSaveLoads();
-            ConnectWithLog(pipe, log);
-
-            Update("Map loaded");
+            Update(line);
             Check.Equal(null, session.GetOfficialMapSource());
-            Update(MapRound(map));
-            Check.Equal(null, session.GetOfficialMapSource());
-            Update(Summary("dlc", 0));
-            Check.Equal(null, session.GetOfficialMapSource());
-            Update(Mount(first), Mount(core, "core"), Summary("core", 1));
-            Check.Equal(null, session.GetOfficialMapSource());
-            Update(Mount(second), Summary("scs", 3));
-            Check.Equal(null, session.GetOfficialMapSource());
-            Update(Mount(third));
-            Check.Equal(null, session.GetOfficialMapSource());
-            Update(Summary("scs", 3), Summary("dlc", 0));
-            var old = session.GetOfficialMapSource();
-            AssertSource(old, map, [], [first, core, second, third]);
-
-            Update(Mount(replacement), Mount(LocalMod, "mod"), Validate("def.scs", "id"));
-            Check.Equal(null, session.GetOfficialMapSource());
-            Update(Summary("scs", 3), Summary("dlc", 1));
-            Check.Equal(null, session.GetOfficialMapSource());
-            Update(Mount("install/extra.scs"));
-            Update(Summary("scs", 3));
-            // Four mounts retained in scs and none in dlc. The reported sum still matches.
-            Check.Equal(null, session.GetOfficialMapSource());
-            Update(Summary("dlc", 0));
-            Check.Equal(null, session.GetOfficialMapSource());
-            Update(Summary("scs", 4));
-            var archives = new[] { core, second, third, replacement, "install/extra.scs" };
-            AssertSource(session.GetOfficialMapSource(), map, [], archives);
-            AssertSource(old, map, [], [first, core, second, third]);
-            Check.Reject<NotSupportedException>(() => ((IList<string>)old!.Value.OfficialArchivePaths).Clear());
-
-            Update("Map loaded", Save);
-            AssertSource(session.GetOfficialMapSource(), map, [], archives);
-            AssertSource(session.GetOfficialMapSource(), map, [], archives);
-            Check.Equal(true, session.GetGameAvailability());
-            Check.Equal(true, saves.ReadNew());
-            Check.Equal(false, saves.ReadNew());
-
-            var round = MapRound(map, "/map/extra", "/map/second");
-            foreach (var line in round[..^1])
-            {
-                Update(line);
-                Check.Equal(null, session.GetOfficialMapSource());
-            }
-            Update(round[^1]);
-            var withExtra = session.GetOfficialMapSource();
-            AssertSource(withExtra, map, ["/map/extra", "/map/second"], archives);
-            Check.Reject<NotSupportedException>(() => ((IList<string>)withExtra!.Value.ExtraSectorSources).Clear());
-            Update([.. MapRound(map), round[0]]);
-            Check.Equal(null, session.GetOfficialMapSource());
-            Update("Map loaded");
-            AssertSource(session.GetOfficialMapSource(), map, [], archives);
-            AssertSource(withExtra, map, ["/map/extra", "/map/second"], archives);
-
-            log.ReplaceWith(LogFixture.Lines(MapRound(map)));
-            session.SynchronizeFrame();
-            Check.Equal(null, session.GetOfficialMapSource());
-            Update(Mount(first), Summary("scs", 1));
-            using var disconnected = new ManualResetEventSlim();
-            GameStateReceiver.Disconnected = disconnected.Set;
-            pipe.ClosePipe();
-            Check.Wait(disconnected);
-            AssertSource(session.GetOfficialMapSource(), map, [], [first]);
-            session.SynchronizeFrame();
-            Check.Equal(null, session.GetOfficialMapSource());
-
-            void Update(params string[] lines)
-            {
-                log.AppendLines(lines);
-                session.SynchronizeFrame();
-            }
         }
-        finally { diagnostics.Stop(); }
+        Update(round[^1]);
+        var withExtra = session.GetOfficialMapSource();
+        AssertSource(withExtra, map, ["/map/extra", "/map/second"], archives);
+        Check.Reject<NotSupportedException>(() => ((IList<string>)withExtra!.Value.ExtraSectorSources).Clear());
+        Update([.. MapRound(map), round[0]]);
+        Check.Equal(null, session.GetOfficialMapSource());
+        Update("Map loaded");
+        AssertSource(session.GetOfficialMapSource(), map, [], archives);
+        AssertSource(withExtra, map, ["/map/extra", "/map/second"], archives);
+
+        log.ReplaceWith(LogFixture.Lines(MapRound(map)));
+        session.SynchronizeFrame();
+        Check.Equal(null, session.GetOfficialMapSource());
+        Update(Mount(first), Summary("scs", 1));
+        using var disconnected = new ManualResetEventSlim();
+        GameStateReceiver.Disconnected = disconnected.Set;
+        pipe.ClosePipe();
+        Check.Wait(disconnected);
+        AssertSource(session.GetOfficialMapSource(), map, [], [first]);
+        session.SynchronizeFrame();
+        Check.Equal(null, session.GetOfficialMapSource());
+
+        void Update(params string[] lines)
+        {
+            log.AppendLines(lines);
+            session.SynchronizeFrame();
+        }
     }
 
     private static void EquivalentLogPrefixes(bool mapFirst)

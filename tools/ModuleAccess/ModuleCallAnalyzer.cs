@@ -157,7 +157,8 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
 
         // Main's record closes a frame. A method group would defer the name until after this check.
         if (owner == "LinkEts2Nav.Replay" && definition.Name == "AppendData" &&
-            definition.ContainingType.ToDisplayString() == "LinkEts2Nav.Replay.ReplayRecorder")
+            definition.ContainingType.ToDisplayString() is
+                "LinkEts2Nav.Replay.IReplayAppender" or "LinkEts2Nav.Replay.ReplayRecorder")
         {
             var expected = caller == "LinkEts2Nav" ? "Main" : caller!.Substring("LinkEts2Nav.".Length);
             var argument = (context.Operation as IInvocationOperation)?.Arguments

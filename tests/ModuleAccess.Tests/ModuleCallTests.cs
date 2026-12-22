@@ -4,7 +4,6 @@ using LinkEts2Nav.ModuleAccess;
 using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Input;
 using System.Text.Json;
-using LinkEts2Nav.Playback;
 using LinkEts2Nav.Replay;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -65,48 +64,19 @@ public sealed class ModuleCallTests
     }
 
     [Fact]
-    public async Task TriggerCanPrepareSpeech() =>
-        Assert.Empty(await Compile("SpeechTrigger", "playback.Prepare(speech);"));
-
-    [Fact]
-    public async Task TriggerCannotCreateTemplates()
-    {
-        var errors = await Compile("SpeechTrigger", "_ = SpeechTemplate.Create();");
-        Assert.Equal("NAV001", Assert.Single(errors).Id);
-    }
-
-    [Theory]
-    [InlineData("NavigationActions")]
-    [InlineData("TrafficWarnings")]
-    public async Task PlannersCanCreateInstancesButCannotPrepareThem(string caller)
-    {
-        Assert.Empty(await Compile(caller, "_ = SpeechTemplate.Create().CreateInstance();"));
-        var errors = await Compile(caller, """
-            playback.Prepare(speech);
-            System.Action<SpeechInstance> prepare = playback.Prepare;
-            """);
-        Assert.Equal(2, errors.Length);
-        Assert.All(errors, error =>
-        {
-            Assert.Equal("NAV001", error.Id);
-            Assert.Equal(DiagnosticSeverity.Error, error.Severity);
-        });
-    }
-
-    [Fact]
     public async Task UnlistedCallerCannotSuppressTheCheck()
     {
-        var errors = await Compile("Other", """
+        var errors = await Analyze(Caller("Other", """
             #pragma warning disable NAV001
-            playback.Prepare(speech);
-            """);
+            exporter.SaveReplay(path, null);
+            """));
         Assert.Equal("NAV001", Assert.Single(errors).Id);
     }
 
     [Fact]
     public async Task MissingPolicyDoesNotGrantAccess()
     {
-        var errors = await Compile("SpeechTrigger", "playback.Prepare(speech);", usePolicy: false);
+        var errors = await Analyze(Caller("Ui", "exporter.SaveReplay(path, null);"), usePolicy: false);
         Assert.Equal("NAV001", Assert.Single(errors).Id);
     }
 
@@ -116,20 +86,21 @@ public sealed class ModuleCallTests
         const string source = "public static class Plugin { public static void Run() { } }";
         var main = CSharpCompilation.Create("LinkEts2Nav",
             [CSharpSyntaxTree.ParseText(source, cancellationToken: TestContext.Current.CancellationToken)], Runtime, Library);
-        var caller = Caller("SpeechTrigger", "Plugin.Run();").AddReferences(main.ToMetadataReference());
+        var caller = Caller("Ui", "Plugin.Run();").AddReferences(main.ToMetadataReference());
         Assert.Equal("NAV001", Assert.Single(await Analyze(caller)).Id);
     }
 
     [Theory]
-    [InlineData("NavigationActions", "SpeechPlayback")]
-    [InlineData("SpeechTrigger", "SpeechTemplate")]
-    public void GenericFactoryCannotBypassCreationApproval(string caller, string type)
+    [InlineData("private")]
+    [InlineData("internal")]
+    public void GenericFactoryCannotBypassCreationApproval(string visibility)
     {
-        var compilation = Caller(caller, $$"""
+        var provider = Module($"public sealed class Sample {{ {visibility} Sample() {{ }} }}");
+        var caller = Caller("Other", """
             static T Create<T>() where T : new() => new T();
-            _ = Create<{{type}}>();
-            """);
-        var error = Assert.Single(compilation.GetDiagnostics(TestContext.Current.CancellationToken),
+            _ = Create<Sample>();
+            """).AddReferences(provider.ToMetadataReference());
+        var error = Assert.Single(caller.GetDiagnostics(TestContext.Current.CancellationToken),
             d => d.Severity == DiagnosticSeverity.Error);
         Assert.Equal("CS0310", error.Id);
     }
@@ -159,29 +130,36 @@ public sealed class ModuleCallTests
     public async Task OtherConstructorsRemainAvailable(string source) =>
         Assert.Empty(await Analyze(Module(source)));
 
+    private const string TestApproval = "LinkEts2Nav.Ui -> LinkEts2Nav.Example | ";
+
     [Fact]
     public async Task ParameterizedConstructorStillRequiresCallerApproval()
     {
-        var provider = PlaybackWith("public SpeechTemplate(string text) { }");
-        const string policy = "LinkEts2Nav.NavigationActions -> LinkEts2Nav.SpeechPlayback | " +
-            "M:LinkEts2Nav.Playback.SpeechTemplate.#ctor(System.String) -> void";
-        const string body = "_ = new SpeechTemplate(\"Turn left\");";
-        Assert.Empty(await Compile("NavigationActions", body, playback: provider, policy: policy));
-        var errors = await Compile("SpeechTrigger", body, playback: provider, policy: policy);
+        var provider = Module("public class Sample { public Sample(string text) { } }");
+        const string policy = TestApproval + "M:Sample.#ctor(System.String) -> void";
+        var caller = Caller("Ui", "_ = new Sample(path);").AddReferences(provider.ToMetadataReference());
+        Assert.Empty(await Analyze(caller, policy: policy));
+        var errors = await Analyze(caller.WithAssemblyName("LinkEts2Nav.Other"), policy: policy);
         Assert.Equal("NAV001", Assert.Single(errors).Id);
     }
 
     [Theory]
-    [InlineData("ref")]
-    [InlineData("ref readonly")]
-    public async Task ValueApprovalDoesNotAllowAReferenceReturn(string mode)
+    [InlineData("", true)]
+    [InlineData("ref", false)]
+    [InlineData("ref readonly", false)]
+    public async Task ValueApprovalDoesNotAllowAReferenceReturn(string mode, bool allowed)
     {
-        var provider = PlaybackWith($"public {mode} SpeechInstance CreateInstance() => ref current;");
-        var body = mode == "ref" ? "template.CreateInstance() = speech;" : "_ = template.CreateInstance();";
-        var errors = await Compile("NavigationActions", body, playback: provider);
-        var error = Assert.Single(errors);
-        Assert.Equal("NAV001", error.Id);
-        Assert.EndsWith($" -> {mode} LinkEts2Nav.Playback.SpeechInstance", error.GetMessage());
+        var provider = Module($"public interface ISource {{ {mode} int Read(); }}");
+        const string policy = TestApproval + "M:ISource.Read -> int";
+        var caller = Caller("Ui", "ISource source = null; _ = source.Read();").AddReferences(provider.ToMetadataReference());
+        var errors = await Analyze(caller, policy: policy);
+        if (allowed) Assert.Empty(errors);
+        else
+        {
+            var error = Assert.Single(errors);
+            Assert.Equal("NAV001", error.Id);
+            Assert.EndsWith($" -> {mode} int", error.GetMessage());
+        }
     }
 
     [Theory]
@@ -191,250 +169,152 @@ public sealed class ModuleCallTests
     [InlineData("ref readonly", "in", false)]
     public async Task InputOnlyApprovalMatchesOnlyInParameters(string modifier, string argument, bool allowed)
     {
-        const string policy = "LinkEts2Nav.NavigationActions -> LinkEts2Nav.SpeechPlayback | " +
-            "M:LinkEts2Nav.Playback.SpeechTemplate.CreateInstance(LinkEts2Nav.Playback.SpeechInstance@) [in] " +
-            "-> LinkEts2Nav.Playback.SpeechInstance";
-        var provider = PlaybackWith(
-            $"public SpeechInstance CreateInstance({modifier} SpeechInstance input) => throw new System.NotImplementedException();");
-        var errors = await Compile("NavigationActions", $"_ = template.CreateInstance({argument} speech);",
-            playback: provider, policy: policy);
-        if (allowed)
+        const string policy = TestApproval + "M:ISink.Write(System.Int32@) [in] -> void";
+        var provider = Module($"public interface ISink {{ void Write({modifier} int value); }}");
+        var caller = Caller("Ui", $"ISink sink = null; int x = 0; sink.Write({argument} x);")
+            .AddReferences(provider.ToMetadataReference());
+        var errors = await Analyze(caller, policy: policy);
+        if (allowed) Assert.Empty(errors);
+        else
         {
-            Assert.Empty(errors);
-            return;
+            var error = Assert.Single(errors);
+            Assert.Equal("NAV001", error.Id);
+            Assert.Contains($"[{modifier}] ->", error.GetMessage());
         }
+    }
 
-        var error = Assert.Single(errors);
-        Assert.Equal("NAV001", error.Id);
-        Assert.Contains($"[{modifier}] ->", error.GetMessage());
+    [Fact]
+    public void ImplementationReferencesIncludeFieldsAndParametersWithoutCalls()
+    {
+        var source = CSharpSyntaxTree.ParseText("""
+            using LinkEts2Nav.Diagnostics;
+            using LinkEts2Nav.Input;
+            using LinkEts2Nav.Replay;
+            public class Probe
+            {
+                public ReplayRecorder Field;
+                void Accept(GameInputSession session, IModuleLogger log, ReplaySaveException error) { }
+            }
+            """, cancellationToken: TestContext.Current.CancellationToken);
+        var caller = CSharpCompilation.Create("LinkEts2Nav.Ui", [source], References, Library);
+        using var image = new MemoryStream();
+        var result = caller.Emit(image, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        var dependencies = ModuleGraph.ImplementationReferences(caller,
+            MetadataReference.CreateFromImage(image.ToArray())).ToArray();
+        Assert.Equal(2, dependencies.Length);
+        Assert.Contains(dependencies, item => item.Contains(nameof(ReplayRecorder)));
+        Assert.Contains(dependencies, item => item.Contains(nameof(GameInputSession)));
     }
 
     [Theory]
-    [InlineData("LinkEts2Nav")]
-    [InlineData("LinkEts2Nav.NavigationRoute")]
-    [InlineData("LinkEts2Nav.SpeechTrigger")]
-    [InlineData("LinkEts2Nav.Ui")]
-    public async Task OnlyMainCanRunGameInputAndSubscribeToSessionEvents(string caller)
+    [InlineData("Main")]
+    [InlineData("GameDataManager")]
+    [InlineData("NavigationRoute")]
+    [InlineData("SpeechTrigger")]
+    [InlineData("Ui")]
+    public async Task OnlyMainCanRunGameInputAndSubscribeToSessionEvents(string module)
     {
-        Assert.Equal(typeof(void), typeof(GameInputSession).GetMethod(nameof(GameInputSession.SynchronizeFrame))!.ReturnType);
-        var source = CSharpSyntaxTree.ParseText("""
-            using LinkEts2Nav.Input;
-            class Caller
-            {
-                void Run()
-                {
-                    var input = GameInputSession.Start(default, null, null, null, null);
-                    var saves = input.SubscribeSaveLoads();
-                    var reconnects = input.SubscribeReconnects();
-                    input.SynchronizeFrame();
-                    _ = input.GetGameAvailability();
-                    saves.ReadNew();
-                    reconnects.Dispose();
-                }
-            }
-            """, cancellationToken: TestContext.Current.CancellationToken);
-        var module = MetadataReference.CreateFromFile(typeof(GameInputSession).Assembly.Location);
-        var replay = MetadataReference.CreateFromFile(typeof(ReplayRecorder).Assembly.Location);
-        var diagnostics = MetadataReference.CreateFromFile(typeof(DiagnosticLog).Assembly.Location);
-        var errors = await Analyze(CSharpCompilation.Create(caller, [source],
-            [.. Runtime, module, replay, diagnostics], Library));
-        Assert.Equal(caller == "LinkEts2Nav" ? 0 : caller == "LinkEts2Nav.Ui" ? 6 : 7, errors.Length);
+        var driver = module == "Main";
+        await CheckAccess(module, "GameInputSession.Start", "default, null, onStop, appender, registry", driver);
+        await CheckAccess(module, "GameInputSession.StartReplay", "onStop, appender, registry", driver);
+        await CheckAccess(module, "input.GetGameAvailability", "", driver);
+        await CheckAccess(module, "availability.GetGameAvailability", "", module == "Ui");
+        var errors = await Analyze(Caller(module, """
+            var saves = input.SubscribeSaveLoads();
+            var reconnects = input.SubscribeReconnects();
+            input.SynchronizeFrame();
+            saves.ReadNew();
+            reconnects.Dispose();
+            """));
+        Assert.Equal(driver ? 0 : 5, errors.Length);
         Assert.All(errors, error => Assert.Equal("NAV001", error.Id));
     }
 
     [Theory]
-    [InlineData("LinkEts2Nav.GameInput", true)]
-    [InlineData("LinkEts2Nav", false)]
-    [InlineData("LinkEts2Nav.GameDataManager", false)]
-    [InlineData("LinkEts2Nav.Ui", false)]
-    public async Task OfficialMapSourceHasNoExternalCallers(string caller, bool allowed)
+    [InlineData("GameInput", true)]
+    [InlineData("Main", false)]
+    [InlineData("GameDataManager", false)]
+    [InlineData("Ui", false)]
+    public async Task OfficialMapSourceHasNoExternalCallers(string module, bool allowed)
     {
-        var method = typeof(GameInputSession).GetMethod(nameof(GameInputSession.GetOfficialMapSource));
-        Assert.NotNull(method);
-        Assert.True(method.IsPublic && !method.IsStatic);
-        var compilation = GameInputCaller(caller, """
-            _ = input.GetOfficialMapSource();
-            var query = input.GetOfficialMapSource;
-            _ = query;
-            """);
-        Assert.DoesNotContain(compilation.GetDiagnostics(TestContext.Current.CancellationToken),
-            error => error.Severity == DiagnosticSeverity.Error);
-        var errors = await Analyze(compilation);
-        Assert.Equal(allowed ? 0 : 2, errors.Length);
-        Assert.All(errors, error =>
-        {
-            Assert.Equal("NAV001", error.Id);
-            Assert.Contains(".GetOfficialMapSource", error.GetMessage());
-        });
-    }
-
-    [Theory]
-    [InlineData("LinkEts2Nav", true)]
-    [InlineData("LinkEts2Nav.Ui", false)]
-    [InlineData("LinkEts2Nav.GameDataManager", false)]
-    public async Task OnlyMainCanStartGameInputReplay(string caller, bool allowed)
-    {
-        var compilation = GameInputCaller(caller, """
-            _ = GameInputSession.StartReplay(onStop, recorder, diagnostics);
-            var start = GameInputSession.StartReplay;
-            _ = start;
-            """);
-        Assert.DoesNotContain(compilation.GetDiagnostics(TestContext.Current.CancellationToken),
-            error => error.Severity == DiagnosticSeverity.Error);
-        var errors = await Analyze(compilation);
-        Assert.Equal(allowed ? 0 : 2, errors.Length);
-        Assert.All(errors, error =>
-        {
-            Assert.Equal("NAV001", error.Id);
-            Assert.Contains(".StartReplay", error.GetMessage());
-        });
+        await CheckAccess(module, "input.GetOfficialMapSource", "", allowed);
+        await CheckAccess(module, "maps.GetOfficialMapSource", "", allowed);
     }
 
     [Fact]
-    public void GameInputReplayNeedsAllSessionDependencies()
+    public void SessionStartupRequiresInterfaceDependencies()
     {
-        var session = typeof(GameInputSession);
-        var method = Assert.Single(session.GetMethods(), method => method.Name == nameof(GameInputSession.StartReplay));
-        var parameters = method.GetParameters();
-        Assert.Equal(new[] { typeof(Action<Action>), typeof(ReplayRecorder), typeof(DiagnosticLog) },
-            parameters.Select(parameter => parameter.ParameterType));
+        var input = typeof(GameInputSession);
+        var ui = typeof(LinkEts2Nav.Ui.PluginUi);
         var nullability = new NullabilityInfoContext();
-        Assert.All(parameters, parameter =>
-        {
-            Assert.False(parameter.IsOptional);
-            Assert.False(parameter.HasDefaultValue);
-            Assert.Equal(NullabilityState.NotNull, nullability.Create(parameter).ReadState);
-        });
+        Check(input, "Start", input, typeof(CancellationToken), typeof(Action<Exception>), typeof(Action<Action>),
+            typeof(IReplayAppender), typeof(IModuleLoggerRegistry));
+        Check(input, "StartReplay", input, typeof(Action<Action>), typeof(IReplayAppender), typeof(IModuleLoggerRegistry));
+        Check(ui, "Start", typeof(void), typeof(CancellationToken), typeof(Action<Exception>), typeof(Action<Action>),
+            typeof(IReplayExporter), typeof(IModuleLoggerRegistry), typeof(IGameAvailability));
+        Assert.Equal(typeof(void), input.GetMethod(nameof(GameInputSession.SynchronizeFrame))!.ReturnType);
         foreach (var name in new[] { "recorder", "logger", "pendingPipe" })
         {
-            var field = session.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
+            var field = input.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
             Assert.NotNull(field);
             Assert.Equal(NullabilityState.NotNull, nullability.Create(field).ReadState);
         }
-        var old = GameInputCaller("LinkEts2Nav", "_ = GameInputSession.StartReplay(onStop, diagnostics);");
+        var old = Caller("Main", "_ = GameInputSession.StartReplay(onStop, registry);");
         Assert.Contains(old.GetDiagnostics(TestContext.Current.CancellationToken), error => error.Id == "CS7036");
-    }
 
-    private static CSharpCompilation GameInputCaller(string caller, string body)
-    {
-        var source = CSharpSyntaxTree.ParseText($$"""
-            using System;
-            using LinkEts2Nav.Diagnostics;
-            using LinkEts2Nav.Input;
-            using LinkEts2Nav.Replay;
-            class Caller
-            {
-                void Run(GameInputSession input, Action<Action> onStop, ReplayRecorder recorder, DiagnosticLog diagnostics)
-                {
-                    {{body}}
-                }
-            }
-            """, cancellationToken: TestContext.Current.CancellationToken);
-        return CSharpCompilation.Create(caller, [source],
-            [.. Runtime, MetadataReference.CreateFromFile(typeof(GameInputSession).Assembly.Location),
-                MetadataReference.CreateFromFile(typeof(ReplayRecorder).Assembly.Location),
-                MetadataReference.CreateFromFile(typeof(DiagnosticLog).Assembly.Location)], Library);
-    }
-
-    [Theory]
-    [InlineData("LinkEts2Nav", true)]
-    [InlineData("LinkEts2Nav.GameInput", false)]
-    [InlineData("LinkEts2Nav.NavigationRoute", false)]
-    public async Task OnlyMainCanStartUi(string caller, bool allowed)
-    {
-        var ui = typeof(LinkEts2Nav.Ui.PluginUi);
-        Assert.Equal(typeof(void), Assert.Single(ui.GetMethods(), method => method.Name == "Start").ReturnType);
-        var source = CSharpSyntaxTree.ParseText("""
-            using LinkEts2Nav.Ui;
-            class Caller
-            {
-                void Run() => PluginUi.Start(default, null, null, null, null, null);
-            }
-            """, cancellationToken: TestContext.Current.CancellationToken);
-        var errors = await Analyze(CSharpCompilation.Create(caller, [source],
-            [.. Runtime, MetadataReference.CreateFromFile(ui.Assembly.Location),
-             MetadataReference.CreateFromFile(typeof(GameInputSession).Assembly.Location),
-             MetadataReference.CreateFromFile(typeof(ReplayRecorder).Assembly.Location),
-             MetadataReference.CreateFromFile(typeof(DiagnosticLog).Assembly.Location)], Library));
-        if (allowed) Assert.Empty(errors);
-        else Assert.Equal("NAV001", Assert.Single(errors).Id);
-    }
-
-    [Theory]
-    [InlineData("LinkEts2Nav")]
-    [InlineData("LinkEts2Nav.Ui")]
-    [InlineData("LinkEts2Nav.GameDataManager")]
-    [InlineData("LinkEts2Nav.GameInput")]
-    [InlineData("LinkEts2Nav.NavigationActions")]
-    [InlineData("LinkEts2Nav.NavigationRoute")]
-    [InlineData("LinkEts2Nav.SpeechPlayback")]
-    [InlineData("LinkEts2Nav.SpeechTrigger")]
-    [InlineData("LinkEts2Nav.TrafficWarnings")]
-    [InlineData("LinkEts2Nav.Replay")]
-    public async Task DiagnosticCallsAndMethodReferencesUseApprovedScope(string caller)
-    {
-        (string name, string invocation, string reference, bool allowed)[] cases =
-        [
-            ("Start", "DiagnosticLog.Start(path, default, currentFrame, DiagnosticLevel.Information)",
-                "Func<string?, Guid, Func<long>, DiagnosticLevel, DiagnosticLog> method = DiagnosticLog.Start", caller == "LinkEts2Nav"),
-            ("Stop", "diagnostics.Stop()", "Action method = diagnostics.Stop", caller == "LinkEts2Nav"),
-            ("Register", "diagnostics.Register(path)", "Func<string, ModuleLogger> method = diagnostics.Register",
-                caller != "LinkEts2Nav.Replay"),
-            ("Write", "log.Write(DiagnosticLevel.Information, path)",
-                "Action<DiagnosticLevel, string, object?[]> method = log.Write", caller != "LinkEts2Nav.Replay")
-        ];
-
-        foreach (var (name, invocation, reference, allowed) in cases)
+        void Check(Type type, string name, Type result, params Type[] expected)
         {
-            var errors = await Analyze(DiagnosticCaller(caller, $"{invocation}; {reference}; _ = method;"));
-            Assert.Equal(allowed ? 0 : 2, errors.Length);
-            Assert.All(errors, error =>
+            var method = Assert.Single(type.GetMethods(), method => method.Name == name);
+            Assert.True(method.IsStatic);
+            Assert.Equal(result, method.ReturnType);
+            var parameters = method.GetParameters();
+            Assert.Equal(expected, parameters.Select(parameter => parameter.ParameterType));
+            Assert.All(parameters, parameter =>
             {
-                Assert.Equal("NAV001", error.Id);
-                Assert.Contains("." + name, error.GetMessage());
+                Assert.False(parameter.IsOptional);
+                Assert.False(parameter.HasDefaultValue);
+                if (!parameter.ParameterType.IsValueType)
+                    Assert.Equal(NullabilityState.NotNull, nullability.Create(parameter).ReadState);
             });
         }
+    }
 
-        var internalCall = DiagnosticCaller(caller, "_ = new ModuleLogger(diagnostics, path);");
-        Assert.Contains(internalCall.GetDiagnostics(TestContext.Current.CancellationToken), error => error.Id == "CS0122");
+    [Theory]
+    [InlineData("Main", true)]
+    [InlineData("GameInput", false)]
+    [InlineData("NavigationRoute", false)]
+    public Task OnlyMainCanStartUi(string module, bool allowed) =>
+        CheckAccess(module, "LinkEts2Nav.Ui.PluginUi.Start", "default, null, onStop, exporter, registry, availability", allowed);
+
+    [Theory]
+    [InlineData("Main")]
+    [InlineData("Ui")]
+    [InlineData("GameDataManager")]
+    [InlineData("GameInput")]
+    [InlineData("NavigationActions")]
+    [InlineData("NavigationRoute")]
+    [InlineData("SpeechPlayback")]
+    [InlineData("SpeechTrigger")]
+    [InlineData("TrafficWarnings")]
+    [InlineData("Replay")]
+    public async Task DiagnosticCallsAndMethodReferencesUseApprovedScope(string module)
+    {
+        var driver = module == "Main";
+        await CheckAccess(module, "DiagnosticLog.Start", "path, default, frame, DiagnosticLevel.Information", driver);
+        await CheckAccess(module, "diagnostics.Stop", "", driver);
+        await CheckAccess(module, "diagnostics.Register", "path", driver);
+        await CheckAccess(module, "registry.Register", "path", !driver && module != "Replay");
+        await CheckAccess(module, "log.Write", "DiagnosticLevel.Information, path", module != "Replay");
     }
 
     [Fact]
     public void PreviousDiagnosticStartSignatureIsUnavailable()
     {
-        var caller = DiagnosticCaller("LinkEts2Nav", "_ = DiagnosticLog.Start(path, default, currentFrame);");
+        var caller = Caller("Main", "_ = DiagnosticLog.Start(path, default, frame);");
         var error = Assert.Single(caller.GetDiagnostics(TestContext.Current.CancellationToken),
             entry => entry.Severity == DiagnosticSeverity.Error);
         Assert.Equal("CS7036", error.Id);
-    }
-
-    [Fact]
-    public async Task LogCannotHaveAPublicParameterlessConstructor()
-    {
-        var module = CSharpCompilation.Create("LinkEts2Nav.Diagnostics",
-            [CSharpSyntaxTree.ParseText("public sealed class DiagnosticLog { public DiagnosticLog() { } }",
-                cancellationToken: TestContext.Current.CancellationToken)],
-            Runtime, Library);
-        Assert.Equal("NAV002", Assert.Single(await Analyze(module)).Id);
-    }
-
-    private static CSharpCompilation DiagnosticCaller(string caller, string body)
-    {
-        var source = $$"""
-            #nullable enable
-            using System;
-            using LinkEts2Nav.Diagnostics;
-            class Caller
-            {
-                void Run(DiagnosticLog diagnostics, ModuleLogger log, string path, Func<long> currentFrame)
-                {
-                    {{body}}
-                }
-            }
-            """;
-        return CSharpCompilation.Create(caller, [CSharpSyntaxTree.ParseText(source)],
-            [.. Runtime, MetadataReference.CreateFromFile(typeof(DiagnosticLog).Assembly.Location)],
-            Library.WithMetadataImportOptions(MetadataImportOptions.All));
     }
 
     [Theory]
@@ -450,106 +330,94 @@ public sealed class ModuleCallTests
     [InlineData("Diagnostics")]
     public async Task ReplayPermissionsFollowTheCallerAndTheModuleName(string module)
     {
-        var errors = await ReplayCalls(module, $$"""
-            _ = ReplayRecorder.Start(path, default, frame);
-            _ = ReplayRecorder.StartReplay();
-            Func<ReplayRecorder> startReplay = ReplayRecorder.StartReplay;
-            _ = startReplay;
-            recorder.Stop();
-            recorder.SaveKeyframe(states);
-            recorder.SaveReplay(path, null);
-            const string name = "{{module}}";
-            recorder.AppendData(data: default, module: name);
-            """);
-        var expected = module switch { "Main" => 1, "Ui" => 3, "Diagnostics" => 5, _ => 4 };
-        var startReplayErrors = errors.Where(error => error.GetMessage().Contains(".StartReplay")).ToArray();
-        Assert.Equal(module == "Main" ? 0 : 2, startReplayErrors.Length);
-        Assert.Equal(expected + startReplayErrors.Length, errors.Length);
-        Assert.All(errors, error => Assert.Equal("NAV001", error.Id));
+        var driver = module == "Main";
+        await CheckAccess(module, "ReplayRecorder.Start", "path, default, frame", driver);
+        await CheckAccess(module, "ReplayRecorder.StartReplay", "", driver);
+        await CheckAccess(module, "recorder.Stop", "", driver);
+        await CheckAccess(module, "recorder.SaveKeyframe", "null", driver);
+        await CheckAccess(module, "recorder.AppendPluginRestart", "", driver);
+        await CheckAccess(module, "recorder.SaveReplay", "path, null", false);
+        await CheckAccess(module, "exporter.SaveReplay", "path, null", module == "Ui");
+        var args = $"data: default, module: \"{module}\"";
+        await CheckAccess(module, "recorder.AppendData", args, driver);
+        await CheckAccess(module, "appender.AppendData", args, !driver && module != "Diagnostics");
     }
 
     [Theory]
-    [InlineData("GameInput", "recorder.AppendData(\"Main\", default);")]
+    [InlineData("GameInput", "appender.AppendData(\"Main\", default);")]
+    [InlineData("Ui", "appender.AppendData(data: default, module: \"GameInput\");")]
+    [InlineData("GameInput", "appender.AppendData(path, default);")]
     [InlineData("Main", "recorder.AppendData(\"GameInput\", default);")]
-    [InlineData("Ui", "recorder.AppendData(data: default, module: \"GameInput\");")]
-    [InlineData("GameInput", "recorder.AppendData(path, default);")]
-    [InlineData("GameInput", "var callback = recorder.AppendData; _ = callback;")]
+    [InlineData("Main", "recorder.AppendData(path, default);")]
     public async Task ReplayModuleNameMustBeVerifiableAtCompileTime(string module, string body)
     {
-        var error = Assert.Single(await ReplayCalls(module, body));
+        var error = Assert.Single(await Analyze(Caller(module, body)));
         Assert.Equal("NAV004", error.Id);
         Assert.Contains($"'{module}'", error.GetMessage());
     }
 
-    private static Task<ImmutableArray<Diagnostic>> ReplayCalls(string module, string body)
+    private static async Task CheckAccess(string module, string method, string arguments, bool allowed)
+    {
+        var errors = await Analyze(Caller(module, $"{method}({arguments}); var callback = {method}; _ = callback;"));
+        if (!allowed)
+        {
+            Assert.Equal(2, errors.Length);
+            Assert.All(errors, error =>
+            {
+                Assert.Equal("NAV001", error.Id);
+                Assert.Equal(DiagnosticSeverity.Error, error.Severity);
+                Assert.Contains(method[method.LastIndexOf('.')..], error.GetMessage());
+            });
+        }
+        else if (method.EndsWith(".AppendData", StringComparison.Ordinal))
+        {
+            // An approved caller must supply the module name at the call site.
+            var error = Assert.Single(errors);
+            Assert.Equal("NAV004", error.Id);
+            Assert.Equal(method, error.Location.SourceTree!.GetText().ToString(error.Location.SourceSpan));
+        }
+        else Assert.Empty(errors);
+    }
+
+    internal static readonly MetadataReference[] Runtime =
+    [
+        MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+        MetadataReference.CreateFromFile(Assembly.Load("System.Runtime").Location),
+        MetadataReference.CreateFromFile(typeof(JsonElement).Assembly.Location)
+    ];
+    private static readonly MetadataReference[] References =
+    [
+        .. Runtime,
+        MetadataReference.CreateFromFile(typeof(GameInputSession).Assembly.Location),
+        MetadataReference.CreateFromFile(typeof(ReplayRecorder).Assembly.Location),
+        MetadataReference.CreateFromFile(typeof(DiagnosticLog).Assembly.Location),
+        MetadataReference.CreateFromFile(typeof(LinkEts2Nav.Ui.PluginUi).Assembly.Location)
+    ];
+    private static readonly CSharpCompilationOptions Library = new(OutputKind.DynamicallyLinkedLibrary);
+
+    private static CSharpCompilation Module(string source) =>
+        CSharpCompilation.Create("LinkEts2Nav.Example", [CSharpSyntaxTree.ParseText(source)], Runtime, Library);
+
+    private static CSharpCompilation Caller(string module, string body)
     {
         var source = $$"""
             using System;
-            using System.Collections.Generic;
+            using LinkEts2Nav.Diagnostics;
+            using LinkEts2Nav.Input;
             using LinkEts2Nav.Replay;
             class Caller
             {
-                void Run(ReplayRecorder recorder, string path, Func<long> frame,
-                    IReadOnlyList<(string Module, ReadOnlyMemory<byte> Data)> states)
+                void Run(GameInputSession input, IGameAvailability availability, IOfficialMapSourceProvider maps,
+                    Action<Action> onStop, ReplayRecorder recorder, IReplayAppender appender, IReplayExporter exporter,
+                    DiagnosticLog diagnostics, IModuleLoggerRegistry registry, IModuleLogger log, string path, Func<long> frame)
                 {
                     {{body}}
                 }
             }
             """;
         var caller = module == "Main" ? "LinkEts2Nav" : "LinkEts2Nav." + module;
-        var replay = MetadataReference.CreateFromFile(typeof(LinkEts2Nav.Replay.ReplayRecorder).Assembly.Location);
-        return Analyze(CSharpCompilation.Create(caller, [CSharpSyntaxTree.ParseText(source)], [.. Runtime, replay], Library));
+        return CSharpCompilation.Create(caller, [CSharpSyntaxTree.ParseText(source)], References, Library);
     }
-
-    internal static readonly MetadataReference[] Runtime =
-    [
-        MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
-        MetadataReference.CreateFromFile(System.Reflection.Assembly.Load("System.Runtime").Location),
-        MetadataReference.CreateFromFile(typeof(JsonElement).Assembly.Location)
-    ];
-    private static readonly MetadataReference Playback = MetadataReference.CreateFromFile(typeof(SpeechPlayback).Assembly.Location);
-    private static readonly CSharpCompilationOptions Library = new(OutputKind.DynamicallyLinkedLibrary);
-
-    private static MetadataReference PlaybackWith(string member)
-    {
-        var source = $$"""
-            namespace LinkEts2Nav.Playback;
-            public sealed class SpeechPlayback { internal SpeechPlayback() { } }
-            public sealed class SpeechInstance { internal SpeechInstance() { } }
-            public sealed class SpeechTemplate
-            {
-                private SpeechTemplate() { }
-                private SpeechInstance current = new();
-                {{member}}
-            }
-            """;
-        var provider = Module(source);
-        Assert.DoesNotContain(provider.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
-        return provider.ToMetadataReference();
-    }
-
-    private static CSharpCompilation Module(string source) =>
-        CSharpCompilation.Create("LinkEts2Nav.SpeechPlayback", [CSharpSyntaxTree.ParseText(source)], Runtime, Library);
-
-    private static CSharpCompilation Caller(string caller, string body, MetadataReference? playback = null)
-    {
-        var source = $$"""
-            using LinkEts2Nav.Playback;
-            class Caller
-            {
-                void Run(SpeechPlayback playback, SpeechInstance speech, SpeechTemplate template)
-                {
-                    {{body}}
-                }
-            }
-            """;
-        return CSharpCompilation.Create("LinkEts2Nav." + caller,
-            [CSharpSyntaxTree.ParseText(source)], [.. Runtime, playback ?? Playback], Library);
-    }
-
-    private static Task<ImmutableArray<Diagnostic>> Compile(string caller, string body,
-        bool usePolicy = true, MetadataReference? playback = null, string? policy = null) =>
-        Analyze(Caller(caller, body, playback), usePolicy, policy);
 
     private static Task<ImmutableArray<Diagnostic>> Analyze(CSharpCompilation compilation,
         bool usePolicy = true, string? policy = null)

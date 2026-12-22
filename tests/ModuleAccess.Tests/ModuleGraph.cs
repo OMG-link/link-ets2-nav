@@ -1,3 +1,4 @@
+using System.Reflection.Metadata;
 using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -59,6 +60,28 @@ internal static class ModuleGraph
             CheckInternalAccess(caller, binaries);
     }
 
+    // NAV001 sees calls, but a field, a cast or an unused parameter can also bind a caller
+    // to an implementation. Inspect the emitted type references, including private members.
+    internal static IEnumerable<string> ImplementationReferences(Compilation compilation, MetadataReference binary)
+    {
+        using var metadata = (AssemblyMetadata)((PortableExecutableReference)binary).GetMetadata();
+        var reader = metadata.GetModules().Single().GetMetadataReader();
+        foreach (var handle in reader.TypeReferences)
+        {
+            var reference = reader.GetTypeReference(handle);
+            if (reference.ResolutionScope.Kind != HandleKind.AssemblyReference) continue;
+            var assembly = reader.GetAssemblyReference((AssemblyReferenceHandle)reference.ResolutionScope);
+            if (!reader.GetString(assembly.Name).StartsWith("LinkEts2Nav.", StringComparison.Ordinal)) continue;
+
+            var name = $"{reader.GetString(reference.Namespace)}.{reader.GetString(reference.Name)}";
+            var type = compilation.GetTypeByMetadataName(name);
+            if (type is { TypeKind: TypeKind.Class } && type.AllInterfaces.Any(contract =>
+                contract.DeclaredAccessibility == Accessibility.Public &&
+                SymbolEqualityComparer.Default.Equals(contract.ContainingAssembly, type.ContainingAssembly)))
+                yield return $"{compilation.AssemblyName} depends on {name}. Use its module interface.";
+        }
+    }
+
     private static void CheckInternalAccess(Module caller, Dictionary<string, MetadataReference> binaries)
     {
         // Probe only other modules, but include the caller's DLL to resolve its types in their signatures.
@@ -69,10 +92,9 @@ internal static class ModuleGraph
             var type = $"LinkEts2Nav.{target.Entry}";
             var body = target.Name switch
             {
-                "SpeechPlayback" => $"_ = typeof({type}); _ = new {type}();",
                 "GameInput" => $"_ = typeof({type}); _ = new {type}(default, null, null, null, null);",
                 "Replay" => $"_ = typeof({type}); _ = new {type}((string)null, default, null, 100, null); _ = new {type}();",
-                "Diagnostics" => $"_ = typeof({type}); _ = new {type}((string)null, default, null, default); _ = new LinkEts2Nav.Diagnostics.ModuleLogger(null, null);",
+                "Diagnostics" => $"_ = typeof({type}); _ = new {type}((string)null, default, null, default); _ = typeof(LinkEts2Nav.Diagnostics.ModuleLogger);",
                 _ => $"_ = typeof({type});"
             };
             return CSharpSyntaxTree.ParseText($"class Probe{target.Name} {{ void Read() {{ {body} }} }}",
@@ -81,6 +103,9 @@ internal static class ModuleGraph
         var compilation = CSharpCompilation.Create(AssemblyName(caller.Name), attempts,
             [.. ModuleCallTests.Runtime, .. binaries.Values],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, metadataImportOptions: MetadataImportOptions.All));
+        if (caller.Name != "Main")
+            Assert.Empty(ImplementationReferences(compilation, binaries[caller.Name]));
+
         var errors = compilation.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
         Assert.All(errors, error => Assert.Equal("CS0122", error.Id));
@@ -88,11 +113,10 @@ internal static class ModuleGraph
         {
             var failures = errors.Where(e => e.Location.SourceTree?.FilePath == target.Name).ToArray();
             Assert.Equal(target.Name is "Diagnostics" or "Replay" ? 2 : 1, failures.Length);
-            if (target.Name is "SpeechPlayback" or "Diagnostics" or "GameInput" or "Replay")
-                Assert.All(failures, error => Assert.Contains(
-                    error.Location.SourceTree!.GetRoot(TestContext.Current.CancellationToken)
-                        .FindToken(error.Location.SourceSpan.Start).Parent!.AncestorsAndSelf(),
-                    node => node.IsKind(SyntaxKind.ObjectCreationExpression)));
+            var constructors = failures.Count(error => error.Location.SourceTree!
+                .GetRoot(TestContext.Current.CancellationToken).FindToken(error.Location.SourceSpan.Start)
+                .Parent!.AncestorsAndSelf().Any(node => node.IsKind(SyntaxKind.ObjectCreationExpression)));
+            Assert.Equal(target.Name switch { "Replay" => 2, "GameInput" or "Diagnostics" => 1, _ => 0 }, constructors);
         }
     }
 }

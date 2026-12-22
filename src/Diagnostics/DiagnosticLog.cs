@@ -8,7 +8,17 @@ namespace LinkEts2Nav.Diagnostics;
 
 public enum DiagnosticLevel { Debug, Information, Warning, Error }
 
-public sealed class DiagnosticLog
+public interface IModuleLoggerRegistry
+{
+    IModuleLogger Register(string module);
+}
+
+public interface IModuleLogger
+{
+    void Write(DiagnosticLevel level, string messageTemplate, params object?[] values);
+}
+
+public sealed class DiagnosticLog : IModuleLoggerRegistry
 {
     private static readonly MessageTemplateTextFormatter MessageFormatter = new("{Message:lj}");
     private static readonly MessageTemplateTextFormatter EventFormatter = new(
@@ -50,7 +60,7 @@ public sealed class DiagnosticLog
         logger = configuration.CreateLogger();
     }
 
-    public ModuleLogger Register(string module)
+    public IModuleLogger Register(string module)
     {
         lock (gate)
         {
@@ -147,7 +157,7 @@ public sealed class DiagnosticLog
     }
 }
 
-public sealed class ModuleLogger
+internal sealed class ModuleLogger : IModuleLogger
 {
     private readonly DiagnosticLog owner;
     private readonly ILogger source;

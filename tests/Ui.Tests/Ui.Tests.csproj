@@ -2,6 +2,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Ui/LinkEts2Nav.Ui.csproj" />
     <ProjectReference Include="../../src/Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
+    <ProjectReference Include="../../src/GameInput/LinkEts2Nav.GameInput.csproj" />
     <ProjectReference Include="../../src/Replay/LinkEts2Nav.Replay.csproj" />
   </ItemGroup>
 </Project>

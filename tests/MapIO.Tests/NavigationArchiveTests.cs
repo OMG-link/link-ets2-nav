@@ -57,6 +57,21 @@ public sealed class NavigationArchiveTests
         Assert.Collection(navigation.Extract(path), tobj => Assert.Equal(expected[0], tobj), dds => Assert.Equal(expected[1], dds));
     }
 
+    [Fact]
+    public void DamagedArchiveDoesNotKeepItsFileOpen()
+    {
+        var directory = Directory.CreateTempSubdirectory("damaged-archive-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "damaged.scs");
+            File.WriteAllBytes(path, [1, 2]);
+            Assert.ThrowsAny<Exception>(() => HashFsReader.Open(path));
+            using var exclusive = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            Assert.Equal(2, exclusive.Length);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     private static byte[] Archive(HashFsWriterBase writer, string path, byte[] contents)
     {
         using var data = new MemoryStream();

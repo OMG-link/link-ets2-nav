@@ -7,6 +7,7 @@
     <ProjectReference Include="../../tools/ModuleAccess/ModuleAccess.csproj" />
     <ProjectReference Include="../../src/Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
     <ProjectReference Include="../../src/Replay/LinkEts2Nav.Replay.csproj" />
+    <ProjectReference Include="../../src/GameDataManager/LinkEts2Nav.GameDataManager.csproj" />
     <ProjectReference Include="../../src/GameInput/LinkEts2Nav.GameInput.csproj" />
     <ProjectReference Include="../../src/Ui/LinkEts2Nav.Ui.csproj" />
     <None Include="../../src/ApprovedCalls.txt" Link="ApprovedCalls.txt" CopyToOutputDirectory="PreserveNewest" />

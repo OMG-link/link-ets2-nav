@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="Diagnostics.Tests/Diagnostics.Tests.csproj" />
+  <Project Path="GameDataManager.Tests/GameDataManager.Tests.csproj" />
   <Project Path="Main.Tests/Main.Tests.csproj" />
   <Project Path="MapIO.Tests/MapIO.Tests.csproj" />
   <Project Path="ModuleAccess.Tests/ModuleAccess.Tests.csproj" />

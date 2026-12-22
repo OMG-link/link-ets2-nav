@@ -1,6 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <ProjectReference Include="../Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
+    <InternalsVisibleTo Include="GameDataManager.Tests" />
+    <InternalsVisibleTo Include="GameDataManager.MapScan" />
+    <ProjectReference Include="../GameInput/LinkEts2Nav.GameInput.csproj" />
+    <ProjectReference Include="../../dependencies/TruckLib/TruckLib/TruckLib.csproj" />
+    <ProjectReference Include="../../dependencies/TruckLib.HashFs/TruckLib.HashFs/TruckLib.HashFs.csproj" />
+    <ProjectReference Include="../../dependencies/TruckLib.Sii/TruckLib.Sii/TruckLib.Sii.csproj" />
     <ProjectReference Include="../Replay/LinkEts2Nav.Replay.csproj" />
   </ItemGroup>
 </Project>

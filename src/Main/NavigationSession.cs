@@ -92,8 +92,9 @@ internal sealed partial class NavigationSession
     }
 
     [SupportedOSPlatform("windows")]
-    internal void StartGameLoop(GameInputSession input)
+    internal void StartGameLoop(GameInputSession input, Action? synchronizeMap = null)
     {
+        synchronizeMap ??= static () => { };
         var saves = input.SubscribeSaveLoads();
         OnStop(saves.Dispose);
         var reconnects = input.SubscribeReconnects();
@@ -102,7 +103,7 @@ internal sealed partial class NavigationSession
         StartMainLoop(() =>
         {
             BeforeGameFrame(CurrentFrame());
-            return RunGameFrame(input, saves, reconnects, static () => { });
+            return RunGameFrame(input, saves, reconnects, synchronizeMap);
         });
     }
 

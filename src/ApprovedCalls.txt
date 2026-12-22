@@ -69,3 +69,18 @@ LinkEts2Nav.Ui -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.IGameAvailability.
 
 # GameInput v1.3.0 replay startup replacement approved for Main.
 LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.StartReplay(System.Action{System.Action},LinkEts2Nav.Replay.IReplayAppender,LinkEts2Nav.Diagnostics.IModuleLoggerRegistry) -> LinkEts2Nav.Input.GameInputSession
+
+# GDM v1.0.0 sector loading, recording and replay interfaces.
+LinkEts2Nav.GameDataManager -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.IOfficialMapSourceProvider.GetOfficialMapSource -> (string MapPath, System.Collections.Generic.IReadOnlyList<string> ExtraSectorSources, System.Collections.Generic.IReadOnlyList<string> OfficialArchivePaths)?
+LinkEts2Nav.NavigationRoute -> LinkEts2Nav.GameDataManager | M:LinkEts2Nav.Map.ISectorLoadRequester.RequestSector(System.Int32,System.Int32) -> void
+LinkEts2Nav.NavigationRoute -> LinkEts2Nav.GameDataManager | M:LinkEts2Nav.Map.ISectorLoadCallbackRegistry.RegisterSectorLoaded(System.Int32,System.Int32,System.Action) -> System.IDisposable?
+LinkEts2Nav.NavigationActions -> LinkEts2Nav.GameDataManager | M:LinkEts2Nav.Map.ISectorLoadCallbackRegistry.RegisterSectorLoaded(System.Int32,System.Int32,System.Action) -> System.IDisposable?
+LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.GameDataManager | M:LinkEts2Nav.Map.ISectorLoadCallbackRegistry.RegisterSectorLoaded(System.Int32,System.Int32,System.Action) -> System.IDisposable?
+LinkEts2Nav -> LinkEts2Nav.GameDataManager | M:LinkEts2Nav.Map.GameDataManager.Start(System.Threading.CancellationToken,System.Action{System.Exception},System.Action{System.Action},LinkEts2Nav.Replay.IReplayAppender,LinkEts2Nav.Diagnostics.IModuleLoggerRegistry,LinkEts2Nav.Input.IOfficialMapSourceProvider) -> LinkEts2Nav.Map.GameDataManager
+LinkEts2Nav -> LinkEts2Nav.GameDataManager | M:LinkEts2Nav.Map.GameDataManager.StartReplay(System.Action{System.Action},LinkEts2Nav.Replay.IReplayAppender,LinkEts2Nav.Diagnostics.IModuleLoggerRegistry,LinkEts2Nav.Input.IOfficialMapSourceProvider) -> LinkEts2Nav.Map.GameDataManager
+LinkEts2Nav -> LinkEts2Nav.GameDataManager | M:LinkEts2Nav.Map.GameDataManager.SynchronizeFrame -> void
+LinkEts2Nav -> LinkEts2Nav.GameDataManager | M:LinkEts2Nav.Map.GameDataManager.CaptureKeyframe -> System.ReadOnlyMemory<byte>
+LinkEts2Nav -> LinkEts2Nav.GameDataManager | M:LinkEts2Nav.Map.GameDataManager.RestoreReplayKeyframe(System.ReadOnlyMemory{System.Byte}) -> void
+LinkEts2Nav -> LinkEts2Nav.GameDataManager | M:LinkEts2Nav.Map.GameDataManager.CheckReplayKeyframe(System.ReadOnlyMemory{System.Byte}) -> LinkEts2Nav.Map.KeyframeCheckResult
+LinkEts2Nav -> LinkEts2Nav.GameDataManager | M:LinkEts2Nav.Map.GameDataManager.CorrectReplayKeyframe(System.ReadOnlyMemory{System.Byte}) -> void
+LinkEts2Nav -> LinkEts2Nav.GameDataManager | M:LinkEts2Nav.Map.GameDataManager.AcceptReplayInput(System.ReadOnlyMemory{System.Byte}) -> void

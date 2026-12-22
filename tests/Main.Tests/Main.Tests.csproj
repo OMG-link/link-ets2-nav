@@ -1,9 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <Compile Include="../CrossModule/MainReplay/GdmReplayTests.cs" Link="GdmReplayTests.cs" />
+    <Compile Include="../GameInput/GameSample.cs" Link="GameSample.cs" />
+    <Compile Include="../GameDataManager.Tests/MapFixture.cs" Link="MapFixture.cs" />
+    <None Include="../../dependencies/TruckLib/TruckLib.Tests/Data/PrefabTest/blkw_r1_x_r1_narrow_tmpl.ppd"
+          Link="test.ppd" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../Replay.Tests/ReplayFile.cs" Link="ReplayFile.cs" />
     <Compile Include="../CrossModule/MainDiagnostics/SessionLoggingTests.cs" Link="SessionLoggingTests.cs" />
     <Compile Include="../CrossModule/MainReplay/SessionReplayTests.cs" Link="SessionReplayTests.cs" />
     <ProjectReference Include="../../src/Replay/LinkEts2Nav.Replay.csproj" />
+    <ProjectReference Include="../../src/GameDataManager/LinkEts2Nav.GameDataManager.csproj" />
     <ProjectReference Include="../../src/Main/LinkEts2Nav.csproj" />
     <ProjectReference Include="../../src/Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
   </ItemGroup>

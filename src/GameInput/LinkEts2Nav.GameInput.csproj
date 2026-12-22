@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="GameTelemetry.targets" />
   <ItemGroup>
+    <InternalsVisibleTo Include="Main.Tests" />
     <Compile Include="../Shared/EventBuffer.cs" Link="Shared/EventBuffer.cs" />
     <ProjectReference Include="../Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
     <ProjectReference Include="../Replay/LinkEts2Nav.Replay.csproj" />

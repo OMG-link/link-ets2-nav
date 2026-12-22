@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/GameDataManager/LinkEts2Nav.GameDataManager.csproj" />
+    <None Include="../../dependencies/TruckLib/TruckLib.Tests/Data/PrefabTest/blkw_r1_x_r1_narrow_tmpl.ppd"
+          Link="test.ppd" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

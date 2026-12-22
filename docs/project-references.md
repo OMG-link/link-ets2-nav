@@ -9,7 +9,7 @@ flowchart TB
             Actions["导航动作规划"]
             Warnings["交通规则与预警"]
         end
-        Playback["语音播放"] -->|获取音频| Synthesis["语音合成（待拆分）"]
+        Playback["语音播放"] -->|获取音频| Synthesis["语音合成（待实现）"]
 
         Plan -->|查询、登记回调| Map["GDM"]
         Plan -->|路线节点、变化回调| Route["导航路线与定位"]
@@ -35,9 +35,9 @@ flowchart TB
     style Plan fill:transparent,stroke:#94a3b8,stroke-dasharray:4 3
 ```
 
-图中省略重复连线。主逻辑直接引用其余模块，负责启动和停止各模块。主逻辑和各业务模块直接引用诊断日志、录制与回放，按[接口说明](patches/split-diagnostics-replay.md)注册日志记录器、追加各自的回放数据。
+图中省略重复连线。主逻辑直接引用其余模块，负责启动和停止各模块。主逻辑和各业务模块直接引用诊断日志、录制与回放，按[接口说明](patches/module-interfaces.md)注册日志记录器、追加各自的回放数据。
 
-按[当前工程清单](../tests/ModuleAccess.Tests/ModuleGraph.cs)，语音合成和语音播放仍共用 [SpeechPlayback](../src/SpeechPlayback/SpeechPlayback.cs) 工程。
+功能模块通过提供方定义的 C# `interface` 相互调用。图中的语音调用关系为后续设计目标。[语音播放](../src/SpeechPlayback/SpeechPlayback.cs)和[语音触发](../src/SpeechTrigger/SpeechTrigger.cs)当前只保留空类。
 
 - **游戏侧通信。** 游戏侧插件的 [C++ 发送端](../dependencies/ets2la-plugin/src/game_pipe_sender.cpp)创建管道。游戏输入与会话的 [C# 接收端](../src/GameInput/GamePipeReceiver.cs)主动连接，按发送顺序接收消息。
 - **会话重启。** 仅主逻辑可调用 [`GameInputSession.Start`](../src/GameInput/GameInputSession.cs)，通过 `SubscribeSaveLoads()` 和 `SubscribeReconnects()` 分别订阅存档加载、重新连接游戏事件。[每个插件帧](../src/Main/NavigationSession.cs)先调用 `SynchronizeFrame()`，再读取两份回执。即使尚在等待重连首包，收到任一事件也要重启会话。
@@ -53,4 +53,5 @@ flowchart TB
 - **恢复规划。** 同一插件帧内，GDM 加载回调先恢复规划，随后规划模块再次检查进度。同一条计划只提交一次。
 - **切换路线。** 三个模块的路线变化回调按任意顺序执行完，再进行新路线规划。四个序列只保留新计划，指针从头开始。旧路线的加载回调此后失效。
 - **语音预备。** 语音触发收到计划时，先追加到指定序列，再将语音实例和权重送交语音合成。四个序列都走这条路径。
-- **访问权限。** 两个规划模块可以查询地图、登记加载回调、使用语音模板、申请系列ID。未经额外审批，直接请求加载区块、预备语音、获取音频、播放或取消语音均应编译失败。
+- **访问权限。** 导航动作规划可追加自己的回放输入，冒用其他模块名或直接导出回放均应编译失败。
+- **后续规划模块的访问权限。** 两个规划模块可以查询地图、登记加载回调、使用语音模板、申请系列ID。未经额外审批，直接请求加载区块、预备语音、获取音频、播放或取消语音均应编译失败。

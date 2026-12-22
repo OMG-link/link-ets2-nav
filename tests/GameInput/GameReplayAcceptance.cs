@@ -309,7 +309,7 @@ internal static partial class GameReplayAcceptance
     {
         using var temp = new ReplayDirectory();
         using var exit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        Exception? original = null;
+        var original = new IOException("Simulated input write failure.");
         IOException? reported = null;
         var frames = 0;
         try
@@ -317,21 +317,15 @@ internal static partial class GameReplayAcceptance
             NavigationSession.Run(exit.Token, owner =>
             {
                 var recorder = owner.StartRecorder(temp.Directory.FullName);
-                var pipe = new GamePipeSession(recorder);
+                var pipe = new GamePipeSession(new TestReplayAppender((_, _) => throw original));
                 owner.OnStop(pipe.Dispose);
                 pipe.Connect();
                 pipe.Commit(GameSample.Full());
                 owner.ConfigureRecording(recorder, (Module, pipe.Session.CaptureKeyframe));
-                FileStream? blocker = null;
-                owner.OnStop(() => blocker?.Dispose());
                 owner.StartMainLoop(() =>
                 {
                     ++frames;
-                    blocker = temp.Directory.GetFiles("*.lnr").Single().Open(FileMode.Open, FileAccess.Read,
-                        FileShare.ReadWrite | FileShare.Delete);
-                    blocker.Lock(blocker.Length, 4096);
-                    try { pipe.Session.SynchronizeFrame(); }
-                    catch (IOException error) { original = error; throw; }
+                    pipe.Session.SynchronizeFrame();
                 });
             });
         }
@@ -341,7 +335,7 @@ internal static partial class GameReplayAcceptance
         }
 
         Check.Equal(1, frames);
-        Check.Same(Check.Present(original), Check.Present(reported));
+        Check.Same(original, Check.Present(reported));
         var records = ReplayReader.Read(temp.Directory.GetFiles("*.lnr").Single().FullName).ToArray();
         Check.Equal(RecordKind.Keyframe, records.Single().Kind);
         Check.Equal(0L, records.Single().Frame);
@@ -454,66 +448,53 @@ internal static partial class GameReplayAcceptance
     private static void Replay(Recording recording, ReplayRow[] rows, long start, long differentFrame = -1,
         long differentProgressFrom = long.MaxValue, string? logDirectory = null,
         DiagnosticLevel consoleMinimumLevel = DiagnosticLevel.Information,
-        Action<long, ReadOnlyMemory<byte>>? submitted = null)
+        List<(long Frame, string Module, ReadOnlyMemory<byte> Data)>? submissions = null)
     {
         var frame = start;
-        using var playback = new Playback(logDirectory, () => frame, consoleMinimumLevel);
+        var appender = new TestReplayAppender((module, data) => submissions?.Add((frame, module, data.ToArray())));
+        using var playback = new Playback(logDirectory, () => frame, consoleMinimumLevel, appender);
         var input = playback.Input;
         using var events = new Observations(input);
         var first = Array.FindIndex(rows, row => row.Kind == RecordKind.Keyframe && row.Frame == start);
         var executed = 0L;
-        if (submitted is not null)
-            GameInputSession.SubmittedInputs = (session, data) =>
-            {
-                Check.Same(input, session);
-                submitted(frame, data);
-            };
-        try
+        foreach (var row in rows.Skip(first))
         {
-            foreach (var row in rows.Skip(first))
+            frame = row.Frame;
+            switch (row.Kind)
             {
-                frame = row.Frame;
-                switch (row.Kind)
-                {
-                    case RecordKind.Keyframe:
-                        var checkpoint = row.Entries[Module];
-                        var prior = input.Frame;
-                        var equal = input.CaptureKeyframe().Span.SequenceEqual(checkpoint.Span);
-                        input.RestoreReplayKeyframe(frame, checkpoint);
-                        var expectedFrame = GameInputKeyframe.Decode(checkpoint);
-                        Check.Equal(expectedFrame.Connection, input.FrameSnapshot.Connection);
-                        Check.Equal(expectedFrame.State is not null, input.GetGameAvailability());
-                        var restored = input.CaptureKeyframe();
-                        if (!expectedFrame.HasArchiveChecks)
-                            restored = LegacyKeyframe(restored);
-                        Check.Sequence(checkpoint.ToArray(), restored.ToArray());
-                        recording.Observations.TryGetValue(frame, out var observation);
-                        CompareMapSource(observation?.Map, input.GetOfficialMapSource());
-                        if (frame != start && equal)
-                            Check.Same(prior, input.Frame);
-                        break;
-                    case RecordKind.Input when row.Entries.TryGetValue(Module, out var data):
-                        var previous = input.CaptureKeyframe();
-                        var map = input.GetOfficialMapSource();
-                        input.AcceptReplayInput(data);
-                        Check.Sequence(previous.ToArray(), input.CaptureKeyframe().ToArray());
-                        Check.Equal(map, input.GetOfficialMapSource());
-                        break;
-                    case RecordKind.FrameEnd:
-                        input.SynchronizeFrame();
-                        var actual = events.Capture();
-                        var expected = recording.Observations[frame];
-                        Compare(expected, actual, frame == differentFrame,
-                            frame >= differentProgressFrom && frame <= 50);
-                        executed++;
-                        break;
-                }
+                case RecordKind.Keyframe:
+                    var checkpoint = row.Entries[Module];
+                    var prior = input.Frame;
+                    var equal = input.CaptureKeyframe().Span.SequenceEqual(checkpoint.Span);
+                    input.RestoreReplayKeyframe(frame, checkpoint);
+                    var expectedFrame = GameInputKeyframe.Decode(checkpoint);
+                    Check.Equal(expectedFrame.Connection, input.FrameSnapshot.Connection);
+                    Check.Equal(expectedFrame.State is not null, input.GetGameAvailability());
+                    var restored = input.CaptureKeyframe();
+                    if (!expectedFrame.HasArchiveChecks)
+                        restored = LegacyKeyframe(restored);
+                    Check.Sequence(checkpoint.ToArray(), restored.ToArray());
+                    recording.Observations.TryGetValue(frame, out var observation);
+                    CompareMapSource(observation?.Map, input.GetOfficialMapSource());
+                    if (frame != start && equal)
+                        Check.Same(prior, input.Frame);
+                    break;
+                case RecordKind.Input when row.Entries.TryGetValue(Module, out var data):
+                    var previous = input.CaptureKeyframe();
+                    var map = input.GetOfficialMapSource();
+                    input.AcceptReplayInput(data);
+                    Check.Sequence(previous.ToArray(), input.CaptureKeyframe().ToArray());
+                    Check.Equal(map, input.GetOfficialMapSource());
+                    break;
+                case RecordKind.FrameEnd:
+                    input.SynchronizeFrame();
+                    var actual = events.Capture();
+                    var expected = recording.Observations[frame];
+                    Compare(expected, actual, frame == differentFrame,
+                        frame >= differentProgressFrom && frame <= 50);
+                    executed++;
+                    break;
             }
-        }
-        finally
-        {
-            if (submitted is not null)
-                GameInputSession.SubmittedInputs = null;
         }
         Check.Equal(recording.Number - start, executed);
     }
@@ -685,25 +666,20 @@ internal static partial class GameReplayAcceptance
         internal GameInputSession Input { get; }
 
         private readonly DiagnosticLog diagnostics;
-        private readonly ReplayRecorder recorder = ReplayRecorder.StartReplay();
 
         internal Playback(string? directory = null, Func<long>? currentFrame = null,
-            DiagnosticLevel consoleMinimumLevel = DiagnosticLevel.Information)
+            DiagnosticLevel consoleMinimumLevel = DiagnosticLevel.Information, IReplayAppender? recorder = null)
         {
             diagnostics = DiagnosticLog.Start(directory, Guid.NewGuid(), currentFrame ?? (() => 0), consoleMinimumLevel);
             Action? cleanup = null;
-            Input = GameInputSession.StartReplay(action => cleanup = action, recorder, diagnostics);
+            Input = GameInputSession.StartReplay(action => cleanup = action, recorder ?? new TestReplayAppender(), diagnostics);
             stop = cleanup!;
         }
 
         public void Dispose()
         {
             try { stop(); }
-            finally
-            {
-                recorder.Stop();
-                diagnostics.Stop();
-            }
+            finally { diagnostics.Stop(); }
         }
     }
 

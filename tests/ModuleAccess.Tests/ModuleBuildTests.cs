@@ -30,7 +30,7 @@ public sealed class ModuleBuildTests
             var denied = await Build(true);
             Assert.True(denied.ExitCode != 0, denied.Output);
             Assert.Contains("NAV001", denied.Output);
-            Assert.Contains("SpeechPlayback.Prepare", denied.Output);
+            Assert.Contains("IReplayExporter.SaveReplay", denied.Output);
             Assert.Contains("NAV004", denied.Output);
             Assert.Contains("NAV003", denied.Output);
             Assert.Contains("OpenExisting", denied.Output);

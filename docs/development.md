@@ -29,26 +29,28 @@ git submodule update --init --recursive
 
 ### 调用方限制范例
 
-[语音触发](../src/SpeechTrigger/SpeechTrigger.cs)可以调用 `SpeechPlayback.Prepare`。两个规划模块可以用模板创建语音实例，直接请求预备会报编译错误 `NAV001`。语音功能尚未实现。
+按[模块接口约定](rules-manual/module-boundaries.md#通用约定)，功能模块只接收对方提供的 [C# 接口类型](patches/module-interfaces.md)。主逻辑和回放驱动可直接使用实现类。模块边界测试还会检查编译产物中的类型引用，包括只用作字段或参数的实现类。
 
-`src/` 下的工程自动加载[编译检查](../tools/ModuleAccess/ModuleCallAnalyzer.cs)。`NAV001` 会列出调用工程、目标工程、方法签名和返回类型。经人工审批后，将对应条目写入[调用清单](../src/ApprovedCalls.txt)。
+例如[导航动作规划](../tests/ModuleAccess.Tests/BuildProbe/Planner.cs)可以通过 `IReplayAppender.AppendData` 追加自己的输入。即使取得了 `IReplayExporter`，调用 `SaveReplay` 也会报编译错误 `NAV001`，只有 UI 获准导出。
+
+`src/` 下的工程自动加载[编译检查](../tools/ModuleAccess/ModuleCallAnalyzer.cs)。`NAV001` 会列出调用工程、目标工程、方法签名和返回类型。经人工审批后，将对应条目写入[调用清单](../src/ApprovedCalls.txt)。功能模块之间登记 `interface` 上的方法。驱动调用实现类的方法也须逐项审批。
 
 `NAV001` 检查 `LinkEts2Nav` 和 `LinkEts2Nav.*` 各程序集间的静态可解析方法调用、方法引用和构造函数调用。
 
 ### 为什么禁止对外公开无参构造函数（NAV002）
 
-语音触发没有创建语音模板的权限。如果 `SpeechTemplate` 有公开无参构造函数，语音触发就能用下面的写法绕过审批。
+假设 `ReplayRecorder` 有公开无参构造函数，其他模块就能用下面的写法绕过创建权限。
 
 ```csharp
 static T Create<T>() where T : new() => new T();
-var template = Create<SpeechTemplate>();
+var recorder = Create<ReplayRecorder>();
 ```
 
 `new T()` 里的 `T` 是类型参数，`NAV001` 看不到具体调用了哪个构造函数。因此 `NAV002` 在类声明处检查，禁止对外可见的类提供公开无参构造函数，包括编译器自动生成的构造函数。
 
 - 仅在模块内部使用的类可声明为 `internal`。
-- 其他模块需要无参创建对象时，将构造函数设为 `private` 或 `internal`，提供经审批的工厂方法，如两个规划模块使用的 [`SpeechTemplate.Create()`](../src/SpeechPlayback/SpeechPlayback.cs)。
-- 带参构造函数仍可按调用方审批。
+- 驱动需要无参创建对象时，将构造函数设为 `private` 或 `internal`，提供经审批的工厂方法，如主逻辑使用的 [`ReplayRecorder.StartReplay()`](../src/Replay/ReplayRecorder.cs)。
+- 驱动调用带参构造函数仍须审批。
 
 ### 外部依赖（NAV003）
 
@@ -56,7 +58,7 @@ var template = Create<SpeechTemplate>();
 
 ### 回放来源（NAV004）
 
-直接调用 [`ReplayRecorder.AppendData`](patches/split-diagnostics-replay.md#录制与回放)，以调用工程后缀作为模块名常量，如 `"GameInput"`。只有主逻辑可用 `"Main"` 结束一帧。方法引用和运行时计算的模块名会被拒绝。
+功能模块直接调用 [`IReplayAppender.AppendData`](../src/Replay/ReplayRecorder.cs)，以调用工程后缀作为模块名常量，如 `"GameInput"`。只有主逻辑可用 `ReplayRecorder.AppendData("Main", data)` 结束一帧。两种调用都禁止方法引用和运行时计算的模块名。
 
 ## 维护依赖
 

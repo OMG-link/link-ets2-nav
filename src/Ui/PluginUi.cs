@@ -21,15 +21,16 @@ public static class PluginUi
 
     [SupportedOSPlatform("windows")]
     public static void Start(CancellationToken stopping, Action<Exception> reportException, Action<Action> onStop,
-        ReplayRecorder recorder, DiagnosticLog diagnostics, GameInputSession input)
-    {
-        var log = diagnostics.Register("Ui");
-        Start(stopping, reportException, onStop, recorder.SaveReplay, log, () => input.GetGameAvailability(), OpenBrowser);
-    }
+        IReplayExporter recorder, IModuleLoggerRegistry diagnostics, IGameAvailability input) =>
+        Start(stopping, reportException, onStop, recorder, diagnostics, input, OpenBrowser);
 
     internal static void Start(CancellationToken stopping, Action<Exception> reportException, Action<Action> onStop,
-        Action<string, string?> saveReplay, ModuleLogger log, Func<bool> gameAvailable, Action openBrowser)
+        IReplayExporter recorder, IModuleLoggerRegistry diagnostics, IGameAvailability input, Action openBrowser)
     {
+        ArgumentNullException.ThrowIfNull(recorder);
+        ArgumentNullException.ThrowIfNull(diagnostics);
+        ArgumentNullException.ThrowIfNull(input);
+        var log = diagnostics.Register("Ui");
         var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
         builder.Logging.ClearProviders();
         builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = Timeout.InfiniteTimeSpan);
@@ -43,7 +44,7 @@ public static class PluginUi
         var app = builder.Build();
         try
         {
-            app.Run(new UiRequests(saveReplay, gameAvailable, stopping, reportException).Handle);
+        app.Run(new UiRequests(recorder, input, stopping, reportException).Handle);
             app.StartAsync(stopping).GetAwaiter().GetResult();
         }
         catch (OperationCanceledException error) when (

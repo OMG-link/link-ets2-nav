@@ -67,14 +67,13 @@ internal static partial class GameReplayAcceptance
             ["install/def.scs", "install/core.scs", "install/dlc_east.scs"]);
 
         CheckWarnings(WithWarnings(() => ReplayEveryStart(recording, rows)), archiveWarning, archiveWarning, archiveWarning);
-        var submissions = new List<(long Frame, ReadOnlyMemory<byte> Data)>();
-        CheckWarnings(WithWarnings(() => Replay(recording, rows, 0,
-            submitted: (frame, data) => submissions.Add((frame, data)))), archiveWarning);
+        var submissions = new List<(long Frame, string Module, ReadOnlyMemory<byte> Data)>();
+        CheckWarnings(WithWarnings(() => Replay(recording, rows, 0, submissions: submissions)), archiveWarning);
         var recorded = rows.Where(row => row.Kind == RecordKind.Input && row.Entries.ContainsKey(Module))
-            .Select(row => (row.Frame, Data: row.Entries[Module])).ToArray();
+            .Select(row => (row.Frame, Module, Data: row.Entries[Module])).ToArray();
         Check.Equal(true, recorded.Any(row => row.Frame == 201));
         Check.Equal(false, recorded.Any(row => row.Frame == 2));
-        Check.Sequence(recorded, submissions, (left, right) => left.Frame == right.Frame &&
+        Check.Sequence(recorded, submissions, (left, right) => left.Frame == right.Frame && left.Module == right.Module &&
             left.Data.Span.SequenceEqual(right.Data.Span));
 
         var legacy = rows.Select(row => row.Kind == RecordKind.Keyframe

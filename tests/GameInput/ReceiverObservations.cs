@@ -13,11 +13,9 @@ public sealed partial class GameInputSession
 {
     internal static Action? Publishing;
     internal static Action? WaitingForReceiver;
-    internal static Action<GameInputSession, ReadOnlyMemory<byte>>? SubmittedInputs;
 
     partial void BeforePublishingFerries() => Publishing?.Invoke();
     partial void BeforeWaitingForReceiver() => WaitingForReceiver?.Invoke();
-    partial void AfterSubmittingInputs(ReadOnlyMemory<byte> data) => SubmittedInputs?.Invoke(this, data);
 }
 
 [SupportedOSPlatform("windows")]

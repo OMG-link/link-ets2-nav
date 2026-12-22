@@ -6,8 +6,24 @@ using LinkEts2Nav.Replay;
 
 namespace LinkEts2Nav.Tests;
 
+internal sealed class TestReplayAppender(Action<string, ReadOnlySpan<byte>>? append = null) : IReplayAppender
+{
+    public void AppendData(string module, ReadOnlySpan<byte> data) => append?.Invoke(module, data);
+}
+
 internal sealed class GamePipeSession : IDisposable
 {
+    private sealed class SilentDiagnostics : IModuleLoggerRegistry, IModuleLogger
+    {
+        public IModuleLogger Register(string module)
+        {
+            Check.Equal(GameInputSession.ModuleName, module);
+            return this;
+        }
+
+        public void Write(DiagnosticLevel level, string messageTemplate, params object?[] values) { }
+    }
+
     internal static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
 
     private readonly string name = $"LinkEts2Nav.GameInput.Test.{Guid.NewGuid():N}";
@@ -24,7 +40,7 @@ internal sealed class GamePipeSession : IDisposable
 
     private int reportCount;
 
-    internal GamePipeSession(ReplayRecorder? recorder = null, DiagnosticLog? diagnostics = null)
+    internal GamePipeSession(IReplayAppender? recorder = null, IModuleLoggerRegistry? diagnostics = null)
     {
         var initialized = new TaskCompletionSource<(GameInputSession, CancellationToken)>();
         GameStateReceiver.Committed = (type, state) => commits.Add((type, state));
@@ -35,18 +51,11 @@ internal sealed class GamePipeSession : IDisposable
             {
                 NavigationSession.Run(exit.Token, owner =>
                 {
-                    var sessionRecorder = recorder ?? ReplayRecorder.StartReplay();
-                    var sessionDiagnostics = diagnostics ?? DiagnosticLog.Start(null, owner.Id,
-                        owner.CurrentFrame, DiagnosticLevel.Information);
-                    if (diagnostics is null)
-                        owner.OnStop(sessionDiagnostics.Stop);
-                    if (recorder is null)
-                        owner.OnStop(sessionRecorder.Stop);
                     var session = new GameInputSession(owner.Stopping, error =>
                     {
                         Interlocked.Increment(ref reportCount);
                         owner.ReportException(error);
-                    }, owner.OnStop, sessionRecorder, sessionDiagnostics, name);
+                    }, owner.OnStop, recorder ?? new TestReplayAppender(), diagnostics ?? new SilentDiagnostics(), name);
                     initialized.SetResult((session, owner.Stopping));
                 });
             }

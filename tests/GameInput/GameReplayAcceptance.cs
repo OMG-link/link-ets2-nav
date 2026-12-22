@@ -3,10 +3,12 @@ using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Input;
 using LinkEts2Nav.Replay;
 using LogFixture = LinkEts2Nav.Tests.GameLogAcceptance.LogFixture;
+using MapSource = (string MapPath, System.Collections.Generic.IReadOnlyList<string> ExtraSectorSources,
+    System.Collections.Generic.IReadOnlyList<string> OfficialArchivePaths);
 
 namespace LinkEts2Nav.Tests;
 
-internal static class GameReplayAcceptance
+internal static partial class GameReplayAcceptance
 {
     private const string Module = GameInputSession.ModuleName;
     private const string Save = "Loading save. Replay sample";
@@ -17,6 +19,7 @@ internal static class GameReplayAcceptance
     internal static void Run(string? samples)
     {
         BoundariesAndCorrections();
+        OfficialMapReplay();
         AvailabilityAtKeyframe();
         HistoricalLines(locked: false);
         HistoricalLines(locked: true);
@@ -450,7 +453,8 @@ internal static class GameReplayAcceptance
 
     private static void Replay(Recording recording, ReplayRow[] rows, long start, long differentFrame = -1,
         long differentProgressFrom = long.MaxValue, string? logDirectory = null,
-        DiagnosticLevel consoleMinimumLevel = DiagnosticLevel.Information)
+        DiagnosticLevel consoleMinimumLevel = DiagnosticLevel.Information,
+        Action<long, ReadOnlyMemory<byte>>? submitted = null)
     {
         var frame = start;
         using var playback = new Playback(logDirectory, () => frame, consoleMinimumLevel);
@@ -458,37 +462,58 @@ internal static class GameReplayAcceptance
         using var events = new Observations(input);
         var first = Array.FindIndex(rows, row => row.Kind == RecordKind.Keyframe && row.Frame == start);
         var executed = 0L;
-        foreach (var row in rows.Skip(first))
-        {
-            frame = row.Frame;
-            switch (row.Kind)
+        if (submitted is not null)
+            GameInputSession.SubmittedInputs = (session, data) =>
             {
-                case RecordKind.Keyframe:
-                    var checkpoint = row.Entries[Module];
-                    var prior = input.Frame;
-                    var equal = input.CaptureKeyframe().Span.SequenceEqual(checkpoint.Span);
-                    input.RestoreReplayKeyframe(row.Frame, checkpoint);
-                    var expectedFrame = GameInputKeyframe.Decode(checkpoint);
-                    Check.Equal(expectedFrame.Connection, input.FrameSnapshot.Connection);
-                    Check.Equal(expectedFrame.State is not null, input.GetGameAvailability());
-                    Check.Sequence(checkpoint.ToArray(), input.CaptureKeyframe().ToArray());
-                    if (row.Frame != start && equal)
-                        Check.Same(prior, input.Frame);
-                    break;
-                case RecordKind.Input when row.Entries.TryGetValue(Module, out var data):
-                    var previous = input.CaptureKeyframe();
-                    input.AcceptReplayInput(data);
-                    Check.Sequence(previous.ToArray(), input.CaptureKeyframe().ToArray());
-                    break;
-                case RecordKind.FrameEnd:
-                    input.SynchronizeFrame();
-                    var actual = events.Capture();
-                    var expected = recording.Observations[row.Frame];
-                    Compare(expected, actual, row.Frame == differentFrame,
-                        row.Frame >= differentProgressFrom && row.Frame <= 50);
-                    executed++;
-                    break;
+                Check.Same(input, session);
+                submitted(frame, data);
+            };
+        try
+        {
+            foreach (var row in rows.Skip(first))
+            {
+                frame = row.Frame;
+                switch (row.Kind)
+                {
+                    case RecordKind.Keyframe:
+                        var checkpoint = row.Entries[Module];
+                        var prior = input.Frame;
+                        var equal = input.CaptureKeyframe().Span.SequenceEqual(checkpoint.Span);
+                        input.RestoreReplayKeyframe(frame, checkpoint);
+                        var expectedFrame = GameInputKeyframe.Decode(checkpoint);
+                        Check.Equal(expectedFrame.Connection, input.FrameSnapshot.Connection);
+                        Check.Equal(expectedFrame.State is not null, input.GetGameAvailability());
+                        var restored = input.CaptureKeyframe();
+                        if (!expectedFrame.HasArchiveChecks)
+                            restored = LegacyKeyframe(restored);
+                        Check.Sequence(checkpoint.ToArray(), restored.ToArray());
+                        recording.Observations.TryGetValue(frame, out var observation);
+                        CompareMapSource(observation?.Map, input.GetOfficialMapSource());
+                        if (frame != start && equal)
+                            Check.Same(prior, input.Frame);
+                        break;
+                    case RecordKind.Input when row.Entries.TryGetValue(Module, out var data):
+                        var previous = input.CaptureKeyframe();
+                        var map = input.GetOfficialMapSource();
+                        input.AcceptReplayInput(data);
+                        Check.Sequence(previous.ToArray(), input.CaptureKeyframe().ToArray());
+                        Check.Equal(map, input.GetOfficialMapSource());
+                        break;
+                    case RecordKind.FrameEnd:
+                        input.SynchronizeFrame();
+                        var actual = events.Capture();
+                        var expected = recording.Observations[frame];
+                        Compare(expected, actual, frame == differentFrame,
+                            frame >= differentProgressFrom && frame <= 50);
+                        executed++;
+                        break;
+                }
             }
+        }
+        finally
+        {
+            if (submitted is not null)
+                GameInputSession.SubmittedInputs = null;
         }
         Check.Equal(recording.Number - start, executed);
     }
@@ -496,6 +521,8 @@ internal static class GameReplayAcceptance
     private static void Compare(Observation expected, Observation actual, bool skipGame, bool skipProgress)
     {
         VerifyStatusAndEvents(expected, actual);
+        if (!skipProgress)
+            CompareMapSource(expected.Map, actual.Map);
         var first = new GameReplayReader(expected.State);
         var second = new GameReplayReader(actual.State);
         for (var field = 0; field < 3; field++)
@@ -572,7 +599,7 @@ internal static class GameReplayAcceptance
     }
 
     private sealed record ReplayRow(long Frame, RecordKind Kind, IReadOnlyDictionary<string, ReadOnlyMemory<byte>> Entries);
-    private sealed record Observation(bool Available, ReadOnlyMemory<byte> State, GameEvent[] Events, string[] Saves,
+    private sealed record Observation(bool Available, MapSource? Map, ReadOnlyMemory<byte> State, GameEvent[] Events, string[] Saves,
         int Reconnects);
 
     private sealed class Observations(GameInputSession input) : IDisposable
@@ -586,7 +613,7 @@ internal static class GameReplayAcceptance
         private readonly GameInputSession.EventStream<GameSaveLoaded>.Subscription saves = input.SaveLoads.Subscribe();
         private readonly GameInputSession.EventStream<GameReconnected>.Subscription reconnects = input.Reconnects.Subscribe();
 
-        internal Observation Capture() => new(input.GetGameAvailability(), input.CaptureKeyframe(),
+        internal Observation Capture() => new(input.GetGameAvailability(), input.GetOfficialMapSource(), input.CaptureKeyframe(),
             [.. input.Fines.ReadNew(fines), .. input.Tolls.ReadNew(tolls), .. input.Ferries.ReadNew(ferries),
                 .. input.Trains.ReadNew(trains), .. input.JobCancellations.ReadNew(cancelled),
                 .. input.JobDeliveries.ReadNew(delivered)],
@@ -652,26 +679,31 @@ internal static class GameReplayAcceptance
         }
     }
 
-    private sealed class Playback : IDisposable
+    internal sealed class Playback : IDisposable
     {
         private readonly Action stop;
         internal GameInputSession Input { get; }
 
         private readonly DiagnosticLog diagnostics;
+        private readonly ReplayRecorder recorder = ReplayRecorder.StartReplay();
 
         internal Playback(string? directory = null, Func<long>? currentFrame = null,
             DiagnosticLevel consoleMinimumLevel = DiagnosticLevel.Information)
         {
             diagnostics = DiagnosticLog.Start(directory, Guid.NewGuid(), currentFrame ?? (() => 0), consoleMinimumLevel);
             Action? cleanup = null;
-            Input = GameInputSession.StartReplay(action => cleanup = action, diagnostics);
+            Input = GameInputSession.StartReplay(action => cleanup = action, recorder, diagnostics);
             stop = cleanup!;
         }
 
         public void Dispose()
         {
             try { stop(); }
-            finally { diagnostics.Stop(); }
+            finally
+            {
+                recorder.Stop();
+                diagnostics.Stop();
+            }
         }
     }
 

@@ -2,6 +2,8 @@ using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Replay;
 using LinkEts2Nav.Shared;
 using System.Runtime.Versioning;
+using MapSource = (string MapPath, System.Collections.Generic.IReadOnlyList<string> ExtraSectorSources,
+    System.Collections.Generic.IReadOnlyList<string> OfficialArchivePaths);
 
 namespace LinkEts2Nav.Input;
 
@@ -14,10 +16,11 @@ public sealed partial class GameInputSession
     private readonly object gate = new();
     private readonly GameStateReceiver? receiver;
     private readonly Task receiving = Task.CompletedTask;
-    private readonly ReplayRecorder? recorder;
-    private readonly ModuleLogger? logger;
+    private readonly ReplayRecorder recorder;
+    private readonly ModuleLogger logger;
+    private readonly Action<string, int, int> reportArchiveMismatch;
     private readonly GameStateDecoder? replayDecoder;
-    private List<GamePipeInput>? pendingPipe;
+    private List<GamePipeInput> pendingPipe = [];
     private GameReplayFrame? pendingReplay;
     private bool hasReplayKeyframe;
     private PublishedFrame publishedFrame = new(default, null);
@@ -28,18 +31,24 @@ public sealed partial class GameInputSession
 
     public static GameInputSession Start(CancellationToken stopping, Action<Exception> reportException,
         Action<Action> onStop, ReplayRecorder recorder, DiagnosticLog diagnostics) =>
-        new(stopping, reportException, onStop, recorder: recorder, diagnostics: diagnostics);
+        new(stopping, reportException, onStop, recorder, diagnostics);
 
-    public static GameInputSession StartReplay(Action<Action> onStop, DiagnosticLog? diagnostics = null)
+    public static GameInputSession StartReplay(Action<Action> onStop, ReplayRecorder recorder, DiagnosticLog diagnostics)
     {
-        var session = new GameInputSession(diagnostics, replay: true);
+        ArgumentNullException.ThrowIfNull(onStop);
+        var session = new GameInputSession(recorder, diagnostics, replay: true);
         onStop(session.Stop);
         return session;
     }
 
-    private GameInputSession(DiagnosticLog? diagnostics, bool replay)
+    private GameInputSession(ReplayRecorder recorder, DiagnosticLog diagnostics, bool replay)
     {
-        logger = diagnostics?.Register(ModuleName);
+        ArgumentNullException.ThrowIfNull(recorder);
+        ArgumentNullException.ThrowIfNull(diagnostics);
+        this.recorder = recorder;
+        logger = diagnostics.Register(ModuleName);
+        reportArchiveMismatch = (pool, reported, retained) => logger.Write(DiagnosticLevel.Warning,
+            "官方归档池 {Pool} 数量不符：游戏报告 {Reported} 个，实际保留 {Retained} 个。", pool, reported, retained);
         if (replay)
             replayDecoder = new();
 
@@ -54,13 +63,9 @@ public sealed partial class GameInputSession
     }
 
     internal GameInputSession(CancellationToken stopping, Action<Exception> reportException,
-        Action<Action> onStop, string pipeName = "LinkEts2Nav.Game",
-        ReplayRecorder? recorder = null, DiagnosticLog? diagnostics = null) : this(diagnostics, replay: false)
+        Action<Action> onStop, ReplayRecorder recorder, DiagnosticLog diagnostics, string pipeName = "LinkEts2Nav.Game")
+        : this(recorder, diagnostics, replay: false)
     {
-        this.recorder = recorder;
-        if (recorder is not null)
-            pendingPipe = [];
-
         receiver = new(new GamePipeReceiver(pipeName), gate);
         GameLogTail? preparedLog = null;
         receiving = receiver.RunAsync(OnConnected, OnDisconnected, (message, gameEvent) =>
@@ -70,13 +75,13 @@ public sealed partial class GameInputSession
                 Volatile.Write(ref log, preparedLog);
                 preparedLog = null;
             }
-            pendingPipe?.Add(new(GamePipeInputKind.Message, message.Raw));
+            pendingPipe.Add(new(GamePipeInputKind.Message, message.Raw));
             Append(gameEvent);
         }, stopping, reportException, state =>
         {
             // Capture the existing end of the log at the first usable full message, before taking the frame lock.
             if (log is null && state.Game?.UserDirectory is { Length: > 0 } directory)
-                preparedLog = new(directory);
+                preparedLog = new(directory, reportArchiveMismatch);
         });
         onStop(Stop);
     }
@@ -85,6 +90,7 @@ public sealed partial class GameInputSession
     internal GameInputFrame? Frame => FrameSnapshot.Frame;
     internal bool IsGameAvailable => FrameSnapshot.IsGameAvailable;
     public bool GetGameAvailability() => IsGameAvailable;
+    public MapSource? GetOfficialMapSource() => FrameSnapshot.OfficialMapSource;
 
     internal EventStream<GameFine> Fines { get; }
     internal EventStream<GameToll> Tolls { get; }
@@ -108,18 +114,24 @@ public sealed partial class GameInputSession
     // A reconnect can be published before the new connection has sent its first snapshot.
     public void SynchronizeFrame()
     {
-        if (replayDecoder is not null)
+        var (pipeInputs, logInputs) = replayDecoder is not null
+            ? SynchronizeReplayFrame(replayDecoder) : SynchronizeLiveFrame();
+        if (pipeInputs.Count != 0 || logInputs.Count != 0)
         {
-            SynchronizeReplayFrame(replayDecoder);
-            return;
+            var data = GameReplayData.EncodeFrame(pipeInputs, logInputs);
+            recorder.AppendData(ModuleName, data);
+            AfterSubmittingInputs(data);
         }
+    }
 
-        List<GameLogInput>? logInputs = recorder is null ? null : [];
-        List<GamePipeInput>? pipeInputs = null;
+    private (IReadOnlyList<GamePipeInput> Pipe, IReadOnlyList<GameLogInput> Log) SynchronizeLiveFrame()
+    {
+        List<GameLogInput> logInputs = [];
+        var recordLogInput = logInputs.Add;
         while (true)
         {
             var currentLog = Volatile.Read(ref log);
-            var saveLoads = currentLog?.ReadNew(logInputs is null ? null : logInputs.Add) ?? [];
+            var saveLoads = currentLog?.ReadNew(recordLogInput) ?? [];
             lock (gate)
             {
                 ObjectDisposedException.ThrowIf(stopped, this);
@@ -130,17 +142,15 @@ public sealed partial class GameInputSession
                 foreach (var saveLoad in saveLoads)
                     SaveLoads.Append(saveLoad);
                 PublishFrame(receiver!.State, currentLog?.Parser ?? frameLog);
-                if (pendingPipe is { Count: > 0 })
-                {
-                    pipeInputs = pendingPipe;
+                var pipeInputs = pendingPipe;
+                if (pipeInputs.Count != 0)
                     pendingPipe = [];
-                }
-                break;
+                else
+                    return ([], logInputs);
+                return (pipeInputs, logInputs);
             }
         }
 
-        if (pipeInputs is not null || logInputs is { Count: > 0 })
-            recorder!.AppendData(ModuleName, GameReplayData.EncodeFrame(pipeInputs ?? [], logInputs ?? []));
     }
 
     public ReadOnlyMemory<byte> CaptureKeyframe()
@@ -185,13 +195,16 @@ public sealed partial class GameInputSession
                 if (!GameInputKeyframe.EqualState(snapshot.Frame, checkpoint.State)) differences.Add("游戏状态");
                 if (!frameLog.EncodeConfiguration().AsSpan().SequenceEqual(checkpoint.Parser.EncodeConfiguration()))
                     differences.Add("日志资料");
-                if (!frameLog.EncodeProgress().AsSpan().SequenceEqual(checkpoint.Parser.EncodeProgress()))
+                if (!frameLog.EncodeProgress(checkpoint.HasArchiveChecks).AsSpan()
+                    .SequenceEqual(checkpoint.Parser.EncodeProgress(checkpoint.HasArchiveChecks)))
                     differences.Add("日志解析进度");
                 if (differences.Count == 0)
                     return;
 
                 var categories = string.Join("、", differences);
-                logger?.Write(DiagnosticLevel.Warning, "第 {Frame} 帧关键帧存在差异：{Categories}。", frameNumber, categories);
+                logger.Write(DiagnosticLevel.Warning, "第 {Frame} 帧关键帧存在差异：{Categories}。", frameNumber, categories);
+                if (!checkpoint.HasArchiveChecks)
+                    checkpoint.Parser.PreserveArchiveChecks(frameLog);
             }
 
             hasReplayKeyframe = true;
@@ -202,7 +215,7 @@ public sealed partial class GameInputSession
         }
     }
 
-    private void SynchronizeReplayFrame(GameStateDecoder decoder)
+    private (IReadOnlyList<GamePipeInput> Pipe, IReadOnlyList<GameLogInput> Log) SynchronizeReplayFrame(GameStateDecoder decoder)
     {
         lock (gate)
         {
@@ -221,12 +234,14 @@ public sealed partial class GameInputSession
                 {
                     if (item.Kind == GameLogInputKind.Reset)
                         parser = new();
-                    else if (parser.Parse(item.Line!) is { } saveLoad && item.Kind == GameLogInputKind.NewLine)
+                    else if (parser.Parse(item.Line!, reportArchiveMismatch) is { } saveLoad &&
+                        item.Kind == GameLogInputKind.NewLine)
                         SaveLoads.Append(saveLoad);
                 }
             }
 
             PublishFrame(decoder.State, parser);
+            return inputs is null ? ([], []) : (inputs.Pipe, inputs.Log);
         }
     }
 
@@ -256,8 +271,17 @@ public sealed partial class GameInputSession
         }
     }
 
-    private PublishedFrame CopyFrame(GameState? state, GameLogParser parser) =>
-        new(connection, state is null ? null : new GameInputFrame(state, parser.Snapshot()));
+    private PublishedFrame CopyFrame(GameState? state, GameLogParser parser)
+    {
+        if (state is null)
+            return new(connection, null);
+
+        var config = parser.Snapshot();
+        MapSource? source = null;
+        if (parser.OfficialMapReady && config.Map.Value is { } map && config.OfficialArchives.Value is { } archives)
+            source = (map.Path, map.ExtraSectorSources, Array.AsReadOnly(archives.Select(archive => archive.Path).ToArray()));
+        return new(connection, new(state, config), source);
+    }
 
     private void PublishFrame(GameState? state, GameLogParser parser)
     {
@@ -281,13 +305,15 @@ public sealed partial class GameInputSession
         if (connection.EverConnected)
             Reconnects.Append(new());
         connection = new(true, true);
-        pendingPipe?.Add(new(GamePipeInputKind.Connected));
+        if (replayDecoder is null)
+            pendingPipe.Add(new(GamePipeInputKind.Connected));
     }
 
     private void OnDisconnected()
     {
         connection = connection with { Connected = false };
-        pendingPipe?.Add(new(GamePipeInputKind.Disconnected));
+        if (replayDecoder is null)
+            pendingPipe.Add(new(GamePipeInputKind.Disconnected));
     }
 
     private void Append(GameEvent? gameEvent)
@@ -319,7 +345,7 @@ public sealed partial class GameInputSession
                 stopped = true;
                 Volatile.Write(ref publishedFrame, new(default, null));
                 frameLog = new();
-                pendingPipe = null;
+                pendingPipe.Clear();
                 pendingReplay = null;
                 replayDecoder?.Reset();
                 Volatile.Write(ref log, null);
@@ -337,12 +363,14 @@ public sealed partial class GameInputSession
 
     partial void BeforePublishingFerries();
     partial void BeforeWaitingForReceiver();
+    partial void AfterSubmittingInputs(ReadOnlyMemory<byte> data);
 
-    internal sealed class PublishedFrame(GameConnection connection, GameInputFrame? frame)
+    internal sealed class PublishedFrame(GameConnection connection, GameInputFrame? frame, MapSource? officialMapSource = null)
     {
         internal GameConnection Connection { get; } = connection;
         internal GameInputFrame? Frame { get; } = frame;
         internal bool IsGameAvailable { get; } = frame is not null;
+        internal MapSource? OfficialMapSource { get; } = officialMapSource;
     }
 
     public sealed class SessionEventSubscription : IDisposable

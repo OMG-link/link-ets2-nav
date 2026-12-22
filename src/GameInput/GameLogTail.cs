@@ -14,6 +14,7 @@ internal sealed class GameLogTail
     private const int AnchorSize = 256;
 
     private readonly string path;
+    private readonly Action<string, int, int> reportArchiveMismatch;
     private readonly byte[] buffer = new byte[ReadBlockSize];
     private readonly byte[] firstBytes = new byte[AnchorSize];
     private readonly byte[] lastBytes = new byte[AnchorSize];
@@ -24,9 +25,10 @@ internal sealed class GameLogTail
     private long position;
     private long anchoredEnd;
 
-    internal GameLogTail(string userDirectory)
+    internal GameLogTail(string userDirectory, Action<string, int, int> reportArchiveMismatch)
     {
         path = Path.Combine(userDirectory, "game.log.txt");
+        this.reportArchiveMismatch = reportArchiveMismatch;
         try
         {
             // File metadata can mark the history boundary even when the writer holds the log exclusively.
@@ -51,7 +53,7 @@ internal sealed class GameLogTail
 
     internal GameLogParser Parser => parser;
 
-    internal IReadOnlyList<GameSaveLoaded> ReadNew(Action<GameLogInput>? record = null)
+    internal IReadOnlyList<GameSaveLoaded> ReadNew(Action<GameLogInput> record)
     {
         List<GameSaveLoaded>? events = null;
         try
@@ -89,8 +91,8 @@ internal sealed class GameLogTail
                     incompleteLine.Write(bytes[lineStart..lineEnd]);
                     var line = Encoding.UTF8.GetString(incompleteLine.WrittenSpan).TrimEnd('\r');
                     var history = position + lineEnd < historyEnd;
-                    var gameEvent = parser.Parse(line);
-                    record?.Invoke(new(history ? GameLogInputKind.History : GameLogInputKind.NewLine, line));
+                    var gameEvent = parser.Parse(line, reportArchiveMismatch);
+                    record(new(history ? GameLogInputKind.History : GameLogInputKind.NewLine, line));
                     if (gameEvent.HasValue && !history)
                         (events ??= []).Add(gameEvent.Value);
                     incompleteLine.Clear();
@@ -132,13 +134,13 @@ internal sealed class GameLogTail
         _ => false
     };
 
-    private void Reset(FileIdentity? fileIdentity, Action<GameLogInput>? record)
+    private void Reset(FileIdentity? fileIdentity, Action<GameLogInput> record)
     {
         identity = fileIdentity;
         parser = new();
         historyEnd = position = anchoredEnd = 0;
         incompleteLine.Clear();
-        record?.Invoke(new(GameLogInputKind.Reset));
+        record(new(GameLogInputKind.Reset));
     }
 
     private void CaptureAnchors(SafeFileHandle file, long end)

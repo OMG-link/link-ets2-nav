@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.IO.Pipes;
+using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Input;
 using LinkEts2Nav.Replay;
 
@@ -23,7 +24,7 @@ internal sealed class GamePipeSession : IDisposable
 
     private int reportCount;
 
-    internal GamePipeSession(ReplayRecorder? recorder = null)
+    internal GamePipeSession(ReplayRecorder? recorder = null, DiagnosticLog? diagnostics = null)
     {
         var initialized = new TaskCompletionSource<(GameInputSession, CancellationToken)>();
         GameStateReceiver.Committed = (type, state) => commits.Add((type, state));
@@ -34,11 +35,18 @@ internal sealed class GamePipeSession : IDisposable
             {
                 NavigationSession.Run(exit.Token, owner =>
                 {
+                    var sessionRecorder = recorder ?? ReplayRecorder.StartReplay();
+                    var sessionDiagnostics = diagnostics ?? DiagnosticLog.Start(null, owner.Id,
+                        owner.CurrentFrame, DiagnosticLevel.Information);
+                    if (diagnostics is null)
+                        owner.OnStop(sessionDiagnostics.Stop);
+                    if (recorder is null)
+                        owner.OnStop(sessionRecorder.Stop);
                     var session = new GameInputSession(owner.Stopping, error =>
                     {
                         Interlocked.Increment(ref reportCount);
                         owner.ReportException(error);
-                    }, owner.OnStop, name, recorder);
+                    }, owner.OnStop, sessionRecorder, sessionDiagnostics, name);
                     initialized.SetResult((session, owner.Stopping));
                 });
             }

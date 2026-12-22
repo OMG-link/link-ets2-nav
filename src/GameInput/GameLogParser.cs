@@ -13,9 +13,12 @@ internal readonly record struct GameReconnected;
 
 internal sealed partial class GameLogParser
 {
+    private enum ArchiveCheck : byte { Waiting, Matched, Mismatched }
+
     private readonly Dictionary<string, string> validationIds = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<GameLogArchive> archives = [];
     private readonly Dictionary<string, HashSet<string>> mountsSinceSummary = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ArchiveCheck> archiveChecks = new(StringComparer.Ordinal);
     private readonly List<string> extraSectorSources = [];
     private readonly List<string> modPaths = [];
     private Reported<string?> buildRevision;
@@ -24,12 +27,15 @@ internal sealed partial class GameLogParser
     private int? modCount;
     private string? loadingMap;
 
+    internal bool OfficialMapReady => loadingMap is null && map.Known && archives.Count != 0 &&
+        archiveChecks.Values.All(check => check == ArchiveCheck.Matched);
+
     internal GameLogConfiguration Snapshot() => new(buildRevision,
         map.Value is { } loaded ? new(true, loaded with { ExtraSectorSources = Freeze(loaded.ExtraSectorSources) }) : default,
         archivesReported ? new(true, Freeze(archives)) : default,
         modCount is int count ? new(true, new(count, Freeze(modPaths))) : default);
 
-    internal GameSaveLoaded? Parse(string line)
+    internal GameSaveLoaded? Parse(string line, Action<string, int, int> reportArchiveMismatch)
     {
         var text = Timestamp().Replace(line.TrimStart('\uFEFF'), "", 1);
         if (text.StartsWith("Loading save.", StringComparison.Ordinal) ||
@@ -69,7 +75,13 @@ internal sealed partial class GameLogParser
         }
         else if (PoolSummary().Match(text) is { Success: true } summary && IsOfficialPool(summary.Groups[1].Value))
         {
-            CompleteArchiveBatch(summary.Groups[1].Value, Count(summary.Groups[2].Value));
+            var pool = summary.Groups[1].Value;
+            var packs = Count(summary.Groups[2].Value);
+            CompleteArchiveBatch(pool, packs);
+            var retained = archives.Count(archive => archive.Pool == pool);
+            archiveChecks[pool] = retained == packs ? ArchiveCheck.Matched : ArchiveCheck.Mismatched;
+            if (retained != packs)
+                reportArchiveMismatch(pool, packs, retained);
         }
         else if (ActiveMods().Match(text) is { Success: true } mods)
         {
@@ -82,6 +94,7 @@ internal sealed partial class GameLogParser
 
     private void RecordArchive(string pool, string path)
     {
+        archiveChecks[pool] = ArchiveCheck.Waiting;
         var name = FileName(path);
         if (!mountsSinceSummary.TryGetValue(pool, out var mounted))
             mountsSinceSummary.Add(pool, mounted = new(StringComparer.OrdinalIgnoreCase));

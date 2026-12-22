@@ -33,7 +33,7 @@ internal sealed partial class GameLogParser
         }
     });
 
-    internal byte[] EncodeProgress() => Encode(writer =>
+    internal byte[] EncodeProgress(bool includeArchiveChecks = true) => Encode(writer =>
     {
         WriteItems(writer, validationIds.OrderBy(entry => entry.Key, StringComparer.OrdinalIgnoreCase).ToArray(), entry =>
         {
@@ -53,9 +53,16 @@ internal sealed partial class GameLogParser
         if (loadingMap is not null)
             WriteString(writer, loadingMap);
         WriteItems(writer, extraSectorSources, source => WriteString(writer, source));
+        if (includeArchiveChecks)
+            WriteItems(writer, archiveChecks.OrderBy(entry => entry.Key, StringComparer.Ordinal).ToArray(), entry =>
+            {
+                WriteString(writer, entry.Key);
+                writer.Write((byte)entry.Value);
+            });
     });
 
-    internal static GameLogParser Restore(ReadOnlyMemory<byte> configuration, ReadOnlyMemory<byte> progress)
+    internal static GameLogParser Restore(ReadOnlyMemory<byte> configuration, ReadOnlyMemory<byte> progress,
+        bool hasArchiveChecks)
     {
         var parser = new GameLogParser();
         var config = new GameReplayReader(configuration);
@@ -89,8 +96,28 @@ internal sealed partial class GameLogParser
 
         parser.loadingMap = pending.Boolean() ? pending.String() : null;
         parser.extraSectorSources.AddRange(pending.Items(pending.String));
+        if (hasArchiveChecks)
+        {
+            foreach (var (pool, check) in pending.Items(() => (pending.String(), (ArchiveCheck)pending.Byte())))
+                if (!IsOfficialPool(pool) || check > ArchiveCheck.Mismatched || !parser.archiveChecks.TryAdd(pool, check))
+                    throw new InvalidDataException("Invalid GameInput official archive check.");
+            if (parser.archives.Any(archive => !parser.archiveChecks.ContainsKey(archive.Pool)) ||
+                parser.mountsSinceSummary.Keys.Any(pool => !parser.archiveChecks.ContainsKey(pool)))
+                throw new InvalidDataException("Missing GameInput official archive check.");
+        }
+        else
+        {
+            foreach (var archive in parser.archives)
+                parser.archiveChecks[archive.Pool] = ArchiveCheck.Waiting;
+        }
         pending.ExpectEnd();
         return parser;
+    }
+
+    internal void PreserveArchiveChecks(GameLogParser previous)
+    {
+        foreach (var (pool, check) in previous.archiveChecks)
+            archiveChecks[pool] = check;
     }
 
     private static void WriteReportedString(BinaryWriter writer, Reported<string?> value)

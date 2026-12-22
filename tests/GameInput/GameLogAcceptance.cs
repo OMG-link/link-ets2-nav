@@ -1,5 +1,8 @@
 using System.Text;
+using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Input;
+using MapSource = (string MapPath, System.Collections.Generic.IReadOnlyList<string> ExtraSectorSources,
+    System.Collections.Generic.IReadOnlyList<string> OfficialArchivePaths);
 
 namespace LinkEts2Nav.Tests;
 
@@ -22,6 +25,11 @@ internal static class GameLogAcceptance
         LaterBlockWhileLocked();
         ActiveModRounds();
         MapAndArchiveRounds();
+        OfficialMapReadiness();
+        EquivalentLogPrefixes(mapFirst: true);
+        EquivalentLogPrefixes(mapFirst: false);
+        MapAfterReload(switchedMap: false);
+        MapAfterReload(switchedMap: true);
         Console.WriteLine("Game log and session acceptance passed.");
     }
 
@@ -293,7 +301,8 @@ internal static class GameLogAcceptance
         const string eventA = "Loading save. A";
         const string eventB = "Loading game state from initial save";
         const int split = 18;
-        var first = LogFixture.Lines(BuildRevision(revision), eventA);
+        var first = LogFixture.Lines([BuildRevision(revision), eventA, Mount("install/def.scs"), Summary("scs", 1),
+            .. MapRound("/map/europe.mbd")]);
         var partial = Timestamp + eventB[..split];
         first += new string(' ', GameLogTail.ReadBlockSize - first.Length - 2 - partial.Length) + "\r\n" + partial;
         var second = eventB[split..] + "\r\n";
@@ -309,6 +318,7 @@ internal static class GameLogAcceptance
 
             session.SynchronizeFrame();
             AssertLockedFrame(pipe, revision);
+            AssertSource(session.GetOfficialMapSource(), "/map/europe.mbd", [], ["install/def.scs"]);
             Check.Equal(eventA, session.SaveLoads.ReadNew(saves).Single().Text);
 
             session.SynchronizeFrame();
@@ -318,8 +328,18 @@ internal static class GameLogAcceptance
 
         session.SynchronizeFrame();
         AssertLockedFrame(pipe, revision);
+        AssertSource(session.GetOfficialMapSource(), "/map/europe.mbd", [], ["install/def.scs"]);
         Check.Equal(eventB, session.SaveLoads.ReadNew(saves).Single().Text);
+        using (var writer = log.OpenWriter())
+        {
+            var start = writer.Length;
+            LogFixture.AppendText(writer, Timestamp + "Map '/map/other.mbd' loading started ....");
+            writer.Lock(start, writer.Length - start);
+            session.SynchronizeFrame();
+            AssertSource(session.GetOfficialMapSource(), "/map/europe.mbd", [], ["install/def.scs"]);
+        }
         session.SynchronizeFrame();
+        AssertSource(session.GetOfficialMapSource(), "/map/europe.mbd", [], ["install/def.scs"]);
         Check.Equal(0, session.SaveLoads.ReadNew(saves).Count);
     }
 
@@ -400,6 +420,7 @@ internal static class GameLogAcceptance
         ConnectWithLog(pipe, log);
 
         var first = Frame(session);
+        AssertSource(session.GetOfficialMapSource(), "/map/europe.mbd", ["/map/event2023"], [core, baseMap, def, east]);
         AssertMap(first, "/map/event2023");
         AssertArchives(first, ("core", "core.scs", "CoRE", core), ("scs", "base_map.scs", "MaP", baseMap),
             ("scs", "def.scs", "DeF-1", def), ("scs", "dlc_east.scs", "EaST", east));
@@ -421,6 +442,8 @@ internal static class GameLogAcceptance
         log.AppendLines(MapRound("/map/europe.mbd", "/map/event2023", "/map/extra"));
         session.SynchronizeFrame();
         var changedMap = Frame(session);
+        AssertSource(session.GetOfficialMapSource(), "/map/europe.mbd", ["/map/event2023", "/map/extra"],
+            [core, baseMap, def, north, east]);
         AssertMap(changedMap, "/map/event2023", "/map/extra");
         AssertArchives(changedMap, ("core", "core.scs", "CoRE", core), ("scs", "base_map.scs", "MaP", baseMap),
             ("scs", "def.scs", "DeF-2", def), ("scs", "dlc_north.scs", "NoRTH", north), ("scs", "dlc_east.scs", "EaST", east));
@@ -430,6 +453,7 @@ internal static class GameLogAcceptance
         log.AppendLines(ModsRound(SecondMod, FirstMod, LocalMod));
         session.SynchronizeFrame();
         var last = Frame(session);
+        AssertSource(session.GetOfficialMapSource(), "/map/europe.mbd", [], [core, baseMap, def]);
         AssertArchives(last, ("core", "core.scs", "CoRE", core), ("scs", "base_map.scs", "MaP", baseMap),
             ("scs", "def.scs", "DeF-2", def));
         AssertMap(last);
@@ -441,6 +465,182 @@ internal static class GameLogAcceptance
             ((IList<GameLogArchive>)first.ProfileConfiguration.OfficialArchives.Value!).Clear());
         Check.Reject<NotSupportedException>(() =>
             ((IList<string>)changedMap.ProfileConfiguration.Map.Value!.ExtraSectorSources).Clear());
+    }
+
+    private static void OfficialMapReadiness()
+    {
+        const string map = "/map/europe.mbd";
+        const string first = "install/def.scs";
+        const string second = "install/base.scs";
+        const string third = "install/base_map.scs";
+        const string core = "install/core.scs";
+        const string replacement = "replacement/DEF.scs";
+        using var log = new LogFixture();
+        var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => 0, DiagnosticLevel.Error);
+        try
+        {
+            using var pipe = new GamePipeSession(diagnostics: diagnostics);
+            var session = pipe.Session;
+            using var saves = session.SubscribeSaveLoads();
+            ConnectWithLog(pipe, log);
+
+            Update("Map loaded");
+            Check.Equal(null, session.GetOfficialMapSource());
+            Update(MapRound(map));
+            Check.Equal(null, session.GetOfficialMapSource());
+            Update(Summary("dlc", 0));
+            Check.Equal(null, session.GetOfficialMapSource());
+            Update(Mount(first), Mount(core, "core"), Summary("core", 1));
+            Check.Equal(null, session.GetOfficialMapSource());
+            Update(Mount(second), Summary("scs", 3));
+            Check.Equal(null, session.GetOfficialMapSource());
+            Update(Mount(third));
+            Check.Equal(null, session.GetOfficialMapSource());
+            Update(Summary("scs", 3), Summary("dlc", 0));
+            var old = session.GetOfficialMapSource();
+            AssertSource(old, map, [], [first, core, second, third]);
+
+            Update(Mount(replacement), Mount(LocalMod, "mod"), Validate("def.scs", "id"));
+            Check.Equal(null, session.GetOfficialMapSource());
+            Update(Summary("scs", 3), Summary("dlc", 1));
+            Check.Equal(null, session.GetOfficialMapSource());
+            Update(Mount("install/extra.scs"));
+            Update(Summary("scs", 3));
+            // Four mounts retained in scs and none in dlc. The reported sum still matches.
+            Check.Equal(null, session.GetOfficialMapSource());
+            Update(Summary("dlc", 0));
+            Check.Equal(null, session.GetOfficialMapSource());
+            Update(Summary("scs", 4));
+            var archives = new[] { core, second, third, replacement, "install/extra.scs" };
+            AssertSource(session.GetOfficialMapSource(), map, [], archives);
+            AssertSource(old, map, [], [first, core, second, third]);
+            Check.Reject<NotSupportedException>(() => ((IList<string>)old!.Value.OfficialArchivePaths).Clear());
+
+            Update("Map loaded", Save);
+            AssertSource(session.GetOfficialMapSource(), map, [], archives);
+            AssertSource(session.GetOfficialMapSource(), map, [], archives);
+            Check.Equal(true, session.GetGameAvailability());
+            Check.Equal(true, saves.ReadNew());
+            Check.Equal(false, saves.ReadNew());
+
+            var round = MapRound(map, "/map/extra", "/map/second");
+            foreach (var line in round[..^1])
+            {
+                Update(line);
+                Check.Equal(null, session.GetOfficialMapSource());
+            }
+            Update(round[^1]);
+            var withExtra = session.GetOfficialMapSource();
+            AssertSource(withExtra, map, ["/map/extra", "/map/second"], archives);
+            Check.Reject<NotSupportedException>(() => ((IList<string>)withExtra!.Value.ExtraSectorSources).Clear());
+            Update([.. MapRound(map), round[0]]);
+            Check.Equal(null, session.GetOfficialMapSource());
+            Update("Map loaded");
+            AssertSource(session.GetOfficialMapSource(), map, [], archives);
+            AssertSource(withExtra, map, ["/map/extra", "/map/second"], archives);
+
+            log.ReplaceWith(LogFixture.Lines(MapRound(map)));
+            session.SynchronizeFrame();
+            Check.Equal(null, session.GetOfficialMapSource());
+            Update(Mount(first), Summary("scs", 1));
+            using var disconnected = new ManualResetEventSlim();
+            GameStateReceiver.Disconnected = disconnected.Set;
+            pipe.ClosePipe();
+            Check.Wait(disconnected);
+            AssertSource(session.GetOfficialMapSource(), map, [], [first]);
+            session.SynchronizeFrame();
+            Check.Equal(null, session.GetOfficialMapSource());
+
+            void Update(params string[] lines)
+            {
+                log.AppendLines(lines);
+                session.SynchronizeFrame();
+            }
+        }
+        finally { diagnostics.Stop(); }
+    }
+
+    private static void EquivalentLogPrefixes(bool mapFirst)
+    {
+        const string map = "/map/europe.mbd";
+        const string archive = "install/def.scs";
+        var maps = MapRound(map, "/map/extra");
+        var mounts = new[] { Mount(archive), Summary("scs", 1) };
+        string[] lines = mapFirst ? [.. maps, .. mounts] : [.. mounts, .. maps];
+        var prefixes = new List<MapSource?>();
+        using (var log = new LogFixture())
+        using (var pipe = new GamePipeSession())
+        {
+            ConnectWithLog(pipe, log);
+            prefixes.Add(pipe.Session.GetOfficialMapSource());
+            foreach (var line in lines)
+            {
+                log.AppendLines(line);
+                pipe.Session.SynchronizeFrame();
+                prefixes.Add(pipe.Session.GetOfficialMapSource());
+            }
+        }
+
+        for (var count = 0; count <= lines.Length; count++)
+        {
+            VerifyPrefix(history: count, count);
+            VerifyPrefix(history: count / 2, count);
+        }
+        foreach (var prefix in prefixes.Take(lines.Length))
+            Check.Equal(null, prefix);
+        AssertSource(prefixes[^1], map, ["/map/extra"], [archive]);
+
+        void VerifyPrefix(int history, int count)
+        {
+            using var log = new LogFixture();
+            using var pipe = new GamePipeSession();
+            log.AppendLines(lines[..history]);
+            ConnectWithLog(pipe, log);
+            log.AppendLines(lines[history..count]);
+            pipe.Session.SynchronizeFrame();
+            var actual = pipe.Session.GetOfficialMapSource();
+            if (prefixes[count] is { } expected)
+                AssertSource(actual, expected.MapPath, expected.ExtraSectorSources, expected.OfficialArchivePaths);
+            else
+                Check.Equal(null, actual);
+        }
+    }
+
+    private static void MapAfterReload(bool switchedMap)
+    {
+        const string before = "/map/europe.mbd";
+        const string archive = "install/def.scs";
+        var after = switchedMap ? "/map/other.mbd" : before;
+        using var log = new LogFixture();
+        log.AppendLines([Mount(archive), Summary("scs", 1), .. MapRound(before)]);
+        using (var pipe = new GamePipeSession())
+        {
+            ConnectWithLog(pipe, log);
+            using var saves = pipe.Session.SubscribeSaveLoads();
+            if (switchedMap)
+                log.AppendLines(MapRound(after));
+            log.AppendLines(Save);
+            pipe.Session.SynchronizeFrame();
+            Check.Equal(true, saves.ReadNew());
+            Check.Equal(false, saves.ReadNew());
+        }
+        using (var pipe = new GamePipeSession())
+        {
+            using var saves = pipe.Session.SubscribeSaveLoads();
+            ConnectWithLog(pipe, log);
+            AssertSource(pipe.Session.GetOfficialMapSource(), after, [], [archive]);
+            Check.Equal(false, saves.ReadNew());
+        }
+    }
+
+    internal static void AssertSource(MapSource? source, string map, IReadOnlyList<string> extras,
+        IReadOnlyList<string> archives)
+    {
+        Check.Equal(true, source.HasValue);
+        var actual = source.GetValueOrDefault();
+        Check.Equal(map, actual.MapPath);
+        Check.Sequence(extras, actual.ExtraSectorSources);
+        Check.Sequence(archives, actual.OfficialArchivePaths);
     }
 
     private static void AssertMap(GameInputFrame frame, params string[] extras)

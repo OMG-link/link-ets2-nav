@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Reflection;
 using LinkEts2Nav.ModuleAccess;
 using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Input;
@@ -239,6 +240,100 @@ public sealed class ModuleCallTests
             [.. Runtime, module, replay, diagnostics], Library));
         Assert.Equal(caller == "LinkEts2Nav" ? 0 : caller == "LinkEts2Nav.Ui" ? 6 : 7, errors.Length);
         Assert.All(errors, error => Assert.Equal("NAV001", error.Id));
+    }
+
+    [Theory]
+    [InlineData("LinkEts2Nav.GameInput", true)]
+    [InlineData("LinkEts2Nav", false)]
+    [InlineData("LinkEts2Nav.GameDataManager", false)]
+    [InlineData("LinkEts2Nav.Ui", false)]
+    public async Task OfficialMapSourceHasNoExternalCallers(string caller, bool allowed)
+    {
+        var method = typeof(GameInputSession).GetMethod(nameof(GameInputSession.GetOfficialMapSource));
+        Assert.NotNull(method);
+        Assert.True(method.IsPublic && !method.IsStatic);
+        var compilation = GameInputCaller(caller, """
+            _ = input.GetOfficialMapSource();
+            var query = input.GetOfficialMapSource;
+            _ = query;
+            """);
+        Assert.DoesNotContain(compilation.GetDiagnostics(TestContext.Current.CancellationToken),
+            error => error.Severity == DiagnosticSeverity.Error);
+        var errors = await Analyze(compilation);
+        Assert.Equal(allowed ? 0 : 2, errors.Length);
+        Assert.All(errors, error =>
+        {
+            Assert.Equal("NAV001", error.Id);
+            Assert.Contains(".GetOfficialMapSource", error.GetMessage());
+        });
+    }
+
+    [Theory]
+    [InlineData("LinkEts2Nav", true)]
+    [InlineData("LinkEts2Nav.Ui", false)]
+    [InlineData("LinkEts2Nav.GameDataManager", false)]
+    public async Task OnlyMainCanStartGameInputReplay(string caller, bool allowed)
+    {
+        var compilation = GameInputCaller(caller, """
+            _ = GameInputSession.StartReplay(onStop, recorder, diagnostics);
+            var start = GameInputSession.StartReplay;
+            _ = start;
+            """);
+        Assert.DoesNotContain(compilation.GetDiagnostics(TestContext.Current.CancellationToken),
+            error => error.Severity == DiagnosticSeverity.Error);
+        var errors = await Analyze(compilation);
+        Assert.Equal(allowed ? 0 : 2, errors.Length);
+        Assert.All(errors, error =>
+        {
+            Assert.Equal("NAV001", error.Id);
+            Assert.Contains(".StartReplay", error.GetMessage());
+        });
+    }
+
+    [Fact]
+    public void GameInputReplayNeedsAllSessionDependencies()
+    {
+        var session = typeof(GameInputSession);
+        var method = Assert.Single(session.GetMethods(), method => method.Name == nameof(GameInputSession.StartReplay));
+        var parameters = method.GetParameters();
+        Assert.Equal(new[] { typeof(Action<Action>), typeof(ReplayRecorder), typeof(DiagnosticLog) },
+            parameters.Select(parameter => parameter.ParameterType));
+        var nullability = new NullabilityInfoContext();
+        Assert.All(parameters, parameter =>
+        {
+            Assert.False(parameter.IsOptional);
+            Assert.False(parameter.HasDefaultValue);
+            Assert.Equal(NullabilityState.NotNull, nullability.Create(parameter).ReadState);
+        });
+        foreach (var name in new[] { "recorder", "logger", "pendingPipe" })
+        {
+            var field = session.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(field);
+            Assert.Equal(NullabilityState.NotNull, nullability.Create(field).ReadState);
+        }
+        var old = GameInputCaller("LinkEts2Nav", "_ = GameInputSession.StartReplay(onStop, diagnostics);");
+        Assert.Contains(old.GetDiagnostics(TestContext.Current.CancellationToken), error => error.Id == "CS7036");
+    }
+
+    private static CSharpCompilation GameInputCaller(string caller, string body)
+    {
+        var source = CSharpSyntaxTree.ParseText($$"""
+            using System;
+            using LinkEts2Nav.Diagnostics;
+            using LinkEts2Nav.Input;
+            using LinkEts2Nav.Replay;
+            class Caller
+            {
+                void Run(GameInputSession input, Action<Action> onStop, ReplayRecorder recorder, DiagnosticLog diagnostics)
+                {
+                    {{body}}
+                }
+            }
+            """, cancellationToken: TestContext.Current.CancellationToken);
+        return CSharpCompilation.Create(caller, [source],
+            [.. Runtime, MetadataReference.CreateFromFile(typeof(GameInputSession).Assembly.Location),
+                MetadataReference.CreateFromFile(typeof(ReplayRecorder).Assembly.Location),
+                MetadataReference.CreateFromFile(typeof(DiagnosticLog).Assembly.Location)], Library);
     }
 
     [Theory]

@@ -2,9 +2,10 @@ namespace LinkEts2Nav.Input;
 
 internal readonly record struct GameConnection(bool EverConnected, bool Connected);
 
-internal sealed record GameInputKeyframe(GameConnection Connection, GameState? State, GameLogParser Parser)
+internal sealed record GameInputKeyframe(GameConnection Connection, GameState? State, GameLogParser Parser, bool HasArchiveChecks)
 {
-    private const byte Version = 1;
+    private const byte LegacyVersion = 1;
+    private const byte Version = 2;
 
     internal static byte[] Encode(GameConnection connection, GameInputFrame? frame, GameLogParser parser) =>
         GameReplayData.Encode(writer =>
@@ -20,12 +21,14 @@ internal sealed record GameInputKeyframe(GameConnection Connection, GameState? S
     internal static GameInputKeyframe Decode(ReadOnlyMemory<byte> data)
     {
         var reader = new GameReplayReader(data);
-        if (reader.Byte() != Version)
+        var version = reader.Byte();
+        if (version is not (LegacyVersion or Version))
             throw new InvalidDataException("Unsupported GameInput keyframe version.");
 
         var connection = new GameConnection(reader.Boolean(), reader.Boolean());
         var raw = reader.Bytes();
-        var parser = GameLogParser.Restore(reader.Bytes(), reader.Bytes());
+        var hasArchiveChecks = version == Version;
+        var parser = GameLogParser.Restore(reader.Bytes(), reader.Bytes(), hasArchiveChecks);
         reader.ExpectEnd();
         if ((!connection.EverConnected && connection.Connected) || (!connection.Connected && !raw.IsEmpty))
             throw new InvalidDataException("Invalid GameInput keyframe connection state.");
@@ -37,7 +40,7 @@ internal sealed record GameInputKeyframe(GameConnection Connection, GameState? S
             var snapshot = new GameStateDecoder().DecodeAndValidate(full) as GameStateSnapshot;
             state = (snapshot ?? throw new InvalidDataException("Expected a full game state in the keyframe.")).Value;
         }
-        return new(connection, state, parser);
+        return new(connection, state, parser, hasArchiveChecks);
     }
 
     internal static bool EqualState(GameInputFrame? frame, GameState? state)

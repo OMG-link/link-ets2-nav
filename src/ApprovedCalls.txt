@@ -57,7 +57,6 @@ LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.Acce
 LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.CaptureKeyframe -> System.ReadOnlyMemory<byte>
 LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.RestoreReplayKeyframe(System.Int64,System.ReadOnlyMemory{System.Byte}) -> void
 LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.Start(System.Threading.CancellationToken,System.Action{System.Exception},System.Action{System.Action},LinkEts2Nav.Replay.ReplayRecorder,LinkEts2Nav.Diagnostics.DiagnosticLog) -> LinkEts2Nav.Input.GameInputSession
-LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.StartReplay(System.Action{System.Action},LinkEts2Nav.Diagnostics.DiagnosticLog) -> LinkEts2Nav.Input.GameInputSession
 LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayReader.Read(System.String) -> System.Collections.Generic.IEnumerable<(long Frame, LinkEts2Nav.Replay.RecordKind Kind, System.Collections.Generic.IReadOnlyDictionary<string, System.ReadOnlyMemory<byte>> Entries)>
 
 # GameInput v1.2.1 restart marker approved for Main.
@@ -71,3 +70,6 @@ LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.GetG
 # UI v1.0.0 session startup and frame availability.
 LinkEts2Nav -> LinkEts2Nav.Ui | M:LinkEts2Nav.Ui.PluginUi.Start(System.Threading.CancellationToken,System.Action{System.Exception},System.Action{System.Action},LinkEts2Nav.Replay.ReplayRecorder,LinkEts2Nav.Diagnostics.DiagnosticLog,LinkEts2Nav.Input.GameInputSession) -> void
 LinkEts2Nav.Ui -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.GetGameAvailability -> bool
+
+# GameInput v1.3.0 replay startup replacement approved for Main.
+LinkEts2Nav -> LinkEts2Nav.GameInput | M:LinkEts2Nav.Input.GameInputSession.StartReplay(System.Action{System.Action},LinkEts2Nav.Replay.ReplayRecorder,LinkEts2Nav.Diagnostics.DiagnosticLog) -> LinkEts2Nav.Input.GameInputSession

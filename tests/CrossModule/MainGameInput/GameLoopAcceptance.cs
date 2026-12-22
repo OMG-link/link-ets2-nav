@@ -116,14 +116,9 @@ internal static class GameLoopAcceptance
             BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(bytes.Length - markerSize + 32), target + 1);
             var bad = Path.Combine(directory.FullName, "bad-marker.log");
             File.WriteAllBytes(bad, bytes);
-            Action? stop = null;
-            var input = GameInputSession.StartReplay(cleanup => stop = cleanup);
-            try
-            {
-                Check.Reject<InvalidDataException>(() => ReplayPlayback.Run(bad, null, input,
-                    _ => { }, () => { }, static () => false));
-            }
-            finally { stop!(); }
+            using var playback = new GameReplayAcceptance.Playback();
+            Check.Reject<InvalidDataException>(() => ReplayPlayback.Run(bad, null, playback.Input,
+                _ => { }, () => { }, static () => false));
         }
         finally
         {
@@ -258,7 +253,7 @@ internal static class GameLoopAcceptance
                     session.OnStop(playback.Stop);
 
                     playback.SaveKeyframe([("Main", new byte[] { 0 })]);
-                    var input = GameInputSession.StartReplay(session.OnStop, diagnostics);
+                    var input = GameInputSession.StartReplay(session.OnStop, playback, diagnostics);
                     ReplayPlayback.Run(Path.Combine(recorder, file), fromFrame, input, session.SetReplayFrame, () =>
                     {
                         playing.Add(session.CurrentFrame());
@@ -324,8 +319,8 @@ internal static class GameLoopAcceptance
         var synchronized = new List<long>();
         var ran = new List<long>();
         var frame = -1L;
-        Action? stop = null;
-        var input = GameInputSession.StartReplay(cleanup => stop = cleanup, diagnostics: null);
+        using var playback = new GameReplayAcceptance.Playback(currentFrame: () => frame);
+        var input = playback.Input;
         GameInputSession.Publishing = () => synchronized.Add(frame);
         try
         {
@@ -338,7 +333,6 @@ internal static class GameLoopAcceptance
         finally
         {
             GameInputSession.Publishing = null;
-            stop!();
         }
     }
 }

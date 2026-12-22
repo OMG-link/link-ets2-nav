@@ -70,7 +70,7 @@ internal static class ModuleGraph
             var body = target.Name switch
             {
                 "SpeechPlayback" => $"_ = typeof({type}); _ = new {type}();",
-                "GameInput" => $"_ = typeof({type}); _ = new {type}(default, null, null);",
+                "GameInput" => $"_ = typeof({type}); _ = new {type}(default, null, null, null, null);",
                 "Replay" => $"_ = typeof({type}); _ = new {type}((string)null, default, null, 100, null); _ = new {type}();",
                 "Diagnostics" => $"_ = typeof({type}); _ = new {type}((string)null, default, null, default); _ = new LinkEts2Nav.Diagnostics.ModuleLogger(null, null);",
                 _ => $"_ = typeof({type});"

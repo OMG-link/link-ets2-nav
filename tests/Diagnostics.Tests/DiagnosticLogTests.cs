@@ -11,7 +11,7 @@ public sealed class DiagnosticLogTests : IDisposable
     {
         var id = Guid.NewGuid();
         var frame = 0L;
-        var diagnostics = DiagnosticLog.Start(directory.FullName, id, () => frame);
+        var diagnostics = DiagnosticLog.Start(directory.FullName, id, () => frame, DiagnosticLevel.Information);
         var input = diagnostics.Register("GameInput");
         var map = diagnostics.Register("GDM");
         try
@@ -42,6 +42,7 @@ public sealed class DiagnosticLogTests : IDisposable
     [Fact]
     public async Task AWriterWaitingForTheLogLockRetainsItsSubmissionFrame()
     {
+        using var console = new CapturedConsole();
         var frame = 87L;
         var reads = 0;
         var formatting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -52,7 +53,7 @@ public sealed class DiagnosticLogTests : IDisposable
             var value = Interlocked.Read(ref frame);
             if (Interlocked.Increment(ref reads) == 2) captured.TrySetResult();
             return value;
-        });
+        }, DiagnosticLevel.Debug);
         var input = diagnostics.Register("GameInput");
         var map = diagnostics.Register("GDM");
         var token = TestContext.Current.CancellationToken;
@@ -74,7 +75,9 @@ public sealed class DiagnosticLogTests : IDisposable
         }
 
         var lines = directory.GetFiles("*.log").SelectMany(file => File.ReadLines(file.FullName));
-        Assert.Contains(lines, line => line.EndsWith("[87] [GDM] Queued"));
+        var queued = Assert.Single(lines, line => line.EndsWith("[87] [GDM] Queued"));
+        Assert.Contains(queued, console.Output);
+        Assert.Equal(2, reads);
     }
 
     private sealed class BlockingValue(TaskCompletionSource formatting, ManualResetEventSlim release)
@@ -95,33 +98,207 @@ public sealed class DiagnosticLogTests : IDisposable
             Assert.Skip("Requires mandatory Windows byte-range locks.");
             return;
         }
-        var diagnostics = DiagnosticLog.Start(directory.FullName, Guid.NewGuid(), () => 1);
+        var diagnostics = DiagnosticLog.Start(directory.FullName, Guid.NewGuid(), () => 1, DiagnosticLevel.Information);
         var log = diagnostics.Register("GameInput");
-        var original = Console.Error;
-        using var warnings = new StringWriter();
+        using var console = new CapturedConsole();
         try
         {
-            log.Write(DiagnosticLevel.Information, "Ready");
+            log.Write(DiagnosticLevel.Debug, "Ready");
             var file = Assert.Single(directory.GetFiles("*.log"));
             using var blocker = file.Open(FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             blocker.Lock(blocker.Length, 4096);
-            Console.SetError(warnings);
             log.Write(DiagnosticLevel.Information, "First attempt");
             log.Write(DiagnosticLevel.Information, "Second attempt");
         }
+        finally { diagnostics.Stop(); }
+
+        Assert.Contains("诊断日志文件操作失败", Assert.Single(console.Error));
+        Assert.Collection(console.Output,
+            first => Assert.EndsWith("First attempt", first),
+            second => Assert.EndsWith("Second attempt", second));
+    }
+
+    [Theory]
+    [InlineData(false, DiagnosticLevel.Debug, 4)]
+    [InlineData(false, DiagnosticLevel.Information, 3)]
+    [InlineData(false, DiagnosticLevel.Warning, 2)]
+    [InlineData(false, DiagnosticLevel.Error, 1)]
+    [InlineData(true, DiagnosticLevel.Debug, 4)]
+    [InlineData(true, DiagnosticLevel.Information, 3)]
+    [InlineData(true, DiagnosticLevel.Warning, 2)]
+    [InlineData(true, DiagnosticLevel.Error, 1)]
+    public void ConsoleFiltersIndependentlyOfFileLogging(bool useFile, DiagnosticLevel minimum, int count)
+    {
+        using var console = new CapturedConsole();
+        var existing = directory.CreateSubdirectory("existing");
+        var oldLog = Path.Combine(existing.FullName, "diagnostics-old.log");
+        File.WriteAllText(oldLog, "old log");
+        var modified = File.GetLastWriteTimeUtc(oldLog);
+        var path = Path.Combine(directory.FullName, "current");
+        var id = Guid.NewGuid();
+        var diagnostics = DiagnosticLog.Start(useFile ? path : null, id, () => 7, minimum);
+        try
+        {
+            var log = diagnostics.Register("GameInput");
+            foreach (var level in Enum.GetValues<DiagnosticLevel>())
+                log.Write(level, "Message {Level} from {NavModule} at {NavFrame} in {NavSession}",
+                    level.ToString(), "another module", 42, "another session");
+        }
+        finally { diagnostics.Stop(); }
+
+        var actual = console.Output.Concat(console.Error).ToArray();
+        Assert.Equal(count, actual.Length);
+        var labels = new[] { "DBG", "INF", "WRN", "ERR" };
+        var expected = Enum.GetValues<DiagnosticLevel>().Select(level =>
+            $"[{labels[(int)level]}] [{id}] [7] [GameInput] Message {level} from another module at 42 in another session")
+            .ToArray();
+        var visible = expected.Skip((int)minimum).ToArray();
+        Assert.Equal(visible.Take(Math.Max(0, count - 2)), console.Output.Select(WithoutTimestamp));
+        Assert.Equal(visible.TakeLast(Math.Min(2, count)), console.Error.Select(WithoutTimestamp));
+        if (useFile)
+        {
+            var file = Assert.Single(Directory.GetFiles(path, "*.log"));
+            var lines = File.ReadAllLines(file);
+            Assert.Equal(expected, lines.Select(WithoutTimestamp));
+            Assert.Equal(lines.Skip((int)minimum), actual);
+        }
+        else
+        {
+            Assert.Equal(existing.FullName, Assert.Single(directory.GetDirectories()).FullName);
+            Assert.Equal(oldLog, Assert.Single(directory.GetFiles("*", SearchOption.AllDirectories)).FullName);
+            Assert.Equal("old log", File.ReadAllText(oldLog));
+            Assert.Equal(modified, File.GetLastWriteTimeUtc(oldLog));
+        }
+
+        static string WithoutTimestamp(string line) => line[(line.IndexOf(' ') + 1)..];
+    }
+
+    [Fact]
+    public void ConsoleWriteFailureDoesNotInterruptTheFileOrCloseTheProcessStreams()
+    {
+        using var console = new CapturedConsole();
+        using var broken = new BrokenWriter();
+        var diagnostics = DiagnosticLog.Start(directory.FullName, Guid.NewGuid(), () => 1, DiagnosticLevel.Debug);
+        try
+        {
+            var log = diagnostics.Register("Main");
+            Console.SetOut(broken);
+            Console.SetError(broken);
+            log.Write(DiagnosticLevel.Information, "First");
+            log.Write(DiagnosticLevel.Warning, "Second");
+            console.RestoreCapture();
+            log.Write(DiagnosticLevel.Information, "Recovered");
+        }
+        finally { diagnostics.Stop(); }
+
+        Console.WriteLine("Still open");
+        Console.Error.WriteLine("Also open");
+        Assert.Equal(2, broken.Attempts);
+        Assert.Collection(console.Output,
+            first => Assert.EndsWith("Recovered", first),
+            second => Assert.Equal("Still open", second));
+        Assert.Equal("Also open", Assert.Single(console.Error));
+        var lines = File.ReadAllLines(Assert.Single(directory.GetFiles()).FullName);
+        Assert.Collection(lines,
+            first => Assert.EndsWith("First", first),
+            second => Assert.EndsWith("Second", second),
+            third => Assert.EndsWith("Recovered", third));
+    }
+
+    [Fact]
+    public void BrokenStandardErrorDoesNotTurnAnInvalidFileDestinationIntoAStartupFailure()
+    {
+        using var console = new CapturedConsole();
+        using var closed = new StringWriter();
+        closed.Dispose();
+        Console.SetError(closed);
+        var diagnostics = DiagnosticLog.Start("invalid\0path", Guid.NewGuid(), () => 1, DiagnosticLevel.Information);
+        try
+        {
+            var log = diagnostics.Register("Main");
+            log.Write(DiagnosticLevel.Warning, "Standard error is closed");
+            log.Write(DiagnosticLevel.Information, "Continued after startup");
+        }
+        finally { diagnostics.Stop(); }
+
+        Assert.EndsWith("Continued after startup", Assert.Single(console.Output));
+    }
+
+    [Fact]
+    public void StoppingOneSessionLeavesTheOtherSessionAndItsFilterInPlace()
+    {
+        using var console = new CapturedConsole();
+        var live = DiagnosticLog.Start(directory.FullName, Guid.NewGuid(), () => 50, DiagnosticLevel.Warning);
+        var playback = DiagnosticLog.Start(null, Guid.NewGuid(), () => 20, DiagnosticLevel.Debug);
+        try
+        {
+            var playbackLog = playback.Register("Playback");
+            var liveLog = live.Register("Live");
+            playbackLog.Write(DiagnosticLevel.Debug, "Debug from playback");
+            liveLog.Write(DiagnosticLevel.Information, "Only in file");
+            playback.Stop();
+            playback.Stop();
+            Assert.Throws<ObjectDisposedException>(() => playback.Register("Main"));
+            Assert.Throws<ObjectDisposedException>(() => playbackLog.Write(DiagnosticLevel.Error, "Stopped"));
+            liveLog.Write(DiagnosticLevel.Warning, "Still live");
+        }
         finally
         {
-            Console.SetError(original);
-            diagnostics.Stop();
+            live.Stop();
+            playback.Stop();
         }
-        var warning = Assert.Single(warnings.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
-        Assert.Contains("诊断日志", warning);
+
+        Assert.EndsWith("[20] [Playback] Debug from playback", Assert.Single(console.Output));
+        Assert.EndsWith("[50] [Live] Still live", Assert.Single(console.Error));
+        Assert.Collection(File.ReadAllLines(Assert.Single(directory.GetFiles()).FullName),
+            first => Assert.EndsWith("Only in file", first),
+            second => Assert.EndsWith("Still live", second));
+    }
+
+    private sealed class CapturedConsole : IDisposable
+    {
+        private readonly TextWriter originalOut = Console.Out;
+        private readonly TextWriter originalError = Console.Error;
+        private readonly StringWriter stdout = new();
+        private readonly StringWriter stderr = new();
+
+        internal CapturedConsole() => RestoreCapture();
+        internal string[] Output => Lines(stdout);
+        internal string[] Error => Lines(stderr);
+
+        internal void RestoreCapture()
+        {
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+        }
+
+        public void Dispose()
+        {
+            Console.SetOut(originalOut);
+            Console.SetError(originalError);
+            stdout.Dispose();
+            stderr.Dispose();
+        }
+
+        private static string[] Lines(StringWriter writer) =>
+            writer.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    private sealed class BrokenWriter : StringWriter
+    {
+        internal int Attempts { get; private set; }
+
+        public override void Write(string? value)
+        {
+            Attempts++;
+            throw new IOException("The output stream is closed.");
+        }
     }
 
     [Fact]
     public void RotationKeepsOnlyTheSevenLatestFiles()
     {
-        var diagnostics = new DiagnosticLog(directory.FullName, Guid.NewGuid(), () => 0, fileSize: 64);
+        var diagnostics = new DiagnosticLog(directory.FullName, Guid.NewGuid(), () => 0, DiagnosticLevel.Error, fileSize: 64);
         var log = diagnostics.Register("Main");
         try
         {

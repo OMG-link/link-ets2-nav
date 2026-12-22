@@ -72,7 +72,7 @@ internal static class ModuleGraph
                 "SpeechPlayback" => $"_ = typeof({type}); _ = new {type}();",
                 "GameInput" => $"_ = typeof({type}); _ = new {type}(default, null, null);",
                 "Replay" => $"_ = typeof({type}); _ = new {type}((string)null, default, null, 100, null); _ = new {type}();",
-                "Diagnostics" => $"_ = typeof({type}); _ = new {type}((string)null, default, null); _ = new LinkEts2Nav.Diagnostics.ModuleLogger(null, null);",
+                "Diagnostics" => $"_ = typeof({type}); _ = new {type}((string)null, default, null, default); _ = new LinkEts2Nav.Diagnostics.ModuleLogger(null, null);",
                 _ => $"_ = typeof({type});"
             };
             return CSharpSyntaxTree.ParseText($"class Probe{target.Name} {{ void Read() {{ {body} }} }}",

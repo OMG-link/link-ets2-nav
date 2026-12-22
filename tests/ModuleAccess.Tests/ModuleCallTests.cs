@@ -280,8 +280,8 @@ public sealed class ModuleCallTests
     {
         (string name, string invocation, string reference, bool allowed)[] cases =
         [
-            ("Start", "DiagnosticLog.Start(path, default, currentFrame)",
-                "Func<string, Guid, Func<long>, DiagnosticLog> method = DiagnosticLog.Start", caller == "LinkEts2Nav"),
+            ("Start", "DiagnosticLog.Start(path, default, currentFrame, DiagnosticLevel.Information)",
+                "Func<string?, Guid, Func<long>, DiagnosticLevel, DiagnosticLog> method = DiagnosticLog.Start", caller == "LinkEts2Nav"),
             ("Stop", "diagnostics.Stop()", "Action method = diagnostics.Stop", caller == "LinkEts2Nav"),
             ("Register", "diagnostics.Register(path)", "Func<string, ModuleLogger> method = diagnostics.Register",
                 caller != "LinkEts2Nav.Replay"),
@@ -302,6 +302,15 @@ public sealed class ModuleCallTests
 
         var internalCall = DiagnosticCaller(caller, "_ = new ModuleLogger(diagnostics, path);");
         Assert.Contains(internalCall.GetDiagnostics(TestContext.Current.CancellationToken), error => error.Id == "CS0122");
+    }
+
+    [Fact]
+    public void PreviousDiagnosticStartSignatureIsUnavailable()
+    {
+        var caller = DiagnosticCaller("LinkEts2Nav", "_ = DiagnosticLog.Start(path, default, currentFrame);");
+        var error = Assert.Single(caller.GetDiagnostics(TestContext.Current.CancellationToken),
+            entry => entry.Severity == DiagnosticSeverity.Error);
+        Assert.Equal("CS7036", error.Id);
     }
 
     [Fact]

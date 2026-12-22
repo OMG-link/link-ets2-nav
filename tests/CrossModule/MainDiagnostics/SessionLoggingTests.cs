@@ -13,6 +13,12 @@ public sealed class SessionLoggingTests
     {
         using var exit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var directory = Directory.CreateTempSubdirectory("NavigationSession-");
+        var originalOut = Console.Out;
+        var originalError = Console.Error;
+        using var output = new StringWriter();
+        using var errors = new StringWriter();
+        Console.SetOut(output);
+        Console.SetError(errors);
         try
         {
             var path = Path.Combine(directory.FullName, "logs");
@@ -23,7 +29,7 @@ public sealed class SessionLoggingTests
             {
                 sessions.Add(session.Id);
                 Assert.Equal(0, session.CurrentFrame());
-                var diagnostics = DiagnosticLog.Start(path, session.Id, session.CurrentFrame);
+                var diagnostics = DiagnosticLog.Start(path, session.Id, session.CurrentFrame, DiagnosticLevel.Information);
                 session.OnStop(diagnostics.Stop);
                 var log = diagnostics.Register("Main");
                 session.StartMainLoop(() =>
@@ -38,8 +44,18 @@ public sealed class SessionLoggingTests
 
             Assert.Equal([1L, 2L, 1L, 2L], frames);
             Assert.Equal(2, sessions.Distinct().Count());
+            var console = output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+            Assert.Equal(4, console.Length);
+            for (var i = 0; i < console.Length; i++)
+                Assert.Contains($"[INF] [{sessions[i / 2]}] [{frames[i]}] [Main] Frame started", console[i]);
+
             if (blocked)
+            {
                 Assert.Equal("obstacle", File.ReadAllText(path));
+                var warnings = errors.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+                Assert.Equal(2, warnings.Length);
+                Assert.All(warnings, warning => Assert.Contains("诊断日志文件操作失败", warning));
+            }
             else
             {
                 var lines = Directory.GetFiles(path, "*.log").Order().SelectMany(File.ReadLines).ToArray();
@@ -48,6 +64,11 @@ public sealed class SessionLoggingTests
                     Assert.Contains($"[{sessions[i / 2]}] [{frames[i]}] [Main] Frame started", lines[i]);
             }
         }
-        finally { directory.Delete(recursive: true); }
+        finally
+        {
+            Console.SetOut(originalOut);
+            Console.SetError(originalError);
+            directory.Delete(recursive: true);
+        }
     }
 }

@@ -1,4 +1,5 @@
 using System.Text;
+using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Input;
 using LinkEts2Nav.Replay;
 using LogFixture = LinkEts2Nav.Tests.GameLogAcceptance.LogFixture;
@@ -212,10 +213,38 @@ internal static class GameReplayAcceptance
                 return frame with { Pipe = items };
             }), 0)));
 
-            var speedWarnings = WithWarnings(() => Replay(recording, ReplaceInput(records, 50, frame =>
-                frame with { Pipe = [new(GamePipeInputKind.Message, GameSample.ChangeSpeed(77))] }), 0, differentFrame: 50));
-            Check.Equal(true, speedWarnings.Contains("GameInput", StringComparison.Ordinal) &&
-                speedWarnings.Contains("50", StringComparison.Ordinal) && speedWarnings.Contains("游戏状态", StringComparison.Ordinal));
+            var changed = ReplaceInput(records, 50, frame =>
+                frame with { Pipe = [new(GamePipeInputKind.Message, GameSample.ChangeSpeed(77))] });
+            using var logs = new ReplayDirectory();
+            VerifySpeedWarning(null, DiagnosticLevel.Information);
+            VerifySpeedWarning(logs.Directory.CreateSubdirectory("information").FullName, DiagnosticLevel.Information);
+            VerifySpeedWarning(logs.Directory.CreateSubdirectory("error").FullName, DiagnosticLevel.Error);
+
+            void VerifySpeedWarning(string? path, DiagnosticLevel minimum)
+            {
+                string MatchWarning(IEnumerable<string> lines)
+                {
+                    var warning = lines.Single();
+                    Check.Equal(true, warning.Contains("[WRN]", StringComparison.Ordinal) &&
+                        warning.Contains("[GameInput]", StringComparison.Ordinal) &&
+                        warning.Contains("第 50 帧关键帧存在差异：游戏状态。", StringComparison.Ordinal));
+                    return warning;
+                }
+
+                var output = WithWarnings(() => Replay(recording, changed, 0, differentFrame: 50,
+                    logDirectory: path, consoleMinimumLevel: minimum));
+                var consoleWarning = minimum == DiagnosticLevel.Information
+                    ? MatchWarning(output.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries))
+                    : null;
+                if (minimum == DiagnosticLevel.Error)
+                    Check.Equal("", output);
+                if (path is not null)
+                {
+                    var warning = MatchWarning(File.ReadLines(Directory.GetFiles(path, "*.log").Single()));
+                    if (consoleWarning is not null)
+                        Check.Equal(consoleWarning, warning);
+                }
+            }
 
             var mapWarnings = WithWarnings(() => Replay(recording, ReplaceInput(records, 1, frame =>
                 frame with
@@ -420,15 +449,18 @@ internal static class GameReplayAcceptance
     }
 
     private static void Replay(Recording recording, ReplayRow[] rows, long start, long differentFrame = -1,
-        long differentProgressFrom = long.MaxValue)
+        long differentProgressFrom = long.MaxValue, string? logDirectory = null,
+        DiagnosticLevel consoleMinimumLevel = DiagnosticLevel.Information)
     {
-        using var playback = new Playback();
+        var frame = start;
+        using var playback = new Playback(logDirectory, () => frame, consoleMinimumLevel);
         var input = playback.Input;
         using var events = new Observations(input);
         var first = Array.FindIndex(rows, row => row.Kind == RecordKind.Keyframe && row.Frame == start);
         var executed = 0L;
         foreach (var row in rows.Skip(first))
         {
+            frame = row.Frame;
             switch (row.Kind)
             {
                 case RecordKind.Keyframe:
@@ -625,14 +657,22 @@ internal static class GameReplayAcceptance
         private readonly Action stop;
         internal GameInputSession Input { get; }
 
-        internal Playback()
+        private readonly DiagnosticLog diagnostics;
+
+        internal Playback(string? directory = null, Func<long>? currentFrame = null,
+            DiagnosticLevel consoleMinimumLevel = DiagnosticLevel.Information)
         {
+            diagnostics = DiagnosticLog.Start(directory, Guid.NewGuid(), currentFrame ?? (() => 0), consoleMinimumLevel);
             Action? cleanup = null;
-            Input = GameInputSession.StartReplay(action => cleanup = action);
+            Input = GameInputSession.StartReplay(action => cleanup = action, diagnostics);
             stop = cleanup!;
         }
 
-        public void Dispose() => stop();
+        public void Dispose()
+        {
+            try { stop(); }
+            finally { diagnostics.Stop(); }
+        }
     }
 
     private sealed class ReplayDirectory : IDisposable

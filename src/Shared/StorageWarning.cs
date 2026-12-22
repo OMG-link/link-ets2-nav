@@ -9,6 +9,9 @@ internal sealed class StorageWarning(string owner)
     {
         if (Interlocked.Exchange(ref reported, 1) != 0) return;
         try { Console.Error.WriteLine($"{owner}文件操作失败，导航继续运行。本轮仅提示一次。{detail}"); }
-        catch (IOException) { } // Standard error may have been redirected to a closed pipe.
+        catch (Exception error) when (error is IOException or ObjectDisposedException)
+        {
+            // Standard error may have been closed independently of this session.
+        }
     }
 }

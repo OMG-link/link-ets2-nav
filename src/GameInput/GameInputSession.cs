@@ -30,8 +30,9 @@ public sealed partial class GameInputSession
         Action<Action> onStop, ReplayRecorder recorder, DiagnosticLog diagnostics) =>
         new(stopping, reportException, onStop, recorder: recorder, diagnostics: diagnostics);
 
-    public static GameInputSession StartReplay(Action<Action> onStop, DiagnosticLog? diagnostics = null)
+    public static GameInputSession StartReplay(Action<Action> onStop, DiagnosticLog diagnostics)
     {
+        ArgumentNullException.ThrowIfNull(diagnostics);
         var session = new GameInputSession(diagnostics, replay: true);
         onStop(session.Stop);
         return session;
@@ -191,8 +192,7 @@ public sealed partial class GameInputSession
                     return;
 
                 var categories = string.Join("、", differences);
-                Console.Error.WriteLine($"警告：{ModuleName} 第 {frameNumber} 帧关键帧存在差异：{categories}。");
-                logger?.Write(DiagnosticLevel.Warning, "Replay keyframe {Frame} differed in {Categories}", frameNumber, categories);
+                logger!.Write(DiagnosticLevel.Warning, "第 {Frame} 帧关键帧存在差异：{Categories}。", frameNumber, categories);
             }
 
             hasReplayKeyframe = true;

@@ -76,10 +76,10 @@ internal static class Program
             SessionRecording? recording = null;
             NavigationSession.Run(exit.Token, session =>
             {
-                var diagnostics = DiagnosticLog.Start(logPath, session.Id, session.CurrentFrame);
+                var diagnostics = DiagnosticLog.Start(logPath, session.Id, session.CurrentFrame, DiagnosticLevel.Information);
                 session.OnStop(diagnostics.Stop);
                 var log = diagnostics.Register("Main");
-                log.Write(DiagnosticLevel.Information, "Navigation session started");
+                log.Write(DiagnosticLevel.Information, "导航会话已启动。");
 
                 if (replay is not null)
                 {

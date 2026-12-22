@@ -37,6 +37,10 @@ public sealed class StartupTests
             if (expectedExit == 0)
             {
                 Assert.Contains("自检通过", output);
+                var startup = Assert.Single(output.Split(Environment.NewLine),
+                    line => line.Contains("导航会话已启动。"));
+                Assert.Contains("[INF]", startup);
+                Assert.Contains("[0] [Main]", startup);
                 Assert.Empty(error);
             }
             else

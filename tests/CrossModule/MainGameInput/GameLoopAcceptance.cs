@@ -117,13 +117,18 @@ internal static class GameLoopAcceptance
             var bad = Path.Combine(directory.FullName, "bad-marker.log");
             File.WriteAllBytes(bad, bytes);
             Action? stop = null;
-            var input = GameInputSession.StartReplay(cleanup => stop = cleanup);
+            var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => 0, DiagnosticLevel.Information);
+            var input = GameInputSession.StartReplay(cleanup => stop = cleanup, diagnostics);
             try
             {
                 Check.Reject<InvalidDataException>(() => ReplayPlayback.Run(bad, null, input,
                     _ => { }, () => { }, static () => false));
             }
-            finally { stop!(); }
+            finally
+            {
+                try { stop!(); }
+                finally { diagnostics.Stop(); }
+            }
         }
         finally
         {
@@ -251,7 +256,7 @@ internal static class GameLoopAcceptance
                 NavigationSession.Run(exit.Token, session =>
                 {
                     ++sessions;
-                    var diagnostics = DiagnosticLog.Start(diagnosticsPath, session.Id, session.CurrentFrame);
+                    var diagnostics = DiagnosticLog.Start(diagnosticsPath, session.Id, session.CurrentFrame, DiagnosticLevel.Information);
                     session.OnStop(diagnostics.Stop);
                     diagnostics.Register("Main").Write(DiagnosticLevel.Information, "Playback storage acceptance");
                     playback = ReplayRecorder.StartReplay();
@@ -325,7 +330,8 @@ internal static class GameLoopAcceptance
         var ran = new List<long>();
         var frame = -1L;
         Action? stop = null;
-        var input = GameInputSession.StartReplay(cleanup => stop = cleanup);
+        var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frame, DiagnosticLevel.Information);
+        var input = GameInputSession.StartReplay(cleanup => stop = cleanup, diagnostics);
         GameInputSession.Publishing = () => synchronized.Add(frame);
         try
         {
@@ -338,7 +344,8 @@ internal static class GameLoopAcceptance
         finally
         {
             GameInputSession.Publishing = null;
-            stop!();
+            try { stop!(); }
+            finally { diagnostics.Stop(); }
         }
     }
 }

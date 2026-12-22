@@ -184,21 +184,36 @@ public sealed class ReplayPageTests
         var socketError = Assert.Throws<SocketException>(() => probe.Bind(new IPEndPoint(IPAddress.Loopback, UiRequests.Port)));
         Assert.Equal(exclusive ? SocketError.AccessDenied : SocketError.AddressAlreadyInUse, socketError.SocketErrorCode);
 
-        var diagnostics = DiagnosticLog.Start(directory, Guid.NewGuid(), () => 0);
-        try
-        {
-            PluginUi.Start(token, error => Assert.Fail(error.ToString()), _ => Assert.Fail("The port cannot start"),
-                (_, _) => Assert.Fail("No save was submitted"), diagnostics.Register("Ui"), () => false,
-                () => Assert.Fail("Listening must succeed before opening the browser"));
-        }
-        finally { diagnostics.Stop(); }
+        VerifyWarning(directory);
+        VerifyWarning(null);
 
-        var warning = Assert.Single(File.ReadLines(Assert.Single(Directory.GetFiles(directory, "*.log"))));
-        Assert.Contains("[WRN]", warning);
-        Assert.Contains("[Ui]", warning);
-        Assert.Contains(UiRequests.Origin, warning);
-        Assert.Contains("将继续运行", warning);
-        Assert.Contains(socketError.Message, warning);
+        void VerifyWarning(string? logDirectory)
+        {
+            var original = Console.Error;
+            using var output = new StringWriter();
+            Console.SetError(output);
+            var diagnostics = DiagnosticLog.Start(logDirectory, Guid.NewGuid(), () => 0, DiagnosticLevel.Information);
+            try
+            {
+                PluginUi.Start(token, error => Assert.Fail(error.ToString()), _ => Assert.Fail("The port cannot start"),
+                    (_, _) => Assert.Fail("No save was submitted"), diagnostics.Register("Ui"), () => false,
+                    () => Assert.Fail("Listening must succeed before opening the browser"));
+            }
+            finally
+            {
+                diagnostics.Stop();
+                Console.SetError(original);
+            }
+
+            var warning = Assert.Single(output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+            if (logDirectory is not null)
+                Assert.Equal(warning, Assert.Single(File.ReadLines(Assert.Single(Directory.GetFiles(logDirectory, "*.log")))));
+            Assert.Contains("[WRN]", warning);
+            Assert.Contains("[Ui]", warning);
+            Assert.Contains(UiRequests.Origin, warning);
+            Assert.Contains("将继续运行", warning);
+            Assert.Contains(socketError.Message, warning);
+        }
     }
 
     private static async Task<string> Export(HttpClient client, object payload, CancellationToken token)
@@ -227,7 +242,7 @@ public sealed class ReplayPageTests
     {
         private readonly CancellationTokenSource stopping = new();
         private readonly DiagnosticLog diagnostics = DiagnosticLog.Start(
-            Path.Combine(directory, "diagnostics"), Guid.NewGuid(), () => 0);
+            Path.Combine(directory, "diagnostics"), Guid.NewGuid(), () => 0, DiagnosticLevel.Information);
         private Action? stop;
         private bool stopped;
 

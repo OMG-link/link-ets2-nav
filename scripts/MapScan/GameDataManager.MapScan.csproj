@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsTestProject>false</IsTestProject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../ProbeRunner/ProbeCrashHandling.cs" Link="ProbeCrashHandling.cs" />
+    <ProjectReference Include="../../src/GameDataManager/LinkEts2Nav.GameDataManager.csproj" />
+    <RuntimeHostConfigurationOption Include="LinkEts2Nav.NavigationOnly" Value="true" />
+  </ItemGroup>
+</Project>

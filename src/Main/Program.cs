@@ -1,6 +1,7 @@
 using System.Text;
 using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Input;
+using LinkEts2Nav.Map;
 using LinkEts2Nav.Replay;
 using LinkEts2Nav.Ui;
 
@@ -107,9 +108,11 @@ internal static class Program
                     throw new PlatformNotSupportedException("游戏输入仅支持 Windows。");
 
                 var input = GameInputSession.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics);
-                recording = session.ConfigureRecording(recorder, (GameInputSession.ModuleName, input.CaptureKeyframe));
+                var gdm = GameDataManager.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics, input);
+                recording = session.ConfigureRecording(recorder, (GameInputSession.ModuleName, input.CaptureKeyframe),
+                    (GameDataManager.ModuleName, gdm.CaptureKeyframe));
                 PluginUi.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics, input);
-                session.StartGameLoop(input);
+                session.StartGameLoop(input, gdm.SynchronizeFrame);
                 Console.WriteLine("游戏输入已启动，导航功能尚未接入。按 Ctrl+C 退出。");
             });
 

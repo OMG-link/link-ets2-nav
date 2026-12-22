@@ -12,7 +12,7 @@ internal static class ModuleGraph
     private static readonly Module[] Modules =
     [
         new("Diagnostics", "Diagnostics.DiagnosticLog"),
-        new("GameDataManager", "Map.GameDataManager", "Diagnostics", "Replay"),
+        new("GameDataManager", "Map.GameDataManager", "Diagnostics", "GameInput", "Replay"),
         new("GameInput", "Input.GameInputSession", "Diagnostics", "Replay"),
         new("NavigationRoute", "Route.NavigationRoute", "Diagnostics", "Replay", "GameDataManager", "GameInput"),
         new("Replay", "Replay.ReplayRecorder"),
@@ -50,6 +50,14 @@ internal static class ModuleGraph
             var expected = module.References.Select(AssemblyName)
                 .SelectMany(r => new[] { $"project {r}", $"assembly {r}" })
                 .Append("project ModuleAccess").ToHashSet();
+            if (module.Name == "GameDataManager")
+            {
+                foreach (var dependency in new[] { "TruckLib", "TruckLib.HashFs", "TruckLib.Sii" })
+                {
+                    expected.Add($"project {dependency}");
+                    expected.Add($"assembly {dependency}");
+                }
+            }
             foreach (var reference in report.Skip(2))
                 Assert.True(expected.Remove(reference), $"{name} has an unexpected or duplicate reference to {reference}.");
             Assert.Empty(expected.Select(reference => $"{name} is missing a reference to {reference}."));
@@ -92,6 +100,7 @@ internal static class ModuleGraph
             var type = $"LinkEts2Nav.{target.Entry}";
             var body = target.Name switch
             {
+                "GameDataManager" => $"_ = typeof({type}); _ = new {type}(null, null, null, null, null);",
                 "GameInput" => $"_ = typeof({type}); _ = new {type}(default, null, null, null, null);",
                 "Replay" => $"_ = typeof({type}); _ = new {type}((string)null, default, null, 100, null); _ = new {type}();",
                 "Diagnostics" => $"_ = typeof({type}); _ = new {type}((string)null, default, null, default); _ = typeof(LinkEts2Nav.Diagnostics.ModuleLogger);",
@@ -116,7 +125,7 @@ internal static class ModuleGraph
             var constructors = failures.Count(error => error.Location.SourceTree!
                 .GetRoot(TestContext.Current.CancellationToken).FindToken(error.Location.SourceSpan.Start)
                 .Parent!.AncestorsAndSelf().Any(node => node.IsKind(SyntaxKind.ObjectCreationExpression)));
-            Assert.Equal(target.Name switch { "Replay" => 2, "GameInput" or "Diagnostics" => 1, _ => 0 }, constructors);
+            Assert.Equal(target.Name switch { "Replay" => 2, "GameInput" or "GameDataManager" or "Diagnostics" => 1, _ => 0 }, constructors);
         }
     }
 }

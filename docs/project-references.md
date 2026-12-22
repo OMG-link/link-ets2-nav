@@ -21,6 +21,7 @@ flowchart TB
         Trigger -->|玩家状态| Input["游戏输入与会话"]
         Trigger -->|预备语音| Synthesis
         Trigger -->|播放、取消| Playback
+        Map -->|官方地图来源| Input
         Route -->|查询、请求加载| Map
         Route ---->|位置、SDK 路线快照| Input
 

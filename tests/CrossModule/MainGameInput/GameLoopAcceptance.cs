@@ -33,6 +33,7 @@ internal static class GameLoopAcceptance
         var ids = new List<Guid>();
         var recorders = new List<ReplayRecorder>();
         var oldCaptures = new List<long>();
+        var oldGdmFrames = new List<long>();
         var wakeups = 0;
         try
         {
@@ -90,10 +91,14 @@ internal static class GameLoopAcceptance
                     }
                 };
                 NavigationSession.RunFramesWithoutDelay = true;
-                session.StartGameLoop(pipe.Session);
+                session.StartGameLoop(pipe.Session, () =>
+                {
+                    if (old) oldGdmFrames.Add(session.CurrentFrame());
+                });
             });
 
             Check.Equal(1, wakeups);
+            Check.Sequence(Enumerable.Range(1, target - 1).Select(frame => (long)frame), oldGdmFrames);
             Check.Equal(2, ids.Count);
             Check.Distinct(recorders[0], recorders[1]);
             Check.Equal(true, ids[0] != ids[1]);
@@ -134,6 +139,7 @@ internal static class GameLoopAcceptance
         using var exit = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         var directory = Directory.CreateTempSubdirectory("GameLoop-Ordinary-");
         var captures = new List<long>();
+        var gdmFrames = new List<long>();
         try
         {
             NavigationSession.Run(exit.Token, session =>
@@ -158,10 +164,11 @@ internal static class GameLoopAcceptance
                         exit.Cancel();
                 };
                 NavigationSession.RunFramesWithoutDelay = true;
-                session.StartGameLoop(pipe.Session);
+                session.StartGameLoop(pipe.Session, () => gdmFrames.Add(session.CurrentFrame()));
             });
 
             Check.Sequence(new long[] { 0, 50 }, captures);
+            Check.Sequence(available ? Enumerable.Range(1, 51).Select(frame => (long)frame) : [], gdmFrames);
             var path = directory.GetFiles("*.lnr").Single().FullName;
             var last = ReplayFile.Read(path).TakeLast(3);
             Check.Sequence(new byte[] { 3, 1, 3 }, last.Select(row => row.Kind));

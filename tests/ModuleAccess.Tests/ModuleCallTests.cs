@@ -189,6 +189,7 @@ public sealed class ModuleCallTests
         var source = CSharpSyntaxTree.ParseText("""
             using LinkEts2Nav.Diagnostics;
             using LinkEts2Nav.Input;
+            using LinkEts2Nav.Map;
             using LinkEts2Nav.Replay;
             public class Probe
             {
@@ -234,23 +235,31 @@ public sealed class ModuleCallTests
     [Theory]
     [InlineData("GameInput", true)]
     [InlineData("Main", false)]
-    [InlineData("GameDataManager", false)]
+    [InlineData("GameDataManager", true)]
     [InlineData("Ui", false)]
-    public async Task OfficialMapSourceHasNoExternalCallers(string module, bool allowed)
+    public async Task OnlyGdmMayQueryOfficialMapSourceFromAnotherModule(string module, bool allowed)
     {
-        await CheckAccess(module, "input.GetOfficialMapSource", "", allowed);
+        await CheckAccess(module, "input.GetOfficialMapSource", "", module == "GameInput");
         await CheckAccess(module, "maps.GetOfficialMapSource", "", allowed);
     }
 
     [Fact]
     public void SessionStartupRequiresInterfaceDependencies()
     {
+        var gdm = typeof(LinkEts2Nav.Map.GameDataManager);
         var input = typeof(GameInputSession);
         var ui = typeof(LinkEts2Nav.Ui.PluginUi);
         var nullability = new NullabilityInfoContext();
         Check(input, "Start", input, typeof(CancellationToken), typeof(Action<Exception>), typeof(Action<Action>),
             typeof(IReplayAppender), typeof(IModuleLoggerRegistry));
         Check(input, "StartReplay", input, typeof(Action<Action>), typeof(IReplayAppender), typeof(IModuleLoggerRegistry));
+        Check(gdm, "Start", gdm, typeof(CancellationToken), typeof(Action<Exception>), typeof(Action<Action>),
+            typeof(IReplayAppender), typeof(IModuleLoggerRegistry), typeof(IOfficialMapSourceProvider));
+        Check(gdm, "StartReplay", gdm, typeof(Action<Action>), typeof(IReplayAppender),
+            typeof(IModuleLoggerRegistry), typeof(IOfficialMapSourceProvider));
+        foreach (var method in new[] { "RestoreReplayKeyframe", "CheckReplayKeyframe", "CorrectReplayKeyframe" })
+            Assert.Equal(typeof(ReadOnlyMemory<byte>), Assert.Single(gdm.GetMethod(method)!.GetParameters()).ParameterType);
+        Assert.Equal("GameDataManager", gdm.GetField("ModuleName")!.GetRawConstantValue());
         Check(ui, "Start", typeof(void), typeof(CancellationToken), typeof(Action<Exception>), typeof(Action<Action>),
             typeof(IReplayExporter), typeof(IModuleLoggerRegistry), typeof(IGameAvailability));
         Assert.Equal(typeof(void), input.GetMethod(nameof(GameInputSession.SynchronizeFrame))!.ReturnType);
@@ -347,6 +356,8 @@ public sealed class ModuleCallTests
     [InlineData("GameInput", "appender.AppendData(\"Main\", default);")]
     [InlineData("Ui", "appender.AppendData(data: default, module: \"GameInput\");")]
     [InlineData("GameInput", "appender.AppendData(path, default);")]
+    [InlineData("GameDataManager", "appender.AppendData(path, default);")]
+    [InlineData("GameDataManager", "appender.AppendData(\"GameInput\", default);")]
     [InlineData("Main", "recorder.AppendData(\"GameInput\", default);")]
     [InlineData("Main", "recorder.AppendData(path, default);")]
     public async Task ReplayModuleNameMustBeVerifiableAtCompileTime(string module, string body)
@@ -354,6 +365,27 @@ public sealed class ModuleCallTests
         var error = Assert.Single(await Analyze(Caller(module, body)));
         Assert.Equal("NAV004", error.Id);
         Assert.Contains($"'{module}'", error.GetMessage());
+    }
+
+    [Theory]
+    [InlineData("Main", false, false)]
+    [InlineData("GameInput", false, false)]
+    [InlineData("NavigationRoute", true, true)]
+    [InlineData("NavigationActions", false, true)]
+    [InlineData("TrafficWarnings", false, true)]
+    public async Task GdmPermissionsFollowTheCallerAndInterface(string module, bool canRequest, bool canRegister)
+    {
+        await CheckAccess(module, "requester.RequestSector", "0, 0", canRequest);
+        await CheckAccess(module, "callbacks.RegisterSectorLoaded", "0, 0, static () => { }", canRegister);
+        var main = module == "Main";
+        await CheckAccess(module, "GameDataManager.Start", "default, null, onStop, appender, registry, maps", main);
+        await CheckAccess(module, "GameDataManager.StartReplay", "onStop, appender, registry, maps", main);
+        await CheckAccess(module, "gdm.SynchronizeFrame", "", main);
+        await CheckAccess(module, "gdm.CaptureKeyframe", "", main);
+        await CheckAccess(module, "gdm.AcceptReplayInput", "default", main);
+        await CheckAccess(module, "gdm.RestoreReplayKeyframe", "default", main);
+        await CheckAccess(module, "gdm.CheckReplayKeyframe", "default", main);
+        await CheckAccess(module, "gdm.CorrectReplayKeyframe", "default", main);
     }
 
     private static async Task CheckAccess(string module, string method, string arguments, bool allowed)
@@ -389,6 +421,7 @@ public sealed class ModuleCallTests
     [
         .. Runtime,
         MetadataReference.CreateFromFile(typeof(GameInputSession).Assembly.Location),
+        MetadataReference.CreateFromFile(typeof(LinkEts2Nav.Map.GameDataManager).Assembly.Location),
         MetadataReference.CreateFromFile(typeof(ReplayRecorder).Assembly.Location),
         MetadataReference.CreateFromFile(typeof(DiagnosticLog).Assembly.Location),
         MetadataReference.CreateFromFile(typeof(LinkEts2Nav.Ui.PluginUi).Assembly.Location)
@@ -404,12 +437,14 @@ public sealed class ModuleCallTests
             using System;
             using LinkEts2Nav.Diagnostics;
             using LinkEts2Nav.Input;
+            using LinkEts2Nav.Map;
             using LinkEts2Nav.Replay;
             class Caller
             {
                 void Run(GameInputSession input, IGameAvailability availability, IOfficialMapSourceProvider maps,
                     Action<Action> onStop, ReplayRecorder recorder, IReplayAppender appender, IReplayExporter exporter,
-                    DiagnosticLog diagnostics, IModuleLoggerRegistry registry, IModuleLogger log, string path, Func<long> frame)
+                    DiagnosticLog diagnostics, IModuleLoggerRegistry registry, IModuleLogger log, string path, Func<long> frame,
+                    GameDataManager gdm, ISectorLoadRequester requester, ISectorLoadCallbackRegistry callbacks)
                 {
                     {{body}}
                 }

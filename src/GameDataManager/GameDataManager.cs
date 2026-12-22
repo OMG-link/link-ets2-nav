@@ -2,6 +2,8 @@ using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Input;
 using LinkEts2Nav.Replay;
 using System.Buffers.Binary;
+using MapSource = (string MapPath, System.Collections.Generic.IReadOnlyList<string> ExtraSectorSources,
+    System.Collections.Generic.IReadOnlyList<string> OfficialArchivePaths);
 
 namespace LinkEts2Nav.Map;
 
@@ -15,14 +17,7 @@ public interface ISectorLoadCallbackRegistry
     IDisposable? RegisterSectorLoaded(int x, int z, Action callback);
 }
 
-public enum KeyframeCheckResult
-{
-    Matched,
-    CanRestoreLocally,
-    RequiresGlobalRestore
-}
-
-public sealed class GameDataManager : ISectorLoadRequester, ISectorLoadCallbackRegistry
+public sealed class GameDataManager : ISectorLoadRequester, ISectorLoadCallbackRegistry, IReplayState, IReplayInput
 {
     public const string ModuleName = "GameDataManager";
     private readonly ISectorReadDriver reader;
@@ -36,7 +31,8 @@ public sealed class GameDataManager : ISectorLoadRequester, ISectorLoadCallbackR
     private List<SectorResult> pending = [];
     private readonly LinkedList<Registration> waiting = [];
     private readonly Queue<Registration> notifications = new();
-    private bool hasSource;
+    private MapSource? mapSource;
+    private bool restoreAttempted;
     private bool stopped;
     private int activeCallbacks;
 
@@ -124,50 +120,57 @@ public sealed class GameDataManager : ISectorLoadRequester, ISectorLoadCallbackR
         DrainNotifications();
     }
 
-    public ReadOnlyMemory<byte> CaptureKeyframe()
+    ReadOnlyMemory<byte> IReplayState.CaptureKeyframe()
     {
-        lock (gate) return Encode(loadedInOrder);
+        lock (gate) return SectorKeyframe.Encode(mapSource, Encode(loadedInOrder));
     }
 
-    public void RestoreReplayKeyframe(ReadOnlyMemory<byte> data)
+    void IReplayState.RestoreReplayKeyframe(ReadOnlyMemory<byte> data)
     {
         var replay = ReplayReader;
-        var coordinates = Decode(data);
+        var (source, sectors) = SectorKeyframe.Decode(data);
+        var coordinates = Decode(sectors);
         lock (gate)
         {
-            if (loaded.Count != 0 || pending.Count != 0 || waiting.Count != 0 || requested.Count != 0)
+            ObjectDisposedException.ThrowIf(stopped, this);
+            if (restoreAttempted || mapSource is not null || loaded.Count != 0 || pending.Count != 0 ||
+                waiting.Count != 0 || requested.Count != 0)
                 throw new InvalidOperationException("完整恢复要求使用空白的 GDM。");
+            restoreAttempted = true;
         }
 
-        DeliverMapSource();
+        if (source is { } savedSource)
+            replay.SetMapSource(savedSource);
         if (coordinates.Length > 0)
             Receive(replay.ReadSectors(coordinates), notify: false);
+
+        lock (gate) mapSource = source;
     }
 
-    public KeyframeCheckResult CheckReplayKeyframe(ReadOnlyMemory<byte> data)
+    bool IReplayState.CheckReplayKeyframe(ReadOnlyMemory<byte> data)
     {
-        var coordinates = Decode(data);
-        var (missing, extra) = Differences(coordinates);
-        if (missing.Length == 0 && extra.Length == 0)
-            return KeyframeCheckResult.Matched;
+        var (source, sectors) = SectorKeyframe.Decode(data);
+        var coordinates = Decode(sectors);
+        var expected = coordinates.ToHashSet();
+        bool sourceMatches;
+        SectorCoordinate[] missing;
+        SectorCoordinate[] extra;
+        lock (gate)
+        {
+            sourceMatches = SectorKeyframe.EqualSource(source, mapSource);
+            missing = coordinates.Where(c => !loaded.Contains(c)).ToArray();
+            extra = loadedInOrder.Where(c => !expected.Contains(c)).ToArray();
+        }
+        if (sourceMatches && missing.Length == 0 && extra.Length == 0)
+            return true;
 
-        log.Write(DiagnosticLevel.Warning, "GDM 关键帧的区块集合存在差异。缺少区块 {Missing}，多余区块 {Extra}。",
+        log.Write(DiagnosticLevel.Warning, "GDM 关键帧存在差异。地图来源{Source}，缺少区块 {Missing}，多余区块 {Extra}。",
+            sourceMatches ? "一致" : "不一致",
             string.Join(", ", missing.Select(FormatCoordinate)), string.Join(", ", extra.Select(FormatCoordinate)));
-        return extra.Length == 0 ? KeyframeCheckResult.CanRestoreLocally : KeyframeCheckResult.RequiresGlobalRestore;
+        return false;
     }
 
-    public void CorrectReplayKeyframe(ReadOnlyMemory<byte> data)
-    {
-        var replay = ReplayReader;
-        var (missing, extra) = Differences(Decode(data));
-        if (extra.Length != 0)
-            throw new InvalidOperationException("当前存在关键帧未包含的区块，需要全局恢复。");
-        if (missing.Length == 0) return;
-        DeliverMapSource();
-        Receive(replay.ReadSectors(missing), notify: true);
-    }
-
-    public void AcceptReplayInput(ReadOnlyMemory<byte> data)
+    void IReplayInput.AcceptReplayInput(ReadOnlyMemory<byte> data)
     {
         var replay = ReplayReader;
         var coordinates = Decode(data);
@@ -185,9 +188,9 @@ public sealed class GameDataManager : ISectorLoadRequester, ISectorLoadCallbackR
     private void DeliverMapSource()
     {
         // Both plugin frames and replay restore run on the session's frame thread.
-        if (hasSource || maps.GetOfficialMapSource() is not { } source) return;
+        if (mapSource is not null || maps.GetOfficialMapSource() is not { } source) return;
         reader.SetMapSource(source);
-        hasSource = true;
+        lock (gate) mapSource = source;
     }
 
     private void Submit(IReadOnlyList<SectorResult> results)
@@ -228,14 +231,6 @@ public sealed class GameDataManager : ISectorLoadRequester, ISectorLoadCallbackR
             }
         }
         return coordinates;
-    }
-
-    private (SectorCoordinate[] Missing, SectorCoordinate[] Extra) Differences(SectorCoordinate[] coordinates)
-    {
-        var expected = coordinates.ToHashSet();
-        lock (gate)
-            return (coordinates.Where(c => !loaded.Contains(c)).ToArray(),
-                loadedInOrder.Where(c => !expected.Contains(c)).ToArray());
     }
 
     private void DrainNotifications()
@@ -287,6 +282,7 @@ public sealed class GameDataManager : ISectorLoadRequester, ISectorLoadCallbackR
             requested.Clear();
             loaded.Clear();
             loadedInOrder.Clear();
+            mapSource = null;
         }
     }
 

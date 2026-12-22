@@ -257,8 +257,14 @@ public sealed class ModuleCallTests
             typeof(IReplayAppender), typeof(IModuleLoggerRegistry), typeof(IOfficialMapSourceProvider));
         Check(gdm, "StartReplay", gdm, typeof(Action<Action>), typeof(IReplayAppender),
             typeof(IModuleLoggerRegistry), typeof(IOfficialMapSourceProvider));
-        foreach (var method in new[] { "RestoreReplayKeyframe", "CheckReplayKeyframe", "CorrectReplayKeyframe" })
-            Assert.Equal(typeof(ReadOnlyMemory<byte>), Assert.Single(gdm.GetMethod(method)!.GetParameters()).ParameterType);
+        foreach (var type in new[] { input, gdm })
+        {
+            Assert.Contains(typeof(IReplayState), type.GetInterfaces());
+            Assert.Contains(typeof(IReplayInput), type.GetInterfaces());
+            foreach (var method in new[] { "CaptureKeyframe", "AcceptReplayInput", "RestoreReplayKeyframe",
+                "CheckReplayKeyframe", "CorrectReplayKeyframe" })
+                Assert.Null(type.GetMethod(method));
+        }
         Assert.Equal("GameDataManager", gdm.GetField("ModuleName")!.GetRawConstantValue());
         Check(ui, "Start", typeof(void), typeof(CancellationToken), typeof(Action<Exception>), typeof(Action<Action>),
             typeof(IReplayExporter), typeof(IModuleLoggerRegistry), typeof(IGameAvailability));
@@ -381,11 +387,27 @@ public sealed class ModuleCallTests
         await CheckAccess(module, "GameDataManager.Start", "default, null, onStop, appender, registry, maps", main);
         await CheckAccess(module, "GameDataManager.StartReplay", "onStop, appender, registry, maps", main);
         await CheckAccess(module, "gdm.SynchronizeFrame", "", main);
-        await CheckAccess(module, "gdm.CaptureKeyframe", "", main);
-        await CheckAccess(module, "gdm.AcceptReplayInput", "default", main);
-        await CheckAccess(module, "gdm.RestoreReplayKeyframe", "default", main);
-        await CheckAccess(module, "gdm.CheckReplayKeyframe", "default", main);
-        await CheckAccess(module, "gdm.CorrectReplayKeyframe", "default", main);
+    }
+
+    [Theory]
+    [InlineData("Main")]
+    [InlineData("GameInput")]
+    [InlineData("GameDataManager")]
+    [InlineData("NavigationRoute")]
+    [InlineData("NavigationActions")]
+    [InlineData("TrafficWarnings")]
+    [InlineData("SpeechSynthesis")]
+    [InlineData("SpeechTrigger")]
+    [InlineData("SpeechPlayback")]
+    [InlineData("Ui")]
+    [InlineData("Diagnostics")]
+    public async Task ReplayMethodsAndMethodReferencesAreRestrictedToMain(string module)
+    {
+        var main = module == "Main";
+        await CheckAccess(module, "state.CaptureKeyframe", "", main);
+        await CheckAccess(module, "state.CheckReplayKeyframe", "default", main);
+        await CheckAccess(module, "state.RestoreReplayKeyframe", "default", main);
+        await CheckAccess(module, "replayInput.AcceptReplayInput", "default", main);
     }
 
     private static async Task CheckAccess(string module, string method, string arguments, bool allowed)
@@ -444,7 +466,8 @@ public sealed class ModuleCallTests
                 void Run(GameInputSession input, IGameAvailability availability, IOfficialMapSourceProvider maps,
                     Action<Action> onStop, ReplayRecorder recorder, IReplayAppender appender, IReplayExporter exporter,
                     DiagnosticLog diagnostics, IModuleLoggerRegistry registry, IModuleLogger log, string path, Func<long> frame,
-                    GameDataManager gdm, ISectorLoadRequester requester, ISectorLoadCallbackRegistry callbacks)
+                    GameDataManager gdm, ISectorLoadRequester requester, ISectorLoadCallbackRegistry callbacks,
+                    IReplayState state, IReplayInput replayInput)
                 {
                     {{body}}
                 }

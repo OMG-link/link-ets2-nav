@@ -52,7 +52,7 @@ internal static class GameLoopAcceptance
                 var recording = session.ConfigureRecording(recorder, (GameInputSession.ModuleName, () =>
                 {
                     if (old) oldCaptures.Add(session.CurrentFrame());
-                    return pipe.Session.CaptureKeyframe();
+                    return ((IReplayState)pipe.Session).CaptureKeyframe();
                 }));
                 pipe.Connect();
                 pipe.Commit(GameSample.Full(userDirectory: directory.FullName));
@@ -122,8 +122,8 @@ internal static class GameLoopAcceptance
             var bad = Path.Combine(directory.FullName, "bad-marker.log");
             File.WriteAllBytes(bad, bytes);
             using var playback = new GameReplayAcceptance.Playback();
-            Check.Reject<InvalidDataException>(() => ReplayPlayback.Run(bad, null, playback.Input,
-                _ => { }, () => { }, static () => false));
+            Check.Reject<InvalidDataException>(() => ReplayPlayback.Run(bad, null, onStop => playback.StartFrames(onStop),
+                _ => { }, static () => false));
         }
         finally
         {
@@ -150,7 +150,7 @@ internal static class GameLoopAcceptance
                 session.ConfigureRecording(recorder, (GameInputSession.ModuleName, () =>
                 {
                     captures.Add(session.CurrentFrame());
-                    return pipe.Session.CaptureKeyframe();
+                    return ((IReplayState)pipe.Session).CaptureKeyframe();
                 }));
                 if (available)
                 {
@@ -260,15 +260,15 @@ internal static class GameLoopAcceptance
                     session.OnStop(playback.Stop);
 
                     playback.SaveKeyframe([("Main", new byte[] { 0 })]);
-                    var input = GameInputSession.StartReplay(session.OnStop, playback, diagnostics);
-                    ReplayPlayback.Run(Path.Combine(recorder, file), fromFrame, input, session.SetReplayFrame, () =>
+                    ReplayPlayback.Run(Path.Combine(recorder, file), fromFrame,
+                        onStop => GameReplayAcceptance.Playback.CreateFrames(onStop, playback, diagnostics, _ =>
                     {
                         playing.Add(session.CurrentFrame());
                         playback.AppendData("GameInput", [1]);
                         playback.AppendData("Main", [2]);
                         if (cancel)
                             exit.Cancel();
-                    }, session.IsStopping);
+                    }), session.SetReplayFrame, session.IsStopping);
 
                     Check.Reject<ReplaySaveException>(() =>
                         playback.SaveReplay(Path.Combine(recorder, "unexpected-copy"), null));
@@ -326,16 +326,27 @@ internal static class GameLoopAcceptance
         var synchronized = new List<long>();
         var ran = new List<long>();
         var frame = -1L;
-        using var playback = new GameReplayAcceptance.Playback(currentFrame: () => frame);
-        var input = playback.Input;
+        bool? available = null;
         GameInputSession.Publishing = () => synchronized.Add(frame);
         try
         {
-            ReplayPlayback.Run(path, null, input, number => frame = number, () => ran.Add(frame), static () => false);
+            var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frame, DiagnosticLevel.Error);
+            var recorder = ReplayRecorder.StartReplay();
+            try
+            {
+                ReplayPlayback.Run(path, null, onStop => GameReplayAcceptance.Playback.CreateFrames(onStop, recorder,
+                    diagnostics, _ => ran.Add(frame), input => available = input.GetGameAvailability()),
+                    number => frame = number, static () => false);
+            }
+            finally
+            {
+                recorder.Stop();
+                diagnostics.Stop();
+            }
             Check.Sequence(Enumerable.Range(1, (int)target).Select(i => (long)i), synchronized);
             Check.Sequence(Enumerable.Range(1, (int)continued).Select(i => (long)i), ran);
             Check.Equal(target, frame);
-            Check.Equal(finalAvailable, input.GetGameAvailability());
+            Check.Equal<bool?>(finalAvailable, available);
         }
         finally
         {

@@ -12,7 +12,7 @@ internal static partial class GameReplayAcceptance
     private static void OfficialMapReplay()
     {
         const string archiveWarning = "官方归档池 dlc 数量不符：游戏报告 1 个，实际保留 0 个。";
-        const string correctionWarning = "第 200 帧关键帧存在差异：日志解析进度。";
+        const string correctionWarning = "关键帧存在差异：日志解析进度。";
         using var log = new LogFixture();
         using var recording = new Recording();
         using var logs = new ReplayDirectory();
@@ -76,41 +76,6 @@ internal static partial class GameReplayAcceptance
         Check.Sequence(recorded, submissions, (left, right) => left.Frame == right.Frame && left.Module == right.Module &&
             left.Data.Span.SequenceEqual(right.Data.Span));
 
-        var legacy = rows.Select(row => row.Kind == RecordKind.Keyframe
-            ? row with { Entries = new Dictionary<string, ReadOnlyMemory<byte>>(row.Entries)
-                { [Module] = LegacyKeyframe(row.Entries[Module]) } }
-            : row).ToArray();
-        CheckWarnings(WithWarnings(() => Replay(recording, legacy, 0)), archiveWarning);
-        using (var playback = new Playback())
-        {
-            var input = playback.Input;
-            using var saves = input.SubscribeSaveLoads();
-            input.RestoreReplayKeyframe(200, legacy.Single(row => row.Frame == 200 && row.Kind == RecordKind.Keyframe).Entries[Module]);
-            Check.Equal(true, input.GetGameAvailability());
-            Check.Equal(null, input.GetOfficialMapSource());
-            input.AcceptReplayInput(recorded.Single(row => row.Frame == 201).Data);
-            Check.Equal(null, input.GetOfficialMapSource());
-            input.SynchronizeFrame();
-            CompareMapSource(recording.Observations[201].Map, input.GetOfficialMapSource());
-            Check.Equal(true, saves.ReadNew());
-        }
-        using (var playback = new Playback())
-        {
-            var input = playback.Input;
-            input.RestoreReplayKeyframe(150, rows.Single(row => row.Frame == 150 && row.Kind == RecordKind.Keyframe).Entries[Module]);
-            var frame = GameReplayData.DecodeFrame(recorded.Single(row => row.Frame == 200).Data);
-            input.AcceptReplayInput(GameReplayData.EncodeFrame(
-                [new(GamePipeInputKind.Message, GameSample.ChangeSpeed(77))], frame.Log));
-            input.SynchronizeFrame();
-            CompareMapSource(recording.Observations[200].Map, input.GetOfficialMapSource());
-            Check.Equal(77f, Check.Present(input.Frame).Telemetry.Speed.Value);
-            var oldCheckpoint = legacy.Single(row => row.Frame == 200 && row.Kind == RecordKind.Keyframe).Entries[Module];
-            CheckWarnings(WithWarnings(() => input.RestoreReplayKeyframe(200, oldCheckpoint)),
-                "第 200 帧关键帧存在差异：游戏状态。");
-            CompareMapSource(recording.Observations[200].Map, input.GetOfficialMapSource());
-            Check.Equal(10f, Check.Present(input.Frame).Telemetry.Speed.Value);
-        }
-
         var changed = ReplaceInput(rows, 200, frame => frame with
         {
             Log = frame.Log.Select(line => line with
@@ -130,13 +95,13 @@ internal static partial class GameReplayAcceptance
                 using var playback = new Playback(directory, () => frame, minimum);
                 var input = playback.Input;
                 var start = changed.Single(row => row.Frame == 150 && row.Kind == RecordKind.Keyframe);
-                input.RestoreReplayKeyframe(frame, start.Entries[Module]);
+                ((IReplayState)input).RestoreReplayKeyframe(start.Entries[Module]);
                 Check.Equal(null, input.GetOfficialMapSource());
                 foreach (var row in changed.Where(row => row.Frame > 150))
                 {
                     frame = row.Frame;
                     if (row.Kind == RecordKind.Input)
-                        input.AcceptReplayInput(row.Entries[Module]);
+                        ((IReplayInput)input).AcceptReplayInput(row.Entries[Module]);
                     else if (row.Kind == RecordKind.FrameEnd)
                     {
                         input.SynchronizeFrame();
@@ -145,7 +110,10 @@ internal static partial class GameReplayAcceptance
                     }
                     else if (row.Kind == RecordKind.Keyframe)
                     {
-                        input.RestoreReplayKeyframe(frame, row.Entries[Module]);
+                        var checkpoint = row.Entries[Module];
+                        Check.Equal(false, ((IReplayState)input).CheckReplayKeyframe(checkpoint));
+                        Check.Equal(null, input.GetOfficialMapSource());
+                        input = playback.Reset(checkpoint);
                         CompareMapSource(recording.Observations[frame].Map, input.GetOfficialMapSource());
                     }
                 }
@@ -157,26 +125,6 @@ internal static partial class GameReplayAcceptance
             if (directory is not null)
                 CheckWarnings(File.ReadAllText(Directory.GetFiles(directory, "*.log").Single()), archiveWarning, correctionWarning);
         }
-    }
-
-    private static ReadOnlyMemory<byte> LegacyKeyframe(ReadOnlyMemory<byte> current)
-    {
-        var checkpoint = GameInputKeyframe.Decode(current);
-        var reader = new GameReplayReader(current);
-        reader.Byte();
-        reader.Boolean();
-        reader.Boolean();
-        var state = reader.Bytes();
-        var configuration = reader.Bytes();
-        return GameReplayData.Encode(writer =>
-        {
-            writer.Write((byte)1);
-            writer.Write(checkpoint.Connection.EverConnected);
-            writer.Write(checkpoint.Connection.Connected);
-            GameReplayData.WriteBytes(writer, state.Span);
-            GameReplayData.WriteBytes(writer, configuration.Span);
-            GameReplayData.WriteBytes(writer, checkpoint.Parser.EncodeProgress(includeArchiveChecks: false));
-        });
     }
 
     private static void CheckWarnings(string text, params string[] expected)

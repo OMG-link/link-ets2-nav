@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System.Text;
 using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Input;
@@ -88,8 +89,8 @@ internal static class Program
                         throw new PlatformNotSupportedException("游戏输入仅支持 Windows。");
                     var playbackRecorder = ReplayRecorder.StartReplay();
                     session.OnStop(playbackRecorder.Stop);
-                    var playback = GameInputSession.StartReplay(session.OnStop, playbackRecorder, diagnostics);
-                    ReplayPlayback.Run(replay, startFrame, playback, session.SetReplayFrame, static () => { }, session.IsStopping);
+                    ReplayPlayback.Run(replay, startFrame, CreatePlaybackFactory(playbackRecorder, diagnostics),
+                        session.SetReplayFrame, session.IsStopping);
                     exit.Cancel();
                     return;
                 }
@@ -109,8 +110,8 @@ internal static class Program
 
                 var input = GameInputSession.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics);
                 var gdm = GameDataManager.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics, input);
-                recording = session.ConfigureRecording(recorder, (GameInputSession.ModuleName, input.CaptureKeyframe),
-                    (GameDataManager.ModuleName, gdm.CaptureKeyframe));
+                recording = session.ConfigureRecording(recorder, ReplayModules(input, gdm)
+                    .Select(module => module.CaptureSource()).ToArray());
                 PluginUi.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics, input);
                 session.StartGameLoop(input, gdm.SynchronizeFrame);
                 Console.WriteLine("游戏输入已启动，导航功能尚未接入。按 Ctrl+C 退出。");
@@ -137,4 +138,21 @@ internal static class Program
             Console.CancelKeyPress -= RequestStop;
         }
     }
+
+    [SupportedOSPlatform("windows")]
+    private static Func<Action<Action>, ReplayFrameSession> CreatePlaybackFactory(ReplayRecorder recorder,
+        DiagnosticLog diagnostics) => onStop => StartReplayModules(onStop, recorder, diagnostics);
+
+    [SupportedOSPlatform("windows")]
+    internal static ReplayFrameSession StartReplayModules(Action<Action> onStop, ReplayRecorder recorder,
+        DiagnosticLog diagnostics)
+    {
+        var input = GameInputSession.StartReplay(onStop, recorder, diagnostics);
+        var gdm = GameDataManager.StartReplay(onStop, recorder, diagnostics, input);
+        return new(input, ReplayModules(input, gdm), GameDataManager.ModuleName, gdm.SynchronizeFrame);
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal static ReplayModule[] ReplayModules(GameInputSession input, GameDataManager gdm) =>
+        [new(GameInputSession.ModuleName, input, input), new(GameDataManager.ModuleName, gdm, gdm)];
 }

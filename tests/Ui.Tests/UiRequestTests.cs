@@ -36,6 +36,13 @@ public sealed class UiRequestTests
 {
     private readonly TestAvailability input = new();
     private readonly ExportProbe exporter = new();
+    private readonly UiRequests requests;
+
+    public UiRequestTests()
+    {
+        // PluginUi registers one handler per session, with a fresh context per request.
+        requests = new(exporter, input, TestContext.Current.CancellationToken, error => Assert.Fail(error.ToString()));
+    }
 
     [Fact]
     public async Task EachLocalQueryReadsTheCurrentAvailabilityOnce()
@@ -47,7 +54,7 @@ public sealed class UiRequestTests
             var context = Request("/game-connected");
             using var body = new MemoryStream();
             context.Response.Body = body;
-            await Handle(context);
+            await requests.Handle(context);
             Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
             Assert.Equal(connected, JsonSerializer.Deserialize<bool>(body.ToArray()));
             Assert.Equal(++queries, input.Queries);
@@ -55,7 +62,7 @@ public sealed class UiRequestTests
 
         var wrongHost = Request("/game-connected");
         wrongHost.Request.Host = new HostString("localhost", UiRequests.Port);
-        await Handle(wrongHost);
+        await requests.Handle(wrongHost);
         Assert.Equal(StatusCodes.Status403Forbidden, wrongHost.Response.StatusCode);
         Assert.Equal(queries, input.Queries);
         Assert.Equal(0, exporter.Saves);
@@ -86,14 +93,10 @@ public sealed class UiRequestTests
         context.Request.ContentType = "application/json";
         using var body = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(payload));
         context.Request.Body = body;
-        await Handle(context);
+        await requests.Handle(context);
         Assert.Equal(status, context.Response.StatusCode);
         Assert.Equal(0, exporter.Saves);
     }
-
-    private Task Handle(HttpContext context) =>
-        new UiRequests(exporter, input, TestContext.Current.CancellationToken, error => Assert.Fail(error.ToString()))
-            .Handle(context);
 
     private static DefaultHttpContext Request(string path)
     {

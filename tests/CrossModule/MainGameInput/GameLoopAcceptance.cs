@@ -117,18 +117,13 @@ internal static class GameLoopAcceptance
             var bad = Path.Combine(directory.FullName, "bad-marker.log");
             File.WriteAllBytes(bad, bytes);
             Action? stop = null;
-            var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => 0, DiagnosticLevel.Information);
-            var input = GameInputSession.StartReplay(cleanup => stop = cleanup, diagnostics);
+            var input = GameInputSession.StartReplay(cleanup => stop = cleanup);
             try
             {
                 Check.Reject<InvalidDataException>(() => ReplayPlayback.Run(bad, null, input,
                     _ => { }, () => { }, static () => false));
             }
-            finally
-            {
-                try { stop!(); }
-                finally { diagnostics.Stop(); }
-            }
+            finally { stop!(); }
         }
         finally
         {
@@ -330,8 +325,7 @@ internal static class GameLoopAcceptance
         var ran = new List<long>();
         var frame = -1L;
         Action? stop = null;
-        var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frame, DiagnosticLevel.Information);
-        var input = GameInputSession.StartReplay(cleanup => stop = cleanup, diagnostics);
+        var input = GameInputSession.StartReplay(cleanup => stop = cleanup, diagnostics: null);
         GameInputSession.Publishing = () => synchronized.Add(frame);
         try
         {
@@ -344,8 +338,7 @@ internal static class GameLoopAcceptance
         finally
         {
             GameInputSession.Publishing = null;
-            try { stop!(); }
-            finally { diagnostics.Stop(); }
+            stop!();
         }
     }
 }

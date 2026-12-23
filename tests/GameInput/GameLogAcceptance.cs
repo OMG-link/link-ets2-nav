@@ -20,6 +20,7 @@ internal static class GameLogAcceptance
         RestoreAndRebuild();
         ReadIncrementally();
         InitializationWhileLocked();
+        InitialHistoryResumesAfterLockedBlock();
         OpenOrCompareWhileLocked();
         LaterBlockWhileLocked();
         ActiveModRounds();
@@ -35,6 +36,7 @@ internal static class GameLogAcceptance
     private static void CommunicationStatusAndReconnect()
     {
         using var log = new LogFixture();
+        log.AppendLines("Game log initialized.");
         using var pipe = new GamePipeSession();
         var session = pipe.Session;
         using var saves = session.SaveLoads.Subscribe();
@@ -47,7 +49,7 @@ internal static class GameLogAcceptance
         pipe.Connect();
         Synchronize(everConnected: true, connected: true, available: false);
         Check.Equal(0, session.Reconnects.ReadNew(reconnects).Count);
-        pipe.Commit(GameSample.Full(userDirectory: log.DirectoryPath));
+        pipe.Enqueue(GameSample.Full(userDirectory: log.DirectoryPath));
         Synchronize(everConnected: true, connected: true, available: true);
         Check.Equal(false, saveReceipt.ReadNew());
         Check.Equal(false, reconnectReceipt.ReadNew());
@@ -58,7 +60,7 @@ internal static class GameLogAcceptance
         Check.Equal(0, session.SaveLoads.ReadNew(saves).Count);
 
         using var disconnected = new ManualResetEventSlim();
-        GameStateReceiver.Disconnected = disconnected.Set;
+        LiveGameInputSource.Disconnected = disconnected.Set;
         pipe.ClosePipe();
         Check.Wait(disconnected);
         log.AppendLines(Save);
@@ -77,11 +79,11 @@ internal static class GameLogAcceptance
         Check.Equal(1, session.Reconnects.ReadNew(reconnects).Count);
         session.SynchronizeFrame();
         Check.Equal(0, session.Reconnects.ReadNew(reconnects).Count);
-        pipe.Commit(GameSample.Full(userDirectory: log.DirectoryPath));
+        pipe.Enqueue(GameSample.Full(userDirectory: log.DirectoryPath));
         Synchronize(everConnected: true, connected: true, available: true);
         Check.Equal(0, session.SaveLoads.ReadNew(saves).Count);
         Check.Equal(0, session.Reconnects.ReadNew(reconnects).Count);
-        GameStateReceiver.Disconnected = null;
+        LiveGameInputSource.Disconnected = null;
 
         void Synchronize(bool everConnected, bool connected, bool available)
         {
@@ -127,11 +129,11 @@ internal static class GameLogAcceptance
             using var saves = session.SaveLoads.Subscribe();
             using var reconnects = session.Reconnects.Subscribe();
             pipe.Connect();
-            pipe.Commit(GameSample.Full(userDirectory: log.DirectoryPath));
+            pipe.Enqueue(GameSample.Full(userDirectory: log.DirectoryPath));
             // These bytes arrive after the first full message but before the first plugin frame.
             log.AppendLines(InitialSave);
             session.SynchronizeFrame();
-            Check.Equal(InitialSave, session.SaveLoads.ReadNew(saves).Single().Text);
+            Check.Equal(0, session.SaveLoads.ReadNew(saves).Count);
             for (var i = 0; i < 3; i++)
             {
                 session.SynchronizeFrame();
@@ -245,9 +247,33 @@ internal static class GameLogAcceptance
 
         session.SynchronizeFrame();
         AssertLockedFrame(pipe, revision);
+        Check.Equal(0, session.SaveLoads.ReadNew(saves).Count);
+        log.AppendLines(InitialSave);
+        session.SynchronizeFrame();
         Check.Equal(InitialSave, session.SaveLoads.ReadNew(saves).Single().Text);
         session.SynchronizeFrame();
         Check.Equal(0, session.SaveLoads.ReadNew(saves).Count);
+    }
+
+    private static void InitialHistoryResumesAfterLockedBlock()
+    {
+        using var log = new LogFixture();
+        using var pipe = new GamePipeSession();
+        var input = pipe.Session;
+        using var saves = input.SaveLoads.Subscribe();
+        var first = LogFixture.Lines(BuildRevision("first-block"));
+        first += new string(' ', GameLogTail.ReadBlockSize - first.Length - 2) + "\r\n";
+        log.AppendText(first + LogFixture.Lines(Save));
+        using (var writer = log.OpenWriter())
+        {
+            writer.Lock(GameLogTail.ReadBlockSize, 1);
+            ConnectWithLog(pipe, log);
+            AssertLockedFrame(pipe, "first-block");
+            Check.Equal(0, input.SaveLoads.ReadNew(saves).Count);
+            LogFixture.AppendText(writer, LogFixture.Lines(InitialSave));
+        }
+        input.SynchronizeFrame();
+        Check.Equal(InitialSave, input.SaveLoads.ReadNew(saves).Single().Text);
     }
 
     private static void OpenOrCompareWhileLocked()
@@ -540,7 +566,7 @@ internal static class GameLogAcceptance
         Check.Equal(null, session.GetOfficialMapSource());
         Update(Mount(first), Summary("scs", 1));
         using var disconnected = new ManualResetEventSlim();
-        GameStateReceiver.Disconnected = disconnected.Set;
+        LiveGameInputSource.Disconnected = disconnected.Set;
         pipe.ClosePipe();
         Check.Wait(disconnected);
         AssertSource(session.GetOfficialMapSource(), map, [], [first]);
@@ -667,7 +693,7 @@ internal static class GameLogAcceptance
     private static void ConnectWithLog(GamePipeSession pipe, LogFixture log)
     {
         pipe.Connect();
-        pipe.Commit(GameSample.Full(userDirectory: log.DirectoryPath));
+        pipe.Enqueue(GameSample.Full(userDirectory: log.DirectoryPath));
         pipe.Session.SynchronizeFrame();
     }
 

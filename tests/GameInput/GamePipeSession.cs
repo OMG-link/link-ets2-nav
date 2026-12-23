@@ -13,7 +13,7 @@ internal sealed class TestReplayAppender(Action<string, ReadOnlySpan<byte>>? app
 
 internal sealed class GamePipeSession : IDisposable
 {
-    private sealed class SilentDiagnostics : IModuleLoggerRegistry, IModuleLogger
+    internal sealed class SilentDiagnostics : IModuleLoggerRegistry, IModuleLogger
     {
         public IModuleLogger Register(string module)
         {
@@ -28,14 +28,14 @@ internal sealed class GamePipeSession : IDisposable
 
     private readonly string name = $"LinkEts2Nav.GameInput.Test.{Guid.NewGuid():N}";
     private readonly CancellationTokenSource exit = new();
-    private readonly BlockingCollection<(byte Type, GameState? State)> commits = new();
+    private readonly BlockingCollection<byte> enqueued = new();
     private readonly SemaphoreSlim connections = new(0);
     private readonly Task navigation;
     private NamedPipeServerStream? pipe;
 
     internal GameInputSession Session { get; }
     internal CancellationToken Stopping { get; }
-    internal GameState? DynamicState { get; private set; }
+    internal GameState? DynamicState => Session.DynamicState;
     internal int ReportCount => reportCount;
 
     private int reportCount;
@@ -43,8 +43,8 @@ internal sealed class GamePipeSession : IDisposable
     internal GamePipeSession(IReplayAppender? recorder = null, IModuleLoggerRegistry? diagnostics = null)
     {
         var initialized = new TaskCompletionSource<(GameInputSession, CancellationToken)>();
-        GameStateReceiver.Committed = (type, state) => commits.Add((type, state));
-        GameStateReceiver.Connected = () => connections.Release();
+        LiveGameInputSource.MessageEnqueued = type => enqueued.Add(type);
+        LiveGameInputSource.Connected = () => connections.Release();
         navigation = Task.Factory.StartNew(() =>
         {
             try
@@ -81,22 +81,21 @@ internal sealed class GamePipeSession : IDisposable
     internal void Send(byte[] message) =>
         pipe!.WriteAsync(message.AsMemory()).AsTask().WaitAsync(Timeout).GetAwaiter().GetResult();
 
-    internal void Commit(byte[] message)
+    internal void Enqueue(byte[] message)
     {
         Send(message);
-        ExpectCommit(message[1]);
+        ExpectEnqueued(message[1]);
     }
 
-    internal void ExpectCommit(byte type)
+    internal void ExpectEnqueued(byte type)
     {
-        if (!commits.TryTake(out var commit, Timeout))
+        if (!enqueued.TryTake(out var queuedType, Timeout))
         {
             if (navigation.IsCompleted)
                 navigation.GetAwaiter().GetResult();
-            throw new TimeoutException($"No commit for message {type:X2}.");
+            throw new TimeoutException($"Message {type:X2} was not queued.");
         }
-        Check.Equal(type, commit.Type);
-        DynamicState = commit.State;
+        Check.Equal(type, queuedType);
     }
 
     internal void ClosePipe()
@@ -121,16 +120,17 @@ internal sealed class GamePipeSession : IDisposable
         finally
         {
             ClosePipe();
-            GameStateReceiver.Committed = null;
-            GameStateReceiver.Connected = null;
-            GameStateReceiver.Validated = null;
-            GameStateReceiver.Disconnecting = null;
-            GameStateReceiver.Disconnected = null;
-            GameInputSession.WaitingForReceiver = null;
+            LiveGameInputSource.MessageEnqueued = null;
+            LiveGameInputSource.Connected = null;
+            LiveGameInputSource.Enqueuing = null;
+            LiveGameInputSource.TakingBatch = null;
+            LiveGameInputSource.Disconnected = null;
+            LiveGameInputSource.WaitingForReceiver = null;
+            GameInputSession.Processing = null;
             GameInputSession.Publishing = null;
             GameInputFrame.Copying = null;
             exit.Dispose();
-            commits.Dispose();
+            enqueued.Dispose();
             connections.Dispose();
         }
     }

@@ -25,7 +25,7 @@ internal static partial class GameReplayAcceptance
             using var events = new Observations(input);
             recording.Begin(input);
             pipe.Connect();
-            pipe.Commit(GameSample.Full(userDirectory: log.DirectoryPath));
+            pipe.Enqueue(GameSample.Full(userDirectory: log.DirectoryPath));
             Advance(1, "[fs] device install/def.scs mounted to scs pool.",
                 "[fs] device install/core.scs mounted to core pool.", "[ufs] core pool: 1 packs");
             Advance(50, MapStart, "Loading external map sectors from: /map/extra");
@@ -43,11 +43,14 @@ internal static partial class GameReplayAcceptance
             Advance(201, "[ufs] dlc pool: 0 packs", "[ufs] scs pool: 2 packs",
                 "[ufs] core pool: 1 packs", Save);
             using var disconnected = new ManualResetEventSlim();
-            GameStateReceiver.Disconnected = disconnected.Set;
+            LiveGameInputSource.Disconnected = disconnected.Set;
             pipe.ClosePipe();
             Check.Wait(disconnected);
+            pipe.Connect();
             Advance(202);
-            GameStateReceiver.Disconnected = null;
+            pipe.Enqueue(GameSample.Full(userDirectory: log.DirectoryPath));
+            Advance(203);
+            LiveGameInputSource.Disconnected = null;
             rows = recording.Export();
 
             void Advance(long frame, params string[] lines)
@@ -73,6 +76,10 @@ internal static partial class GameReplayAcceptance
             .Select(row => (row.Frame, Module, Data: row.Entries[Module])).ToArray();
         Check.Equal(true, recorded.Any(row => row.Frame == 201));
         Check.Equal(false, recorded.Any(row => row.Frame == 2));
+        VerifyPipe(GameReplayData.DecodeFrame(recorded.Single(row => row.Frame == 202).Data),
+            [GamePipeInputKind.Disconnected, GamePipeInputKind.Connected]);
+        Check.Equal(1, recording.Observations[202].Reconnects);
+        CompareMapSource(recording.Observations[200].Map, recording.Observations[203].Map);
         Check.Sequence(recorded, submissions, (left, right) => left.Frame == right.Frame && left.Module == right.Module &&
             left.Data.Span.SequenceEqual(right.Data.Span));
 

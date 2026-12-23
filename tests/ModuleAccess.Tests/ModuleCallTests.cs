@@ -269,7 +269,7 @@ public sealed class ModuleCallTests
         Check(ui, "Start", typeof(void), typeof(CancellationToken), typeof(Action<Exception>), typeof(Action<Action>),
             typeof(IReplayExporter), typeof(IModuleLoggerRegistry), typeof(IGameAvailability));
         Assert.Equal(typeof(void), input.GetMethod(nameof(GameInputSession.SynchronizeFrame))!.ReturnType);
-        foreach (var name in new[] { "recorder", "logger", "pendingPipe" })
+        foreach (var name in new[] { "recorder", "logger", "input" })
         {
             var field = input.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
             Assert.NotNull(field);

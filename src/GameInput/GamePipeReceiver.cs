@@ -36,7 +36,7 @@ internal sealed partial class GamePipeReceiver(string pipeName = "LinkEts2Nav.Ga
     private const int ReadChunkSize = 16 * 1024;
 
     internal async Task RunAsync(
-        Action connected, Action disconnected, Action<GamePipeMessage> receive, CancellationToken stopping,
+        Action connected, Action disconnected, Action<ReadOnlyMemory<byte>> receive, CancellationToken stopping,
         Action<Exception> reportException)
     {
         try
@@ -83,7 +83,7 @@ internal sealed partial class GamePipeReceiver(string pipeName = "LinkEts2Nav.Ga
     }
 
     private async Task ReadConnectionAsync(
-        NamedPipeClientStream pipe, byte[] message, Action<GamePipeMessage> receive, CancellationToken stopping)
+        NamedPipeClientStream pipe, byte[] message, Action<ReadOnlyMemory<byte>> receive, CancellationToken stopping)
     {
         var length = 0;
         while (true)
@@ -112,7 +112,7 @@ internal sealed partial class GamePipeReceiver(string pipeName = "LinkEts2Nav.Ga
                 continue;
             }
 
-            receive(GamePipeMessage.Parse(message.AsSpan(0, length).ToArray()));
+            receive(message.AsSpan(0, length).ToArray());
             length = 0;
         }
     }

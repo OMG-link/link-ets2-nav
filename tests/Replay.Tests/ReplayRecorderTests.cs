@@ -152,16 +152,49 @@ public sealed class ReplayRecorderTests
     {
         using var temp = new TestDirectory();
         var file = new ControlledStream();
-        var recorder = WithStream(temp.Path, file);
-        recorder.Key();
-        recorder.Key("buffered");
-        file.BeforeRead = () => throw new IOException("Injected read failure");
-        Assert.Throws<ReplaySaveException>(() => recorder.SaveReplay(temp.At("saved"), null));
-        Assert.Empty(Directory.EnumerateFileSystemEntries(temp.Path));
-        file.BeforeRead = null;
-        recorder.Key("other");
-        recorder.SaveReplay(temp.At("saved"), null);
-        Assert.Equal(3, ReadSaved(temp.At("saved")).Length);
-        recorder.Stop();
+        long frame = 0;
+        var recorder = WithStream(temp.Path, file, () => frame);
+        var destination = temp.At("saved");
+        try
+        {
+            recorder.SaveKeyframe([("Main", new byte[] { 0 })]);
+            frame = 1;
+            recorder.AppendData("GameInput", [0xA1]);
+            recorder.AppendData("Main", [1]);
+            recorder.SaveKeyframe([("Main", new byte[] { 1 })]);
+            frame = 2;
+            recorder.AppendData("GameInput", [0xA2]);
+
+            file.BeforeRead = () => throw new IOException("Injected read failure");
+            Assert.Throws<ReplaySaveException>(() => recorder.SaveReplay(destination, null));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(temp.Path));
+            file.BeforeRead = null;
+
+            recorder.AppendData("Main", [2]);
+            recorder.SaveKeyframe([("Main", new byte[] { 2 })]);
+            frame = 3;
+            recorder.AppendData("Main", [3]);
+            recorder.AppendPluginRestart();
+            recorder.SaveReplay(destination, null);
+
+            Assert.Equal(
+                [
+                    (1L, 0L, RecordKind.Keyframe, "Main", "00"),
+                    (2L, 1L, RecordKind.Input, "GameInput", "A1"),
+                    (3L, 1L, RecordKind.FrameEnd, "Main", "01"),
+                    (4L, 1L, RecordKind.Keyframe, "Main", "01"),
+                    (5L, 2L, RecordKind.Input, "GameInput", "A2"),
+                    (6L, 2L, RecordKind.FrameEnd, "Main", "02"),
+                    (7L, 2L, RecordKind.Keyframe, "Main", "02"),
+                    (8L, 3L, RecordKind.FrameEnd, "Main", "03"),
+                    (9L, 3L, RecordKind.PluginRestart, "Main", "")
+                ],
+                ReadSaved(destination).Select(row =>
+                {
+                    var (module, data) = Assert.Single(row.Entries);
+                    return (row.Sequence, row.Frame, (RecordKind)row.Kind, module, Convert.ToHexString(data));
+                }));
+        }
+        finally { recorder.Stop(); }
     }
 }

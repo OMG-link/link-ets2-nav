@@ -26,7 +26,7 @@ internal static class NativeSamples
         var session = pipe.Session;
         pipe.Connect();
         Check.Equal(true, messages.MoveNext());
-        pipe.Commit(messages.Current);
+        pipe.Enqueue(messages.Current);
         session.SynchronizeFrame();
         var first = Check.Present(session.Frame);
         Check.Equal(1413, Check.Present(first.Telemetry.Channels).Count);
@@ -47,7 +47,7 @@ internal static class NativeSamples
         Console.WriteLine($"Native pressure frame copy: {elapsed.TotalMicroseconds:F1} us, {bytes:N0} bytes.");
 
         while (messages.MoveNext())
-            pipe.Commit(messages.Current);
+            pipe.Enqueue(messages.Current);
         session.SynchronizeFrame();
         var updated = Check.Present(session.Frame);
         Check.Equal(230f, updated.Telemetry.Speed.Value);

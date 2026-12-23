@@ -8,81 +8,75 @@ using Microsoft.Win32.SafeHandles;
 namespace LinkEts2Nav.Input;
 
 [SupportedOSPlatform("windows")]
-internal sealed class GameLogTail
+internal sealed partial class GameLogTail(string userDirectory)
 {
     internal const int ReadBlockSize = 8192;
     private const int AnchorSize = 256;
 
-    private readonly string path;
-    private readonly Action<string, int, int> reportArchiveMismatch;
+    private readonly string path = Path.Combine(userDirectory, "game.log.txt");
     private readonly byte[] buffer = new byte[ReadBlockSize];
     private readonly byte[] firstBytes = new byte[AnchorSize];
     private readonly byte[] lastBytes = new byte[AnchorSize];
     private readonly ArrayBufferWriter<byte> incompleteLine = new();
-    private GameLogParser parser = new();
     private FileIdentity? identity;
+    private bool historyEstablished;
     private long historyEnd;
     private long position;
     private long anchoredEnd;
 
-    internal GameLogTail(string userDirectory, Action<string, int, int> reportArchiveMismatch)
+    internal IReadOnlyList<GameLogInput> ReadNew()
     {
-        path = Path.Combine(userDirectory, "game.log.txt");
-        this.reportArchiveMismatch = reportArchiveMismatch;
-        try
-        {
-            // File metadata can mark the history boundary even when the writer holds the log exclusively.
-            historyEnd = new FileInfo(path).Length;
-            using var initial = OpenLog();
-            if (initial is not null)
-            {
-                historyEnd = RandomAccess.GetLength(initial);
-                identity = ReadIdentity(initial);
-                CaptureAnchors(initial, historyEnd);
-            }
-        }
-        catch (IOException error) when (IsMissing(error))
-        {
-            // The log has not been created yet.
-        }
-        catch (Exception error) when (IsTemporarilyLocked(error))
-        {
-            // Keep the recorded end so deferred reads still distinguish history from new lines.
-        }
-    }
-
-    internal GameLogParser Parser => parser;
-
-    internal IReadOnlyList<GameSaveLoaded> ReadNew(Action<GameLogInput> record)
-    {
-        List<GameSaveLoaded>? events = null;
+        BeforeReading();
+        List<GameLogInput> records = [];
         try
         {
             using var file = OpenLog();
             if (file is null)
             {
                 if (identity.HasValue || historyEnd != 0)
-                    Reset(null, record);
-                return [];
+                    Reset(null, records);
+                return records;
             }
 
             var currentIdentity = ReadIdentity(file);
             var end = RandomAccess.GetLength(file);
             if ((identity.HasValue && identity != currentIdentity) ||
                 end < Math.Max(historyEnd, position) || !AnchorsMatch(file))
-                Reset(currentIdentity, record);
-            else
+                Reset(currentIdentity, records);
+            else if (historyEstablished)
                 identity = currentIdentity;
 
+            if (!historyEstablished && end == 0)
+            {
+                historyEstablished = true;
+                identity = currentIdentity;
+            }
             while (position < end)
             {
-                var bytesRead = RandomAccess.Read(file, buffer.AsSpan(0, (int)Math.Min(buffer.Length, end - position)), position);
+                int bytesRead;
+                try
+                {
+                    bytesRead = RandomAccess.Read(file, buffer.AsSpan(0, (int)Math.Min(buffer.Length, end - position)), position);
+                }
+                catch (Exception error) when (IsTemporarilyLocked(error))
+                {
+                    // Keep anchors for the part already read, even if a later block is locked.
+                    break;
+                }
                 if (bytesRead == 0)
                 {
-                    Reset(null, record);
+                    if (historyEstablished)
+                        Reset(null, records);
                     break;
                 }
 
+                if (!historyEstablished)
+                {
+                    // A fully locked first read has no history boundary yet.
+                    historyEstablished = true;
+                    historyEnd = end;
+                    identity = currentIdentity;
+                }
                 var bytes = buffer.AsSpan(0, bytesRead);
                 var lineStart = 0;
                 while (bytes[lineStart..].IndexOf((byte)'\n') is var newline && newline >= 0)
@@ -91,10 +85,7 @@ internal sealed class GameLogTail
                     incompleteLine.Write(bytes[lineStart..lineEnd]);
                     var line = Encoding.UTF8.GetString(incompleteLine.WrittenSpan).TrimEnd('\r');
                     var history = position + lineEnd < historyEnd;
-                    var gameEvent = parser.Parse(line, reportArchiveMismatch);
-                    record(new(history ? GameLogInputKind.History : GameLogInputKind.NewLine, line));
-                    if (gameEvent.HasValue && !history)
-                        (events ??= []).Add(gameEvent.Value);
+                    records.Add(new(history ? GameLogInputKind.History : GameLogInputKind.NewLine, line));
                     incompleteLine.Clear();
                     lineStart = lineEnd + 1;
                 }
@@ -107,10 +98,10 @@ internal sealed class GameLogTail
         }
         catch (Exception error) when (IsTemporarilyLocked(error))
         {
-            // Keep completed blocks, including buffered line bytes and any events already parsed.
+            // Keep completed blocks and any buffered line bytes.
         }
 
-        return events is null ? [] : events;
+        return records;
     }
 
     private SafeFileHandle? OpenLog()
@@ -134,14 +125,15 @@ internal sealed class GameLogTail
         _ => false
     };
 
-    private void Reset(FileIdentity? fileIdentity, Action<GameLogInput> record)
+    private void Reset(FileIdentity? fileIdentity, List<GameLogInput> records)
     {
         identity = fileIdentity;
-        parser = new();
         historyEnd = position = anchoredEnd = 0;
         incompleteLine.Clear();
-        record(new(GameLogInputKind.Reset));
+        records.Add(new(GameLogInputKind.Reset));
     }
+
+    partial void BeforeReading();
 
     private void CaptureAnchors(SafeFileHandle file, long end)
     {

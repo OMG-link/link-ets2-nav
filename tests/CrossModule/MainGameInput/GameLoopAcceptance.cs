@@ -55,7 +55,7 @@ internal static class GameLoopAcceptance
                     return ((IReplayState)pipe.Session).CaptureKeyframe();
                 }));
                 pipe.Connect();
-                pipe.Commit(GameSample.Full(userDirectory: directory.FullName));
+                pipe.Enqueue(GameSample.Full(userDirectory: directory.FullName));
 
                 NavigationSession.Restarting = () =>
                 {
@@ -83,10 +83,10 @@ internal static class GameLoopAcceptance
                     if (reconnect)
                     {
                         using var disconnected = new ManualResetEventSlim();
-                        GameStateReceiver.Disconnected = disconnected.Set;
+                        LiveGameInputSource.Disconnected = disconnected.Set;
                         pipe.ClosePipe();
                         Check.Wait(disconnected);
-                        GameStateReceiver.Disconnected = null;
+                        LiveGameInputSource.Disconnected = null;
                         pipe.Connect(); // The new pipe sends no full state this frame.
                     }
                 };
@@ -155,7 +155,7 @@ internal static class GameLoopAcceptance
                 if (available)
                 {
                     pipe.Connect();
-                    pipe.Commit(GameSample.Full(userDirectory: directory.FullName));
+                    pipe.Enqueue(GameSample.Full(userDirectory: directory.FullName));
                 }
 
                 NavigationSession.GameFrameStarting = frame =>

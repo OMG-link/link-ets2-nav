@@ -45,16 +45,16 @@ internal static partial class GameReplayAcceptance
             recording.Frame(input, events);
 
         pipe.Connect();
-        pipe.Commit(GameSample.Full());
+        pipe.Enqueue(GameSample.Full());
         using var disconnected = new ManualResetEventSlim();
-        GameStateReceiver.Disconnected = disconnected.Set;
+        LiveGameInputSource.Disconnected = disconnected.Set;
         recording.Frame(input, events, afterSync: () =>
         {
             pipe.ClosePipe();
             Check.Wait(disconnected);
             Check.Equal(true, input.GetGameAvailability());
         });
-        GameStateReceiver.Disconnected = null;
+        LiveGameInputSource.Disconnected = null;
         recording.Frame(input, events);
 
         var rows = recording.Export();
@@ -110,7 +110,7 @@ internal static partial class GameReplayAcceptance
             var input = pipe.Session;
             var full = GameSample.Full(userDirectory: log.DirectoryPath);
             pipe.Connect();
-            pipe.Commit(full);
+            pipe.Enqueue(full);
             recording.Begin(input);
 
             recording.Frame(input, events);
@@ -119,10 +119,10 @@ internal static partial class GameReplayAcceptance
             var cargo = GameSample.Cargo(available: false);
             var fineBefore = GameSample.Event(0x20, time: 201);
             var toll = GameSample.Event(0x21, time: 201);
-            pipe.Commit(speedBefore);
-            pipe.Commit(cargo);
-            pipe.Commit(fineBefore);
-            pipe.Commit(toll);
+            pipe.Enqueue(speedBefore);
+            pipe.Enqueue(cargo);
+            pipe.Enqueue(fineBefore);
+            pipe.Enqueue(toll);
             recording.Frame(input, events);
 
             while (recording.Number < 49)
@@ -131,30 +131,18 @@ internal static partial class GameReplayAcceptance
             var speed = GameSample.ChangeSpeed(55);
             var lists = GameSample.ChangeLists();
             var fineAfter = GameSample.Event(0x20, speed: 55, time: 202);
-            pipe.Commit(speed);
-            using var validated = new ManualResetEventSlim();
-            GameStateReceiver.Validated = type =>
-            {
-                if (type == 0x11)
-                    validated.Set();
-            };
-            GameInputSession.Publishing = () =>
-            {
-                pipe.Send(lists);
-                Check.Wait(validated);
-            };
+            pipe.Enqueue(speed);
+            GameInputSession.Publishing = () => pipe.Enqueue(lists);
             try
             {
                 recording.Frame(input, events, afterSync: () =>
                 {
-                    pipe.ExpectCommit(0x11);
-                    pipe.Commit(fineAfter);
+                    pipe.Enqueue(fineAfter);
                     recording.Recorder.AppendData("GameDataManager", [2]);
                 });
             }
             finally
             {
-                GameStateReceiver.Validated = null;
                 GameInputSession.Publishing = null;
             }
 
@@ -163,7 +151,7 @@ internal static partial class GameReplayAcceptance
                 "Map loaded");
             recording.Frame(input, events);
             using var disconnected = new ManualResetEventSlim();
-            GameStateReceiver.Disconnected = disconnected.Set;
+            LiveGameInputSource.Disconnected = disconnected.Set;
             pipe.ClosePipe();
             Check.Wait(disconnected);
             while (recording.Number < 100)
@@ -175,9 +163,9 @@ internal static partial class GameReplayAcceptance
             recording.Frame(input, events);
             pipe.Connect();
             recording.Frame(input, events);
-            pipe.Commit(GameSample.NewConnection());
+            pipe.Enqueue(GameSample.NewConnection());
             recording.Frame(input, events);
-            GameStateReceiver.Disconnected = null;
+            LiveGameInputSource.Disconnected = null;
 
             var records = recording.Export();
             var frames = records.Where(record => record.Kind == RecordKind.Input && record.Entries.ContainsKey(Module))
@@ -273,6 +261,7 @@ internal static partial class GameReplayAcceptance
         using var pipe = new GamePipeSession(recording.Recorder);
         using var events = new Observations(pipe.Session);
         recording.Begin(pipe.Session);
+        recording.Frame(pipe.Session, events);
         pipe.Connect();
         recording.Frame(pipe.Session, events);
         var full = GameSample.Full(userDirectory: log.DirectoryPath);
@@ -280,24 +269,30 @@ internal static partial class GameReplayAcceptance
         {
             if (locked)
                 writer.Lock(0, 1);
-            pipe.Commit(full);
+            pipe.Enqueue(full);
             if (locked)
                 recording.Frame(pipe.Session, events);
-            LogFixture.AppendText(writer, LogFixture.Lines(Initial));
+            LogFixture.AppendText(writer, LogFixture.Lines(Save, Initial));
         }
         recording.Frame(pipe.Session, events);
+        log.AppendLines(Save, Initial);
         recording.Frame(pipe.Session, events);
 
         var records = recording.Export();
         var inputs = records.Where(record => record.Kind == RecordKind.Input).Select(record =>
             (record.Frame, Data: GameReplayData.DecodeFrame(record.Entries[Module]))).ToArray();
-        Check.Equal(locked ? 3 : 2, inputs.Length);
-        var logged = inputs.Last().Data.Log;
-        Check.Equal(locked ? 3L : 2L, inputs.Last().Frame);
-        var expected = LogFixture.Lines(history.Append(Initial).ToArray()).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        Check.Equal(locked ? 4 : 3, inputs.Length);
+        Check.Equal(2L, inputs[0].Frame);
+        Check.Equal(0, inputs[0].Data.Log.Count);
+        var firstRead = inputs[^2];
+        var logged = firstRead.Data.Log;
+        Check.Equal(locked ? 4L : 3L, firstRead.Frame);
+        var expected = LogFixture.Lines([.. history, Save, Initial]).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
         Check.Sequence(expected, logged.Select(item => item.Line!));
-        Check.Sequence(history.Select(_ => GameLogInputKind.History).Append(GameLogInputKind.NewLine), logged.Select(item => item.Kind));
-        Check.Sequence(new[] { Initial }, recording.Observations[inputs.Last().Frame].Saves);
+        Check.Equal(true, logged.All(item => item.Kind == GameLogInputKind.History));
+        Check.Equal(0, recording.Observations[firstRead.Frame].Saves.Length);
+        Check.Equal(true, inputs[^1].Data.Log.All(item => item.Kind == GameLogInputKind.NewLine));
+        Check.Sequence(new[] { Save, Initial }, recording.Observations[inputs[^1].Frame].Saves);
         File.Delete(Path.Combine(log.DirectoryPath, "game.log.txt"));
         Check.Equal("", WithWarnings(() => ReplayEveryStart(recording, records)));
 
@@ -325,7 +320,7 @@ internal static partial class GameReplayAcceptance
                 var pipe = new GamePipeSession(new TestReplayAppender((_, _) => throw original));
                 owner.OnStop(pipe.Dispose);
                 pipe.Connect();
-                pipe.Commit(GameSample.Full());
+                pipe.Enqueue(GameSample.Full());
                 owner.ConfigureRecording(recorder, (Module, ((IReplayState)pipe.Session).CaptureKeyframe));
                 owner.StartMainLoop(() =>
                 {
@@ -396,13 +391,13 @@ internal static partial class GameReplayAcceptance
         using var events = new Observations(pipe.Session);
         recording.Begin(pipe.Session);
         pipe.Connect();
-        pipe.Commit(messages[0]);
+        pipe.Enqueue(messages[0]);
         for (var frame = 1; frame <= 100; frame++)
         {
             if (frame > 1 && frame <= messages.Length)
-                pipe.Commit(messages[frame - 1]);
+                pipe.Enqueue(messages[frame - 1]);
             else if (frame > 1)
-                pipe.Commit(GameSample.ChangeSpeed(frame));
+                pipe.Enqueue(GameSample.ChangeSpeed(frame));
             recording.Frame(pipe.Session, events);
         }
         var records = recording.Export();
@@ -432,7 +427,7 @@ internal static partial class GameReplayAcceptance
         var raw = NativeSamples.Read(samples, name).ToArray();
         foreach (var message in raw)
         {
-            pipe.Commit(message);
+            pipe.Enqueue(message);
             recording.Frame(pipe.Session, observed);
         }
 
@@ -573,7 +568,7 @@ internal static partial class GameReplayAcceptance
             return row with { Entries = entries };
         }).ToArray();
 
-    private static void VerifyPipe(GameReplayFrame frame, GamePipeInputKind[] kinds, params byte[][] messages)
+    internal static void VerifyPipe(GameReplayFrame frame, GamePipeInputKind[] kinds, params byte[][] messages)
     {
         Check.Sequence(kinds, frame.Pipe.Select(input => input.Kind));
         Check.Sequence(messages, frame.Pipe.Where(input => input.Kind == GamePipeInputKind.Message)

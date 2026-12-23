@@ -42,22 +42,25 @@ var receiver = new GamePipeReceiver(args[0])
 };
 var failed = false;
 Console.WriteLine("ready");
-var stateReceiver = new GameStateReceiver(receiver);
-var profiledDecoder = mode == "state-profile" ? new GameStateDecoder() : null;
-var worker = Task.Run(() =>
+var profile = mode == "state-profile";
+var stateDecoder = new GameStateDecoder();
+var worker = Task.Run(() => receiver.RunAsync(Connected, () =>
 {
-    if (profiledDecoder is not null)
-        return receiver.RunAsync(Connected, () =>
-        {
-            profiledDecoder.Reset();
-            Disconnected();
-        }, AcceptProfiled, stopping.Token, Report);
-    return decodeGameState
-        ? stateReceiver.RunAsync(Connected, Disconnected, (message, gameEvent) => Accepted(message, gameEvent), stopping.Token, Report)
-        : receiver.RunAsync(Connected, () => { },
-            message => Console.WriteLine($"message {Convert.ToHexString(message.Payload.Span)}"),
-            stopping.Token, Report);
-});
+    if (decodeGameState || profile)
+    {
+        stateDecoder.Reset();
+        Console.WriteLine(stateDecoder.State is null ? "disconnected" : "stale state");
+    }
+}, raw =>
+{
+    var message = GamePipeMessage.Parse(raw);
+    if (profile)
+        AcceptProfiled(message);
+    else if (decodeGameState)
+        Accepted(message, stateDecoder.Commit(stateDecoder.DecodeAndValidate(message)));
+    else
+        Console.WriteLine($"message {Convert.ToHexString(message.Payload.Span)}");
+}, stopping.Token, Report));
 
 while (true)
 {
@@ -88,13 +91,9 @@ void Connected()
         throw new IOException("Receiver probe failure during shutdown.");
 }
 
-GameState? CurrentState() => profiledDecoder is { } decoder ? decoder.State : stateReceiver.State;
-
-void Disconnected() => Console.WriteLine(CurrentState() is null ? "disconnected" : "stale state");
-
 void AcceptProfiled(GamePipeMessage message)
 {
-    var decoder = profiledDecoder!;
+    var decoder = stateDecoder;
     var before = decoder.State;
     var channels = before?.Telemetry.Channels;
     var route = before?.Route.Value;
@@ -125,7 +124,7 @@ void Accepted(GamePipeMessage message, GameEvent? gameEvent, object? profile = n
     var wire = message.Payload.Length <= 100 ? Convert.ToHexString(message.Payload.Span) : "";
     var mask = message.Type == 0x11 ? message.Payload.Span[0] : 0;
     var partial = message.Type == 0x11 ? message.Payload.Span[1] : 0;
-    var state = CurrentState();
+    var state = stateDecoder.State;
     var observed = state is null ? null : new
     {
         state.Telemetry, state.Route, state.Lights, state.Game,

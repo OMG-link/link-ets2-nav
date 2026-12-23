@@ -60,6 +60,28 @@ internal static class DecoderAtomicity
             state.Route.Value!.SequenceEqual(originalRoute.Skip(1)) &&
             state.Lights.Value!.SequenceEqual(new[] { originalLights[0] with { State = 8, TimeRemaining = 1 }, originalLights[1] }),
             "The valid update did not commit all three changes.");
+
+        var replacementRoute = "0200" + "04000000000000000000803F00000040" + "05000000000000000000004000008040";
+        var replacementLights = "0100" + new string('0', 37 * 2);
+        Apply(decoder, 0x11, "0C00" + replacementRoute + replacementLights);
+        Apply(decoder, 0x11, "0C0C" + "0100" + "0100" + ValidLight);
+        var remainingRoute = state.Route.Value!.ToArray();
+        var remainingLights = state.Lights.Value!.ToArray();
+        Require(remainingRoute.Length == 1 && remainingLights is [{ State: 8 }],
+            "The later message did not patch the replaced lists.");
+        foreach (var rejected in new[] { "04040200", "08080100" + InvalidLight })
+        {
+            try
+            {
+                Apply(decoder, 0x11, rejected);
+                throw new InvalidOperationException("A patch outside the new list was accepted.");
+            }
+            catch (InvalidDataException)
+            {
+                Require(state.Route.Value!.SequenceEqual(remainingRoute) && state.Lights.Value!.SequenceEqual(remainingLights),
+                    "A rejected patch changed the previously committed lists.");
+            }
+        }
     }
 
     private static void CheckTelemetryChanges()

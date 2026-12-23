@@ -27,7 +27,8 @@ try
     Pressure();
     StopWhileConnecting();
     StopWhileReading();
-    StopWhileCommitWaits();
+    StopWhileEnqueueWaits();
+    InputSourceAcceptance.Run();
     if (samples is null)
     {
         Console.WriteLine("Native v3 samples: Skipped (ManagedOnly).");
@@ -53,7 +54,7 @@ static void FrameAndLists()
     using var pipe = new GamePipeSession();
     var session = pipe.Session;
     pipe.Connect();
-    pipe.Commit(GameSample.Full());
+    pipe.Enqueue(GameSample.Full());
     session.SynchronizeFrame();
     var old = Check.Present(session.Frame);
     var oldRoute = Check.Present(old.Route.Value);
@@ -76,9 +77,9 @@ static void FrameAndLists()
     Check.Equal<GameLightId?>(null, lightList[3].Identity);
     Check.Sequence(new[] { 0f, 1f, 2f, 3f }, lightList.Select(light => light.X));
 
-    pipe.Commit(GameSample.ChangeSpeed(15));
-    pipe.Commit(GameSample.ChangeVehicles("Replacement", null));
-    pipe.Commit(GameSample.ChangeLists());
+    pipe.Enqueue(GameSample.ChangeSpeed(15));
+    pipe.Enqueue(GameSample.ChangeVehicles("Replacement", null));
+    pipe.Enqueue(GameSample.ChangeLists());
     Check.Same(old, session.Frame);
     Check.Equal(10f, old.Telemetry.Speed.Value);
     Check.Equal("Truck", ConfigName(old.Truck));
@@ -118,13 +119,12 @@ static void SynchronizationBoundary(bool afterCopy, bool eventFirst)
     using var fineReceipt = session.Fines.Subscribe();
     using var ferryReceipt = session.Ferries.Subscribe();
     pipe.Connect();
-    pipe.Commit(GameSample.Full());
-    pipe.Commit(GameSample.Event(0x20));
+    pipe.Enqueue(GameSample.Full());
+    pipe.Enqueue(GameSample.Event(0x20));
     var previous = session.FrameSnapshot;
+    Check.Equal<GameState?>(null, pipe.DynamicState);
     using var locked = new ManualResetEventSlim();
     using var release = new ManualResetEventSlim();
-    using var validated = new ManualResetEventSlim();
-    var validations = new List<byte>();
     var update = GameSample.ChangeSpeed(15);
     var ferry = GameSample.Event(0x22, eventFirst ? 10 : 15);
     Action hold = () =>
@@ -136,22 +136,13 @@ static void SynchronizationBoundary(bool afterCopy, bool eventFirst)
         GameInputSession.Publishing = hold;
     else
         GameInputFrame.Copying = hold;
-    GameStateReceiver.Validated = type =>
-    {
-        lock (validations) validations.Add(type);
-        validated.Set();
-    };
-
     var frameTask = Task.Run(session.SynchronizeFrame);
     try
     {
         Check.Wait(locked);
         Check.Wait(Task.Run(() => VerifyPublishedFrame(session, previous, available: false)));
-        pipe.Send(eventFirst ? ferry : update);
-        pipe.Send(eventFirst ? update : ferry);
-        Check.Wait(validated);
-        lock (validations)
-            Check.Sequence(new[] { eventFirst ? (byte)0x22 : (byte)0x11 }, validations);
+        pipe.Enqueue(eventFirst ? ferry : update);
+        pipe.Enqueue(eventFirst ? update : ferry);
         Check.Equal(10f, pipe.DynamicState!.Telemetry.Speed.Value);
     }
     finally
@@ -162,8 +153,6 @@ static void SynchronizationBoundary(bool afterCopy, bool eventFirst)
         GameInputSession.Publishing = null;
     }
 
-    pipe.ExpectCommit(eventFirst ? (byte)0x22 : (byte)0x11);
-    pipe.ExpectCommit(eventFirst ? (byte)0x11 : (byte)0x22);
     Check.Distinct(previous, session.FrameSnapshot);
     Check.Equal(true, session.GetGameAvailability());
     Check.Equal(false, previous.IsGameAvailable);
@@ -182,11 +171,11 @@ static void SubscriptionsAndRetention()
     using var pipe = new GamePipeSession();
     var session = pipe.Session;
     pipe.Connect();
-    pipe.Commit(GameSample.Full());
+    pipe.Enqueue(GameSample.Full());
     using var a = session.Fines.Subscribe();
     var fine = GameSample.Event(0x20);
-    pipe.Commit(fine);
-    pipe.Commit(fine);
+    pipe.Enqueue(fine);
+    pipe.Enqueue(fine);
     using var b = session.Fines.Subscribe();
     session.SynchronizeFrame();
     using var c = session.Fines.Subscribe();
@@ -202,9 +191,9 @@ static void SubscriptionsAndRetention()
     Check.Reject<ObjectDisposedException>(() => session.Fines.ReadNew(c));
 
     using var toll = session.Tolls.Subscribe();
-    pipe.Commit(GameSample.Event(0x21));
+    pipe.Enqueue(GameSample.Event(0x21));
     for (ulong i = 1; i <= 2048; i++)
-        pipe.Commit(GameSample.Event(0x20, time: i));
+        pipe.Enqueue(GameSample.Event(0x20, time: i));
     session.SynchronizeFrame();
     Check.Sequence(Enumerable.Range(1025, 1024).Select(i => (ulong)i),
         session.Fines.ReadNew(a).Select(item => item.SimulationTime));
@@ -212,7 +201,7 @@ static void SubscriptionsAndRetention()
     using var ferry = session.Ferries.Subscribe();
     for (ulong i = 1; i <= 2048; i++)
     {
-        pipe.Commit(GameSample.Event(0x22, time: i));
+        pipe.Enqueue(GameSample.Event(0x22, time: i));
         if (i % 1024 == 0)
             session.SynchronizeFrame();
     }
@@ -235,15 +224,15 @@ static void DisconnectAndRebuild()
         previous.SynchronizeFrame();
         Check.Equal<GameInputFrame?>(null, previous.Frame);
         var waiting = previous.FrameSnapshot;
-        pipe.Commit(GameSample.Full());
+        pipe.Enqueue(GameSample.Full());
         Check.Wait(Task.Run(() => VerifyPublishedFrame(previous, waiting, available: false)));
         previous.SynchronizeFrame();
         var published = previous.FrameSnapshot;
         var oldFrame = Check.Present(previous.Frame);
-        pipe.Commit(GameSample.Event(0x20));
+        pipe.Enqueue(GameSample.Event(0x20));
 
         using var disconnected = new ManualResetEventSlim();
-        GameStateReceiver.Disconnected = disconnected.Set;
+        LiveGameInputSource.Disconnected = disconnected.Set;
         pipe.ClosePipe();
         Check.Wait(disconnected);
         Check.Wait(Task.Run(() => VerifyPublishedFrame(previous, published, available: true)));
@@ -261,8 +250,8 @@ static void DisconnectAndRebuild()
         previous.SynchronizeFrame();
         Check.Equal<GameInputFrame?>(null, previous.Frame);
         Check.Equal(false, previous.GetGameAvailability());
-        pipe.Commit(GameSample.NewConnection());
-        pipe.Commit(GameSample.Event(0x20, speed: 60, time: 201));
+        pipe.Enqueue(GameSample.NewConnection());
+        pipe.Enqueue(GameSample.Event(0x20, speed: 60, time: 201));
         previous.SynchronizeFrame();
         var newFrame = Check.Present(previous.Frame);
         Check.Equal(60f, newFrame.Telemetry.Speed.Value);
@@ -302,7 +291,7 @@ static void AvailabilityAndIndices()
     var session = pipe.Session;
     using var receipt = session.Fines.Subscribe();
     pipe.Connect();
-    pipe.Commit(GameSample.Full());
+    pipe.Enqueue(GameSample.Full());
     session.SynchronizeFrame();
     var original = Check.Present(session.Frame);
     Check.Equal(new Reported<GameConfiguration?>(true, null), original.Job);
@@ -315,32 +304,32 @@ static void AvailabilityAndIndices()
     Check.Equal(11.25f, original.Telemetry.TrailerWheelAngularVelocity(0, 13).Value);
     Check.Equal(77.25f, original.Telemetry.TrailerWheelAngularVelocity(9, 13).Value);
 
-    pipe.Commit(GameSample.Event(0x20));
-    pipe.Commit(GameSample.EmptyJob());
+    pipe.Enqueue(GameSample.Event(0x20));
+    pipe.Enqueue(GameSample.EmptyJob());
     session.SynchronizeFrame();
     var empty = Check.Present(session.Frame);
     Check.Equal(0, Check.Present(empty.Job.Value).Attributes.Count);
     Check.Equal(0f, empty.Telemetry.JobCargoDamage.Value);
     var eventTelemetry = session.Fines.ReadNew(receipt).Single().Telemetry;
-    pipe.Commit(GameSample.Cargo(available: false));
+    pipe.Enqueue(GameSample.Cargo(available: false));
     session.SynchronizeFrame();
     Check.Equal(new Reported<float?>(true, null), Check.Present(session.Frame).Telemetry.JobCargoDamage);
-    pipe.Commit(GameSample.Cargo(available: true));
+    pipe.Enqueue(GameSample.Cargo(available: true));
     session.SynchronizeFrame();
     Check.Equal(new Reported<float?>(true, 0), Check.Present(session.Frame).Telemetry.JobCargoDamage);
     Check.Equal(new Reported<float?>(true, 0), original.Telemetry.JobCargoDamage);
     Check.Equal(new Reported<float?>(true, 0), eventTelemetry.JobCargoDamage);
 
-    pipe.Commit(GameSample.ChangeVehicles("Truck", 20));
+    pipe.Enqueue(GameSample.ChangeVehicles("Truck", 20));
     session.SynchronizeFrame();
     var twenty = Check.Present(session.Frame);
     Check.Equal(20u, twenty.Trailer(0).Value!.Attributes[new(0x1E)]);
     Check.Equal(119.25f, twenty.Trailer(0).Value!.Attributes[new(0x22, 19)]);
     Check.Equal(false, twenty.Telemetry.TrailerWheelAngularVelocity(0, 19).Known);
-    pipe.Commit(GameSample.ChangeVehicles("Truck", null));
+    pipe.Enqueue(GameSample.ChangeVehicles("Truck", null));
     session.SynchronizeFrame();
     Check.Equal(new Reported<GameConfiguration?>(true, null), Check.Present(session.Frame).Trailer(0));
-    pipe.Commit(GameSample.ChangeVehicles("Truck", 6));
+    pipe.Enqueue(GameSample.ChangeVehicles("Truck", 6));
     session.SynchronizeFrame();
     var six = Check.Present(session.Frame);
     Check.Equal(6u, six.Trailer(0).Value!.Attributes[new(0x1E)]);
@@ -348,12 +337,12 @@ static void AvailabilityAndIndices()
     Check.Equal(11.25f, six.Telemetry.TrailerWheelAngularVelocity(0, 13).Value);
     Check.Equal(119.25f, twenty.Trailer(0).Value!.Attributes[new(0x22, 19)]);
 
-    pipe.Commit(GameSample.UnavailableLists());
+    pipe.Enqueue(GameSample.UnavailableLists());
     session.SynchronizeFrame();
     var unavailable = Check.Present(session.Frame);
     Check.Equal(new Reported<IReadOnlyList<GameRouteNode>?>(true, null), unavailable.Route);
     Check.Equal(new Reported<IReadOnlyList<GameLight>?>(true, null), unavailable.GetLights(new(101, 1)));
-    pipe.Commit(GameSample.EmptyLists());
+    pipe.Enqueue(GameSample.EmptyLists());
     session.SynchronizeFrame();
     var emptyLists = Check.Present(session.Frame);
     Check.Equal(0, Check.Present(emptyLists.Route.Value).Count);
@@ -375,7 +364,7 @@ static void Events(IEnumerable<byte[]>? messages = null)
         .Concat(new byte[] { 32, 33, 34, 35, 36, 37, 32 }.Select(type => GameSample.Event(type)))
         .Append(GameSample.NextFrame());
     foreach (var message in messages)
-        pipe.Commit(message);
+        pipe.Enqueue(message);
     session.SynchronizeFrame();
     var frame = Check.Present(session.Frame);
     var fineEvents = session.Fines.ReadNew(fines);
@@ -411,12 +400,14 @@ static void Pressure()
     using var pipe = new GamePipeSession();
     var session = pipe.Session;
     pipe.Connect();
-    pipe.Commit(GameSample.Full(pressure: true));
-    var dynamic = Check.Present(pipe.DynamicState);
+    pipe.Enqueue(GameSample.Full(pressure: true));
+    Check.Equal<GameState?>(null, pipe.DynamicState);
+    Check.Equal<GameInputFrame?>(null, session.Frame);
     var copies = 0;
     GameInputFrame.Copying = () => copies++;
 
     session.SynchronizeFrame();
+    var dynamic = Check.Present(pipe.DynamicState);
     var first = Check.Present(session.Frame);
     var before = GC.GetAllocatedBytesForCurrentThread();
     var started = Stopwatch.GetTimestamp();
@@ -499,9 +490,10 @@ static void Pressure()
 
     using var receipt = session.Fines.Subscribe();
     for (var speed = 201; speed <= 230; speed++)
-        pipe.Commit(GameSample.ChangeSpeed(speed));
+        pipe.Enqueue(GameSample.ChangeSpeed(speed));
     Check.Equal(2, copies);
     Check.Same(second, session.Frame);
+    Check.Equal(400.25f, dynamic.Telemetry.Speed.Value);
     Check.Equal(0, session.Fines.ReadNew(receipt).Count);
     session.SynchronizeFrame();
     Check.Equal(3, copies);
@@ -529,46 +521,54 @@ static void StopWhileReading()
 {
     using var pipe = new GamePipeSession();
     pipe.Connect();
-    pipe.Commit(GameSample.Full());
+    pipe.Enqueue(GameSample.Full());
     using var waiting = new ManualResetEventSlim();
     using var disconnected = new ManualResetEventSlim();
-    GameInputSession.WaitingForReceiver = () =>
+    LiveGameInputSource.WaitingForReceiver = () =>
     {
         Check.Equal(true, pipe.Stopping.IsCancellationRequested);
         waiting.Set();
     };
-    GameStateReceiver.Disconnecting = () => Check.Wait(waiting);
-    GameStateReceiver.Disconnected = disconnected.Set;
+    LiveGameInputSource.Enqueuing = kind =>
+    {
+        if (kind == GamePipeInputKind.Disconnected)
+            Check.Wait(waiting);
+    };
+    LiveGameInputSource.Disconnected = disconnected.Set;
     Check.Wait(pipe.RequestStop());
     Check.Equal(true, disconnected.IsSet);
     Check.Equal<GameInputFrame?>(null, pipe.Session.Frame);
 }
 
-static void StopWhileCommitWaits()
+static void StopWhileEnqueueWaits()
 {
     using var pipe = new GamePipeSession();
     pipe.Connect();
-    pipe.Commit(GameSample.Full());
+    pipe.Enqueue(GameSample.Full());
     using var locked = new ManualResetEventSlim();
     using var released = new ManualResetEventSlim();
-    using var validated = new ManualResetEventSlim();
+    using var enqueuing = new ManualResetEventSlim();
     using var waiting = new ManualResetEventSlim();
     using var disconnected = new ManualResetEventSlim();
-    GameInputFrame.Copying = () =>
+    LiveGameInputSource.TakingBatch = () =>
     {
         locked.Set();
         Check.Wait(released);
     };
-    GameStateReceiver.Validated = _ => validated.Set();
-    GameStateReceiver.Disconnected = disconnected.Set;
-    GameInputSession.WaitingForReceiver = waiting.Set;
+    LiveGameInputSource.Enqueuing = kind =>
+    {
+        if (kind == GamePipeInputKind.Message)
+            enqueuing.Set();
+    };
+    LiveGameInputSource.Disconnected = disconnected.Set;
+    LiveGameInputSource.WaitingForReceiver = waiting.Set;
     var frame = Task.Run(pipe.Session.SynchronizeFrame);
     Task? stopped = null;
     try
     {
         Check.Wait(locked);
         pipe.Send(GameSample.ChangeSpeed(15));
-        Check.Wait(validated);
+        Check.Wait(enqueuing);
         stopped = pipe.RequestStop();
         Check.Wait(waiting);
         Check.Equal(true, pipe.Stopping.IsCancellationRequested);
@@ -580,7 +580,7 @@ static void StopWhileCommitWaits()
         Check.Wait(frame);
     }
     Check.Wait(stopped!);
-    pipe.ExpectCommit(0x11);
+    pipe.ExpectEnqueued(0x11);
     Check.Equal(true, disconnected.IsSet);
     Check.Equal<GameInputFrame?>(null, pipe.Session.Frame);
 }

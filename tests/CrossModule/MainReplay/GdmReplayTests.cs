@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Runtime.Versioning;
 using GameDataManager.Tests;
 using LinkEts2Nav;
 using LinkEts2Nav.Diagnostics;
@@ -8,175 +9,528 @@ using LinkEts2Nav.Map;
 using LinkEts2Nav.Replay;
 using LinkEts2Nav.Tests;
 using Gdm = LinkEts2Nav.Map.GameDataManager;
+using ReplayRow = (long Frame, LinkEts2Nav.Replay.RecordKind Kind,
+    System.Collections.Generic.IReadOnlyDictionary<string, System.ReadOnlyMemory<byte>> Entries);
 
 namespace Main.Tests;
 
+[SupportedOSPlatform("windows")]
 public sealed class GdmReplayTests
 {
-    [Fact]
-    public void RecordedSectorBatchesAppearAtTheirFrameEndsDuringReplay()
+    [Theory]
+    [InlineData(null, false, false, false)]
+    [InlineData(50L, false, false, false)]
+    [InlineData(null, true, false, false)]
+    [InlineData(null, false, true, false)]
+    [InlineData(null, false, false, true)]
+    [InlineData(null, true, true, false)]
+    public void PlaybackMatchesRecordingAfterTheCheckpoint(long? start, bool speed, bool missing, bool extra)
     {
-        using var fixture = new MapFixture();
-        var maps = new MapProvider(fixture.Source(fixture.CreateMap("frames")));
-        var replayPath = Path.Combine(fixture.Directory.FullName, "export");
-        var diagnosticsDirectory = Path.Combine(fixture.Directory.FullName, "diagnostics");
-        var cleanup = new Stack<Action>();
-        var errors = new ConcurrentQueue<Exception>();
-        long frame = 0;
-        var diagnostics = DiagnosticLog.Start(diagnosticsDirectory, Guid.NewGuid(), () => frame, DiagnosticLevel.Error);
-        cleanup.Push(diagnostics.Stop);
-        var recorder = ReplayRecorder.Start(fixture.Directory.FullName, Guid.NewGuid(), () => frame);
-        cleanup.Push(recorder.Stop);
-        try
-        {
-            var live = Gdm.Start(TestContext.Current.CancellationToken, errors.Enqueue, cleanup.Push, recorder, diagnostics, maps);
-            var requests = (ISectorLoadRequester)live;
-            var recording = new SessionRecording(recorder, [(Gdm.ModuleName, live.CaptureKeyframe)]);
-            recording.SaveKeyframe(0);
-            for (frame = 1; frame <= 52; frame++)
-            {
-                if (frame == 50) Load(0);
-                if (frame == 52) Load(1);
-                live.SynchronizeFrame();
-                recording.FinishFrame(frame, frame + 1000);
-            }
-            Assert.Empty(errors);
-            recorder.SaveReplay(replayPath, null);
+        using var recording = new Recording();
+        var rows = recording.Rows;
+        var path = speed || missing || extra ? recording.WriteVariant(Change) : recording.Path;
+        var rebuilt = speed || missing || extra;
+        var result = Play(recording, path, start, rebuilt);
 
-            void Load(int x)
+        Assert.Null(result.Error);
+        Assert.Equal(rebuilt ? 2 : 1, result.Sessions.Count);
+        Assert.Equal(result.Sessions, result.Stopped);
+        Assert.Equal(start is null
+            ? new[] { (50L, Gdm.ModuleName), (50L, GameInputSession.ModuleName) }
+            : [], result.Checks.OrderBy(check => check.Module, StringComparer.Ordinal));
+        Assert.Equal(start is null ? Enumerable.Range(1, 52).Select(i => (long)i) : [51L, 52L],
+            result.Frames.Select(frame => frame.Number));
+        Assert.Equal(recording.Frames.Where(frame => frame.Number > 50), result.Frames.Where(frame => frame.Number > 50));
+        Assert.Equal(start is null ? [50L, 51L] : new long[] { 51 }, result.Frames
+            .Where(frame => frame.Fine is not null).Select(frame => frame.Number));
+
+        Assert.Equal(missing || start is not null ? [] : new long[] { 50 }, result.FirstSectorCallbacks);
+        Assert.Equal([52L], result.SecondSectorCallbacks);
+        Assert.Empty(result.OldCallbacks);
+        Assert.Equal(rebuilt ? [51L] : Array.Empty<long>(), result.NewCallbacks);
+        Assert.Equal(start is null && !missing ? 1 : 0,
+            result.Reads.Count(read => read.Session == 1 && read.Frame == 49 && read.Coordinate == new SectorCoordinate(0, 0)));
+        Assert.Equal(rebuilt || start is not null ? 1 : 0,
+            result.Reads.Count(read => read.Frame == 50 && read.Coordinate == new SectorCoordinate(0, 0)));
+        Assert.Equal(1, result.Reads.Count(read => read.Coordinate == new SectorCoordinate(1, 0)));
+        Assert.Equal(extra ? 1 : 0, result.Reads.Count(read => read.Coordinate == new SectorCoordinate(4, 0)));
+        Assert.Equal(speed ? 1 : 0, result.Warnings.Count(line => line.Contains("[50] [GameInput]")));
+        Assert.Equal(missing || extra ? 1 : 0, result.Warnings.Count(line => line.Contains("[50] [GameDataManager]")));
+        Assert.Equal((speed ? 1 : 0) + (missing || extra ? 1 : 0), result.Warnings.Length);
+
+        IEnumerable<ReplayRow> Change()
+        {
+            foreach (var row in rows)
             {
-                var ready = false;
-                ((ISectorLoadCallbackRegistry)live).RegisterSectorLoaded(x, 0, () => ready = true);
-                requests.RequestSector(x, 0);
-                Assert.True(SpinWait.SpinUntil(() =>
+                if (speed && row.Frame == 50 && row.Kind == RecordKind.Input &&
+                    row.Entries.TryGetValue(GameInputSession.ModuleName, out var data))
                 {
-                    live.SynchronizeFrame();
-                    return ready || !errors.IsEmpty;
-                }, TimeSpan.FromSeconds(10)));
+                    var input = GameReplayData.DecodeFrame(data);
+                    yield return row with { Entries = new Dictionary<string, ReadOnlyMemory<byte>>
+                    {
+                        [GameInputSession.ModuleName] = GameReplayData.EncodeFrame(
+                            [new(GamePipeInputKind.Message, GameSample.ChangeSpeed(77)), .. input.Pipe], input.Log)
+                    } };
+                    continue;
+                }
+                if (extra && row.Frame == 49 && row.Kind == RecordKind.FrameEnd)
+                    yield return (49, RecordKind.Input, new Dictionary<string, ReadOnlyMemory<byte>>
+                    {
+                        [Gdm.ModuleName] = Coordinates(4)
+                    });
+                if (missing && row.Frame == 50 && row.Kind == RecordKind.Input && row.Entries.ContainsKey(Gdm.ModuleName))
+                    continue;
+                yield return row;
             }
-
-            var records = ReplayReader.Read(Path.Combine(replayPath, "replay.log")).ToArray();
-            var keys = records.Where(record => record.Kind == RecordKind.Keyframe).ToArray();
-            Assert.Equal([0L, 50L], keys.Select(record => record.Frame));
-            Assert.Equal([0, 1], keys.Select(record => Count(record.Entries[Gdm.ModuleName])));
-            var inputs = records.Where(record => record.Kind == RecordKind.Input && record.Entries.ContainsKey(Gdm.ModuleName)).ToArray();
-            Assert.Equal([50L, 52L], inputs.Select(record => record.Frame));
-            Assert.All(inputs, record => Assert.Equal(1, Count(record.Entries[Gdm.ModuleName])));
-
-            var replayRecorder = ReplayRecorder.StartReplay();
-            cleanup.Push(replayRecorder.Stop);
-            var fromStart = Gdm.StartReplay(cleanup.Push, replayRecorder, diagnostics, maps);
-            fromStart.RestoreReplayKeyframe(keys[0].Entries[Gdm.ModuleName]);
-            Assert.Equal(0, Count(fromStart.CaptureKeyframe()));
-
-            var replay = Gdm.StartReplay(cleanup.Push, replayRecorder, diagnostics, maps);
-            frame = 50;
-            replay.RestoreReplayKeyframe(keys[1].Entries[Gdm.ModuleName]);
-            Assert.Equal(KeyframeCheckResult.Matched, replay.CheckReplayKeyframe(keys[1].Entries[Gdm.ModuleName]));
-            Assert.Equal(KeyframeCheckResult.RequiresGlobalRestore, replay.CheckReplayKeyframe(keys[0].Entries[Gdm.ModuleName]));
-            var called = 0;
-            ((ISectorLoadCallbackRegistry)replay).RegisterSectorLoaded(1, 0, () => called++);
-
-            frame = 51;
-            replay.SynchronizeFrame();
-            Assert.Equal(0, called);
-            replay.AcceptReplayInput(inputs[1].Entries[Gdm.ModuleName]);
-            Assert.Equal(1, Count(replay.CaptureKeyframe()));
-            Assert.Equal(0, called);
-
-            frame = 52;
-            replay.SynchronizeFrame();
-            Assert.Equal(2, Count(replay.CaptureKeyframe()));
-            Assert.Equal(1, called);
         }
-        finally
-        {
-            while (cleanup.TryPop(out var stop)) stop();
-        }
-        var warning = Assert.Single(Directory.EnumerateFiles(diagnosticsDirectory, "*.log")
-            .SelectMany(File.ReadLines), line => line.Contains("[WRN]"));
-        Assert.Contains("[50] [GameDataManager]", warning);
     }
 
     [Fact]
-    public void ReplayKeepsTheFirstPublishedSourceButAnUnavailableKeyframeCannotSupplyIt()
+    public void DefaultPlaybackStartsAtTheFirstCompleteCheckpoint()
     {
-        if (!OperatingSystem.IsWindows())
+        using var recording = new Recording();
+        var path = recording.WriteVariant(() => recording.Rows.Select(row =>
+            row.Frame == 0 && row.Kind == RecordKind.Keyframe
+                ? row with { Entries = row.Entries.Where(entry => entry.Key != Gdm.ModuleName).ToDictionary() }
+                : row));
+        var frames = new List<long>();
+        var synchronized = new List<long>();
+        var recorder = ReplayRecorder.StartReplay();
+        var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frames.LastOrDefault(), DiagnosticLevel.Error);
+        try
         {
-            Assert.Skip("Game input is available on Windows.");
-            return;
+            ReplayPlayback.Run(path, null, Start, frames.Add, static () => false);
+            Assert.Equal([50L, 51L, 52L], frames);
+            Assert.Equal([51L, 52L], synchronized);
+            var error = Assert.Throws<InvalidDataException>(() => ReplayPlayback.Run(path, 0, Start, frames.Add,
+                static () => false));
+            Assert.Contains("0", error.Message);
+            Assert.Contains(Gdm.ModuleName, error.Message);
         }
-        using var fixture = new MapFixture();
-        var archive = fixture.CreateMap("published");
+        finally
+        {
+            recorder.Stop();
+            diagnostics.Stop();
+        }
+
+        ReplayFrameSession Start(Action<Action> onStop)
+        {
+            var session = Program.StartReplayModules(onStop, recorder, diagnostics);
+            GetGdm(session).FrameSynchronizing = () => synchronized.Add(frames.Last());
+            return session;
+        }
+    }
+
+    private static Gdm GetGdm(ReplayFrameSession session) =>
+        Assert.IsType<Gdm>(session.Modules.Single(m => m.Name == Gdm.ModuleName).State);
+
+    [Theory]
+    [InlineData("save")]
+    [InlineData("disconnect")]
+    [InlineData("reconnect")]
+    public void ProductionReplayRunsGdmOncePerAvailableFrameAndSkipsTheFinalFrame(string reason)
+    {
+        using var recording = new Recording();
+        var lastInput = reason switch
+        {
+            "save" => GameReplayData.EncodeFrame([], [new(GameLogInputKind.NewLine, "Loading save. Replay")]),
+            "disconnect" => GameReplayData.EncodeFrame([new(GamePipeInputKind.Disconnected)], []),
+            "reconnect" => GameReplayData.EncodeFrame([new(GamePipeInputKind.Disconnected),
+                new(GamePipeInputKind.Connected), new(GamePipeInputKind.Message, GameSample.Full())], []),
+            _ => throw new ArgumentOutOfRangeException(nameof(reason))
+        };
+        var path = recording.WriteVariant(() => recording.Rows.Select(row =>
+            row.Frame == 51 && row.Kind == RecordKind.Input
+                ? row with { Entries = new Dictionary<string, ReadOnlyMemory<byte>> { [GameInputSession.ModuleName] = lastInput } }
+                : row).Where(row => row.Frame <= 51));
+        var frame = -1L;
+        var synchronized = new List<long>();
+        var published = new List<long>();
+        var recorder = ReplayRecorder.StartReplay();
+        var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frame, DiagnosticLevel.Error);
+        try
+        {
+            ReplayPlayback.Run(path, null, onStop =>
+            {
+                var session = Program.StartReplayModules(onStop, recorder, diagnostics);
+                var gdm = GetGdm(session);
+                gdm.FrameSynchronizing = () =>
+                {
+                    synchronized.Add(frame);
+                    if (frame == 1)
+                        ((ISectorLoadCallbackRegistry)gdm).RegisterSectorLoaded(0, 0, () => published.Add(frame));
+                };
+                return session;
+            }, next => frame = next, static () => false);
+            Assert.Equal(51, frame);
+            Assert.Equal(Enumerable.Range(1, 50).Select(n => (long)n), synchronized);
+            Assert.Equal([50L], published);
+        }
+        finally
+        {
+            recorder.Stop();
+            diagnostics.Stop();
+        }
+    }
+
+    [Fact]
+    public void InvalidEntryLengthReportsTheRecordFrameAndTheDecodedModule()
+    {
+        using var recording = new Recording();
+        var path = recording.WriteVariant(() => recording.Rows.Where(row => row.Frame <= 50));
+        var bytes = File.ReadAllBytes(path);
+        // The final record is the frame 50 checkpoint. Damage only the GDM data length.
+        var size = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(^sizeof(int)..));
+        var checkpoint = bytes.AsSpan(^size..);
+        var name = checkpoint.IndexOf("GameDataManager"u8);
+        Assert.True(name >= 8);
+        BinaryPrimitives.WriteInt32LittleEndian(checkpoint[(name - sizeof(int))..], int.MaxValue);
+        File.WriteAllBytes(path, bytes);
+
+        var result = Play(recording, path, null);
+        var error = Assert.IsType<InvalidDataException>(result.Error);
+        Assert.Contains("50", error.Message);
+        Assert.Contains(Gdm.ModuleName, error.Message);
+        Assert.IsType<InvalidDataException>(error.InnerException);
+        Assert.Equal(result.Sessions, result.Stopped);
+    }
+
+    [Fact]
+    public void DiscontinuousInputReportsTheOffendingRecordInsteadOfTheLastFrame()
+    {
+        using var recording = new Recording();
+        var path = recording.WriteVariant(() => recording.Rows.Where(row =>
+            row.Frame < 50 || row.Frame == 52 && (row.Kind == RecordKind.FrameEnd || row.Entries.ContainsKey(Gdm.ModuleName))));
+        var result = Play(recording, path, null);
+        var error = Assert.IsType<InvalidDataException>(result.Error);
+        Assert.Contains("52", error.Message);
+        Assert.Contains(Gdm.ModuleName, error.Message);
+        Assert.Equal(49, result.Frames.Last().Number);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(50L)]
+    public void DamagedMapReportsTheSameFrameAndModuleDuringInputAndRestore(long? start)
+    {
+        using var recording = new Recording();
+        var broken = recording.Map.CreateMap("damaged", corruptFirst: true);
+        File.Copy(broken, recording.Archive, overwrite: true);
+        var result = Play(recording, recording.Path, start);
+        var error = Assert.IsType<InvalidDataException>(result.Error);
+        Assert.Contains("50", error.Message);
+        Assert.Contains(Gdm.ModuleName, error.Message);
+        var readError = Assert.IsType<InvalidDataException>(error.InnerException);
+        Assert.Contains("sec+0000+0000", readError.Message);
+        Assert.IsType<EndOfStreamException>(readError.InnerException);
+        Assert.Equal(result.Sessions, result.Stopped);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("corrupt")]
+    [InlineData("failed restore")]
+    public void PlaybackFailureIdentifiesTheFrameAndModuleAndCleansUp(string fault)
+    {
+        using var recording = new Recording();
+        var broken = fault == "failed restore" ? recording.Map.CreateMap("broken", corruptSecond: true, alternate: true) : null;
+        var path = recording.WriteVariant(() => recording.Rows.Select(row =>
+        {
+            if (row.Frame != 50 || row.Kind != RecordKind.Keyframe) return row;
+            var entries = new Dictionary<string, ReadOnlyMemory<byte>>(row.Entries);
+            switch (fault)
+            {
+                case "missing": entries.Remove(Gdm.ModuleName); break;
+                case "corrupt": entries[Gdm.ModuleName] = new byte[] { 2 }; break;
+                case "failed restore":
+                    entries[Gdm.ModuleName] = SectorKeyframe.Encode(recording.Map.Source(broken!), Coordinates(0, 1));
+                    break;
+            }
+            return row with { Entries = entries };
+        }));
+        var result = Play(recording, path, null);
+        var error = Assert.IsType<InvalidDataException>(result.Error);
+        Assert.Contains("50", error.Message);
+        Assert.Contains(Gdm.ModuleName, error.Message);
+        Assert.Equal(fault == "failed restore" ? 2 : 1, result.Sessions.Count);
+        Assert.Equal(result.Sessions, result.Stopped);
+        Assert.Equal(50, result.Frames.Last().Number);
+        if (fault == "failed restore")
+        {
+            Assert.Contains("sec+0001+0000", Assert.IsType<InvalidDataException>(error.InnerException).Message);
+            Assert.Contains((2, 50L, new SectorCoordinate(1, 0)), result.Reads);
+        }
+        if (fault == "corrupt") Assert.IsType<InvalidDataException>(error.InnerException);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RestoringGdmUsesItsOwnSourceWithDisconnectedOrDifferentGameInput(bool disconnected)
+    {
+        using var map = new MapFixture();
+        var original = map.CreateMap("original");
+        var different = map.CreateMap("different", corruptSecond: true, alternate: true);
         var cleanup = new Stack<Action>();
         var recorder = ReplayRecorder.StartReplay();
         cleanup.Push(recorder.Stop);
-        var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => 0, DiagnosticLevel.Error);
+        var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => 50, DiagnosticLevel.Error);
         cleanup.Push(diagnostics.Stop);
         try
         {
             var input = GameInputSession.StartReplay(cleanup.Push, recorder, diagnostics);
-            var replay = Gdm.StartReplay(cleanup.Push, recorder, diagnostics, input);
-            input.RestoreReplayKeyframe(0, input.CaptureKeyframe());
-            byte[] empty = [0, 0, 0, 0];
-            byte[] firstSector = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-            replay.RestoreReplayKeyframe(empty);
-
-            var log = new[]
+            var inputState = (IReplayState)input;
+            inputState.RestoreReplayKeyframe(inputState.CaptureKeyframe());
+            ((IReplayInput)input).AcceptReplayInput(InitialInput(different));
+            input.SynchronizeFrame();
+            if (disconnected)
             {
-                $"[fs] device {archive} mounted to scs pool.",
-                "[ufs] scs pool: 1 packs",
-                $"Map '{MapFixture.MapPath}' loading started",
-                $"Loading external map sectors from: {MapFixture.ExtraPath}",
-                "Map loaded"
-            };
+                ((IReplayInput)input).AcceptReplayInput(GameReplayData.EncodeFrame([new(GamePipeInputKind.Disconnected)], []));
+                input.SynchronizeFrame();
+                Assert.Null(input.GetOfficialMapSource());
+            }
+            else
+            {
+                Assert.Equal(different, Assert.Single(input.GetOfficialMapSource()!.Value.OfficialArchivePaths));
+            }
 
-            input.AcceptReplayInput(GameReplayData.EncodeFrame(
-                [new(GamePipeInputKind.Connected), new(GamePipeInputKind.Message, GameSample.Full())],
-                log.Select(line => new GameLogInput(GameLogInputKind.NewLine, line)).ToArray()));
-            Assert.Null(input.GetOfficialMapSource());
-            Assert.Throws<InvalidOperationException>(() => replay.AcceptReplayInput(firstSector));
-            using var saves = input.SubscribeSaveLoads();
-            using var reconnects = input.SubscribeReconnects();
-            Assert.False(NavigationSession.RunGameFrame(input, saves, reconnects, replay.SynchronizeFrame));
-            Assert.Equal(archive, Assert.Single(input.GetOfficialMapSource()!.Value.OfficialArchivePaths));
-            replay.AcceptReplayInput(firstSector);
-            Assert.Equal(0, Count(replay.CaptureKeyframe()));
-            Assert.False(NavigationSession.RunGameFrame(input, saves, reconnects, replay.SynchronizeFrame));
-            Assert.Equal(1, Count(replay.CaptureKeyframe()));
-
-            var available = input.CaptureKeyframe();
-            var restoredInput = GameInputSession.StartReplay(cleanup.Push, recorder, diagnostics);
-            var restoredReplay = Gdm.StartReplay(cleanup.Push, recorder, diagnostics, restoredInput);
-            restoredInput.RestoreReplayKeyframe(2, available);
-            restoredReplay.RestoreReplayKeyframe(firstSector);
-            Assert.Equal(KeyframeCheckResult.Matched, restoredReplay.CheckReplayKeyframe(firstSector));
-
-            input.AcceptReplayInput(GameReplayData.EncodeFrame([new(GamePipeInputKind.Disconnected)], []));
-            Assert.False(NavigationSession.RunGameFrame(input, saves, reconnects,
-                () => throw new InvalidOperationException("A disconnected frame ran its map synchronization.")));
-            Assert.Null(input.GetOfficialMapSource());
-            Assert.Equal(KeyframeCheckResult.Matched, replay.CheckReplayKeyframe(firstSector));
-
-            var disconnected = input.CaptureKeyframe();
-            var fromDisconnect = GameInputSession.StartReplay(cleanup.Push, recorder, diagnostics);
-            var mapFromDisconnect = Gdm.StartReplay(cleanup.Push, recorder, diagnostics, fromDisconnect);
-            fromDisconnect.RestoreReplayKeyframe(3, disconnected);
-            Assert.Contains("(0, 0)", Assert.Throws<InvalidOperationException>(() =>
-                mapFromDisconnect.RestoreReplayKeyframe(firstSector)).Message);
-            Assert.Equal(0, Count(mapFromDisconnect.CaptureKeyframe()));
+            var gdm = Gdm.StartReplay(cleanup.Push, recorder, diagnostics, input);
+            var state = (IReplayState)gdm;
+            var checkpoint = SectorKeyframe.Encode(map.Source(original), Coordinates(0, 1));
+            state.RestoreReplayKeyframe(checkpoint);
+            Assert.True(state.CheckReplayKeyframe(checkpoint));
+            Assert.False(state.CheckReplayKeyframe(SectorKeyframe.Encode(map.Source(different), Coordinates(0, 1))));
+            Assert.Null(((ISectorLoadCallbackRegistry)gdm).RegisterSectorLoaded(1, 0, () => { }));
         }
-        finally
-        {
-            while (cleanup.TryPop(out var stop)) stop();
-        }
+        finally { NavigationSession.StopModules(cleanup, error => throw error); }
     }
 
-    private static int Count(ReadOnlyMemory<byte> data) => BinaryPrimitives.ReadInt32LittleEndian(data.Span);
-
-    private sealed class MapProvider((string, IReadOnlyList<string>, IReadOnlyList<string>) source) : IOfficialMapSourceProvider
+    private static PlaybackResult Play(Recording recording, string path, long? start, bool waitForOldCallback = false)
     {
-        public (string MapPath, IReadOnlyList<string> ExtraSectorSources, IReadOnlyList<string> OfficialArchivePaths)?
-            GetOfficialMapSource() => source;
+        var result = new PlaybackResult();
+        var diagnosticsDirectory = recording.Map.Directory.CreateSubdirectory("playback").FullName;
+        var frame = -1L;
+        var recorder = ReplayRecorder.StartReplay();
+        var diagnostics = DiagnosticLog.Start(diagnosticsDirectory, Guid.NewGuid(), () => frame, DiagnosticLevel.Error);
+        try
+        {
+            ReplayPlayback.Run(path, start, onStop =>
+            {
+                GameInputSession? started = null;
+                onStop(() =>
+                {
+                    var stopped = Assert.IsType<GameInputSession>(started);
+                    Assert.Throws<ObjectDisposedException>(() => ((IReplayState)stopped).CaptureKeyframe());
+                    result.Stopped.Add(stopped);
+                });
+                var input = started = GameInputSession.StartReplay(onStop, recorder, diagnostics);
+                result.Sessions.Add(input);
+                var index = result.Sessions.Count;
+                var gdm = new Gdm(recorder, diagnostics.Register(Gdm.ModuleName), input,
+                    _ => new CountingReader(new ReplaySectorReadDriver(onStop),
+                        coordinate => result.Reads.Add((index, frame, coordinate))), onStop);
+                var modules = Program.ReplayModules(input, gdm).Select(module => module with
+                {
+                    State = new CheckedState(module.State, () => result.Checks.Add((frame, module.Name)))
+                }).ToArray();
+                var fines = input.Fines.Subscribe();
+                onStop(fines.Dispose);
+
+                var callbacks = (ISectorLoadCallbackRegistry)gdm;
+                var registered = false;
+                return new ReplayFrameSession(input, modules, Gdm.ModuleName, () =>
+                {
+                    if (!registered)
+                    {
+                        if (start is null && index == 1)
+                        {
+                            callbacks.RegisterSectorLoaded(0, 0, () => result.FirstSectorCallbacks.Add(frame));
+                            if (waitForOldCallback)
+                                callbacks.RegisterSectorLoaded(1, 0, () => result.OldCallbacks.Add(frame));
+                        }
+                        callbacks.RegisterSectorLoaded(1, 0, () => result.SecondSectorCallbacks.Add(frame));
+                        if (index > 1)
+                            Assert.Null(callbacks.RegisterSectorLoaded(0, 0, () => result.NewCallbacks.Add(frame)));
+                        registered = true;
+                    }
+                    gdm.SynchronizeFrame();
+                    result.Frames.Add(Observe(frame, input, gdm, fines));
+                });
+            }, next => frame = next, () => TestContext.Current.CancellationToken.IsCancellationRequested);
+        }
+        catch (InvalidDataException error) { result.Error = error; }
+        finally
+        {
+            recorder.Stop();
+            diagnostics.Stop();
+        }
+        result.Warnings = Directory.EnumerateFiles(diagnosticsDirectory, "*.log").SelectMany(File.ReadLines)
+            .Where(line => line.Contains("[WRN]")).ToArray();
+        return result;
+    }
+
+    private static FrameObservation Observe(long frame, GameInputSession input, Gdm gdm,
+        GameInputSession.EventStream<GameFine>.Subscription fines)
+    {
+        var game = ((IReplayState)input).CaptureKeyframe();
+        var sectors = SectorKeyframe.Decode(((IReplayState)gdm).CaptureKeyframe()).Coordinates;
+        var fine = input.Fines.ReadNew(fines).SingleOrDefault();
+        return new(frame, Convert.ToHexString(game.Span),
+            fine is null ? null : (fine.SimulationTime, fine.Amount, fine.Offence), Convert.ToHexString(sectors.Span));
+    }
+
+    private static ReadOnlyMemory<byte> InitialInput(string archive)
+    {
+        var lines = new[] { $"[fs] device {archive} mounted to scs pool.", "[ufs] scs pool: 1 packs",
+            $"Map '{MapFixture.MapPath}' loading started", $"Loading external map sectors from: {MapFixture.ExtraPath}",
+            "Map loaded" };
+        return GameReplayData.EncodeFrame([new(GamePipeInputKind.Connected), new(GamePipeInputKind.Message, GameSample.Full())],
+            lines.Select(line => new GameLogInput(GameLogInputKind.History, line)).ToArray());
+    }
+
+    private static byte[] Coordinates(params int[] xValues)
+    {
+        var bytes = new byte[sizeof(int) + xValues.Length * 2 * sizeof(int)];
+        BinaryPrimitives.WriteInt32LittleEndian(bytes, xValues.Length);
+        for (var i = 0; i < xValues.Length; i++)
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(sizeof(int) + i * 2 * sizeof(int)), xValues[i]);
+        return bytes;
+    }
+
+    private sealed class Recording : IDisposable
+    {
+        internal MapFixture Map { get; } = new();
+        internal string Archive { get; }
+        internal string Path { get; }
+        internal ReplayRow[] Rows { get; }
+        internal List<FrameObservation> Frames { get; } = [];
+
+        internal Recording()
+        {
+            Archive = Map.CreateMap("recorded");
+            var directory = Map.Directory.CreateSubdirectory("recording");
+            var cleanup = new Stack<Action>();
+            var errors = new ConcurrentQueue<Exception>();
+            long frame = 0;
+            var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frame, DiagnosticLevel.Error);
+            cleanup.Push(diagnostics.Stop);
+            var recorder = ReplayRecorder.Start(directory.FullName, Guid.NewGuid(), () => frame);
+            cleanup.Push(recorder.Stop);
+            try
+            {
+                var input = GameInputSession.StartReplay(cleanup.Push, recorder, diagnostics);
+                var state = (IReplayState)input;
+                state.RestoreReplayKeyframe(state.CaptureKeyframe());
+                var gdm = Gdm.Start(TestContext.Current.CancellationToken, errors.Enqueue, cleanup.Push, recorder, diagnostics, input);
+                using var fines = input.Fines.Subscribe();
+                using var saves = input.SubscribeSaveLoads();
+                using var reconnects = input.SubscribeReconnects();
+                var recording = new SessionRecording(recorder,
+                    Program.ReplayModules(input, gdm).Select(module => module.CaptureSource()).ToArray());
+                recording.SaveKeyframe(0);
+                for (frame = 1; frame <= 52; frame++)
+                {
+                    if (frame == 1) ((IReplayInput)input).AcceptReplayInput(InitialInput(Archive));
+                    if (frame is 50 or 51)
+                        ((IReplayInput)input).AcceptReplayInput(GameReplayData.EncodeFrame(
+                            [new(GamePipeInputKind.Message, GameSample.Event(0x20, time: (ulong)frame))], []));
+                    Assert.False(NavigationSession.RunGameFrame(input, saves, reconnects, () =>
+                    {
+                        if (frame == 50) Load(0);
+                        else if (frame == 52) Load(1);
+                        else gdm.SynchronizeFrame();
+                    }));
+                    Frames.Add(Observe(frame, input, gdm, fines));
+                    recording.FinishFrame(frame, frame + 1000);
+                }
+                var export = System.IO.Path.Combine(directory.FullName, "export");
+                recorder.SaveReplay(export, null);
+                Path = System.IO.Path.Combine(export, "replay.log");
+                Rows = ReplayReader.Read(Path).ToArray();
+
+                void Load(int x)
+                {
+                    var ready = false;
+                    ((ISectorLoadCallbackRegistry)gdm).RegisterSectorLoaded(x, 0, () => ready = true);
+                    ((ISectorLoadRequester)gdm).RequestSector(x, 0);
+                    Assert.True(SpinWait.SpinUntil(() =>
+                    {
+                        gdm.SynchronizeFrame();
+                        return ready || !errors.IsEmpty;
+                    }, TimeSpan.FromSeconds(10)));
+                    Assert.Empty(errors);
+                }
+            }
+            finally { NavigationSession.StopModules(cleanup, error => throw error); }
+        }
+
+        internal string WriteVariant(Func<IEnumerable<ReplayRow>> rows)
+        {
+            long frame = 0;
+            var dir = Map.Directory.CreateSubdirectory("variant");
+            var recorder = ReplayRecorder.Start(dir.FullName, Guid.NewGuid(), () => frame);
+            try
+            {
+                foreach (var row in rows())
+                {
+                    frame = row.Frame;
+                    if (row.Kind == RecordKind.Keyframe)
+                        recorder.SaveKeyframe(row.Entries.Select(entry => (entry.Key, entry.Value)).ToArray());
+                    else
+                    {
+                        var entry = Assert.Single(row.Entries);
+                        recorder.AppendData(entry.Key, entry.Value.Span);
+                    }
+                }
+                var export = System.IO.Path.Combine(dir.FullName, "export");
+                recorder.SaveReplay(export, null);
+                return System.IO.Path.Combine(export, "replay.log");
+            }
+            finally { recorder.Stop(); }
+        }
+
+        public void Dispose() => Map.Dispose();
+    }
+
+    private sealed record FrameObservation(long Number, string State,
+        (ulong Time, long Amount, string Offence)? Fine, string Sectors);
+
+    private sealed class PlaybackResult
+    {
+        internal List<GameInputSession> Sessions { get; } = [];
+        internal List<GameInputSession> Stopped { get; } = [];
+        internal List<FrameObservation> Frames { get; } = [];
+        internal List<(long Frame, string Module)> Checks { get; } = [];
+        internal List<(int Session, long Frame, SectorCoordinate Coordinate)> Reads { get; } = [];
+        internal List<long> FirstSectorCallbacks { get; } = [];
+        internal List<long> SecondSectorCallbacks { get; } = [];
+        internal List<long> OldCallbacks { get; } = [];
+        internal List<long> NewCallbacks { get; } = [];
+        internal InvalidDataException? Error { get; set; }
+        internal string[] Warnings { get; set; } = [];
+    }
+
+    private sealed class CheckedState(IReplayState state, Action check) : IReplayState
+    {
+        public ReadOnlyMemory<byte> CaptureKeyframe() => state.CaptureKeyframe();
+        public bool CheckReplayKeyframe(ReadOnlyMemory<byte> data)
+        {
+            check();
+            return state.CheckReplayKeyframe(data);
+        }
+        public void RestoreReplayKeyframe(ReadOnlyMemory<byte> data) => state.RestoreReplayKeyframe(data);
+    }
+
+    private sealed class CountingReader(IReplaySectorReadDriver reader, Action<SectorCoordinate> observe)
+        : IReplaySectorReadDriver
+    {
+        public void RequestSector(int x, int z) => reader.RequestSector(x, z);
+        public void SetMapSource((string MapPath, IReadOnlyList<string> ExtraSectorSources, IReadOnlyList<string> OfficialArchivePaths) source)
+            => reader.SetMapSource(source);
+        public IReadOnlyList<SectorResult> ReadSectors(IReadOnlyList<SectorCoordinate> sectors)
+        {
+            foreach (var coordinate in sectors) observe(coordinate);
+            return reader.ReadSectors(sectors);
+        }
     }
 }

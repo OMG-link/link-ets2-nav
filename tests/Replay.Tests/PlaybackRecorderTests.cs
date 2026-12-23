@@ -5,6 +5,35 @@ namespace Replay.Tests;
 
 public sealed class PlaybackRecorderTests
 {
+    [Theory]
+    [InlineData(32, false)]
+    [InlineData(40, true)]
+    public void TruncatedHeaderOnlyReportsInformationFromTheCurrentRecord(int bytesRead, bool hasFrame)
+    {
+        using var temp = new TestDirectory();
+        long frame = 77;
+        var recorder = ReplayRecorder.Start(temp.At("live"), Guid.NewGuid(), () => frame);
+        try
+        {
+            recorder.Key("PreviousModule");
+            frame++;
+            recorder.AppendData("CurrentModule", Value);
+            recorder.AppendData("Main", Value);
+            recorder.SaveReplay(temp.At("saved"), null);
+        }
+        finally { recorder.Stop(); }
+
+        var path = temp.At(Path.Combine("saved", ReplayRecorder.ReplayFileName));
+        var bytes = File.ReadAllBytes(path);
+        var firstSize = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4));
+        File.WriteAllBytes(path, bytes.AsSpan(0, firstSize + bytesRead));
+        var error = Assert.Throws<InvalidDataException>(() => ReplayReader.Read(path).ToArray());
+        Assert.IsType<EndOfStreamException>(error.InnerException);
+        Assert.Equal(hasFrame, error.Message.Contains("78", StringComparison.Ordinal));
+        Assert.DoesNotContain("77", error.Message);
+        Assert.DoesNotContain("Module", error.Message);
+    }
+
     [Fact]
     public void SameProducerSubmitsTheSameRecordsInBothModes()
     {

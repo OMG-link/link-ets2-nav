@@ -52,7 +52,8 @@ public sealed class ModuleBuildTests
                 ArgumentList =
                 {
                     "build", "src/Main", "-c", configuration, "--artifacts-path", artifacts.FullName,
-                    "-v:q", $"-p:CustomAfterMicrosoftCommonTargets={probe}",
+                    // A reused MSBuild node can keep the redirected output open after dotnet exits.
+                    "-nr:false", "-v:q", $"-p:CustomAfterMicrosoftCommonTargets={probe}",
                     $"-p:IsImplicitlyTriggeredBuild={implicitBuild}", $"-p:CheckDeniedCall={denied}"
                 }
             };

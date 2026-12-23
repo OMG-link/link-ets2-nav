@@ -2,6 +2,7 @@
   <ItemGroup>
     <ProjectReference Include="../Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
     <InternalsVisibleTo Include="GameDataManager.Tests" />
+    <InternalsVisibleTo Include="Main.Tests" />
     <InternalsVisibleTo Include="GameDataManager.MapScan" />
     <ProjectReference Include="../GameInput/LinkEts2Nav.GameInput.csproj" />
     <ProjectReference Include="../../dependencies/TruckLib/TruckLib/TruckLib.csproj" />

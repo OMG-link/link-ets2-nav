@@ -19,7 +19,7 @@ internal sealed class MapFixture : IDisposable
         Source(params string[] archives) => (MapPath, [ExtraPath], archives);
 
     internal string CreateMap(string name, bool corruptSecond = false, bool duplicate = false,
-        bool corruptPrefab = false, bool alternate = false)
+        bool corruptPrefab = false, bool alternate = false, bool corruptFirst = false)
     {
         var scratch = Directory.CreateSubdirectory(name);
         WriteMap(scratch.FullName, "test", 0, "first", alternate);
@@ -30,6 +30,7 @@ internal sealed class MapFixture : IDisposable
         {
             var path = "/map/" + Path.GetRelativePath(scratch.FullName, file.FullName).Replace('\\', '/');
             var bytes = File.ReadAllBytes(file.FullName);
+            if (corruptFirst && path == "/map/test/sec+0000+0000.aux") bytes = [1, 2];
             if (corruptSecond && path == "/map/extra/sec+0001+0000.aux") bytes = [1, 2];
             writer.Add(bytes, path);
         }

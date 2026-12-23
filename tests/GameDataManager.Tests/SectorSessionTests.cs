@@ -46,7 +46,7 @@ public sealed class SectorSessionTests
         DriveUntil(gdm, () => calls == 2);
         Assert.Single(harness.Records);
         Assert.Equal(Encode((0, 0)), harness.Records[0]);
-        Assert.Equal(Encode((0, 0)), gdm.CaptureKeyframe().ToArray());
+        Assert.Equal(Checkpoint(fixture.Source(archive), (0, 0)), ((IReplayState)gdm).CaptureKeyframe().ToArray());
     }
 
     [Fact]
@@ -104,10 +104,20 @@ public sealed class SectorSessionTests
             requests.RequestSector(0, 0);
             requests.RequestSector(1, 0);
 
-            replay.AcceptReplayInput(live.Records[0]);
+            var published = 0;
+            ((ISectorLoadCallbackRegistry)replay).RegisterSectorLoaded(0, 0, () => published++);
+            ((IReplayInput)replay).AcceptReplayInput(live.Records[0]);
+            Assert.Equal(1, replayOpens[firstBase]);
+            var opensBeforeFrame = replayOpens.Values.Sum();
+            // The duplicate is already in the pending batch, but the sector is not yet public.
+            Assert.Throws<InvalidDataException>(() => ((IReplayInput)replay).AcceptReplayInput(live.Records[0]));
+            Assert.Equal(0, published);
             Assert.Empty(playback.Records);
-            Assert.Equal(Encode(), replay.CaptureKeyframe().ToArray());
+            Assert.Equal(Checkpoint(map), ((IReplayState)replay).CaptureKeyframe().ToArray());
             replay.SynchronizeFrame();
+            Assert.Equal(opensBeforeFrame, replayOpens.Values.Sum());
+            Assert.Equal(1, published);
+            Assert.Equal(Checkpoint(map, (0, 0)), ((IReplayState)replay).CaptureKeyframe().ToArray());
 
             resumeSecond.Set();
             DriveUntil(gdm, () => live.Records.Count == 2 || !live.Errors.IsEmpty);
@@ -115,7 +125,7 @@ public sealed class SectorSessionTests
             Assert.Equal(Encode((1, 0)), live.Records[1]);
             live.Stop();
 
-            replay.AcceptReplayInput(live.Records[1]);
+            ((IReplayInput)replay).AcceptReplayInput(live.Records[1]);
             replay.SynchronizeFrame();
             Assert.Equal(live.Records.Count, playback.Records.Count);
             for (var i = 0; i < live.Records.Count; i++)
@@ -134,6 +144,52 @@ public sealed class SectorSessionTests
     }
 
     [Fact]
+    public void MapOperationsAndCallbacksAllowConcurrentQueueAccess()
+    {
+        using var fixture = new MapFixture();
+        var map = fixture.Source(fixture.CreateMap("queue"));
+        using var harness = new Session();
+        var checkpoints = new List<string>();
+        var cleanup = new Stack<Action>();
+        try
+        {
+            var playback = Start();
+            playback.SynchronizeFrame();
+            ((ISectorLoadCallbackRegistry)playback).RegisterSectorLoaded(0, 0, () => CheckQueue(playback, "callback"));
+            ((IReplayInput)playback).AcceptReplayInput(Encode((0, 0)));
+            Assert.Equal(["query", "deliver", "read"], checkpoints);
+            playback.SynchronizeFrame();
+            Assert.Equal(["query", "deliver", "read", "callback"], checkpoints);
+
+            checkpoints.Clear();
+            ((IReplayState)Start()).RestoreReplayKeyframe(Checkpoint(map, (0, 0)));
+            Assert.Equal(["deliver", "read"], checkpoints);
+        }
+        finally
+        {
+            while (cleanup.TryPop(out var stop)) stop();
+        }
+
+        LinkEts2Nav.Map.GameDataManager Start()
+        {
+            LinkEts2Nav.Map.GameDataManager gdm = null!;
+            var reader = new ObservedMap(map, new ReplaySectorReadDriver(cleanup.Push,
+                files => { CheckQueue(gdm, "read"); return files; }), step => CheckQueue(gdm, step));
+            gdm = new(harness, harness, reader, _ => reader, cleanup.Push);
+            return gdm;
+        }
+
+        void CheckQueue(ISectorLoadCallbackRegistry callbacks, string step)
+        {
+            // A same-thread registration would also succeed inside a reentrant lock.
+            var registration = Task.Run(() => callbacks.RegisterSectorLoaded(9, 9, () => { })?.Dispose(),
+                TestContext.Current.CancellationToken);
+            Assert.True(registration.Wait(TimeSpan.FromSeconds(5)), $"Queue blocked during {step}.");
+            checkpoints.Add(step);
+        }
+    }
+
+    [Fact]
     public async Task PublicationIncludesTheWholeBatchAndAllowsImmediateCallbacksDuringNotification()
     {
         using var fixture = new MapFixture();
@@ -144,7 +200,7 @@ public sealed class SectorSessionTests
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var resume = new ManualResetEventSlim();
 
-        gdm.RestoreReplayKeyframe(Encode());
+        ((IReplayState)gdm).RestoreReplayKeyframe(Checkpoint(harness.Map));
         callbacks.RegisterSectorLoaded(0, 0, () =>
         {
             order.Enqueue("first");
@@ -154,15 +210,15 @@ public sealed class SectorSessionTests
         });
         var cancelAfterPublication = callbacks.RegisterSectorLoaded(1, 0, () => order.Enqueue("cancelled"));
         callbacks.RegisterSectorLoaded(1, 0, () => order.Enqueue("second"));
-        gdm.AcceptReplayInput(Encode((0, 0), (1, 0)));
+        ((IReplayInput)gdm).AcceptReplayInput(Encode((0, 0), (1, 0)));
 
         Assert.Empty(order);
-        Assert.Equal(Encode(), gdm.CaptureKeyframe().ToArray());
+        Assert.Equal(Checkpoint(harness.Map), ((IReplayState)gdm).CaptureKeyframe().ToArray());
         var frame = Task.Run(gdm.SynchronizeFrame, TestContext.Current.CancellationToken);
         try
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-            Assert.Equal(Encode((0, 0), (1, 0)), gdm.CaptureKeyframe().ToArray());
+            Assert.Equal(Checkpoint(harness.Map, (0, 0), (1, 0)), ((IReplayState)gdm).CaptureKeyframe().ToArray());
             int callingThread = Environment.CurrentManagedThreadId;
             Assert.Null(callbacks.RegisterSectorLoaded(1, 0, () =>
             {
@@ -176,7 +232,7 @@ public sealed class SectorSessionTests
         await frame;
         Assert.Equal(["first", "nested", "immediate", "second"], order.ToArray());
 
-        gdm.AcceptReplayInput(Encode((2, 0)));
+        ((IReplayInput)gdm).AcceptReplayInput(Encode((2, 0)));
         gdm.SynchronizeFrame();
         gdm.SynchronizeFrame();
         Assert.Equal(["first", "nested", "immediate", "second", "later"], order.ToArray());
@@ -184,47 +240,54 @@ public sealed class SectorSessionTests
     }
 
     [Fact]
-    public void ReplayChecksAndCorrectsKeyframesWithoutRebuildingOrRunningOldCallbacks()
+    public void ReplayChecksCoordinatesAndSourceWithoutChangingStateOrReading()
     {
         using var fixture = new MapFixture();
-        using var harness = new Session { Map = fixture.Source(fixture.CreateMap("keyframe")) };
-        var gdm = harness.StartReplay();
-        ISectorLoadCallbackRegistry callbacks = gdm;
-        var called = 0;
-        var first = Encode((0, 0));
-        var both = Encode((0, 0), (1, 0));
+        var archive = fixture.CreateMap("keyframe");
+        var source = fixture.Source(archive, "extra.scs");
+        using var harness = new Session { Map = fixture.Source("unused.scs") };
+        var reads = 0;
+        var gdm = harness.StartReplay(files => new ObservedFiles(files, _ => reads++));
+        var current = Checkpoint(fixture.Source(archive), (0, 0), (1, 0));
+        ((IReplayState)gdm).RestoreReplayKeyframe(current);
+        var beforeChecks = reads;
+        Assert.True(beforeChecks > 0);
+        var calls = 0;
+        ((ISectorLoadCallbackRegistry)gdm).RegisterSectorLoaded(2, 0, () => calls++);
 
-        gdm.RestoreReplayKeyframe(first);
-        var cancelled = callbacks.RegisterSectorLoaded(1, 0, () => called += 100);
-        callbacks.RegisterSectorLoaded(1, 0, () => called += 1);
-        Assert.Equal(KeyframeCheckResult.Matched, gdm.CheckReplayKeyframe(first));
-        Assert.Equal(KeyframeCheckResult.CanRestoreLocally, gdm.CheckReplayKeyframe(both));
-        Assert.Equal(KeyframeCheckResult.RequiresGlobalRestore, gdm.CheckReplayKeyframe(Encode((2, 0))));
-        Assert.Throws<InvalidOperationException>(() => gdm.CorrectReplayKeyframe(Encode((2, 0))));
-        Assert.Equal(first, gdm.CaptureKeyframe().ToArray());
-        Assert.Equal(0, called);
-        Assert.Equal(2, harness.Warnings.Count);
-        Assert.All(harness.Warnings, warning => Assert.Equal(2, warning.Length));
-        Assert.Equal(1, harness.SourceQueries);
-
-        gdm.CorrectReplayKeyframe(both);
-        Assert.Equal(both, gdm.CaptureKeyframe().ToArray());
-        Assert.Equal(KeyframeCheckResult.Matched, gdm.CheckReplayKeyframe(Encode((1, 0), (0, 0))));
-        Assert.Equal(KeyframeCheckResult.RequiresGlobalRestore, gdm.CheckReplayKeyframe(first));
-        Assert.Equal(KeyframeCheckResult.RequiresGlobalRestore, gdm.CheckReplayKeyframe(Encode()));
-        Assert.Equal(0, called);
-        Assert.Null(callbacks.RegisterSectorLoaded(1, 0, () => called += 10));
-        cancelled!.Dispose();
-        gdm.SynchronizeFrame();
-        gdm.SynchronizeFrame();
-        Assert.Equal(11, called);
+        Assert.True(((IReplayState)gdm).CheckReplayKeyframe(Checkpoint(fixture.Source(archive), (1, 0), (0, 0))));
+        Assert.False(((IReplayState)gdm).CheckReplayKeyframe(Checkpoint(fixture.Source(archive), (1, 0))));
+        Assert.False(((IReplayState)gdm).CheckReplayKeyframe(Checkpoint(fixture.Source(archive), (0, 0), (1, 0), (2, 0))));
+        Assert.False(((IReplayState)gdm).CheckReplayKeyframe(Checkpoint(source, (0, 0), (1, 0))));
+        Assert.Equal(3, harness.Warnings.Count);
+        Assert.Equal(0, harness.SourceQueries);
+        Assert.Equal(beforeChecks, reads);
+        Assert.Equal(0, calls);
+        Assert.Equal(current, ((IReplayState)gdm).CaptureKeyframe().ToArray());
         Assert.Empty(harness.Records);
-        Assert.Equal(1, harness.SourceQueries);
+    }
+
+    [Fact]
+    public void ReplayComparesOrderedSourcePathsEvenWhenNoSectorsHaveLoaded()
+    {
+        using var harness = new Session();
+        var source = ("/map/first.mbd", new[] { "/map/extra", "/map/extra2" }, new[] { "base.scs", "dlc.scs" });
+        var gdm = harness.StartReplay();
+        var key = Checkpoint(source);
+        ((IReplayState)gdm).RestoreReplayKeyframe(key);
+        Assert.True(((IReplayState)gdm).CheckReplayKeyframe(Checkpoint(("/map/first.mbd", new[] { "/map/extra", "/map/extra2" },
+            new[] { "base.scs", "dlc.scs" }))));
+        Assert.False(((IReplayState)gdm).CheckReplayKeyframe(Checkpoint(("/map/first.mbd", source.Item2,
+            source.Item3.Reverse().ToArray()))));
+        Assert.False(((IReplayState)gdm).CheckReplayKeyframe(Checkpoint(("/map/first.mbd", source.Item2.Reverse().ToArray(),
+            source.Item3))));
+        Assert.False(((IReplayState)gdm).CheckReplayKeyframe(Checkpoint(null)));
+        Assert.Equal(key, ((IReplayState)gdm).CaptureKeyframe().ToArray());
+        Assert.Equal(0, harness.SourceQueries);
     }
 
     [Theory]
     [InlineData("restore")]
-    [InlineData("correct")]
     [InlineData("input")]
     public void FailedSecondSectorNeverPublishesTheFirst(string operation)
     {
@@ -234,7 +297,7 @@ public sealed class SectorSessionTests
         var calls = 0;
         if (operation != "restore")
         {
-            gdm.RestoreReplayKeyframe(Encode());
+            ((IReplayState)gdm).RestoreReplayKeyframe(Checkpoint(harness.Map));
             ((ISectorLoadCallbackRegistry)gdm).RegisterSectorLoaded(0, 0, () => calls++);
         }
         var both = Encode((0, 0), (1, 0));
@@ -242,15 +305,14 @@ public sealed class SectorSessionTests
         {
             switch (operation)
             {
-                case "restore": gdm.RestoreReplayKeyframe(both); break;
-                case "correct": gdm.CorrectReplayKeyframe(both); break;
-                case "input": gdm.AcceptReplayInput(both); break;
+                case "restore": ((IReplayState)gdm).RestoreReplayKeyframe(Checkpoint(harness.Map, (0, 0), (1, 0))); break;
+                case "input": ((IReplayInput)gdm).AcceptReplayInput(both); break;
             }
         });
         Assert.Contains("/map/extra/sec+0001+0000.base", error.Message);
         Assert.IsType<EndOfStreamException>(error.InnerException);
-        gdm.SynchronizeFrame();
-        Assert.Equal(Encode(), gdm.CaptureKeyframe().ToArray());
+        if (operation == "input") gdm.SynchronizeFrame();
+        Assert.Equal(Checkpoint(operation == "restore" ? null : harness.Map), ((IReplayState)gdm).CaptureKeyframe().ToArray());
         Assert.Equal(0, calls);
         Assert.Empty(harness.Records);
     }
@@ -268,7 +330,7 @@ public sealed class SectorSessionTests
         gdm.SynchronizeFrame();
         InvalidDataException error;
         if (replay)
-            error = Assert.Throws<InvalidDataException>(() => gdm.AcceptReplayInput(Encode((0, 0))));
+            error = Assert.Throws<InvalidDataException>(() => ((IReplayInput)gdm).AcceptReplayInput(Encode((0, 0))));
         else
         {
             ((ISectorLoadRequester)gdm).RequestSector(0, 0);
@@ -279,7 +341,7 @@ public sealed class SectorSessionTests
         Assert.Contains(MapFixture.PpdPath, error.InnerException!.Message);
         Assert.NotNull(error.InnerException.InnerException);
         Assert.Equal(0, called);
-        Assert.Equal(Encode(), gdm.CaptureKeyframe().ToArray());
+        Assert.Equal(Checkpoint(harness.Map), ((IReplayState)gdm).CaptureKeyframe().ToArray());
     }
 
     [Fact]
@@ -288,18 +350,18 @@ public sealed class SectorSessionTests
         using var fixture = new MapFixture();
         using var harness = new Session();
         var gdm = harness.StartReplay();
-        gdm.RestoreReplayKeyframe(Encode());
-        Assert.Equal(1, harness.SourceQueries);
-        Assert.Throws<InvalidOperationException>(() => gdm.AcceptReplayInput(Encode((0, 0))));
-        Assert.Equal(1, harness.SourceQueries);
+        ((IReplayState)gdm).RestoreReplayKeyframe(Checkpoint(null));
+        Assert.Equal(0, harness.SourceQueries);
+        Assert.Throws<InvalidOperationException>(() => ((IReplayInput)gdm).AcceptReplayInput(Encode((0, 0))));
+        Assert.Equal(0, harness.SourceQueries);
         harness.Map = fixture.Source(fixture.CreateMap("source"));
         gdm.SynchronizeFrame();
         var count = 0;
         ((ISectorLoadCallbackRegistry)gdm).RegisterSectorLoaded(0, 0, () => count++);
         ((ISectorLoadRequester)gdm).RequestSector(0, 0);
         ((ISectorLoadRequester)gdm).RequestSector(0, 0);
-        Assert.Equal(Encode(), gdm.CaptureKeyframe().ToArray());
-        gdm.AcceptReplayInput(Encode((0, 0)));
+        Assert.Equal(Checkpoint(harness.Map), ((IReplayState)gdm).CaptureKeyframe().ToArray());
+        ((IReplayInput)gdm).AcceptReplayInput(Encode((0, 0)));
         harness.Stop();
         gdm.SynchronizeFrame();
         Assert.Equal(0, count);
@@ -313,9 +375,8 @@ public sealed class SectorSessionTests
         using var harness = new Session();
         var gdm = harness.Start();
         ((ISectorLoadRequester)gdm).RequestSector(0, 0);
-        Assert.Throws<InvalidOperationException>(() => gdm.RestoreReplayKeyframe(Encode()));
-        Assert.Throws<InvalidOperationException>(() => gdm.CorrectReplayKeyframe(Encode((0, 0))));
-        Assert.Throws<InvalidOperationException>(() => gdm.AcceptReplayInput(Encode((0, 0))));
+        Assert.Throws<InvalidOperationException>(() => ((IReplayState)gdm).RestoreReplayKeyframe(Encode()));
+        Assert.Throws<InvalidOperationException>(() => ((IReplayInput)gdm).AcceptReplayInput(Encode((0, 0))));
         Assert.Equal(0, harness.SourceQueries);
         harness.Stop();
         Assert.Empty(harness.Errors);
@@ -326,13 +387,16 @@ public sealed class SectorSessionTests
     {
         using var harness = new Session();
         var gdm = harness.StartReplay();
-        Assert.Throws<InvalidDataException>(() => gdm.RestoreReplayKeyframe(new byte[] { 1, 2, 3 }));
-        Assert.Throws<InvalidDataException>(() => gdm.RestoreReplayKeyframe(Encode((1, 0), (1, 0))));
+        Assert.Throws<InvalidDataException>(() => ((IReplayState)gdm).RestoreReplayKeyframe(new byte[] { 2 }));
+        Assert.Throws<InvalidDataException>(() => ((IReplayState)gdm).RestoreReplayKeyframe(Checkpoint(null, (1, 0))));
+        Assert.Throws<InvalidDataException>(() => ((IReplayState)gdm).RestoreReplayKeyframe(
+            Checkpoint(("/map/test.mbd", [], []), (1, 0), (1, 0))));
         Assert.Equal(0, harness.SourceQueries);
-        Assert.Contains("(1, 0)", Assert.Throws<InvalidOperationException>(() =>
-            gdm.RestoreReplayKeyframe(Encode((1, 0)))).Message);
-        Assert.Equal(Encode(), gdm.CaptureKeyframe().ToArray());
+        Assert.Equal(Checkpoint(null), ((IReplayState)gdm).CaptureKeyframe().ToArray());
     }
+
+    private static byte[] Checkpoint(MapSource? source, params (int X, int Z)[] coordinates) =>
+        SectorKeyframe.Encode(source, Encode(coordinates));
 
     private static void DriveUntil(LinkEts2Nav.Map.GameDataManager gdm, Func<bool> complete)
     {
@@ -353,6 +417,25 @@ public sealed class SectorSessionTests
             BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(8 + i * 8), coordinates[i].Z);
         }
         return data;
+    }
+
+    private sealed class ObservedMap(MapSource source, IReplaySectorReadDriver reader, Action<string> observe)
+        : IOfficialMapSourceProvider, IReplaySectorReadDriver
+    {
+        public MapSource? GetOfficialMapSource()
+        {
+            observe("query");
+            return source;
+        }
+
+        public void SetMapSource(MapSource value)
+        {
+            observe("deliver");
+            reader.SetMapSource(value);
+        }
+
+        public void RequestSector(int x, int z) => reader.RequestSector(x, z);
+        public IReadOnlyList<SectorResult> ReadSectors(IReadOnlyList<SectorCoordinate> sectors) => reader.ReadSectors(sectors);
     }
 
     private sealed class ObservedFiles(IFileSystem source, Action<string> opened) : IFileSystem

@@ -8,15 +8,24 @@ param(
 $ErrorActionPreference = 'Stop'
 $processes = [Collections.Generic.List[Diagnostics.Process]]::new()
 $clock = [Diagnostics.Stopwatch]::StartNew()
-$timeoutMs = 45000
+# Waiting for one reply and running the entire suite are different deadlines.
+# The latter also includes process startup, JSON decoding and all assertions.
+$replyTimeoutMs = 45000
+$suiteTimeoutMs = 180000
 if ($SampleDirectory) {
     $SampleDirectory = (New-Item -ItemType Directory -Force -Path $SampleDirectory).FullName
 }
 
-function Get-TimeLeft {
-    $remaining = $timeoutMs - $clock.ElapsedMilliseconds
-    if ($remaining -le 0) { throw 'Game pipe integration test timed out.' }
-    return [int]$remaining
+function Get-ProbeWait {
+    $remaining = $suiteTimeoutMs - $clock.ElapsedMilliseconds
+    if ($remaining -le 0) { throw "Game communication exceeded the suite limit of $suiteTimeoutMs ms." }
+    return [Math]::Min($replyTimeoutMs, [int]$remaining)
+}
+
+function Report-ProbeTimeout([Diagnostics.Process]$Process, [string]$Operation) {
+    $elapsed = $clock.ElapsedMilliseconds
+    $reason = if ($elapsed -ge $suiteTimeoutMs) { 'suite limit' } else { 'single wait limit' }
+    throw "Timed out $Operation $($Process.StartInfo.FileName) ($reason, suite elapsed: $elapsed ms)."
 }
 
 function Start-Probe([string]$Executable, [string]$Name, [string]$Mode, [string]$Sample) {
@@ -36,8 +45,8 @@ function Start-Probe([string]$Executable, [string]$Name, [string]$Mode, [string]
 
 function Read-Line([Diagnostics.Process]$Process) {
     $read = $Process.StandardOutput.ReadLineAsync()
-    if (-not $read.Wait((Get-TimeLeft))) {
-        throw "Timed out reading from $($Process.StartInfo.FileName)."
+    if (-not $read.Wait((Get-ProbeWait))) {
+        Report-ProbeTimeout $Process 'reading from'
     }
     $line = $read.GetAwaiter().GetResult()
     if ($null -eq $line) { throw "Unexpected end of output from $($Process.StartInfo.FileName)." }
@@ -57,8 +66,8 @@ function Send-Command([Diagnostics.Process]$Process, [string]$Command) {
 }
 
 function Wait-Exit([Diagnostics.Process]$Process, [int]$ExpectedCode = 0) {
-    if (-not $Process.WaitForExit((Get-TimeLeft))) {
-        throw "Timed out stopping $($Process.StartInfo.FileName)."
+    if (-not $Process.WaitForExit((Get-ProbeWait))) {
+        Report-ProbeTimeout $Process 'stopping'
     }
     if ($Process.ExitCode -ne $ExpectedCode) {
         throw "Expected exit code $ExpectedCode from $($Process.StartInfo.FileName), got $($Process.ExitCode)."
@@ -210,7 +219,7 @@ try {
 
     . "$PSScriptRoot/Test-GameState.ps1"
     Test-GameStateCommunication
-    Write-Host 'Game pipe and game state integration passed.'
+    Write-Host "Game pipe and game state integration passed. Elapsed: $($clock.ElapsedMilliseconds) ms."
 }
 finally {
     foreach ($process in $processes) {

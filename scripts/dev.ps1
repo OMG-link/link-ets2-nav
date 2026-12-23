@@ -117,7 +117,8 @@ try {
         'Restore' { Invoke-NavDotNet @('restore', $solution) }
         'Build' { Invoke-NavDotNet @('build', $solution, '-c', $Configuration) }
         'Test' {
-            $options = @('test', 'tests/Tests.slnx', '-c', $Configuration)
+            # Build and test the same graph. A test-only solution can default referenced projects to Debug.
+            $options = @('test', $solution, '-c', $Configuration)
             if ($TestFilter) { $options += @('--filter', $TestFilter) }
             if ($NoBuild) { $options += '--no-build' }
             elseif ($NoRestore) { $options += '--no-restore' }

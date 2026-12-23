@@ -18,7 +18,7 @@ public interface IOfficialMapSourceProvider
 }
 
 [SupportedOSPlatform("windows")]
-public sealed partial class GameInputSession : IGameAvailability, IOfficialMapSourceProvider
+public sealed partial class GameInputSession : IGameAvailability, IOfficialMapSourceProvider, IReplayState, IReplayInput
 {
     public const string ModuleName = "GameInput";
     private const int EventCapacity = 1024;
@@ -162,7 +162,7 @@ public sealed partial class GameInputSession : IGameAvailability, IOfficialMapSo
 
     }
 
-    public ReadOnlyMemory<byte> CaptureKeyframe()
+    ReadOnlyMemory<byte> IReplayState.CaptureKeyframe()
     {
         PublishedFrame snapshot;
         GameLogParser parser;
@@ -176,7 +176,7 @@ public sealed partial class GameInputSession : IGameAvailability, IOfficialMapSo
         return GameInputKeyframe.Encode(snapshot.Connection, snapshot.Frame, parser);
     }
 
-    public void AcceptReplayInput(ReadOnlyMemory<byte> data)
+    void IReplayInput.AcceptReplayInput(ReadOnlyMemory<byte> data)
     {
         lock (gate)
         {
@@ -187,40 +187,44 @@ public sealed partial class GameInputSession : IGameAvailability, IOfficialMapSo
         }
     }
 
-    public void RestoreReplayKeyframe(long frameNumber, ReadOnlyMemory<byte> data)
+    bool IReplayState.CheckReplayKeyframe(ReadOnlyMemory<byte> data)
+    {
+        lock (gate)
+        {
+            RequireReplayDecoder();
+            if (!hasReplayKeyframe || pendingReplay is not null)
+                throw new InvalidDataException("只能在插件帧结束后校验游戏输入关键帧。");
+
+            var checkpoint = GameInputKeyframe.Decode(data);
+            var differences = new List<string>();
+            var snapshot = FrameSnapshot;
+            if (snapshot.Connection != checkpoint.Connection) differences.Add("连接状态");
+            if (!GameInputKeyframe.EqualState(snapshot.Frame, checkpoint.State)) differences.Add("游戏状态");
+            if (!frameLog.EncodeConfiguration().AsSpan().SequenceEqual(checkpoint.Parser.EncodeConfiguration()))
+                differences.Add("日志资料");
+            if (!frameLog.EncodeProgress().AsSpan().SequenceEqual(checkpoint.Parser.EncodeProgress()))
+                differences.Add("日志解析进度");
+            if (differences.Count == 0) return true;
+
+            logger.Write(DiagnosticLevel.Warning, "关键帧存在差异：{Categories}。", string.Join("、", differences));
+            return false;
+        }
+    }
+
+    void IReplayState.RestoreReplayKeyframe(ReadOnlyMemory<byte> data)
     {
         lock (gate)
         {
             var decoder = RequireReplayDecoder();
-            if (data.IsEmpty || pendingReplay is not null)
-                throw new InvalidDataException("GameInput replay requires a complete keyframe at a frame boundary.");
+            if (hasReplayKeyframe)
+                throw new InvalidOperationException("完整恢复要求使用空白的游戏输入与会话实例。");
 
             var checkpoint = GameInputKeyframe.Decode(data);
-            if (hasReplayKeyframe)
-            {
-                var differences = new List<string>();
-                var snapshot = FrameSnapshot;
-                if (snapshot.Connection != checkpoint.Connection) differences.Add("连接状态");
-                if (!GameInputKeyframe.EqualState(snapshot.Frame, checkpoint.State)) differences.Add("游戏状态");
-                if (!frameLog.EncodeConfiguration().AsSpan().SequenceEqual(checkpoint.Parser.EncodeConfiguration()))
-                    differences.Add("日志资料");
-                if (!frameLog.EncodeProgress(checkpoint.HasArchiveChecks).AsSpan()
-                    .SequenceEqual(checkpoint.Parser.EncodeProgress(checkpoint.HasArchiveChecks)))
-                    differences.Add("日志解析进度");
-                if (differences.Count == 0)
-                    return;
-
-                var categories = string.Join("、", differences);
-                logger.Write(DiagnosticLevel.Warning, "第 {Frame} 帧关键帧存在差异：{Categories}。", frameNumber, categories);
-                if (!checkpoint.HasArchiveChecks)
-                    checkpoint.Parser.PreserveArchiveChecks(frameLog);
-            }
-
-            hasReplayKeyframe = true;
             connection = checkpoint.Connection;
             decoder.Restore(checkpoint.State);
             frameLog = checkpoint.Parser;
             Volatile.Write(ref publishedFrame, CopyFrame(checkpoint.State, frameLog));
+            hasReplayKeyframe = true;
         }
     }
 

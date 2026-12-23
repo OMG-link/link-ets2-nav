@@ -46,8 +46,7 @@ internal sealed partial class NavigationSession
 
             // Keep accepting failures until even the last module has drained its callbacks.
             session.Stop(stopping.Cancel);
-            while (session.cleanup.TryPop(out var stop))
-                session.Stop(stop);
+            StopModules(session.cleanup, session.ReportException);
 
             session.failure?.Throw();
             // Only a restart can wake us without a failure or an application exit request.
@@ -70,6 +69,15 @@ internal sealed partial class NavigationSession
     // Register on the main thread as each module starts. Stop in reverse dependency order.
     // Each stop action must wait for its workers and callbacks before releasing their resources.
     internal void OnStop(Action stop) => cleanup.Push(stop);
+
+    internal static void StopModules(Stack<Action> actions, Action<Exception> reportException)
+    {
+        while (actions.TryPop(out var stop))
+        {
+            try { stop(); }
+            catch (Exception error) { reportException(error); }
+        }
+    }
 
     private void Stop(Action stop)
     {

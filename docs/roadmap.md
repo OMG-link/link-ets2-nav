@@ -2,8 +2,6 @@
 
 按[模块边界](rules-manual/module-boundaries.md)重建独立导航程序。新版主线为 `main`。旧版固定对照版本为 `pre-rewrite`，本机工作树为 `.tmp/legacy`。
 
-**当前进度**　[独立程序](development.md#开发环境)已接入诊断与录制和主逻辑骨架。[工程引用](project-references.md)和模块访问权限已有自动化检查。[游戏侧通信](tasks/game-communication/v1.0.0.md)已通过双进程联调。下一步接入[游戏状态和事件](tasks/game-communication/v1.1.0.md)，验证首包全量、后续更新和断线重连。
-
 ## 建议开发顺序
 
 1. **工程骨架。** 每个模块建一个 .NET 工程和入口类。检查工程引用有无环路，验证跨模块访问内部实现时编译会失败。
@@ -25,4 +23,4 @@
 
 本机回归样本为 `.tmp/qa-gdm-value-1215/replay-cache.json`（种子 `432917`，2,836 帧）。旧版首帧因缺少路线外的预制件，逐路线组的 `Upcoming` 只有 36 项，全图组有 114 项。
 
-**验收风险**　若规划必需的组件始终在两种请求范围外，[导航动作规划](rules-manual/navigation-action-publication.md)会停在缺失处。回放时需核对首个缺失组件所在的区块何时进入加载范围。
+**验收风险**　若规划必需的组件始终在两种请求范围外，[导航动作规划](rules-manual/navigation-actions.md)会停在缺失处。回放时需核对首个缺失组件所在的区块何时进入加载范围。

@@ -14,11 +14,12 @@ internal static class Program
         try
         {
             long frame = 0;
-            var recorder = ReplayRecorder.Start(directory, Guid.NewGuid(), () => frame);
+            var recorder = ReplayRecorder.StartRolling(directory, 100_000_000, Guid.NewGuid(), () => frame);
             recorder.Key();
             frame++;
             recorder.AppendData("GameInput", Value);
             recorder.AppendData("Main", [1]);
+            recorder.Key("Buffered");
             frame++;
             recorder.AppendData("GameInput", [2]);
             Console.WriteLine("ready");
@@ -38,15 +39,15 @@ public sealed class ReplaySegmentTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void RestartMarkerUsesTheGroupBudgetAndExtendsTheRecoverablePrefix(bool roomForMarker)
+    public void RestartMarkerUsesTheUnitLimitAndExtendsTheRecoverablePrefix(bool roomForMarker)
     {
         using var temp = new TestDirectory();
-        var state = new (string Module, ReadOnlyMemory<byte> Data)[] { ("Main", new byte[8]) };
-        var completeFrameSize = (int)(new ReplayRecord(state).Size + new ReplayRecord("Main", new byte[8]).Size);
         var markerSize = (int)ReplayRecord.PluginRestart().Size;
-        var groupLimit = completeFrameSize + markerSize - (roomForMarker ? 0 : 1);
+        var completeFrameSize = ReplayUnits.MaximumUnitBytes - markerSize + (roomForMarker ? 0 : 1);
+        var frameEndSize = (int)new ReplayRecord("Main", new byte[8]).Size;
+        var state = new (string Module, ReadOnlyMemory<byte> Data)[] { ("Main", Bytes(completeFrameSize - frameEndSize)) };
         long frame = 0;
-        var recorder = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => frame, groupLimit * 5, null);
+        var recorder = ReplayRecorder.StartRolling(temp.Path, 1, Guid.NewGuid(), () => frame);
         try
         {
             recorder.SaveKeyframe(state);
@@ -97,7 +98,7 @@ public sealed class ReplaySegmentTests
 
         var bytes = File.ReadAllBytes(Assert.Single(Directory.GetFiles(temp.Path, "*.lnr")));
         var complete = (int)ReplayRecord.RecoverLength(new MemoryStream(bytes));
-        Assert.InRange(complete, 1, bytes.Length - 1);
+        Assert.Equal(bytes.Length, complete);
         var records = ReplayFile.Read(bytes[..complete]);
         Assert.Equal(["Main", "GameInput", "Main"], Modules(records));
         Assert.Equal(Value, records[1].Entries[0].Data);
@@ -110,54 +111,41 @@ public sealed class ReplaySegmentTests
         }
     }
 
-    [Fact]
-    public void RotationChecksTheExistingSizeOnlyAtKeyframesAndEvictsOldestSegments()
+    [Theory]
+    [InlineData(20_999_999, false)]
+    [InlineData(21_000_000, true)]
+    public void SegmentRotationUsesAFixedThresholdAndRetentionUsesTheDriverBudget(long budget, bool keepFirst)
     {
         using var temp = new TestDirectory();
         long frame = 0;
-        const int budget = 10000;
-        var recorder = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => frame, budget, null);
-        long[] Sizes() => Directory.GetFiles(temp.Path, "*.lnr").Order().Select(p => new FileInfo(p).Length).ToArray();
-        void Add(int size)
-        {
-            recorder.SaveKeyframe([("Main", Bytes(size))]);
-            frame++;
-        }
-
+        var recorder = ReplayRecorder.StartRolling(temp.Path, budget, Guid.NewGuid(), () => frame++);
         try
         {
-            for (var i = 0; i < 4; i++)
-            {
-                Add(1500);
-                Add(1000);
-            }
-            Assert.Equal([2500L, 2500, 2500, 2500], Sizes());
-            Add(2000);
-            Add(2000);
-            Assert.Equal([2500L, 2500, 2500, 2500, 4000], Sizes());
-            Assert.Equal(14000, Sizes().Sum());
-            Add(100);
-            Assert.Equal([2500L, 2500, 4000, 100], Sizes());
+            recorder.SaveKeyframe([("Main", Bytes(20_000_000))]);
+            Assert.Empty(Directory.GetFiles(temp.Path, "*.lnr"));
+            recorder.SaveKeyframe([("Main", Bytes(1_000_000))]);
+            Assert.Equal([20_000_000L], Sizes());
+            recorder.SaveKeyframe([("Main", Bytes(1_000_000))]);
+            Assert.Equal([21_000_000L], Sizes());
+            recorder.Key();
+
+            Assert.Equal(keepFirst ? [21_000_000L, 1_000_000] : new long[] { 1_000_000 }, Sizes());
             recorder.SaveReplay(temp.At("saved"), null);
             var rows = ReadSaved(temp.At("saved"));
-            Assert.Equal([4L, 5, 6, 7, 8, 9, 10], rows.Select(row => row.Frame));
-            Assert.Equal([5L, 6, 7, 8, 9, 10, 11], rows.Select(row => row.Sequence));
+            Assert.Equal(keepFirst ? [0L, 1, 2, 3] : new long[] { 2, 3 }, rows.Select(row => row.Frame));
+            Assert.Equal(keepFirst ? [1L, 2, 3, 4] : new long[] { 3, 4 }, rows.Select(row => row.Sequence));
         }
         finally { recorder.Stop(); }
+
+        long[] Sizes() => Directory.GetFiles(temp.Path, "*.lnr").Order().Select(p => new FileInfo(p).Length).ToArray();
     }
 
     [Fact]
     public void AFileInUseDuringRestartDoesNotCostAnyRecentSegments()
     {
         using var temp = new TestDirectory();
-        var first = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => 0, 10000, null);
-        try
-        {
-            first.SaveKeyframe([("Main", Bytes(1500))]);
-            first.SaveKeyframe([("Main", Bytes(1000))]);
-            first.Key();
-        }
-        finally { first.Stop(); }
+        StartAndStop();
+        StartAndStop();
         var a = temp.At("part-00000000.lnr");
         var b = temp.At("part-00000001.lnr");
         var contentsA = File.ReadAllBytes(a);
@@ -172,26 +160,33 @@ public sealed class ReplaySegmentTests
 
         void StartAndStop()
         {
-            var recorder = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => 0, 10000, null);
+            var recorder = ReplayRecorder.StartRolling(temp.Path, 10_000, Guid.NewGuid(), () => 0);
             try { recorder.Key(); }
             finally { recorder.Stop(); }
         }
     }
 
     [Fact]
-    public void CleanupWaitsForTheFirstSuccessfulKeyframeAndCountsAllSessions()
+    public void CleanupWaitsForTheFirstSuccessfulUnitAndCountsAllSessions()
     {
         using var temp = new TestDirectory();
         FillHistory(temp);
         var file = new ControlledStream { BeforeFlush = () => throw new IOException("Injected failure") };
-        var recorder = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => 0, 10000, _ => file);
-        try { Assert.Throws<IOException>(() => recorder.Key()); }
-        finally { recorder.Stop(); }
-        Assert.Equal(5, Directory.GetFiles(temp.Path, "*.lnr").Length);
-
-        var next = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => 0, 10000, null);
+        var recorder = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => 0, 10_000, _ => file);
         try
         {
+            recorder.Key();
+            Assert.Equal(5, Directory.GetFiles(temp.Path, "*.lnr").Length);
+            Assert.Throws<IOException>(() => recorder.Key());
+            Assert.Equal(5, Directory.GetFiles(temp.Path, "*.lnr").Length);
+        }
+        finally { recorder.Stop(); }
+
+        var next = ReplayRecorder.StartRolling(temp.Path, 10_000, Guid.NewGuid(), () => 0);
+        try
+        {
+            next.Key();
+            Assert.Equal(5, Directory.GetFiles(temp.Path, "*.lnr").Length);
             next.Key();
             Assert.False(File.Exists(temp.At("part-00000000.lnr")));
             Assert.False(File.Exists(temp.At("part-00000001.lnr")));
@@ -211,39 +206,37 @@ public sealed class ReplaySegmentTests
 
         using var temp = new TestDirectory();
         FillHistory(temp);
-        var recorder = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => 0, 10000, null);
+        var recorder = ReplayRecorder.StartRolling(temp.Path, 10_000, Guid.NewGuid(), () => 0);
         try
         {
             var locked = temp.At("part-00000001.lnr");
             using (File.Open(locked, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                recorder.SaveKeyframe([("Main", Bytes(1500))]);
+                recorder.SaveKeyframe([("Main", Bytes(20_000_000))]);
+                recorder.SaveKeyframe([("Main", Bytes(1_000_000))]);
                 Assert.False(File.Exists(temp.At("part-00000000.lnr")));
                 Assert.Equal(5, Directory.GetFiles(temp.Path, "*.lnr").Length);
             }
-            recorder.SaveKeyframe([("Main", Bytes(1000))]);
+
+            recorder.Key();
             Assert.True(File.Exists(locked));
             recorder.Key();
             Assert.False(File.Exists(locked));
             Assert.False(File.Exists(temp.At("part-00000002.lnr")));
-            Assert.Equal(4, Directory.GetFiles(temp.Path, "*.lnr").Length);
+            Assert.EndsWith("part-00000006.lnr", Assert.Single(Directory.GetFiles(temp.Path, "*.lnr")));
             recorder.SaveReplay(temp.At("saved"), null);
-            Assert.Equal(3, ReadSaved(temp.At("saved")).Length);
+            Assert.Equal(2, ReadSaved(temp.At("saved")).Length);
         }
         finally { recorder.Stop(); }
     }
 
-    // Five sessions with a combined 10,000 closed bytes and a final 4,000-byte segment.
+    // Five closed sessions, with a combined 14,000 bytes.
     private static void FillHistory(TestDirectory temp)
     {
         for (var i = 0; i < 5; i++)
         {
-            var recorder = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => 0, 10000, null);
-            try
-            {
-                recorder.SaveKeyframe([("Main", Bytes(2000))]);
-                recorder.SaveKeyframe([("Main", Bytes(i == 4 ? 2000 : 500))]);
-            }
+            var recorder = ReplayRecorder.StartRolling(temp.Path, 10_000, Guid.NewGuid(), () => 0);
+            try { recorder.SaveKeyframe([("Main", Bytes(i == 4 ? 4000 : 2500))]); }
             finally { recorder.Stop(); }
         }
     }
@@ -256,8 +249,8 @@ public sealed class ReplaySegmentTests
         var first = new ControlledStream { AfterClose = () => throw error };
         var second = new ControlledStream();
         var streams = new Queue<Stream>([first, second]);
-        var recorder = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => 0, 5000, _ => streams.Dequeue());
-        recorder.SaveKeyframe([("Main", Bytes(1000))]);
+        var recorder = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => 0, 100_000_000, _ => streams.Dequeue());
+        recorder.SaveKeyframe([("Main", Bytes(20_000_000))]);
         recorder.Key();
         recorder.Key();
         Assert.Same(error, Assert.Throws<IOException>(recorder.Stop));
@@ -265,43 +258,22 @@ public sealed class ReplaySegmentTests
         recorder.Stop();
     }
 
-    [Fact]
-    public void GroupCanReachTheExactLimitWithAnEndRecordBeforeTheNextKeyframe()
-    {
-        using var temp = new TestDirectory();
-        long frame = 0;
-        var recorder = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => frame, 5000, null);
-        try
-        {
-            recorder.SaveKeyframe([("Main", Bytes(900))]);
-            frame = 1;
-            recorder.AppendData("Main", Bytes(100));
-            recorder.SaveKeyframe([("Main", Bytes(200))]);
-            Assert.Equal(1200, new FileInfo(Assert.Single(Directory.GetFiles(temp.Path, "*.lnr"))).Length);
-            frame = 2;
-            recorder.AppendData("Main", Bytes(800));
-            Assert.Single(Directory.GetFiles(temp.Path, "*.lnr"));
-            recorder.Key();
-            Assert.Equal(2, Directory.GetFiles(temp.Path, "*.lnr").Length);
-        }
-        finally { recorder.Stop(); }
-    }
-
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void ExceedingOneFifthByOneByteThrowsBeforeAnyWrite(bool keyframe)
+    public void UnitLimitIncludesTheRecordEnvelopeAndRejectsOneExtraByte(bool keyframe)
     {
         using var temp = new TestDirectory();
         long frame = 0;
-        const int limit = ReplayRecorder.ReplayCapacity / 5;
-        var recorder = ReplayRecorder.Start(temp.Path, Guid.NewGuid(), () => frame);
+        const int limit = ReplayUnits.MaximumUnitBytes;
+        var recorder = ReplayRecorder.StartRolling(temp.Path, 100_000_000, Guid.NewGuid(), () => frame);
         try
         {
             recorder.SaveKeyframe([("Main", Bytes(limit))]);
+            Assert.Empty(Directory.GetFiles(temp.Path, "*.lnr"));
+            recorder.SaveKeyframe([("Main", Bytes(limit - 100))]);
             var path = Assert.Single(Directory.GetFiles(temp.Path, "*.lnr"));
             Assert.Equal(limit, new FileInfo(path).Length);
-            recorder.SaveKeyframe([("Main", Bytes(limit - 100))]);
             frame = 37;
             var error = Assert.Throws<InvalidOperationException>(() =>
             {
@@ -311,14 +283,14 @@ public sealed class ReplaySegmentTests
             Assert.Contains("37", error.Message);
             Assert.Contains("20000001", error.Message);
             Assert.Contains("20000000", error.Message);
-            Assert.Single(Directory.GetFiles(temp.Path, "*.lnr"));
-            Assert.Equal(2 * limit - 100, new FileInfo(path).Length);
+            Assert.Equal(limit, new FileInfo(path).Length);
+            recorder.AppendData("Main", Bytes(100));
             recorder.SaveReplay(temp.At("saved"), null);
-            Assert.Equal(2 * limit - 100, new FileInfo(Path.Combine(temp.At("saved"), "replay.log")).Length);
+            Assert.Equal(2 * limit, new FileInfo(temp.At("saved/replay.log")).Length);
         }
         finally { recorder.Stop(); }
     }
 
     // One entry with the four-byte name "Main".
-    private static byte[] Bytes(int encodedSize) => new byte[encodedSize - ReplayRecord.EnvelopeSize - 8 - 4];
+    internal static byte[] Bytes(int encodedSize) => new byte[encodedSize - ReplayRecord.EnvelopeSize - 8 - 4];
 }

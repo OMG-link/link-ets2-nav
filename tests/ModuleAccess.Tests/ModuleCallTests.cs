@@ -319,8 +319,8 @@ public sealed class ModuleCallTests
         await CheckAccess(module, "DiagnosticLog.Start", "path, default, frame, DiagnosticLevel.Information", driver);
         await CheckAccess(module, "diagnostics.Stop", "", driver);
         await CheckAccess(module, "diagnostics.Register", "path", driver);
-        await CheckAccess(module, "registry.Register", "path", !driver && module != "Replay");
-        await CheckAccess(module, "log.Write", "DiagnosticLevel.Information, path", module != "Replay");
+        await CheckAccess(module, "registry.Register", "path", !driver);
+        await CheckAccess(module, "log.Write", "DiagnosticLevel.Information, path", true);
     }
 
     [Fact]
@@ -346,8 +346,9 @@ public sealed class ModuleCallTests
     public async Task ReplayPermissionsFollowTheCallerAndTheModuleName(string module)
     {
         var driver = module == "Main";
-        await CheckAccess(module, "ReplayRecorder.Start", "path, default, frame", driver);
-        await CheckAccess(module, "ReplayRecorder.StartReplay", "", driver);
+        await CheckAccess(module, "ReplayRecorder.StartRolling", "path, 100, default, frame", driver);
+        await CheckAccess(module, "ReplayRecorder.StartFullSession", "path, 100, default, frame, registry", driver);
+        await CheckAccess(module, "ReplayRecorder.StartBlackHole", "", driver);
         await CheckAccess(module, "recorder.Stop", "", driver);
         await CheckAccess(module, "recorder.SaveKeyframe", "null", driver);
         await CheckAccess(module, "recorder.AppendPluginRestart", "", driver);
@@ -356,6 +357,16 @@ public sealed class ModuleCallTests
         var args = $"data: default, module: \"{module}\"";
         await CheckAccess(module, "recorder.AppendData", args, driver);
         await CheckAccess(module, "appender.AppendData", args, !driver && module != "Diagnostics");
+    }
+
+    [Theory]
+    [InlineData("ReplayRecorder.Start(path, default, frame)")]
+    [InlineData("ReplayRecorder.StartReplay()")]
+    public void PreviousReplayFactoriesAreUnavailable(string call)
+    {
+        var caller = Caller("Main", $"_ = {call};");
+        Assert.Equal("CS0117", Assert.Single(caller.GetDiagnostics(TestContext.Current.CancellationToken),
+            entry => entry.Severity == DiagnosticSeverity.Error).Id);
     }
 
     [Theory]

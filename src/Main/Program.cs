@@ -87,7 +87,7 @@ internal static class Program
                 {
                     if (!OperatingSystem.IsWindows())
                         throw new PlatformNotSupportedException("游戏输入仅支持 Windows。");
-                    var playbackRecorder = ReplayRecorder.StartReplay();
+                    var playbackRecorder = ReplayRecorder.StartBlackHole();
                     session.OnStop(playbackRecorder.Stop);
                     ReplayPlayback.Run(replay, startFrame, CreatePlaybackFactory(playbackRecorder, diagnostics),
                         session.SetReplayFrame, session.IsStopping);

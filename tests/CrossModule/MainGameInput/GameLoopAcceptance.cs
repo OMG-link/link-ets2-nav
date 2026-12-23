@@ -256,7 +256,7 @@ internal static class GameLoopAcceptance
                     var diagnostics = DiagnosticLog.Start(diagnosticsPath, session.Id, session.CurrentFrame, DiagnosticLevel.Information);
                     session.OnStop(diagnostics.Stop);
                     diagnostics.Register("Main").Write(DiagnosticLevel.Information, "Playback storage acceptance");
-                    playback = ReplayRecorder.StartReplay();
+                    playback = ReplayRecorder.StartBlackHole();
                     session.OnStop(playback.Stop);
 
                     playback.SaveKeyframe([("Main", new byte[] { 0 })]);
@@ -331,7 +331,7 @@ internal static class GameLoopAcceptance
         try
         {
             var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frame, DiagnosticLevel.Error);
-            var recorder = ReplayRecorder.StartReplay();
+            var recorder = ReplayRecorder.StartBlackHole();
             try
             {
                 ReplayPlayback.Run(path, null, onStop => GameReplayAcceptance.Playback.CreateFrames(onStop, recorder,

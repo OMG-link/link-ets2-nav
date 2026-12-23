@@ -1,3 +1,4 @@
+using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Shared;
 
 namespace LinkEts2Nav.Replay;
@@ -14,7 +15,6 @@ public interface IReplayExporter
 
 public sealed class ReplayRecorder : IReplayAppender, IReplayExporter
 {
-    internal const int ReplayCapacity = 100_000_000;
     internal const string ReplayFileName = "replay.log";
     internal const string CommentFileName = "comment.txt";
 
@@ -29,59 +29,65 @@ public sealed class ReplayRecorder : IReplayAppender, IReplayExporter
     private bool stopping;
     private bool closed;
 
-    public static ReplayRecorder Start(string directory, Guid sessionId, Func<long> currentFrame) =>
-        new(directory, sessionId, currentFrame, ReplayCapacity, null);
+    public static ReplayRecorder StartRolling(string cacheDirectory, long recordingBudgetBytes,
+        Guid sessionId, Func<long> currentFrame) =>
+        new(cacheDirectory, sessionId, currentFrame, recordingBudgetBytes, null);
 
-    public static ReplayRecorder StartReplay() => new();
+    public static ReplayRecorder StartFullSession(string outputFilePath, long recordingBudgetBytes,
+        Guid sessionId, Func<long> currentFrame, IModuleLoggerRegistry diagnostics)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(recordingBudgetBytes);
+        var log = diagnostics.Register("Replay");
+        return new(sessionId, currentFrame, new ReplaySessionFile(outputFilePath, recordingBudgetBytes, log));
+    }
+
+    public static ReplayRecorder StartBlackHole() => new();
 
     private ReplayRecorder() { }
 
-    private sealed record LiveRecording(ReplaySegments Segments, Func<long> CurrentFrame);
+    private sealed record LiveRecording(ReplayUnits Units, Func<long> CurrentFrame);
 
-    internal ReplayRecorder(string directory, Guid sessionId, Func<long> currentFrame,
-        int budget, Func<string, Stream>? create)
+    private ReplayRecorder(Guid sessionId, Func<long> currentFrame, IReplayStorage storage) =>
+        live = new(new ReplayUnits(sessionId, storage), currentFrame);
+
+    internal ReplayRecorder(string cacheDirectory, Guid sessionId, Func<long> currentFrame,
+        long recordingBudgetBytes, Func<string, Stream>? create)
     {
-        live = new(new ReplaySegments(directory, sessionId, budget, create), currentFrame);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(recordingBudgetBytes);
+        live = new(new ReplayUnits(sessionId, new ReplaySegments(cacheDirectory, recordingBudgetBytes, create)), currentFrame);
     }
 
-    public void SaveKeyframe(IReadOnlyList<(string Module, ReadOnlyMemory<byte> Data)> states)
+    public void SaveKeyframe(IReadOnlyList<(string Module, ReadOnlyMemory<byte> Data)> states) =>
+        Submit(RecordKind.Keyframe, states, null, []);
+
+    public void AppendData(string module, ReadOnlySpan<byte> data) =>
+        Submit(RecordKind.Input, null, module, data);
+
+    public void AppendPluginRestart() =>
+        Submit(RecordKind.PluginRestart, null, null, []);
+
+    private void Submit(RecordKind kind, IReadOnlyList<(string Module, ReadOnlyMemory<byte> Data)>? states,
+        string? module, ReadOnlySpan<byte> data)
     {
         Admit();
         try
         {
-            if (live is { } recording)
-                Write(recording, new ReplayRecord(states));
+            if (live is not { } recording || !recording.Units.AcceptsRecords) return;
+
+            var frame = recording.CurrentFrame();
+            lock (fileLock)
+            {
+                if (!recording.Units.AcceptsRecords) return;
+                var record = kind switch
+                {
+                    RecordKind.Keyframe => new ReplayRecord(states!),
+                    RecordKind.PluginRestart => ReplayRecord.PluginRestart(),
+                    _ => new ReplayRecord(module!, data)
+                };
+                recording.Units.Write(frame, record);
+            }
         }
         finally { Release(); }
-    }
-
-    public void AppendData(string module, ReadOnlySpan<byte> data)
-    {
-        Admit();
-        try
-        {
-            if (live is { } recording)
-                Write(recording, new ReplayRecord(module, data));
-        }
-        finally { Release(); }
-    }
-
-    public void AppendPluginRestart()
-    {
-        Admit();
-        try
-        {
-            if (live is { } recording)
-                Write(recording, ReplayRecord.PluginRestart());
-        }
-        finally { Release(); }
-    }
-
-    private void Write(LiveRecording recording, ReplayRecord record)
-    {
-        var frame = recording.CurrentFrame();
-        lock (fileLock)
-            recording.Segments.Write(frame, record);
     }
 
     public void SaveReplay(string directory, string? comment)
@@ -96,7 +102,7 @@ public sealed class ReplayRecorder : IReplayAppender, IReplayExporter
                 throw new ReplaySaveException("回放备注最多可输入 4,000 个字符。");
 
             lock (fileLock)
-                Export(recording.Segments, directory, comment);
+                Export(recording.Units, directory, comment);
         }
         catch (Exception error) when (IsFileError(error))
         {
@@ -108,9 +114,9 @@ public sealed class ReplayRecorder : IReplayAppender, IReplayExporter
         }
     }
 
-    private void Export(ReplaySegments segments, string directory, string? comment)
+    private void Export(ReplayUnits units, string directory, string? comment)
     {
-        if (!segments.HasRecords)
+        if (!units.HasRecords)
             throw new ReplaySaveException(NoReplay);
 
         string target;
@@ -140,7 +146,7 @@ public sealed class ReplayRecorder : IReplayAppender, IReplayExporter
             Directory.CreateDirectory(temporary);
             created = true;
             using (var destination = new FileStream(replayPath, FileMode.CreateNew, FileAccess.Write))
-                segments.CopyTo(destination);
+                units.CopyTo(destination);
             if (comment is not null)
                 File.WriteAllText(commentPath, comment);
             try
@@ -202,7 +208,7 @@ public sealed class ReplayRecorder : IReplayAppender, IReplayExporter
             while (active != 0) Monitor.Wait(lifetime);
             if (closed) return;
             closed = true;
-            live?.Segments.Close();
+            live?.Units.Close();
         }
     }
 

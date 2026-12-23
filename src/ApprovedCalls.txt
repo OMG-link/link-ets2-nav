@@ -22,6 +22,8 @@ LinkEts2Nav.NavigationActions -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnos
 LinkEts2Nav.NavigationActions -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
 LinkEts2Nav.NavigationRoute -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLoggerRegistry.Register(System.String) -> LinkEts2Nav.Diagnostics.IModuleLogger
 LinkEts2Nav.NavigationRoute -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
+LinkEts2Nav.Replay -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLoggerRegistry.Register(System.String) -> LinkEts2Nav.Diagnostics.IModuleLogger
+LinkEts2Nav.Replay -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
 LinkEts2Nav.SpeechPlayback -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLoggerRegistry.Register(System.String) -> LinkEts2Nav.Diagnostics.IModuleLogger
 LinkEts2Nav.SpeechPlayback -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
 LinkEts2Nav.SpeechTrigger -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLoggerRegistry.Register(System.String) -> LinkEts2Nav.Diagnostics.IModuleLogger
@@ -31,9 +33,10 @@ LinkEts2Nav.TrafficWarnings -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnosti
 LinkEts2Nav.Ui -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLoggerRegistry.Register(System.String) -> LinkEts2Nav.Diagnostics.IModuleLogger
 LinkEts2Nav.Ui -> LinkEts2Nav.Diagnostics | M:LinkEts2Nav.Diagnostics.IModuleLogger.Write(LinkEts2Nav.Diagnostics.DiagnosticLevel,System.String,System.Object[]) -> void
 # Replay (docs/patches/split-diagnostics-replay.md). Only Main writes keyframes and frame ends.
-LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.Start(System.String,System.Guid,System.Func{System.Int64}) -> LinkEts2Nav.Replay.ReplayRecorder
-# Replay v1.1.0 (docs/tasks/replay/v1.1.0.md).
-LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.StartReplay -> LinkEts2Nav.Replay.ReplayRecorder
+# Replay recorder factories (docs/tasks/replay/v1.2.0.md).
+LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.StartRolling(System.String,System.Int64,System.Guid,System.Func{System.Int64}) -> LinkEts2Nav.Replay.ReplayRecorder
+LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.StartFullSession(System.String,System.Int64,System.Guid,System.Func{System.Int64},LinkEts2Nav.Diagnostics.IModuleLoggerRegistry) -> LinkEts2Nav.Replay.ReplayRecorder
+LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.StartBlackHole -> LinkEts2Nav.Replay.ReplayRecorder
 LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.Stop -> void
 LinkEts2Nav -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.ReplayRecorder.SaveKeyframe(System.Collections.Generic.IReadOnlyList{System.ValueTuple{System.String,System.ReadOnlyMemory{System.Byte}}}) -> void
 LinkEts2Nav.Ui -> LinkEts2Nav.Replay | M:LinkEts2Nav.Replay.IReplayExporter.SaveReplay(System.String,System.String) -> void

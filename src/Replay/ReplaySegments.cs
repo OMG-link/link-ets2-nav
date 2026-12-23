@@ -4,8 +4,10 @@ using LinkEts2Nav.Shared;
 namespace LinkEts2Nav.Replay;
 
 // All accesses, including export, are serialized by ReplayRecorder.
-internal sealed class ReplaySegments
+internal sealed class ReplaySegments : IReplayStorage
 {
+    private const int SegmentBudgetBytes = 20_000_000;
+
     private sealed class Segment(string path, Stream file)
     {
         internal readonly string Path = path;
@@ -18,20 +20,14 @@ internal sealed class ReplaySegments
     private readonly Queue<Segment> parts = new();
     private readonly StorageWarning cleanupWarning = new("旧回放");
     private readonly string directory;
-    private readonly Guid session;
-    private readonly int budget;
+    private readonly long budget;
     private readonly Func<string, Stream> create;
     private Segment? current;
     private long nextPart;
-    private long groupStart;
-    private long sequence;
-    private long? pendingFrame;
-    private long? lastFrameEnd;
 
-    internal ReplaySegments(string directory, Guid session, int budget, Func<string, Stream>? create)
+    internal ReplaySegments(string directory, long budget, Func<string, Stream>? create)
     {
         this.directory = directory;
-        this.session = session;
         this.budget = budget;
         this.create = create ?? Open;
         var folder = Directory.CreateDirectory(directory);
@@ -58,49 +54,21 @@ internal sealed class ReplaySegments
         }
     }
 
-    internal bool HasRecords => parts.Any(part => part.Complete > 0);
+    bool IReplayStorage.HasRecords => parts.Any(part => part.Complete > 0);
 
-    internal void Write(long frame, ReplayRecord record)
+    bool IReplayStorage.Append(long firstFrame, ReadOnlySpan<byte> unit)
     {
-        var keyframe = record.Kind == RecordKind.Keyframe;
-        if (pendingFrame is { } pending && (frame != pending || keyframe))
-            throw new InvalidOperationException($"第 {pending} 帧尚未结束。");
-        if (record.Kind == RecordKind.PluginRestart && lastFrameEnd != frame)
-            throw new InvalidOperationException($"插件重启记录必须紧随同一帧的帧末记录。当前帧为 {frame}。");
+        if (current is null || current.Complete > SegmentBudgetBytes)
+            OpenNextSegment();
 
-        var limit = budget / 5;
-        var size = record.Size;
-        if (!keyframe)
-        {
-            if (current is null)
-                throw new InvalidOperationException("追加回放数据前须先保存全局关键帧。");
-            size += current.File.Length - groupStart;
-        }
-        if (size > limit)
-            throw new InvalidOperationException(
-                $"回放第 {frame} 帧所在组预计占用 {size} 字节，超过单组上限 {limit} 字节。");
-
-        if (keyframe)
-        {
-            if (current is null || current.Complete > limit)
-                OpenNextSegment();
-            groupStart = current!.Complete;
-        }
-
-        var file = current!.File;
-        var firstKeyframe = keyframe && current.Complete == 0;
-        file.Position = file.Length;
-        record.Write(file, session, sequence + 1, frame);
-        sequence++;
-        lastFrameEnd = record.Kind == RecordKind.FrameEnd ? frame : null;
-        if (record.Kind == RecordKind.Input)
-            pendingFrame = frame;
-        else
-        {
-            current.Complete = file.Position;
-            pendingFrame = null;
-            if (firstKeyframe) TrimClosedSegments();
-        }
+        var part = current!;
+        var firstUnit = part.Complete == 0;
+        part.File.Position = part.Complete;
+        part.File.Write(unit);
+        part.File.Flush();
+        part.Complete += unit.Length;
+        if (firstUnit) TrimClosedSegments();
+        return true;
     }
 
     private void OpenNextSegment()
@@ -142,24 +110,26 @@ internal sealed class ReplaySegments
         }
     }
 
-    internal void CopyTo(Stream destination)
+    void IReplayStorage.CopyTo(Stream destination)
     {
         var buffer = new byte[64 * 1024];
         foreach (var part in parts)
+            CopyPrefix(part.File, part.Complete, destination, buffer);
+    }
+
+    internal static void CopyPrefix(Stream source, long length, Stream destination, Span<byte> buffer)
+    {
+        source.Position = 0;
+        while (length > 0)
         {
-            part.File.Position = 0;
-            var left = part.Complete;
-            while (left > 0)
-            {
-                var count = (int)Math.Min(left, buffer.Length);
-                part.File.ReadExactly(buffer.AsSpan(0, count));
-                destination.Write(buffer.AsSpan(0, count));
-                left -= count;
-            }
+            var count = (int)Math.Min(length, buffer.Length);
+            source.ReadExactly(buffer[..count]);
+            destination.Write(buffer[..count]);
+            length -= count;
         }
     }
 
-    internal void Close()
+    void IReplayStorage.Close()
     {
         ExceptionDispatchInfo? failure = null;
         foreach (var part in parts)

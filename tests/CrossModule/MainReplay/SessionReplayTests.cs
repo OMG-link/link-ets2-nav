@@ -60,7 +60,7 @@ public sealed class SessionReplayTests : IDisposable
     {
         long frame = 0;
         var id = Guid.NewGuid();
-        var recorder = ReplayRecorder.Start(directory.FullName, id, () => frame);
+        var recorder = ReplayRecorder.StartRolling(directory.FullName, 100_000_000, id, () => frame);
         var captured = new List<long>();
         var recording = new SessionRecording(recorder, [
             ("GameInput", () => { captured.Add(frame); return new byte[] { (byte)frame }; }),
@@ -100,7 +100,7 @@ public sealed class SessionReplayTests : IDisposable
     [InlineData(true, false)]
     [InlineData(true, true)]
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    public void FrameEndOrMarkerWriteFailureStopsTheSessionWithoutRetryOrRestart(bool restart, bool blockMarker)
+    public void UnitWriteFailureStopsTheSessionWithoutRetryOrRestart(bool atStop, bool restart)
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -108,42 +108,47 @@ public sealed class SessionReplayTests : IDisposable
             return;
         }
 
-        using var exit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var exit = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var captures = new List<long>();
         var frames = new List<long>();
         var sessions = 0;
-        var locked = false;
+        FileStream? blocker = null;
         Assert.ThrowsAny<IOException>(() => NavigationSession.Run(exit.Token, session =>
         {
             Assert.Equal(1, ++sessions);
+            // Keep the second unit's destination locked through recorder cleanup.
+            session.OnStop(() => blocker?.Dispose());
+            session.SetReplayFrame(49);
             var recorder = session.StartRecorder(directory.FullName);
             session.ConfigureRecording(recorder, ("GameInput", () =>
             {
                 captures.Add(session.CurrentFrame());
                 return new byte[] { 1 };
             }));
-            FileStream? blocker = null;
-            session.OnStop(() => blocker?.Dispose());
             session.StartMainLoop(() =>
             {
-                frames.Add(session.CurrentFrame());
-                Assert.Single(frames);
-                // Keep the next write blocked until the main loop has unwound.
-                blocker = Assert.Single(directory.GetFiles("*.lnr"))
-                    .Open(FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                var frameEndSize = 49 + 8 + "Main".Length + sizeof(long);
-                blocker.Lock(blocker.Length + (blockMarker ? frameEndSize : 0), 4096);
-                locked = true;
-                return restart;
+                var frame = session.CurrentFrame();
+                frames.Add(frame);
+                if (frame == 51)
+                {
+                    blocker = Assert.Single(directory.GetFiles("*.lnr"))
+                        .Open(FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    blocker.Lock(blocker.Length, 4096);
+                    if (atStop && !restart) exit.Cancel();
+                    return restart;
+                }
+                return false;
             });
         }));
 
-        Assert.True(locked);
-        Assert.Equal([0L], captures);
-        Assert.Equal([1L], frames);
+        Assert.NotNull(blocker);
+        Assert.False(blocker.CanRead);
+        Assert.Equal(1, sessions);
+        Assert.Equal(atStop ? [49L, 50] : new long[] { 49, 50, 100 }, captures);
+        Assert.Equal(Enumerable.Range(50, atStop ? 2 : 51).Select(frame => (long)frame), frames);
         var rows = ReplayFile.Read(Assert.Single(directory.GetFiles("*.lnr")).FullName);
-        Assert.Equal(blockMarker ? new byte[] { 1, 3 } : [1], rows.Select(row => row.Kind));
-        Assert.Equal(blockMarker ? new long[] { 0, 1 } : [0], rows.Select(row => row.Frame));
+        Assert.Equal(new byte[] { 1, 3 }, rows.Select(row => row.Kind));
+        Assert.Equal([49L, 50], rows.Select(row => row.Frame));
     }
 
     public void Dispose() => directory.Delete(recursive: true);

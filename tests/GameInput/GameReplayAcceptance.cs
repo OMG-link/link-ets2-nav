@@ -634,7 +634,7 @@ internal static partial class GameReplayAcceptance
 
         internal Recording()
         {
-            Recorder = ReplayRecorder.Start(directory.Directory.FullName, Guid.NewGuid(), () => Number);
+            Recorder = ReplayRecorder.StartRolling(directory.Directory.FullName, 100_000_000, Guid.NewGuid(), () => Number);
             recording = new(Recorder, [(Module, () => capture!())]);
         }
 

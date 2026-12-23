@@ -95,7 +95,7 @@ public sealed class GdmReplayTests
                 : row));
         var frames = new List<long>();
         var synchronized = new List<long>();
-        var recorder = ReplayRecorder.StartReplay();
+        var recorder = ReplayRecorder.StartBlackHole();
         var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frames.LastOrDefault(), DiagnosticLevel.Error);
         try
         {
@@ -146,7 +146,7 @@ public sealed class GdmReplayTests
         var frame = -1L;
         var synchronized = new List<long>();
         var published = new List<long>();
-        var recorder = ReplayRecorder.StartReplay();
+        var recorder = ReplayRecorder.StartBlackHole();
         var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frame, DiagnosticLevel.Error);
         try
         {
@@ -272,7 +272,7 @@ public sealed class GdmReplayTests
         var original = map.CreateMap("original");
         var different = map.CreateMap("different", corruptSecond: true, alternate: true);
         var cleanup = new Stack<Action>();
-        var recorder = ReplayRecorder.StartReplay();
+        var recorder = ReplayRecorder.StartBlackHole();
         cleanup.Push(recorder.Stop);
         var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => 50, DiagnosticLevel.Error);
         cleanup.Push(diagnostics.Stop);
@@ -310,7 +310,7 @@ public sealed class GdmReplayTests
         var result = new PlaybackResult();
         var diagnosticsDirectory = recording.Map.Directory.CreateSubdirectory("playback").FullName;
         var frame = -1L;
-        var recorder = ReplayRecorder.StartReplay();
+        var recorder = ReplayRecorder.StartBlackHole();
         var diagnostics = DiagnosticLog.Start(diagnosticsDirectory, Guid.NewGuid(), () => frame, DiagnosticLevel.Error);
         try
         {
@@ -414,7 +414,7 @@ public sealed class GdmReplayTests
             long frame = 0;
             var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frame, DiagnosticLevel.Error);
             cleanup.Push(diagnostics.Stop);
-            var recorder = ReplayRecorder.Start(directory.FullName, Guid.NewGuid(), () => frame);
+            var recorder = ReplayRecorder.StartRolling(directory.FullName, 100_000_000, Guid.NewGuid(), () => frame);
             cleanup.Push(recorder.Stop);
             try
             {
@@ -468,7 +468,7 @@ public sealed class GdmReplayTests
         {
             long frame = 0;
             var dir = Map.Directory.CreateSubdirectory("variant");
-            var recorder = ReplayRecorder.Start(dir.FullName, Guid.NewGuid(), () => frame);
+            var recorder = ReplayRecorder.StartRolling(dir.FullName, 100_000_000, Guid.NewGuid(), () => frame);
             try
             {
                 foreach (var row in rows())

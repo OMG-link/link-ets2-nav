@@ -49,7 +49,7 @@ var recorder = Create<ReplayRecorder>();
 `new T()` 里的 `T` 是类型参数，`NAV001` 看不到具体调用了哪个构造函数。因此 `NAV002` 在类声明处检查，禁止对外可见的类提供公开无参构造函数，包括编译器自动生成的构造函数。
 
 - 仅在模块内部使用的类可声明为 `internal`。
-- 驱动需要无参创建对象时，将构造函数设为 `private` 或 `internal`，提供经审批的工厂方法，如主逻辑使用的 [`ReplayRecorder.StartReplay()`](../src/Replay/ReplayRecorder.cs)。
+- 驱动需要无参创建对象时，将构造函数设为 `private` 或 `internal`，提供经审批的工厂方法，如主逻辑使用的 [`ReplayRecorder.StartBlackHole()`](../src/Replay/ReplayRecorder.cs)。
 - 驱动调用带参构造函数仍须审批。
 
 ### 外部依赖（NAV003）

@@ -204,8 +204,8 @@ public sealed class ReplayPageTests
         private Action? stop;
         private bool stopped;
 
-        internal ReplayRecorder Recorder { get; } = ReplayRecorder.Start(
-            Path.Combine(directory, "recording"), Guid.NewGuid(), () => 1);
+        internal ReplayRecorder Recorder { get; } = ReplayRecorder.StartRolling(
+            Path.Combine(directory, "recording"), 100_000_000, Guid.NewGuid(), () => 1);
         internal System.Collections.Concurrent.ConcurrentQueue<Exception> Failures { get; } = new();
 
         internal void Start(IReplayExporter exporter, bool available, Action openBrowser)

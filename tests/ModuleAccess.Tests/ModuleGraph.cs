@@ -15,7 +15,7 @@ internal static class ModuleGraph
         new("GameDataManager", "Map.GameDataManager", "Diagnostics", "GameInput", "Replay"),
         new("GameInput", "Input.GameInputSession", "Diagnostics", "Replay"),
         new("NavigationRoute", "Route.NavigationRoute", "Diagnostics", "Replay", "GameDataManager", "GameInput"),
-        new("Replay", "Replay.ReplayRecorder"),
+        new("Replay", "Replay.ReplayRecorder", "Diagnostics"),
         new("SpeechPlayback", "Playback.SpeechPlayback", "Diagnostics", "Replay"),
         new("SpeechTrigger", "Trigger.SpeechTrigger", "Diagnostics", "Replay", "GameInput", "NavigationRoute", "SpeechPlayback"),
         new("NavigationActions", "Actions.NavigationActionPlanner",
@@ -105,7 +105,7 @@ internal static class ModuleGraph
             {
                 "GameDataManager" => $"_ = typeof({type}); _ = new {type}(null, null, null, null, null);",
                 "GameInput" => $"_ = typeof({type}); _ = new {type}(default, null, null, null, null);",
-                "Replay" => $"_ = typeof({type}); _ = new {type}((string)null, default, null, 100, null); _ = new {type}();",
+                "Replay" => $"_ = typeof({type}); _ = new {type}((string)null, default, null, 100, null); _ = new {type}(); _ = new {type}(default, null, null);",
                 "Diagnostics" => $"_ = typeof({type}); _ = new {type}((string)null, default, null, default); _ = typeof(LinkEts2Nav.Diagnostics.ModuleLogger);",
                 _ => $"_ = typeof({type});"
             };
@@ -124,11 +124,11 @@ internal static class ModuleGraph
         foreach (var target in others)
         {
             var failures = errors.Where(e => e.Location.SourceTree?.FilePath == target.Name).ToArray();
-            Assert.Equal(target.Name is "Diagnostics" or "Replay" ? 2 : 1, failures.Length);
+            Assert.Equal(target.Name switch { "Replay" => 3, "Diagnostics" => 2, _ => 1 }, failures.Length);
             var constructors = failures.Count(error => error.Location.SourceTree!
                 .GetRoot(TestContext.Current.CancellationToken).FindToken(error.Location.SourceSpan.Start)
                 .Parent!.AncestorsAndSelf().Any(node => node.IsKind(SyntaxKind.ObjectCreationExpression)));
-            Assert.Equal(target.Name switch { "Replay" => 2, "GameInput" or "GameDataManager" or "Diagnostics" => 1, _ => 0 }, constructors);
+            Assert.Equal(target.Name switch { "Replay" => 3, "GameInput" or "GameDataManager" or "Diagnostics" => 1, _ => 0 }, constructors);
         }
     }
 }

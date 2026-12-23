@@ -49,7 +49,7 @@ internal readonly ref struct ReplayRecord
         return 8L + Encoding.UTF8.GetByteCount(module) + dataLength;
     }
 
-    // The caller checks the group budget before renting a buffer or modifying any files.
+    // The caller checks the unit limit before renting a buffer.
     internal void Write(Stream destination, Guid session, long sequence, long frame)
     {
         var length = checked((int)Size);

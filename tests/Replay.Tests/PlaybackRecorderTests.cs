@@ -12,7 +12,7 @@ public sealed class PlaybackRecorderTests
     {
         using var temp = new TestDirectory();
         long frame = 77;
-        var recorder = ReplayRecorder.Start(temp.At("live"), Guid.NewGuid(), () => frame);
+        var recorder = ReplayRecorder.StartRolling(temp.At("live"), 100_000_000, Guid.NewGuid(), () => frame);
         try
         {
             recorder.Key("PreviousModule");
@@ -39,8 +39,8 @@ public sealed class PlaybackRecorderTests
     {
         using var temp = new TestDirectory();
         long frame = 0;
-        var live = ReplayRecorder.Start(temp.At("live"), Guid.NewGuid(), () => frame);
-        var playback = ReplayRecorder.StartReplay();
+        var live = ReplayRecorder.StartRolling(temp.At("live"), 100_000_000, Guid.NewGuid(), () => frame);
+        var playback = ReplayRecorder.StartBlackHole();
         try
         {
             var liveCalls = SubmitFrames(live);
@@ -58,7 +58,7 @@ public sealed class PlaybackRecorderTests
             Assert.Equal(RecordKind.PluginRestart, actual[^1].Kind);
 
             var denied = temp.At("denied");
-            var empty = ReplayRecorder.Start(temp.At("empty"), Guid.NewGuid(), () => frame);
+            var empty = ReplayRecorder.StartRolling(temp.At("empty"), 100_000_000, Guid.NewGuid(), () => frame);
             try
             {
                 var noRecords = Assert.Throws<ReplaySaveException>(() => empty.SaveReplay(denied, null));
@@ -116,12 +116,12 @@ public sealed class PlaybackRecorderTests
     public void PlaybackSkipsRecordConstructionAndAcceptsUnorderedAndOversizedSubmissionsUntilStopped()
     {
         using var temp = new TestDirectory();
-        var playback = ReplayRecorder.StartReplay();
+        var playback = ReplayRecorder.StartBlackHole();
         try
         {
             playback.AppendData("GameInput", Value);
             playback.AppendPluginRestart();
-            playback.AppendData("GameInput", new byte[ReplayRecorder.ReplayCapacity / 5 + 1]);
+            playback.AppendData("GameInput", new byte[ReplayUnits.MaximumUnitBytes + 1]);
             playback.AppendData(null!, []);
             playback.SaveKeyframe(null!);
         }
@@ -146,19 +146,20 @@ public sealed class PlaybackRecorderTests
         Assert.Equal(baseline.Files, interleaved.Files);
         Assert.Equal(baseline.FirstExport, interleaved.FirstExport);
         Assert.Equal(baseline.NextExport, interleaved.NextExport);
-        Assert.True(interleaved.Files.Length < 16);
+        Assert.Equal(["part-00000003.lnr"], interleaved.Files);
+        Assert.True(ReplayFile.Read(interleaved.FirstExport)[0].Sequence > 1);
         Assert.DoesNotContain("part-00000000.lnr", interleaved.Files);
 
         (string[] Files, byte[] FirstExport, byte[] NextExport) RunLive(string path, bool interleave)
         {
             long frame = 0;
-            var recorder = new ReplayRecorder(path, first, () => frame, budget: 1500, create: null);
-            var playback = interleave ? ReplayRecorder.StartReplay() : null;
+            var recorder = new ReplayRecorder(path, first, () => frame, recordingBudgetBytes: 1500, create: null);
+            var playback = interleave ? ReplayRecorder.StartBlackHole() : null;
             var firstCopy = Path.Combine(path, "first");
             try
             {
-                var state = new byte[110];
-                for (frame = 0; frame < 30; frame++)
+                var state = new byte[2_000_000];
+                for (frame = 0; frame < 25; frame++)
                 {
                     state[0] = (byte)frame;
                     recorder.SaveKeyframe([("Main", state)]);
@@ -183,7 +184,7 @@ public sealed class PlaybackRecorderTests
                 recorder.Stop();
             }
 
-            var next = new ReplayRecorder(path, second, () => 0, budget: 1500, create: null);
+            var next = new ReplayRecorder(path, second, () => 0, recordingBudgetBytes: 1500, create: null);
             var nextCopy = Path.Combine(path, "next");
             try
             {

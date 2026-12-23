@@ -87,7 +87,7 @@ internal sealed partial class NavigationSession
 
     internal ReplayRecorder StartRecorder(string directory)
     {
-        var recorder = ReplayRecorder.Start(directory, Id, CurrentFrame);
+        var recorder = ReplayRecorder.StartRolling(directory, 100_000_000, Id, CurrentFrame);
         OnStop(recorder.Stop);
         return recorder;
     }

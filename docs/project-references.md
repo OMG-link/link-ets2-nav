@@ -28,6 +28,7 @@ flowchart TB
         Main["主逻辑"] -->|初始化、帧同步、存档加载、重新连接游戏| Input
         Main -->|启动、停止日志| Log["诊断日志"]
         Main -->|启停、帧末、全局关键帧| Replay["录制与回放"]
+        Replay -->|完整录制超预算警告| Log
         UI["UI"] -->|保存回放| Replay
         UI -->|查询游戏可用性| Input
     end

@@ -25,7 +25,7 @@ public static class ReplayReader
             if (read < header.Length)
                 throw RecordError(frame, new EndOfStreamException("回放记录头不完整。"));
             var length = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(4));
-            if (length < ReplayRecord.EnvelopeSize || length > ReplayRecorder.ReplayCapacity / 5 || length > stream.Length - start)
+            if (length < ReplayRecord.EnvelopeSize || length > ReplayUnits.MaximumUnitBytes || length > stream.Length - start)
                 throw RecordError(frame, new InvalidDataException("回放记录的长度无效。"));
 
             var id = new Guid(header.AsSpan(8, 16));

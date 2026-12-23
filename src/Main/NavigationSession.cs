@@ -8,15 +8,17 @@ namespace LinkEts2Nav;
 internal sealed partial class NavigationSession
 {
     private readonly ManualResetEventSlim wake;
+    private readonly int frameIntervalMs;
     private readonly Stack<Action> cleanup = new();
     private ExceptionDispatchInfo? failure;
     private long frameNumber;
     private SessionRecording? recording;
 
-    private NavigationSession(ManualResetEventSlim wake, CancellationToken stopping)
+    private NavigationSession(ManualResetEventSlim wake, CancellationToken stopping, int frameIntervalMs)
     {
         this.wake = wake;
         Stopping = stopping;
+        this.frameIntervalMs = frameIntervalMs;
     }
 
     internal CancellationToken Stopping { get; }
@@ -24,13 +26,13 @@ internal sealed partial class NavigationSession
     internal long CurrentFrame() => Interlocked.Read(ref frameNumber);
 
     // The application exit request survives a restart. Everything else belongs to one session.
-    internal static void Run(CancellationToken exit, Action<NavigationSession> initialize)
+    internal static void Run(CancellationToken exit, Action<NavigationSession> initialize, int frameIntervalMs = 200)
     {
         while (!exit.IsCancellationRequested)
         {
             using var wake = new ManualResetEventSlim();
             using var stopping = new CancellationTokenSource();
-            var session = new NavigationSession(wake, stopping.Token);
+            var session = new NavigationSession(wake, stopping.Token, frameIntervalMs);
             using var registration = exit.Register(wake.Set);
             if (wake.IsSet) return;
 
@@ -100,7 +102,8 @@ internal sealed partial class NavigationSession
     }
 
     [SupportedOSPlatform("windows")]
-    internal void StartGameLoop(GameInputSession input, Action? synchronizeMap = null)
+    internal void StartGameLoop(GameInputSession input, Action? synchronizeMap = null,
+        (Func<bool> Prepare, Action<bool> Finish)? source = null)
     {
         synchronizeMap ??= static () => { };
         var saves = input.SubscribeSaveLoads();
@@ -112,22 +115,34 @@ internal sealed partial class NavigationSession
         {
             BeforeGameFrame(CurrentFrame());
             return RunGameFrame(input, saves, reconnects, synchronizeMap);
-        });
+        }, source);
     }
 
     [SupportedOSPlatform("windows")]
     internal static bool RunGameFrame(GameInputSession input, GameInputSession.SessionEventSubscription saves,
         GameInputSession.SessionEventSubscription reconnects, Action continueFrame)
     {
-        input.SynchronizeFrame();
-        // Reconnection is visible even while waiting for the new connection's first snapshot.
-        var saveLoaded = saves.ReadNew();
-        var reconnected = reconnects.ReadNew();
-        if (saveLoaded || reconnected)
-            return true;
-        if (input.GetGameAvailability())
-            continueFrame();
-        return false;
+        var module = GameInputSession.ModuleName;
+        try
+        {
+            input.SynchronizeFrame();
+            // Reconnection is visible even while waiting for the new connection's first snapshot.
+            var saveLoaded = saves.ReadNew();
+            var reconnected = reconnects.ReadNew();
+            if (saveLoaded || reconnected)
+                return true;
+            if (input.GetGameAvailability())
+            {
+                module = "GameDataManager";
+                continueFrame();
+            }
+            return false;
+        }
+        catch (Exception error)
+        {
+            error.Data["NavigationModule"] = module;
+            throw;
+        }
     }
 
     internal void SetReplayFrame(long frame) => Interlocked.Exchange(ref frameNumber, frame);
@@ -140,36 +155,43 @@ internal sealed partial class NavigationSession
         return false;
     });
 
-    internal void StartMainLoop(Func<bool> frame)
+    internal void StartMainLoop(Func<bool> frame, (Func<bool> Prepare, Action<bool> Finish)? source = null)
     {
         if (wake.IsSet) return;
-        var thread = new Thread(() => RunFrames(frame)) { Name = "Navigation" };
+        var thread = new Thread(() => RunFrames(frame, source)) { Name = "Navigation" };
         thread.Start();
         OnStop(thread.Join);
     }
 
-    private void RunFrames(Func<bool> frame)
+    private void RunFrames(Func<bool> frame, (Func<bool> Prepare, Action<bool> Finish)? source)
     {
-        var intervalMs = 200;
+        var intervalMs = frameIntervalMs;
         ConfigureFrameInterval(ref intervalMs);
         try
         {
             if (wake.IsSet) return;
-            recording?.SaveKeyframe(CurrentFrame());
+            SaveInitialKeyframe();
+            var nextStart = Environment.TickCount64;
             while (!wake.IsSet)
             {
-                var next = Environment.TickCount64 + intervalMs;
-                var startedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                var number = Interlocked.Increment(ref frameNumber);
-                var restart = frame();
-                recording?.FinishFrame(number, startedAt, restart);
-                if (restart)
+                if (source is { } input && !input.Prepare())
                 {
-                    RequestRestart();
+                    if (!wake.IsSet) input.Finish(false);
                     return;
                 }
-                var remaining = next - Environment.TickCount64;
+                var remaining = nextStart - Environment.TickCount64;
                 if (remaining > 0) wake.Wait((int)remaining);
+                if (wake.IsSet) return;
+
+                nextStart = Environment.TickCount64 + intervalMs;
+                if (ExecuteFrame(frame))
+                {
+                    if (source is null)
+                        RequestRestart();
+                    else if (!wake.IsSet)
+                        source.Value.Finish(true);
+                    return;
+                }
             }
         }
         catch (OperationCanceledException error) when (
@@ -181,6 +203,41 @@ internal sealed partial class NavigationSession
         {
             ReportException(error);
         }
+    }
+
+    private void SaveInitialKeyframe()
+    {
+        try { recording?.SaveKeyframe(CurrentFrame()); }
+        catch (Exception error)
+        {
+            AddFrameContext(error, CurrentFrame(), "Replay");
+            throw;
+        }
+    }
+
+    private bool ExecuteFrame(Func<bool> frame)
+    {
+        var startedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var number = Interlocked.Increment(ref frameNumber);
+        var module = "Main";
+        try
+        {
+            var restart = frame();
+            module = "Replay";
+            recording?.FinishFrame(number, startedAt, restart);
+            return restart;
+        }
+        catch (Exception error)
+        {
+            AddFrameContext(error, number, module);
+            throw;
+        }
+    }
+
+    internal static void AddFrameContext(Exception error, long frame, string module)
+    {
+        if (!error.Data.Contains("NavigationFrame")) error.Data["NavigationFrame"] = frame;
+        if (!error.Data.Contains("NavigationModule")) error.Data["NavigationModule"] = module;
     }
 
     partial void ConfigureFrameInterval(ref int intervalMs);

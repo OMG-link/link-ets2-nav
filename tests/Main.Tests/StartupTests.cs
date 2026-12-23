@@ -1,5 +1,9 @@
 using System.Diagnostics;
 using System.Text;
+using System.Runtime.Versioning;
+using LinkEts2Nav.Replay;
+using Replay.Tests;
+using static Main.Tests.RerecordInputTests;
 
 namespace Main.Tests;
 
@@ -11,29 +15,10 @@ public sealed class StartupTests
     public async Task ApplicationStartsOutsideTheRepository(string argument, int expectedExit)
     {
         var directory = Directory.CreateTempSubdirectory("Standalone-");
-        var start = new ProcessStartInfo("dotnet")
-        {
-            ArgumentList = { Path.Combine(AppContext.BaseDirectory, "LinkEts2Nav.dll"), argument },
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            WorkingDirectory = directory.FullName,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
-        };
-        start.Environment["TEMP"] = start.Environment["TMP"] = start.Environment["TMPDIR"] = directory.FullName;
-        using var child = Process.Start(start)!;
         try
         {
-            var stdout = child.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-            var stderr = child.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(30));
-            await child.WaitForExitAsync(timeout.Token);
-            var output = await stdout;
-            var error = await stderr;
-            Assert.True(child.ExitCode == expectedExit, output + error);
+            var (exit, output, error) = await Run(directory, argument);
+            Assert.True(exit == expectedExit, output + error);
             if (expectedExit == 0)
             {
                 Assert.Contains("自检通过", output);
@@ -47,6 +32,183 @@ public sealed class StartupTests
                 Assert.Contains("--help", error);
             Assert.Empty(directory.EnumerateDirectories("LinkEts2Nav-*"));
         }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("new.log", false)]
+    [InlineData("recording", false)]
+    [InlineData("重录结果/路线 1.log", true)]
+    [InlineData("已有目录/路线 2.txt", false)]
+    [SupportedOSPlatform("windows")]
+    public async Task RerecordUsesTheOutputFileNameInTheWorkingDirectory(string outputPath, bool createParent)
+    {
+        var directory = Directory.CreateTempSubdirectory("Standalone-");
+        try
+        {
+            var source = Path.Combine(directory.FullName, "original.log");
+            var session = Write(source, [Keyframe(0)]);
+            var parent = Path.GetDirectoryName(outputPath);
+            if (!createParent && !string.IsNullOrEmpty(parent)) directory.CreateSubdirectory(parent);
+            var (exit, output, error) = await Run(directory, "--rerecord", "original.log", "--output", outputPath);
+            Assert.True(exit == 0, output + error);
+            Assert.Contains("第 0 帧", output);
+            Assert.DoesNotContain("[Ui]", output + error);
+            var target = Path.GetFullPath(outputPath, directory.FullName);
+            Assert.Contains(target, output);
+            var checkpoint = Assert.Single(ReplayFile.Read(target));
+            Assert.Equal(1L, checkpoint.Sequence);
+            Assert.Equal(0L, checkpoint.Frame);
+            Assert.NotEqual(session, checkpoint.Session);
+            Assert.Equal(2, directory.EnumerateFiles("*", SearchOption.AllDirectories).Count());
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task RerecordHelpAndArgumentErrors()
+    {
+        var directory = Directory.CreateTempSubdirectory("Standalone-");
+        try
+        {
+            directory.CreateSubdirectory("existing");
+            var help = await Run(directory, "--help");
+            Assert.Equal(0, help.Exit);
+            Assert.Contains("--rerecord <原回放文件> --output <输出文件>", help.Output);
+            string[][] invalid =
+            [
+                ["--rerecord"], ["--rerecord", "", "--output", "file"], ["--rerecord", "old", "--output", " "],
+                ["--rerecord", "old", "--output", "new", "--check"], ["--rerecord", "--replay", "--output", "new"],
+                ["--rerecord", "old", "--output", "--from-frame"], ["--check", "--rerecord", "old", "--output", "new"]
+            ];
+            foreach (var arguments in invalid)
+            {
+                var result = await Run(directory, arguments);
+                Assert.Equal(2, result.Exit);
+                Assert.Contains("--help", result.Error);
+            }
+
+            foreach (var path in new[] { "existing", "missing/" })
+            {
+                var result = await Run(directory, "--rerecord", "old", "--output", path);
+                Assert.Equal(2, result.Exit);
+                Assert.Contains("需要提供文件名", result.Error);
+            }
+            Assert.Empty(directory.EnumerateFiles("*", SearchOption.AllDirectories));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("empty")]
+    [InlineData("input")]
+    [InlineData("late checkpoint")]
+    [InlineData("missing Main")]
+    [InlineData("wrong frame")]
+    [SupportedOSPlatform("windows")]
+    public async Task InvalidStartDoesNotCreateAnOutputOrItsParent(string fault)
+    {
+        var directory = Directory.CreateTempSubdirectory("Standalone-");
+        try
+        {
+            var source = Path.Combine(directory.FullName, "source.log");
+            Write(source, fault switch
+            {
+                "empty" => [],
+                "input" => [(0, RecordKind.Input, Entries(("GameInput", new byte[] { 7 })))],
+                "late checkpoint" => [Keyframe(50)],
+                "missing Main" => [(0, RecordKind.Keyframe, Entries(("GameInput", new byte[] { 5 })))],
+                _ => [(0, RecordKind.Keyframe, Entries(("Main", Number(1))))]
+            });
+            var result = await Run(directory, "--rerecord", "source.log", "--output", "new/out.log");
+            Assert.Equal(1, result.Exit);
+            Assert.Contains("第 0 帧", result.Error);
+            Assert.DoesNotContain("已保留", result.Error);
+            Assert.False(Directory.Exists(Path.Combine(directory.FullName, "new")));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public async Task ExistingFilesAndAnUnusableParentStayUntouched()
+    {
+        var directory = Directory.CreateTempSubdirectory("Standalone-");
+        try
+        {
+            var source = Path.Combine(directory.FullName, "source.log");
+            Write(source, [Keyframe(0)]);
+            var existing = Path.Combine(directory.FullName, "existing");
+            File.WriteAllText(existing, "original");
+            var original = File.ReadAllBytes(source);
+            var originalTime = File.GetLastWriteTimeUtc(source);
+            var existingTime = File.GetLastWriteTimeUtc(existing);
+
+            foreach (var output in new[] { "source.log", "existing", "existing/out.log" })
+            {
+                var result = await Run(directory, "--rerecord", "source.log", "--output", output);
+                Assert.Equal(1, result.Exit);
+                Assert.Contains("重录失败", result.Error);
+                Assert.DoesNotContain("已保留", result.Error);
+                Assert.Equal(original, File.ReadAllBytes(source));
+                Assert.Equal(originalTime, File.GetLastWriteTimeUtc(source));
+                Assert.Equal("original", File.ReadAllText(existing));
+                Assert.Equal(existingTime, File.GetLastWriteTimeUtc(existing));
+            }
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public async Task CorruptEntryReportsItsFrameAndRetainsOnlyTheCompletedPrefix()
+    {
+        var directory = Directory.CreateTempSubdirectory("Standalone-");
+        try
+        {
+            var source = Path.Combine(directory.FullName, "source.log");
+            Write(source, [Keyframe(0), End(1), (2, RecordKind.Input, Entries(("GameInput", new byte[] { 7 })))]);
+            var bytes = File.ReadAllBytes(source);
+            var size = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(bytes.Length - 4));
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(bytes.Length - size + 49), 999);
+            File.WriteAllBytes(source, bytes);
+            var result = await Run(directory, "--rerecord", "source.log", "--output", "new.log");
+            Assert.Equal(1, result.Exit);
+            Assert.Contains("第 2 帧", result.Error);
+            Assert.Contains("GameInput", result.Error);
+            Assert.Contains("数据长度无效", result.Error);
+            Assert.Contains("文件可能不完整", result.Error);
+            Assert.Equal(1, ReplayFile.Read(Path.Combine(directory.FullName, "new.log")).Last().Frame);
+            Assert.Equal(bytes, File.ReadAllBytes(source));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    private static async Task<(int Exit, string Output, string Error)> Run(DirectoryInfo directory, params string[] arguments)
+    {
+        var start = new ProcessStartInfo("dotnet")
+        {
+            ArgumentList = { Path.Combine(AppContext.BaseDirectory, "LinkEts2Nav.dll") },
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WorkingDirectory = directory.FullName,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        start.Environment["TEMP"] = start.Environment["TMP"] = start.Environment["TMPDIR"] = directory.FullName;
+        using var child = Process.Start(start)!;
+        try
+        {
+            var stdout = child.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+            var stderr = child.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            await child.WaitForExitAsync(timeout.Token);
+            return (child.ExitCode, await stdout, await stderr);
+        }
         finally
         {
             if (!child.HasExited)
@@ -54,7 +216,6 @@ public sealed class StartupTests
                 child.Kill(entireProcessTree: true);
                 await child.WaitForExitAsync(CancellationToken.None);
             }
-            directory.Delete(recursive: true);
         }
     }
 }

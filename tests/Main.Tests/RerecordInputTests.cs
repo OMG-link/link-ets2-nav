@@ -1,0 +1,163 @@
+using System.Buffers.Binary;
+using System.Runtime.Versioning;
+using LinkEts2Nav;
+using LinkEts2Nav.Input;
+using LinkEts2Nav.Replay;
+using Row = (long Frame, LinkEts2Nav.Replay.RecordKind Kind,
+    System.Collections.Generic.IReadOnlyDictionary<string, System.ReadOnlyMemory<byte>> Entries);
+
+namespace Main.Tests;
+
+[SupportedOSPlatform("windows")]
+public sealed class RerecordInputTests
+{
+    [Theory]
+    [InlineData("eof")]
+    [InlineData("bad end")]
+    [InlineData("cancel")]
+    [InlineData("bad input")]
+    public void AStagedFrameOnlyRunsAfterAValidEnd(string fault)
+    {
+        using var exit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var state = new ObservedInput();
+        var executed = new List<long>();
+        long final = -1;
+        var injected = new List<long>();
+        var advancedAfterInput = new List<long>();
+        NavigationSession? session = null;
+
+        IEnumerable<Row> Read()
+        {
+            yield return Keyframe(0);
+            for (var i = 1; i <= 51; i++)
+            {
+                if (i is 1 or 51)
+                {
+                    var before = session!.CurrentFrame();
+                    yield return (i, RecordKind.Input, Entries(("GameInput", new byte[] { (byte)i })));
+                    Assert.Equal(before, session.CurrentFrame());
+                    Assert.True(state.Pending);
+                    advancedAfterInput.Add(before);
+                    yield return (i, RecordKind.Input, Entries(("GameDataManager", new byte[] { 7 })));
+                    Assert.Equal(before, session.CurrentFrame());
+                    Assert.True(state.Pending);
+                }
+                if (i == 51)
+                {
+                    if (fault == "cancel") exit.Cancel();
+                    if (fault != "bad end") yield break;
+                    yield return (i, RecordKind.FrameEnd, Entries(("Main", new byte[] { 1 })));
+                    yield break;
+                }
+                yield return End(i);
+                if (i == 50) yield return Keyframe(50);
+            }
+        }
+
+        var error = Record.Exception(() => NavigationSession.Run(exit.Token, owner =>
+        {
+            session = owner;
+            var source = new RerecordInput(Read().GetEnumerator(), owner.IsStopping);
+            owner.OnStop(source.Dispose);
+            Assert.True(source.ReadInitialKeyframe());
+            owner.OnStop(() => final = owner.CurrentFrame());
+            state.OnInput = data =>
+            {
+                injected.Add(owner.CurrentFrame());
+                if (fault == "bad input" && data.Span[0] == 51) throw new FormatException("Test decoder rejected the frame.");
+            };
+            owner.StartMainLoop(() =>
+            {
+                executed.Add(owner.CurrentFrame());
+                Assert.Equal(owner.CurrentFrame() == 1, state.Pending);
+                state.Pending = false;
+                return false;
+            }, (() => source.PrepareFrame(owner.CurrentFrame() + 1, state), _ => exit.Cancel()));
+        }, frameIntervalMs: 0));
+
+        Assert.Equal([0L, 50L], injected);
+        Assert.Equal(fault == "bad input" ? [0L] : new long[] { 0, 50 }, advancedAfterInput);
+        Assert.Equal(Enumerable.Range(1, 50).Select(number => (long)number), executed);
+        Assert.Equal(50, final);
+        if (fault == "cancel") Assert.Null(error);
+        else Assert.Contains("51", Assert.IsType<InvalidDataException>(error).Message);
+        if (fault == "bad input") Assert.IsType<FormatException>(error!.InnerException);
+    }
+
+    [Theory]
+    [InlineData("jump")]
+    [InlineData("repeated end")]
+    [InlineData("input jump")]
+    public void InputAndEndMustBelongToTheNextFrame(string fault)
+    {
+        var extra = fault switch
+        {
+            "jump" => End(3),
+            "repeated end" => End(1),
+            _ => (3L, RecordKind.Input, Entries(("GameInput", Array.Empty<byte>())))
+        };
+        using var source = new RerecordInput(new[] { Keyframe(0), End(1), extra }.AsEnumerable().GetEnumerator(), () => false);
+        var input = new ObservedInput();
+        Assert.True(source.ReadInitialKeyframe());
+        Assert.True(source.PrepareFrame(1, input));
+        var error = Assert.Throws<InvalidDataException>(() => source.PrepareFrame(2, input));
+        Assert.Contains($"第 {extra.Item1} 帧", error.Message);
+        Assert.False(input.Pending);
+    }
+
+    internal static Row Keyframe(long frame) => (frame, RecordKind.Keyframe,
+        Entries(("Main", Number(frame)), ("GameInput", new byte[] { 255 })));
+
+    internal static Row End(long frame, long time = -3000) => (frame, RecordKind.FrameEnd, Entries(("Main", Number(time))));
+
+    internal static Dictionary<string, ReadOnlyMemory<byte>> Entries(params (string Module, byte[] Data)[] entries) =>
+        entries.ToDictionary(entry => entry.Module, entry => (ReadOnlyMemory<byte>)entry.Data);
+
+    internal static byte[] Number(long value)
+    {
+        var bytes = new byte[sizeof(long)];
+        BinaryPrimitives.WriteInt64LittleEndian(bytes, value);
+        return bytes;
+    }
+
+    internal static Guid Write(string file, IEnumerable<Row> rows)
+    {
+        var session = Guid.NewGuid();
+        using var writer = new BinaryWriter(File.Create(file));
+        long sequence = 0;
+        foreach (var row in rows)
+        {
+            writer.Write("LNR1"u8);
+            var length = 49 + row.Entries.Sum(entry => 8 + System.Text.Encoding.UTF8.GetByteCount(entry.Key) + entry.Value.Length);
+            writer.Write(length);
+            writer.Write(session.ToByteArray());
+            writer.Write(++sequence);
+            writer.Write(row.Frame);
+            writer.Write((byte)row.Kind);
+            writer.Write(row.Entries.Count);
+            foreach (var (name, value) in row.Entries)
+            {
+                var key = System.Text.Encoding.UTF8.GetBytes(name);
+                writer.Write(key.Length);
+                writer.Write(value.Length);
+                writer.Write(key);
+                writer.Write(value.Span);
+            }
+            writer.Write(length);
+        }
+        return session;
+    }
+
+    private sealed class ObservedInput : IReplayInput
+    {
+        internal bool Pending { get; set; }
+        internal Action<ReadOnlyMemory<byte>>? OnInput { get; set; }
+
+        public void AcceptReplayInput(ReadOnlyMemory<byte> data)
+        {
+            Assert.False(Pending);
+            OnInput?.Invoke(data);
+            Pending = true;
+        }
+    }
+}

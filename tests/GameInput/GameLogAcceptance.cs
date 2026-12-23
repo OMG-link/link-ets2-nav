@@ -258,22 +258,35 @@ internal static class GameLogAcceptance
     private static void InitialHistoryResumesAfterLockedBlock()
     {
         using var log = new LogFixture();
-        using var pipe = new GamePipeSession();
+        var batches = new List<IReadOnlyList<GameLogInput>>();
+        var recorder = new TestReplayAppender((_, data) => batches.Add(GameReplayData.DecodeFrame(data.ToArray()).Log));
+        using var pipe = new GamePipeSession(recorder);
         var input = pipe.Session;
         using var saves = input.SaveLoads.Subscribe();
-        var first = LogFixture.Lines(BuildRevision("first-block"));
-        first += new string(' ', GameLogTail.ReadBlockSize - first.Length - 2) + "\r\n";
-        log.AppendText(first + LogFixture.Lines(Save));
+        var revision = Timestamp + BuildRevision("first-block");
+        var padding = new string(' ', GameLogTail.ReadBlockSize - revision.Length - 4);
+        log.AppendText(revision + "\r\n" + padding + "\r\n" + LogFixture.Lines(Save));
         using (var writer = log.OpenWriter())
         {
             writer.Lock(GameLogTail.ReadBlockSize, 1);
             ConnectWithLog(pipe, log);
             AssertLockedFrame(pipe, "first-block");
             Check.Equal(0, input.SaveLoads.ReadNew(saves).Count);
+            Check.Sequence(new GameLogInput[] { new(GameLogInputKind.History, revision), new(GameLogInputKind.History, padding) },
+                batches.Single());
             LogFixture.AppendText(writer, LogFixture.Lines(InitialSave));
         }
         input.SynchronizeFrame();
+        Check.Equal(2, batches.Count);
+        Check.Sequence(new GameLogInput[]
+        {
+            new(GameLogInputKind.History, Timestamp + Save),
+            new(GameLogInputKind.NewLine, Timestamp + InitialSave)
+        }, batches[1]);
         Check.Equal(InitialSave, input.SaveLoads.ReadNew(saves).Single().Text);
+        input.SynchronizeFrame();
+        Check.Equal(2, batches.Count);
+        Check.Equal(0, input.SaveLoads.ReadNew(saves).Count);
     }
 
     private static void OpenOrCompareWhileLocked()

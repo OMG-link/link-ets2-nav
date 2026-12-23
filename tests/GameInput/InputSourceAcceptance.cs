@@ -206,31 +206,52 @@ internal static class InputSourceAcceptance
     {
         using var pipe = new GamePipeSession();
         var initial = ((IReplayState)pipe.Session).CaptureKeyframe();
+        const string save = "Loading save. Replay boundary";
         var full = GameReplayData.EncodeFrame(
-            [new(GamePipeInputKind.Connected), new(GamePipeInputKind.Message, GameSample.Full())], []);
+            [new(GamePipeInputKind.Connected), new(GamePipeInputKind.Message, GameSample.Full()),
+                new(GamePipeInputKind.Message, GameSample.Event(0x20))],
+            [new(GameLogInputKind.NewLine, save)]);
         Action? stop = null;
         var writes = 0;
         var replay = GameInputSession.StartReplay(cleanup => stop = cleanup,
             new TestReplayAppender((_, _) => writes++), new GamePipeSession.SilentDiagnostics());
         var state = (IReplayState)replay;
         var inputs = (IReplayInput)replay;
-        using var saves = replay.SubscribeSaveLoads();
-        Check.Reject<InvalidDataException>(replay.SynchronizeFrame);
-        Check.Reject<InvalidDataException>(() => inputs.AcceptReplayInput(full));
-        Check.Reject<InvalidDataException>(() => state.CheckReplayKeyframe(initial));
-        Check.Reject<InvalidDataException>(() => state.RestoreReplayKeyframe(initial[..^1]));
-        state.RestoreReplayKeyframe(initial);
-        replay.SynchronizeFrame();
-        Check.Equal(true, state.CheckReplayKeyframe(initial));
-        Check.Reject<InvalidOperationException>(() => state.RestoreReplayKeyframe(initial));
-        inputs.AcceptReplayInput(full);
-        Check.Equal(false, replay.GetGameAvailability());
-        Check.Equal(false, saves.ReadNew());
-        Check.Equal(0, writes);
-        Check.Reject<InvalidDataException>(() => inputs.AcceptReplayInput(full));
-        Check.Reject<InvalidDataException>(() => state.CheckReplayKeyframe(initial));
-        stop!();
-        Check.Equal(0, writes);
+        using var saves = replay.SaveLoads.Subscribe();
+        using var fines = replay.Fines.Subscribe();
+        try
+        {
+            Check.Reject<InvalidDataException>(replay.SynchronizeFrame);
+            Check.Reject<InvalidDataException>(() => inputs.AcceptReplayInput(full));
+            Check.Reject<InvalidDataException>(() => state.CheckReplayKeyframe(initial));
+            Check.Reject<InvalidDataException>(() => state.RestoreReplayKeyframe(initial[..^1]));
+            state.RestoreReplayKeyframe(initial);
+            replay.SynchronizeFrame();
+            Check.Equal(true, state.CheckReplayKeyframe(initial));
+            Check.Reject<InvalidOperationException>(() => state.RestoreReplayKeyframe(initial));
+            var before = replay.FrameSnapshot;
+            inputs.AcceptReplayInput(full);
+            Check.Same(before, replay.FrameSnapshot);
+            Check.Equal<GameState?>(null, replay.DynamicState);
+            Check.Equal(0, replay.SaveLoads.ReadNew(saves).Count);
+            Check.Equal(0, replay.Fines.ReadNew(fines).Count);
+            Check.Equal(0, writes);
+            Check.Reject<InvalidDataException>(() => inputs.AcceptReplayInput(full));
+            Check.Reject<InvalidDataException>(() => state.CheckReplayKeyframe(initial));
+
+            replay.SynchronizeFrame();
+            Check.Equal(true, replay.GetGameAvailability());
+            Check.Equal(save, replay.SaveLoads.ReadNew(saves).Single().Text);
+            Check.Equal(10f, replay.Fines.ReadNew(fines).Single().Telemetry.Speed.Value);
+            Check.Equal(1, writes);
+            replay.SynchronizeFrame();
+            Check.Equal(0, replay.SaveLoads.ReadNew(saves).Count);
+            Check.Equal(0, replay.Fines.ReadNew(fines).Count);
+
+            inputs.AcceptReplayInput(GameReplayData.EncodeFrame([], [new(GameLogInputKind.NewLine, save)]));
+        }
+        finally { stop!(); }
+        Check.Equal(1, writes);
 
         Reject([new(GamePipeInputKind.Message, GameSample.Full())]);
         Reject([new(GamePipeInputKind.Connected), new(GamePipeInputKind.Message, GameSample.ChangeSpeed(1))]);

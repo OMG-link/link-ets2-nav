@@ -199,7 +199,7 @@ internal sealed partial class GameStateDecoder
     internal GameEvent? Commit(DecodedGameMessage message)
     {
         BeforeCommit();
-        // The receiver commits once before reading the next message or resetting the connection.
+        // The plugin frame thread commits each decoded message before processing the next pipe record.
         switch (message)
         {
             case GameStateSnapshot snapshot:

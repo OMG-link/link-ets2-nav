@@ -27,7 +27,7 @@
 
 ### 3. GDM 内部接口与区块解析
 
-依据[地图文件解析约定](../rules-manual/game-data-manager.md#地图文件解析)，以下改动**待审批**。GDM 对外接口和调用权限不变。
+以下改动已按[地图文件解析约定](../rules-manual/game-data-manager.md#地图文件解析)通过人工审批。GDM 对外接口和调用权限不变。
 
 原来测试通过 `wrapSectorFiles` 包装区块文件系统，统计文件打开次数。正式运行时该参数始终为 `null`。现在由[测试工程](../../tests/GameDataManager.Tests/SectorSessionTests.cs#L429)自行观察文件读取，以下三个内部构造函数删除末尾参数。
 

@@ -18,7 +18,7 @@ public interface IOfficialMapSourceProvider
 }
 
 [SupportedOSPlatform("windows")]
-public sealed partial class GameInputSession : IGameAvailability, IOfficialMapSourceProvider, IReplayState, IReplayInput
+public sealed class GameInputSession : IGameAvailability, IOfficialMapSourceProvider, IReplayState, IReplayInput
 {
     public const string ModuleName = "GameInput";
     private const int EventCapacity = 1024;
@@ -37,8 +37,8 @@ public sealed partial class GameInputSession : IGameAvailability, IOfficialMapSo
     private bool stopped;
 
     public static GameInputSession Start(CancellationToken stopping, Action<Exception> reportException,
-        Action<Action> onStop, IReplayAppender recorder, IModuleLoggerRegistry diagnostics) =>
-        new(stopping, reportException, onStop, recorder, diagnostics);
+        Action<Action> onStop, IReplayAppender recorder, IModuleLoggerRegistry diagnostics, string pipeName) =>
+        new(new LiveGameInputSource(pipeName), stopping, reportException, onStop, recorder, diagnostics);
 
     public static GameInputSession StartReplay(Action<Action> onStop, IReplayAppender recorder, IModuleLoggerRegistry diagnostics)
     {
@@ -70,10 +70,6 @@ public sealed partial class GameInputSession : IGameAvailability, IOfficialMapSo
         SaveLoads = new(gate);
         Reconnects = new(gate);
     }
-
-    internal GameInputSession(CancellationToken stopping, Action<Exception> reportException,
-        Action<Action> onStop, IReplayAppender recorder, IModuleLoggerRegistry diagnostics, string pipeName = "LinkEts2Nav.Game")
-        : this(new LiveGameInputSource(pipeName), stopping, reportException, onStop, recorder, diagnostics) { }
 
     private GameInputSession(LiveGameInputSource input, CancellationToken stopping, Action<Exception> reportException,
         Action<Action> onStop, IReplayAppender recorder, IModuleLoggerRegistry diagnostics)
@@ -214,7 +210,6 @@ public sealed partial class GameInputSession : IGameAvailability, IOfficialMapSo
                 break;
             case GamePipeInputKind.Message when connection.Connected && item.Message.Length <= GamePipeMessage.MaxMessageSize:
                 var message = GamePipeMessage.Parse(item.Message);
-                BeforeProcessingMessage(message);
                 Append(decoder.Commit(decoder.DecodeAndValidate(message)));
                 break;
             case GamePipeInputKind.Disconnected when connection.Connected:
@@ -243,7 +238,6 @@ public sealed partial class GameInputSession : IGameAvailability, IOfficialMapSo
         var snapshot = CopyFrame(state, parser);
         Fines.Publish();
         Tolls.Publish();
-        BeforePublishingFerries();
         Ferries.Publish();
         Trains.Publish();
         JobCancellations.Publish();
@@ -296,9 +290,6 @@ public sealed partial class GameInputSession : IGameAvailability, IOfficialMapSo
             }
         }
     }
-
-    partial void BeforePublishingFerries();
-    partial void BeforeProcessingMessage(GamePipeMessage message);
 
     internal sealed class PublishedFrame(GameConnection connection, GameInputFrame? frame, MapSource? officialMapSource = null)
     {

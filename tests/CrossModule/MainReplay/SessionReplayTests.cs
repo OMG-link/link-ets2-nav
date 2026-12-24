@@ -77,7 +77,7 @@ public sealed class SessionReplayTests : IDisposable
                     recorder.AppendData("GameInput", [1]);
                     recorder.AppendData("GameDataManager", [2]);
                 }
-                recording.FinishFrame(frame, 1000 + frame);
+                recording.FinishFrame(frame, 1000 + frame, restart: false);
             }
             recorder.SaveReplay(saved, null);
         }

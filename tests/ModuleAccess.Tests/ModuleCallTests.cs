@@ -217,7 +217,7 @@ public sealed class ModuleCallTests
     public async Task OnlyMainCanRunGameInputAndSubscribeToSessionEvents(string module)
     {
         var driver = module == "Main";
-        await CheckAccess(module, "GameInputSession.Start", "default, null, onStop, appender, registry", driver);
+        await CheckAccess(module, "GameInputSession.Start", "default, null, onStop, appender, registry, path", driver);
         await CheckAccess(module, "GameInputSession.StartReplay", "onStop, appender, registry", driver);
         await CheckAccess(module, "input.GetGameAvailability", "", driver);
         await CheckAccess(module, "availability.GetGameAvailability", "", module == "Ui");
@@ -251,7 +251,7 @@ public sealed class ModuleCallTests
         var ui = typeof(LinkEts2Nav.Ui.PluginUi);
         var nullability = new NullabilityInfoContext();
         Check(input, "Start", input, typeof(CancellationToken), typeof(Action<Exception>), typeof(Action<Action>),
-            typeof(IReplayAppender), typeof(IModuleLoggerRegistry));
+            typeof(IReplayAppender), typeof(IModuleLoggerRegistry), typeof(string));
         Check(input, "StartReplay", input, typeof(Action<Action>), typeof(IReplayAppender), typeof(IModuleLoggerRegistry));
         Check(gdm, "Start", gdm, typeof(CancellationToken), typeof(Action<Exception>), typeof(Action<Action>),
             typeof(IReplayAppender), typeof(IModuleLoggerRegistry), typeof(IOfficialMapSourceProvider));
@@ -267,7 +267,7 @@ public sealed class ModuleCallTests
         }
         Assert.Equal("GameDataManager", gdm.GetField("ModuleName")!.GetRawConstantValue());
         Check(ui, "Start", typeof(void), typeof(CancellationToken), typeof(Action<Exception>), typeof(Action<Action>),
-            typeof(IReplayExporter), typeof(IModuleLoggerRegistry), typeof(IGameAvailability));
+            typeof(IReplayExporter), typeof(IModuleLoggerRegistry), typeof(IGameAvailability), typeof(int), typeof(Action<Uri>));
         Assert.Equal(typeof(void), input.GetMethod(nameof(GameInputSession.SynchronizeFrame))!.ReturnType);
         foreach (var name in new[] { "recorder", "logger", "input" })
         {
@@ -300,7 +300,7 @@ public sealed class ModuleCallTests
     [InlineData("GameInput", false)]
     [InlineData("NavigationRoute", false)]
     public Task OnlyMainCanStartUi(string module, bool allowed) =>
-        CheckAccess(module, "LinkEts2Nav.Ui.PluginUi.Start", "default, null, onStop, exporter, registry, availability", allowed);
+        CheckAccess(module, "LinkEts2Nav.Ui.PluginUi.Start", "default, null, onStop, exporter, registry, availability, 0, null", allowed);
 
     [Theory]
     [InlineData("Main")]
@@ -447,6 +447,7 @@ public sealed class ModuleCallTests
     internal static readonly MetadataReference[] Runtime =
     [
         MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+        MetadataReference.CreateFromFile(typeof(Uri).Assembly.Location),
         MetadataReference.CreateFromFile(Assembly.Load("System.Runtime").Location),
         MetadataReference.CreateFromFile(typeof(JsonElement).Assembly.Location)
     ];

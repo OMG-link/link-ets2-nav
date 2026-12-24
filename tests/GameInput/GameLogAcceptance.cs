@@ -60,7 +60,7 @@ internal static class GameLogAcceptance
         Check.Equal(0, session.SaveLoads.ReadNew(saves).Count);
 
         using var disconnected = new ManualResetEventSlim();
-        LiveGameInputSource.Disconnected = disconnected.Set;
+        ReceiverObservations.Disconnected = disconnected.Set;
         pipe.ClosePipe();
         Check.Wait(disconnected);
         log.AppendLines(Save);
@@ -83,7 +83,7 @@ internal static class GameLogAcceptance
         Synchronize(everConnected: true, connected: true, available: true);
         Check.Equal(0, session.SaveLoads.ReadNew(saves).Count);
         Check.Equal(0, session.Reconnects.ReadNew(reconnects).Count);
-        LiveGameInputSource.Disconnected = null;
+        ReceiverObservations.Disconnected = null;
 
         void Synchronize(bool everConnected, bool connected, bool available)
         {
@@ -579,7 +579,7 @@ internal static class GameLogAcceptance
         Check.Equal(null, session.GetOfficialMapSource());
         Update(Mount(first), Summary("scs", 1));
         using var disconnected = new ManualResetEventSlim();
-        LiveGameInputSource.Disconnected = disconnected.Set;
+        ReceiverObservations.Disconnected = disconnected.Set;
         pipe.ClosePipe();
         Check.Wait(disconnected);
         AssertSource(session.GetOfficialMapSource(), map, [], [first]);

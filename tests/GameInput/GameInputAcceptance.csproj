@@ -7,7 +7,14 @@
   <ItemGroup>
     <PackageReference Remove="xunit.v3; xunit.runner.visualstudio; Microsoft.NET.Test.Sdk" />
     <Using Remove="Xunit" />
-    <Compile Include="../../src/GameInput/Game*.cs" Link="GameInput/%(Filename)%(Extension)" />
+    <Compile Remove="ObservationGenerator/**" />
+    <ProjectReference Include="ObservationGenerator/ObservationGenerator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <AdditionalFiles Include="../../src/Main/NavigationSession.cs" />
+    <AdditionalFiles Include="../../src/GameInput/GameInputFrame.cs;../../src/GameInput/GameInputSession.cs;
+                              ../../src/GameInput/GameInputSource.cs;../../src/GameInput/GameLogTail.cs;
+                              ../../src/GameInput/GameStateDecoder.cs" />
+    <Compile Include="../../src/GameInput/Game*.cs" Exclude="@(AdditionalFiles)" Link="GameInput/%(Filename)%(Extension)" />
     <Compile Include="../../src/Shared/EventBuffer.cs" Link="EventBuffer.cs" />
 
     <Compile Include="../../src/Main/SessionRecording.cs" Link="SessionRecording.cs" />
@@ -17,43 +24,4 @@
     <Compile Include="../CrossModule/MainGameInput/GameLoopAcceptance.cs" Link="GameLoopAcceptance.cs" />
     <Compile Include="../Replay.Tests/ReplayFile.cs" Link="ReplayFile.cs" />
   </ItemGroup>
-  <!-- Keep the live-pipe probes in this test build and compile the normal scheduler unchanged elsewhere. -->
-  <UsingTask TaskName="BuildObservedNavigationSession" TaskFactory="RoslynCodeTaskFactory"
-             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
-    <ParameterGroup>
-      <Source ParameterType="System.String" Required="true" />
-      <Destination ParameterType="System.String" Required="true" />
-    </ParameterGroup>
-    <Task>
-      <Using Namespace="System.IO" />
-      <Code Type="Fragment" Language="cs"><![CDATA[
-        var text = File.ReadAllText(Source);
-        foreach (var (anchor, code) in new (string, string)[]
-        {
-            ("const int intervalMs = 200;", "var intervalMs = GameLoopObservations.RunFramesWithoutDelay ? 0 : 200;"),
-            ("StartMainLoop(() => RunGameFrame(input, saves, reconnects, synchronizeMap), source);",
-             "StartMainLoop(() => { GameLoopObservations.GameFrameStarting?.Invoke(CurrentFrame()); return RunGameFrame(input, saves, reconnects, synchronizeMap); }, source);"),
-            ("internal void RequestRestart()", "internal void RequestRestart()")
-        })
-        {
-            if (text.IndexOf(anchor, StringComparison.Ordinal) < 0 ||
-                text.IndexOf(anchor, StringComparison.Ordinal) != text.LastIndexOf(anchor, StringComparison.Ordinal))
-                throw new InvalidOperationException($"Expected one navigation observation site: {anchor}");
-            if (anchor != code) text = text.Replace(anchor, code);
-        }
-        var restart = text.IndexOf('{', text.IndexOf("internal void RequestRestart()", StringComparison.Ordinal));
-        text = text.Insert(restart + 1, " GameLoopObservations.Restarting?.Invoke();");
-        Directory.CreateDirectory(Path.GetDirectoryName(Destination));
-        if (!File.Exists(Destination) || File.ReadAllText(Destination) != text)
-            File.WriteAllText(Destination, text);
-      ]]></Code>
-    </Task>
-  </UsingTask>
-  <Target Name="IncludeObservedNavigationSession" BeforeTargets="CoreCompile">
-    <BuildObservedNavigationSession Source="$(MSBuildProjectDirectory)/../../src/Main/NavigationSession.cs"
-                                    Destination="$(IntermediateOutputPath)ObservedNavigationSession.cs" />
-    <ItemGroup>
-      <Compile Include="$(IntermediateOutputPath)ObservedNavigationSession.cs" />
-    </ItemGroup>
-  </Target>
 </Project>

@@ -24,14 +24,14 @@ internal readonly record struct GamePipeMessage
         var header = raw.Span;
         if (header[0] != 3)
             throw new InvalidDataException($"Unsupported game pipe protocol version: {header[0]}.");
-        if (header[1] is not (0x00 or 0x10 or 0x11 or (>= 0x20 and <= 0x25)))
+        if (header[1] is not (0x10 or 0x11 or (>= 0x20 and <= 0x25)))
             throw new InvalidDataException($"Unsupported game pipe message type: {header[1]}.");
         return new(raw);
     }
 }
 
 [SupportedOSPlatform("windows")]
-internal sealed partial class GamePipeReceiver(string pipeName = "LinkEts2Nav.Game")
+internal sealed class GamePipeReceiver(string pipeName)
 {
     private const int ReadChunkSize = 16 * 1024;
 
@@ -82,7 +82,7 @@ internal sealed partial class GamePipeReceiver(string pipeName = "LinkEts2Nav.Ga
         }
     }
 
-    private async Task ReadConnectionAsync(
+    private static async Task ReadConnectionAsync(
         NamedPipeClientStream pipe, byte[] message, Action<ReadOnlyMemory<byte>> receive, CancellationToken stopping)
     {
         var length = 0;
@@ -107,18 +107,12 @@ internal sealed partial class GamePipeReceiver(string pipeName = "LinkEts2Nav.Ga
                 throw new InvalidDataException("The game pipe message exceeds 128 KiB.");
 
             if (!pipe.IsMessageComplete)
-            {
-                OnIncompleteMessageRead(length);
                 continue;
-            }
 
             receive(message.AsSpan(0, length).ToArray());
             length = 0;
         }
     }
-
-    // The integration probe implements this to pause between reads. The application emits no call.
-    partial void OnIncompleteMessageRead(int length);
 
     private static bool IsDisconnected(NamedPipeClientStream pipe)
     {

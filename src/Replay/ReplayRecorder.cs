@@ -30,8 +30,11 @@ public sealed class ReplayRecorder : IReplayAppender, IReplayExporter
     private bool closed;
 
     public static ReplayRecorder StartRolling(string cacheDirectory, long recordingBudgetBytes,
-        Guid sessionId, Func<long> currentFrame) =>
-        new(cacheDirectory, sessionId, currentFrame, recordingBudgetBytes, null);
+        Guid sessionId, Func<long> currentFrame)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(recordingBudgetBytes);
+        return new(sessionId, currentFrame, new ReplaySegments(cacheDirectory, recordingBudgetBytes));
+    }
 
     public static ReplayRecorder StartFullSession(string outputFilePath, long recordingBudgetBytes,
         Guid sessionId, Func<long> currentFrame, IModuleLoggerRegistry diagnostics)
@@ -49,13 +52,6 @@ public sealed class ReplayRecorder : IReplayAppender, IReplayExporter
 
     private ReplayRecorder(Guid sessionId, Func<long> currentFrame, IReplayStorage storage) =>
         live = new(new ReplayUnits(sessionId, storage), currentFrame);
-
-    internal ReplayRecorder(string cacheDirectory, Guid sessionId, Func<long> currentFrame,
-        long recordingBudgetBytes, Func<string, Stream>? create)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(recordingBudgetBytes);
-        live = new(new ReplayUnits(sessionId, new ReplaySegments(cacheDirectory, recordingBudgetBytes, create)), currentFrame);
-    }
 
     public void SaveKeyframe(IReadOnlyList<(string Module, ReadOnlyMemory<byte> Data)> states) =>
         Submit(RecordKind.Keyframe, states, null, []);

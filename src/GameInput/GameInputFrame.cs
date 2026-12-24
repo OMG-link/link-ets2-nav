@@ -4,7 +4,7 @@ namespace LinkEts2Nav.Input;
 
 internal sealed record GameLightGroup(GameLightId Id, IReadOnlyList<GameLight> Lights);
 
-internal sealed partial class GameInputFrame
+internal sealed class GameInputFrame
 {
     private readonly IReadOnlyDictionary<byte, GameConfiguration?>? vehicles;
     private readonly IReadOnlyDictionary<GameLightId, IReadOnlyList<GameLight>>? lightsById;
@@ -15,7 +15,6 @@ internal sealed partial class GameInputFrame
         {
             Channels = new ReadOnlyDictionary<GameChannelKey, object?>(new Dictionary<GameChannelKey, object?>(state.Telemetry.Channels!))
         };
-        DuringCopy();
         if (state.Vehicles is { } configuration)
         {
             vehicles = new ReadOnlyDictionary<byte, GameConfiguration?>(
@@ -69,6 +68,4 @@ internal sealed partial class GameInputFrame
 
     private static Reported<IReadOnlyList<T>?> CopyList<T>(Reported<IReadOnlyList<T>?> list) =>
         new(list.Known, list.Value is { } values ? Array.AsReadOnly(values.ToArray()) : null);
-
-    partial void DuringCopy();
 }

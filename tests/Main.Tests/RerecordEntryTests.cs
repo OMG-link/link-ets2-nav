@@ -9,6 +9,19 @@ namespace Main.Tests;
 public sealed class RerecordEntryTests
 {
     [Fact]
+    public void ApplicationLaunchesTheSameCommandWithTheStandaloneHost()
+    {
+        // The child process supplies its own host. The desktop entry must forward the
+        // original command line and return the same status without dispatching separately.
+        var body = Read(typeof(Program).Assembly.EntryPoint!).Where(op => op.Code != OpCodes.Nop);
+        Assert.Collection(body,
+            op => Assert.Equal(OpCodes.Ldarg_0, op.Code),
+            op => Assert.Equal(Method(typeof(DriverHost), "get_Standalone"), op.Method),
+            op => Assert.Equal(Method(typeof(Program), nameof(Program.RunCommand)), op.Method),
+            op => Assert.Equal(OpCodes.Ret, op.Code));
+    }
+
+    [Fact]
     public void FormalDriversUseTheSameMethodsAndSynchronizeTheirGdm()
     {
         var launch = typeof(Program);

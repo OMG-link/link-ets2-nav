@@ -8,7 +8,7 @@ using Microsoft.Win32.SafeHandles;
 namespace LinkEts2Nav.Input;
 
 [SupportedOSPlatform("windows")]
-internal sealed partial class GameLogTail(string userDirectory)
+internal sealed class GameLogTail(string userDirectory)
 {
     internal const int ReadBlockSize = 8192;
     private const int AnchorSize = 256;
@@ -26,7 +26,6 @@ internal sealed partial class GameLogTail(string userDirectory)
 
     internal IReadOnlyList<GameLogInput> ReadNew()
     {
-        BeforeReading();
         List<GameLogInput> records = [];
         try
         {
@@ -132,8 +131,6 @@ internal sealed partial class GameLogTail(string userDirectory)
         incompleteLine.Clear();
         records.Add(new(GameLogInputKind.Reset));
     }
-
-    partial void BeforeReading();
 
     private void CaptureAnchors(SafeFileHandle file, long end)
     {

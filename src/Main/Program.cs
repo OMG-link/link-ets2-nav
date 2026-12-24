@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.Versioning;
 using System.Text;
 using LinkEts2Nav.Diagnostics;
@@ -8,9 +9,23 @@ using LinkEts2Nav.Ui;
 
 namespace LinkEts2Nav;
 
+internal sealed record DriverHost(string DataDirectory, string InstanceName, string PipeName, int Port, Action<Uri> OpenBrowser)
+{
+    internal static DriverHost Standalone => new(
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LinkEts2Nav"),
+        "LinkEts2Nav.Standalone", "LinkEts2Nav.Game", 28571, Open);
+
+    private static void Open(Uri address)
+    {
+        using var browser = Process.Start(new ProcessStartInfo(address.AbsoluteUri) { UseShellExecute = true });
+    }
+}
+
 internal static class Program
 {
-    private static int Main(string[] args)
+    private static int Main(string[] args) => RunCommand(args, DriverHost.Standalone);
+
+    internal static int RunCommand(string[] args, DriverHost host)
     {
         if (Console.IsOutputRedirected) Console.OutputEncoding = Encoding.UTF8;
         if (args is ["--help"])
@@ -59,19 +74,18 @@ internal static class Program
             if (args is ["--check"])
             {
                 var temp = Directory.CreateTempSubdirectory("LinkEts2Nav-");
-                try { return Run(temp.FullName, check: true); }
+                try { return Run(host with { DataDirectory = temp.FullName }, check: true); }
                 finally { temp.Delete(recursive: true); }
             }
 
-            using var instance = new Mutex(false, "LinkEts2Nav.Standalone", out var first);
+            using var instance = new Mutex(false, host.InstanceName, out var first);
             if (!first)
             {
                 Console.Error.WriteLine("导航程序已经在运行。");
                 return 1;
             }
 
-            var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return Run(Path.Combine(root, "LinkEts2Nav"), check: false, replay, startFrame, rerecord);
+            return Run(host, check: false, replay, startFrame, rerecord);
         }
         catch (Exception error)
         {
@@ -84,7 +98,7 @@ internal static class Program
         !string.IsNullOrWhiteSpace(value) &&
         value is not ("--check" or "--replay" or "--from-frame" or "--rerecord" or "--output" or "--help");
 
-    private static int Run(string directory, bool check, string? replay = null, long? startFrame = null,
+    private static int Run(DriverHost host, bool check, string? replay = null, long? startFrame = null,
         RerecordSession? rerecord = null)
     {
         using var exit = new CancellationTokenSource();
@@ -95,16 +109,16 @@ internal static class Program
         }
 
         Console.CancelKeyPress += RequestStop;
-        try { return Run(directory, check, replay, startFrame, rerecord, exit); }
+        try { return Run(host, check, replay, startFrame, rerecord, exit); }
         finally { Console.CancelKeyPress -= RequestStop; }
     }
 
-    internal static int Run(string directory, bool check, string? replay, long? startFrame,
+    internal static int Run(DriverHost host, bool check, string? replay, long? startFrame,
         RerecordSession? rerecord, CancellationTokenSource exit)
     {
         try
         {
-            var logPath = Path.Combine(directory, "Diagnostics");
+            var logPath = Path.Combine(host.DataDirectory, "Diagnostics");
             SessionRecording? recording = null;
             NavigationSession.Run(exit.Token, session =>
             {
@@ -133,7 +147,7 @@ internal static class Program
                     return;
                 }
 
-                var recorder = session.StartRecorder(Path.Combine(directory, "Replay"));
+                var recorder = session.StartRecorder(Path.Combine(host.DataDirectory, "Replay"));
 
                 // The self-test must leave the game's pipe free for a running instance.
                 if (check)
@@ -146,7 +160,7 @@ internal static class Program
                 if (!OperatingSystem.IsWindows())
                     throw new PlatformNotSupportedException("游戏输入仅支持 Windows。");
 
-                StartLive(session, recorder, diagnostics);
+                StartLive(session, recorder, diagnostics, host);
             });
 
             if (rerecord is not null)
@@ -189,11 +203,11 @@ internal static class Program
     }
 
     [SupportedOSPlatform("windows")]
-    private static void StartLive(NavigationSession session, ReplayRecorder recorder, DiagnosticLog diagnostics)
+    private static void StartLive(NavigationSession session, ReplayRecorder recorder, DiagnosticLog diagnostics, DriverHost host)
     {
-        var input = GameInputSession.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics);
+        var input = GameInputSession.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics, host.PipeName);
         var gdm = GameDataManager.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics, input);
-        PluginUi.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics, input);
+        PluginUi.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics, input, host.Port, host.OpenBrowser);
         StartRecordingGameLoop(session, recorder, input, gdm);
         Console.WriteLine("游戏输入已启动，导航功能尚未接入。按 Ctrl+C 退出。");
     }

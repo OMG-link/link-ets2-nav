@@ -143,7 +143,7 @@ internal sealed record GameJobDelivered(ulong SimulationTime, long Revenue, int 
     float DistanceKm, uint DeliveryTime, bool AutoParkUsed, bool AutoLoadUsed, GameTelemetry Telemetry)
     : GameEvent(SimulationTime, Telemetry);
 
-internal sealed partial class GameStateDecoder
+internal sealed class GameStateDecoder
 {
     private const byte Telemetry = 1, Vehicles = 2, Route = 4, Lights = 8, Game = 16, Job = 32;
     private const byte Groups = Telemetry | Vehicles | Route | Lights | Game | Job;
@@ -158,7 +158,6 @@ internal sealed partial class GameStateDecoder
 
     internal DecodedGameMessage DecodeAndValidate(GamePipeMessage message)
     {
-        BeforeDecoding(message.Type);
         var reader = new Reader(message.Payload.Span);
         if (State is null)
         {
@@ -198,7 +197,6 @@ internal sealed partial class GameStateDecoder
 
     internal GameEvent? Commit(DecodedGameMessage message)
     {
-        BeforeCommit();
         // The plugin frame thread commits each decoded message before processing the next pipe record.
         switch (message)
         {
@@ -214,9 +212,6 @@ internal sealed partial class GameStateDecoder
                 throw new ArgumentException("Unknown decoded game message.", nameof(message));
         }
     }
-
-    partial void BeforeDecoding(byte type);
-    partial void BeforeCommit();
 
     private GameStateChanges ReadChanges(ref Reader reader, byte groups, byte partial, bool full)
     {

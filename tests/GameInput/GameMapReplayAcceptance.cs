@@ -43,14 +43,14 @@ internal static partial class GameReplayAcceptance
             Advance(201, "[ufs] dlc pool: 0 packs", "[ufs] scs pool: 2 packs",
                 "[ufs] core pool: 1 packs", Save);
             using var disconnected = new ManualResetEventSlim();
-            LiveGameInputSource.Disconnected = disconnected.Set;
+            ReceiverObservations.Disconnected = disconnected.Set;
             pipe.ClosePipe();
             Check.Wait(disconnected);
             pipe.Connect();
             Advance(202);
             pipe.Enqueue(GameSample.Full(userDirectory: log.DirectoryPath));
             Advance(203);
-            LiveGameInputSource.Disconnected = null;
+            ReceiverObservations.Disconnected = null;
             rows = recording.Export();
 
             void Advance(long frame, params string[] lines)

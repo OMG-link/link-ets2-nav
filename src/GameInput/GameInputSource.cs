@@ -9,7 +9,7 @@ internal interface IGameInputSource
 }
 
 [SupportedOSPlatform("windows")]
-internal sealed partial class LiveGameInputSource(string pipeName) : IGameInputSource
+internal sealed class LiveGameInputSource(string pipeName) : IGameInputSource
 {
     private readonly object gate = new();
     private List<GamePipeInput> pending = [];
@@ -30,9 +30,7 @@ internal sealed partial class LiveGameInputSource(string pipeName) : IGameInputS
 
     private void Enqueue(GamePipeInput input)
     {
-        BeforeEnqueue(input);
         lock (gate) pending.Add(input);
-        AfterEnqueue(input);
     }
 
     public IReadOnlyList<GamePipeInput> TakePipeInputs()
@@ -40,7 +38,6 @@ internal sealed partial class LiveGameInputSource(string pipeName) : IGameInputS
         List<GamePipeInput> batch;
         lock (gate)
         {
-            BeforeTakingBatch();
             if (pending.Count == 0)
                 return [];
             batch = pending;
@@ -76,7 +73,6 @@ internal sealed partial class LiveGameInputSource(string pipeName) : IGameInputS
         cancellation?.Cancel();
         try
         {
-            BeforeWaitingForReceiver();
             receiving.GetAwaiter().GetResult();
         }
         finally
@@ -86,11 +82,6 @@ internal sealed partial class LiveGameInputSource(string pipeName) : IGameInputS
             log = null;
         }
     }
-
-    partial void BeforeEnqueue(GamePipeInput input);
-    partial void AfterEnqueue(GamePipeInput input);
-    partial void BeforeTakingBatch();
-    partial void BeforeWaitingForReceiver();
 }
 
 internal sealed class ReplayGameInputSource : IGameInputSource

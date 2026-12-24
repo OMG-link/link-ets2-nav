@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Reflection;
 using System.Runtime.Versioning;
 using GameDataManager.Tests;
 using LinkEts2Nav;
@@ -116,13 +117,21 @@ public sealed class GdmReplayTests
         ReplayFrameSession Start(Action<Action> onStop)
         {
             var session = Program.StartReplayModules(onStop, recorder, diagnostics);
-            GetGdm(session).FrameSynchronizing = () => synchronized.Add(frames.Last());
+            ObserveGdmFrames(session, _ => synchronized.Add(frames.Last()));
             return session;
         }
     }
 
-    private static Gdm GetGdm(ReplayFrameSession session) =>
-        Assert.IsType<Gdm>(session.Modules.Single(m => m.Name == Gdm.ModuleName).State);
+    private static void ObserveGdmFrames(ReplayFrameSession session, Action<Gdm> completed)
+    {
+        var gdm = Assert.IsType<Gdm>(session.Modules.Single(m => m.Name == Gdm.ModuleName).State);
+        // Observe the actual continuation supplied by StartReplayModules, including empty frames.
+        var field = Assert.Single(typeof(ReplayFrameSession).GetFields(BindingFlags.NonPublic | BindingFlags.Instance),
+            candidate => candidate.FieldType == typeof(Action));
+        var synchronize = Assert.IsType<Action>(field.GetValue(session));
+        Assert.Equal((Action)gdm.SynchronizeFrame, synchronize);
+        field.SetValue(session, synchronize + (Action)(() => completed(gdm)));
+    }
 
     [Theory]
     [InlineData("save")]
@@ -153,13 +162,12 @@ public sealed class GdmReplayTests
             ReplayPlayback.Run(path, null, onStop =>
             {
                 var session = Program.StartReplayModules(onStop, recorder, diagnostics);
-                var gdm = GetGdm(session);
-                gdm.FrameSynchronizing = () =>
+                ObserveGdmFrames(session, gdm =>
                 {
                     synchronized.Add(frame);
                     if (frame == 1)
                         ((ISectorLoadCallbackRegistry)gdm).RegisterSectorLoaded(0, 0, () => published.Add(frame));
-                };
+                });
                 return session;
             }, next => frame = next, static () => false);
             Assert.Equal(51, frame);
@@ -441,7 +449,7 @@ public sealed class GdmReplayTests
                         else gdm.SynchronizeFrame();
                     }));
                     Frames.Add(Observe(frame, input, gdm, fines));
-                    recording.FinishFrame(frame, frame + 1000);
+                    recording.FinishFrame(frame, frame + 1000, restart: false);
                 }
                 var export = System.IO.Path.Combine(directory.FullName, "export");
                 recorder.SaveReplay(export, null);

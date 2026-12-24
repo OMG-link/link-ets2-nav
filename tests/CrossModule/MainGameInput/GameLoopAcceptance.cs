@@ -83,10 +83,10 @@ internal static class GameLoopAcceptance
                     if (reconnect)
                     {
                         using var disconnected = new ManualResetEventSlim();
-                        LiveGameInputSource.Disconnected = disconnected.Set;
+                        ReceiverObservations.Disconnected = disconnected.Set;
                         pipe.ClosePipe();
                         Check.Wait(disconnected);
-                        LiveGameInputSource.Disconnected = null;
+                        ReceiverObservations.Disconnected = null;
                         pipe.Connect(); // The new pipe sends no full state this frame.
                     }
                 };
@@ -94,7 +94,7 @@ internal static class GameLoopAcceptance
                 session.StartGameLoop(pipe.Session, () =>
                 {
                     if (old) oldGdmFrames.Add(session.CurrentFrame());
-                });
+                }, source: null);
             });
 
             Check.Equal(1, wakeups);
@@ -164,7 +164,7 @@ internal static class GameLoopAcceptance
                         exit.Cancel();
                 };
                 GameLoopObservations.RunFramesWithoutDelay = true;
-                session.StartGameLoop(pipe.Session, () => gdmFrames.Add(session.CurrentFrame()));
+                session.StartGameLoop(pipe.Session, () => gdmFrames.Add(session.CurrentFrame()), source: null);
             });
 
             Check.Sequence(new long[] { 0, 50 }, captures);
@@ -327,7 +327,7 @@ internal static class GameLoopAcceptance
         var ran = new List<long>();
         var frame = -1L;
         bool? available = null;
-        GameInputSession.Publishing = () => synchronized.Add(frame);
+        ReceiverObservations.Publishing = () => synchronized.Add(frame);
         try
         {
             var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frame, DiagnosticLevel.Error);
@@ -350,7 +350,7 @@ internal static class GameLoopAcceptance
         }
         finally
         {
-            GameInputSession.Publishing = null;
+            ReceiverObservations.Publishing = null;
         }
     }
 }

@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Text;
 using TruckLib;
 using LinkEts2Nav.Diagnostics;
@@ -64,7 +65,13 @@ public sealed class SectorSessionTests
         const string secondBase = "/map/extra/sec+0001+0000.base";
         var liveOpens = new ConcurrentDictionary<string, int>();
         var replayOpens = new ConcurrentDictionary<string, int>();
-        var gdm = live.Start(files => new ObservedFiles(files, path =>
+        var gdm = live.Start();
+        var replay = playback.StartReplay(path => replayOpens.AddOrUpdate(path, 1, (_, count) => count + 1));
+        ISectorLoadRequester requests = gdm;
+        gdm.SynchronizeFrame();
+        replay.SynchronizeFrame();
+        var driver = Assert.IsType<ThreadedSectorReadDriver>(Reader(gdm));
+        ObserveFiles(Map(driver), path =>
         {
             liveOpens.AddOrUpdate(path, 1, (_, count) => count + 1);
             if (path == firstBase)
@@ -77,15 +84,10 @@ public sealed class SectorSessionTests
                 readingSecond.TrySetResult();
                 Assert.True(resumeSecond.Wait(TimeSpan.FromSeconds(10)));
             }
-        }));
-        var replay = playback.StartReplay(files => new ObservedFiles(files,
-            path => replayOpens.AddOrUpdate(path, 1, (_, count) => count + 1)));
+        });
 
         try
         {
-            ISectorLoadRequester requests = gdm;
-            gdm.SynchronizeFrame();
-            replay.SynchronizeFrame();
             Assert.Empty(liveOpens);
             Assert.Empty(replayOpens);
             requests.RequestSector(0, 0);
@@ -148,34 +150,27 @@ public sealed class SectorSessionTests
     {
         using var fixture = new MapFixture();
         var map = fixture.Source(fixture.CreateMap("queue"));
-        using var harness = new Session();
+        using var harness = new Session { Map = map };
         var checkpoints = new List<string>();
-        var cleanup = new Stack<Action>();
-        try
-        {
-            var playback = Start();
-            playback.SynchronizeFrame();
-            ((ISectorLoadCallbackRegistry)playback).RegisterSectorLoaded(0, 0, () => CheckQueue(playback, "callback"));
-            ((IReplayInput)playback).AcceptReplayInput(Encode((0, 0)));
-            Assert.Equal(["query", "deliver", "read"], checkpoints);
-            playback.SynchronizeFrame();
-            Assert.Equal(["query", "deliver", "read", "callback"], checkpoints);
+        var playback = Start();
+        playback.SynchronizeFrame();
+        ((ISectorLoadCallbackRegistry)playback).RegisterSectorLoaded(0, 0, () => CheckQueue(playback, "callback"));
+        ((IReplayInput)playback).AcceptReplayInput(Encode((0, 0)));
+        Assert.Equal(["query", "deliver", "read"], checkpoints);
+        playback.SynchronizeFrame();
+        Assert.Equal(["query", "deliver", "read", "callback"], checkpoints);
 
-            checkpoints.Clear();
-            ((IReplayState)Start()).RestoreReplayKeyframe(Checkpoint(map, (0, 0)));
-            Assert.Equal(["deliver", "read"], checkpoints);
-        }
-        finally
-        {
-            while (cleanup.TryPop(out var stop)) stop();
-        }
+        checkpoints.Clear();
+        ((IReplayState)Start()).RestoreReplayKeyframe(Checkpoint(map, (0, 0)));
+        Assert.Equal(["deliver", "read"], checkpoints);
 
         LinkEts2Nav.Map.GameDataManager Start()
         {
             LinkEts2Nav.Map.GameDataManager gdm = null!;
-            var reader = new ObservedMap(map, new ReplaySectorReadDriver(cleanup.Push,
-                files => { CheckQueue(gdm, "read"); return files; }), step => CheckQueue(gdm, step));
-            gdm = new(harness, harness, reader, _ => reader, cleanup.Push);
+            gdm = harness.StartReplay(path =>
+            {
+                if (path.EndsWith(".base", StringComparison.Ordinal)) CheckQueue(gdm, "read");
+            }, step => CheckQueue(gdm, step));
             return gdm;
         }
 
@@ -247,7 +242,7 @@ public sealed class SectorSessionTests
         var source = fixture.Source(archive, "extra.scs");
         using var harness = new Session { Map = fixture.Source("unused.scs") };
         var reads = 0;
-        var gdm = harness.StartReplay(files => new ObservedFiles(files, _ => reads++));
+        var gdm = harness.StartReplay(_ => reads++);
         var current = Checkpoint(fixture.Source(archive), (0, 0), (1, 0));
         ((IReplayState)gdm).RestoreReplayKeyframe(current);
         var beforeChecks = reads;
@@ -419,23 +414,56 @@ public sealed class SectorSessionTests
         return data;
     }
 
-    private sealed class ObservedMap(MapSource source, IReplaySectorReadDriver reader, Action<string> observe)
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "reader")]
+    private static extern ref ISectorReadDriver Reader(LinkEts2Nav.Map.GameDataManager gdm);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "map")]
+    private static extern ref MapReader? Map(ThreadedSectorReadDriver driver);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "map")]
+    private static extern ref MapReader? Map(ReplaySectorReadDriver driver);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "files")]
+    private static extern ref IFileSystem? Files(MapReader map);
+
+    private static void ObserveFiles(MapReader? map, Action<string> opened)
+    {
+        // Before any sector read, use the existing directory scan to prepare the real archive layer.
+        Assert.NotNull(map);
+        ref var files = ref Files(map);
+        Assert.Null(files);
+        map.GetSectorCoordinates(static (_, _) => { });
+        files = new ObservedFiles(Assert.IsAssignableFrom<IFileSystem>(files), opened);
+    }
+
+    private sealed class ObservedMap(IOfficialMapSourceProvider maps, ReplaySectorReadDriver reader,
+        Action<string> opened, Action<string>? observe)
         : IOfficialMapSourceProvider, IReplaySectorReadDriver
     {
+        private bool attached;
+
         public MapSource? GetOfficialMapSource()
         {
-            observe("query");
-            return source;
+            observe?.Invoke("query");
+            return maps.GetOfficialMapSource();
         }
 
         public void SetMapSource(MapSource value)
         {
-            observe("deliver");
+            observe?.Invoke("deliver");
             reader.SetMapSource(value);
         }
 
         public void RequestSector(int x, int z) => reader.RequestSector(x, z);
-        public IReadOnlyList<SectorResult> ReadSectors(IReadOnlyList<SectorCoordinate> sectors) => reader.ReadSectors(sectors);
+        public IReadOnlyList<SectorResult> ReadSectors(IReadOnlyList<SectorCoordinate> sectors)
+        {
+            if (!attached)
+            {
+                ObserveFiles(Map(reader), opened);
+                attached = true;
+            }
+            return reader.ReadSectors(sectors);
+        }
     }
 
     private sealed class ObservedFiles(IFileSystem source, Action<string> opened) : IFileSystem
@@ -468,13 +496,11 @@ public sealed class SectorSessionTests
         internal LinkEts2Nav.Map.GameDataManager Start() =>
             LinkEts2Nav.Map.GameDataManager.Start(stopping.Token, Errors.Enqueue, cleanup.Push, this, this, this);
 
-        internal LinkEts2Nav.Map.GameDataManager Start(Func<IFileSystem, IFileSystem> observe) =>
-            new(this, Register("GameDataManager"), this,
-                submit => new ThreadedSectorReadDriver(stopping.Token, Errors.Enqueue, submit, cleanup.Push, observe),
-                cleanup.Push);
-
-        internal LinkEts2Nav.Map.GameDataManager StartReplay(Func<IFileSystem, IFileSystem> observe) =>
-            new(this, Register("GameDataManager"), this, _ => new ReplaySectorReadDriver(cleanup.Push, observe), cleanup.Push);
+        internal LinkEts2Nav.Map.GameDataManager StartReplay(Action<string> opened, Action<string>? observe = null)
+        {
+            var driver = new ObservedMap(this, new ReplaySectorReadDriver(cleanup.Push), opened, observe);
+            return new(this, Register("GameDataManager"), driver, _ => driver, cleanup.Push);
+        }
 
         internal LinkEts2Nav.Map.GameDataManager StartReplay() =>
             LinkEts2Nav.Map.GameDataManager.StartReplay(cleanup.Push, this, this, this);

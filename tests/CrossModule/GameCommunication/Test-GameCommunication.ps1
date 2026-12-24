@@ -112,6 +112,9 @@ try {
         Send-Command $writer 'fixed'
         Expect-Line $writer 'written'
         Expect-Line $reader 'message 00FF'
+        Send-Command $writer 'business'
+        Expect-Line $writer 'written'
+        Expect-Line $reader 'business 031104040100'
         for ($i = 1; $i -le 12; ++$i) {
             Send-Command $writer "pattern $($i * 11) $i"
             Expect-Line $writer 'written'

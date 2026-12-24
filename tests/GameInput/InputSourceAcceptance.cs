@@ -39,7 +39,7 @@ internal static class InputSourceAcceptance
         source.BeforeLogs = () =>
         {
             if (source.Frame == 4)
-                Check.Equal(15f, Check.Present(input.DynamicState).Telemetry.Speed.Value);
+                Check.Equal(15f, Check.Present(input.DynamicState()).Telemetry.Speed.Value);
         };
 
         for (var frame = 1; frame <= 5; frame++)
@@ -82,8 +82,8 @@ internal static class InputSourceAcceptance
         pipe.Enqueue(speed);
         Check.Equal(10f, Check.Present(pipe.DynamicState).Telemetry.Speed.Value);
         using var disconnected = new ManualResetEventSlim();
-        LiveGameInputSource.Disconnected = disconnected.Set;
-        GameInputSession.Processing = _ =>
+        ReceiverObservations.Disconnected = disconnected.Set;
+        ReceiverObservations.Processing = _ =>
         {
             pipe.Enqueue(nextSpeed);
             pipe.Enqueue(fine);
@@ -92,7 +92,7 @@ internal static class InputSourceAcceptance
         };
         frame = 50;
         try { input.SynchronizeFrame(); }
-        finally { GameInputSession.Processing = null; }
+        finally { ReceiverObservations.Processing = null; }
         Check.Equal(12f, Check.Present(input.Frame).Telemetry.Speed.Value);
         Check.Equal(10f, old.Telemetry.Speed.Value);
         Check.Equal(0, input.Fines.ReadNew(fines).Count);
@@ -122,15 +122,15 @@ internal static class InputSourceAcceptance
         var decodes = new List<byte>();
         var commits = 0;
         var reads = 0;
-        GameStateDecoder.Decoding = decodes.Add;
-        GameStateDecoder.Committing = () => commits++;
-        GameLogTail.Reading = () => reads++;
+        ReceiverObservations.Decoding = decodes.Add;
+        ReceiverObservations.Committing = () => commits++;
+        ReceiverObservations.Reading = () => reads++;
         try
         {
             var full = GameSample.Full(userDirectory: log.DirectoryPath);
             pipe.Connect();
             pipe.Enqueue(full);
-            LiveGameInputSource.Disconnected = disconnected.Set;
+            ReceiverObservations.Disconnected = disconnected.Set;
             pipe.ClosePipe();
             Check.Wait(disconnected);
             Check.Equal(0, decodes.Count);
@@ -165,7 +165,7 @@ internal static class InputSourceAcceptance
             decodes.Clear();
             commits = reads = 0;
             var liveConnections = 0;
-            LiveGameInputSource.Connected = () => Interlocked.Increment(ref liveConnections);
+            ReceiverObservations.Connected = () => Interlocked.Increment(ref liveConnections);
             var replayed = new List<byte[]>();
             Action? stop = null;
             var replay = GameInputSession.StartReplay(cleanup => stop = cleanup,
@@ -196,9 +196,9 @@ internal static class InputSourceAcceptance
         }
         finally
         {
-            GameLogTail.Reading = null;
-            GameStateDecoder.Decoding = null;
-            GameStateDecoder.Committing = null;
+            ReceiverObservations.Reading = null;
+            ReceiverObservations.Decoding = null;
+            ReceiverObservations.Committing = null;
         }
     }
 
@@ -232,7 +232,7 @@ internal static class InputSourceAcceptance
             var before = replay.FrameSnapshot;
             inputs.AcceptReplayInput(full);
             Check.Same(before, replay.FrameSnapshot);
-            Check.Equal<GameState?>(null, replay.DynamicState);
+            Check.Equal<GameState?>(null, replay.DynamicState());
             Check.Equal(0, replay.SaveLoads.ReadNew(saves).Count);
             Check.Equal(0, replay.Fines.ReadNew(fines).Count);
             Check.Equal(0, writes);

@@ -13,8 +13,7 @@ using NativeRoad = TruckLib.ScsMap.Road;
 
 namespace LinkEts2Nav.Map;
 
-internal sealed class MapReader(MapSource source, CancellationToken stopping,
-    Func<IFileSystem, IFileSystem>? wrapSectorFiles) : IDisposable
+internal sealed class MapReader(MapSource source, CancellationToken stopping) : IDisposable
 {
     private readonly List<IHashFsReader> archives = [];
     private readonly Dictionary<string, PrefabDescription> descriptions = new(StringComparer.Ordinal);
@@ -123,7 +122,6 @@ internal sealed class MapReader(MapSource source, CancellationToken stopping,
     {
         var map = new NativeMap();
         IFileSystem subset = new BatchFiles(files!, source.MapPath, header, mapDirectory, path);
-        if (wrapSectorFiles is not null) subset = wrapSectorFiles(subset);
         map.Read(source.MapPath, subset, [new(coordinate.X, coordinate.Z)], strict: true);
         var result = new SectorResult(coordinate, [], [], []);
         var nodes = new Dictionary<ulong, Node>();

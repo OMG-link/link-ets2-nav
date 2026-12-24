@@ -8,7 +8,7 @@
 
 已批准复用现有工程及以下迁移范围。
 
-将 `LinkEts2Nav.Diagnostics` 工程更名为 `LinkEts2Nav.Infrastructure`，同步更新解决方案和引用路径。工程数量和引用关系保持不变。
+将 `LinkEts2Nav.Diagnostics` 工程更名为 `LinkEts2Nav.Infrastructure`，同步更新解决方案和引用路径。
 
 ```text
 src/Infrastructure/
@@ -60,19 +60,34 @@ public interface IModuleContext
 
 将 [NAV004](../development.md#模块名nav004) 扩展到 `IModuleLoggerRegistry.Register` 和 `DiagnosticLog.Register`。与追加回放输入一样，调用方须直接传入本模块的名称常量。
 
+### 9. 分离程序入口和驱动模块
+
+已确认拆分职责。`Main` 保留命令行解析、帮助、单实例检查和 Ctrl+C 处理。主驱动、回放驱动、重录驱动及共用的会话管理、模块初始化和插件帧调度移入 `src/Driver`。自检也由驱动执行。
+
+两处源码目前由同一工程编译。拟由 `LinkEts2Nav.Driver` 工程接替 `Main` 对各模块的引用和调用权限，原可执行工程只引用驱动工程。
+
+以下 `NavigationDriver` 的四个静态方法目前是内部方法。对外签名和调用权限待审批，拟仅向 `Main` 开放。
+
+```csharp
+int Run(string dataDirectory, string pipeName, int port, Action<Uri> openBrowser, CancellationToken exit);
+int Replay(string dataDirectory, string path, long? startFrame, CancellationToken exit);
+int Rerecord(string dataDirectory, string source, string output, CancellationToken exit);
+int SelfTest(string dataDirectory, CancellationToken exit);
+```
+
 ## 运行环境
 
 主驱动的初始化代码应能直接看出各模块的业务依赖。
 
 ```csharp
-var input = GameInputSession.Start(context, recorder, host.PipeName);
+var input = GameInputSession.Start(context, recorder, pipeName);
 var gdm = GameDataManager.Start(context, recorder, input);
-PluginUi.Start(context, recorder, input, host.Port, host.OpenBrowser);
+PluginUi.Start(context, recorder, input, port, openBrowser);
 ```
 
 - 模块初始化时用 `context.OnStop` 登记清理动作，通过 `context.GetDiagnostics().Register(ModuleName)` 自行注册日志。诊断日志和录制与回放自身的启动入口保持不变。
 - **停止信号和清理动作归属于同一批模块实例。** 主驱动和重录驱动按会话清理。[回放驱动全量重建](../tasks/driver/replay-v1.1.0.md#驱动模块)时，先取消旧实例的停止令牌，按登记的逆序清理旧订阅和旧实例，再为新实例提供新的运行环境。沿用本轮日志和录制器。
-- 异步入口沿用[异常传递约定](../rules-manual/module-boundaries.md#通用约定)，以 `context.ReportException` 作为异常上报回调。保留[重录驱动](../../src/Main/RerecordSession.cs)对 GDM 后台异常的帧号标注。
+- 异步入口沿用[异常传递约定](../rules-manual/module-boundaries.md#通用约定)，以 `context.ReportException` 作为异常上报回调。保留[重录驱动](../../src/Driver/RerecordSession.cs)对 GDM 后台异常的帧号标注。
 - 沿用[回放参与条件](../tasks/driver/replay-v1.1.0.md#接口变更)。本轮参与回放的业务模块仍为游戏输入与会话和 GDM，文件格式不变。
 
 ## 模块名
@@ -84,6 +99,7 @@ PluginUi.Start(context, recorder, input, host.Port, host.OpenBrowser);
 ## 自动验收
 
 - 主解决方案和原有测试工程均可构建。[工程引用图](../project-references.md)和[工程引用检查](../../tests/ModuleAccess.Tests/ModuleGraph.cs)与实际引用一致。
+- `Main` 只通过驱动运行业务，命令行用法、输出和退出码保持不变。独立工程获批后，`Main` 直接调用业务模块应编译失败。
 - 旧启动签名已移除。已引用基础设施工程但未获批的模块调用 `IModuleContext` 仍报 `NAV001`。
 - 基础设施工程可以使用 Serilog，其他模块直接使用 Serilog 仍报 `NAV003`。
 - 日志和回放中的模块名保持不变。冒用其他模块名、传入运行时计算的名称或通过方法引用绕开日志注册检查均报 `NAV004`。

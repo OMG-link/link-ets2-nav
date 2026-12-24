@@ -79,11 +79,11 @@ public static class ReplayReader
             remaining = remaining[8..];
             if (nameLength <= 0 || nameLength > remaining.Length)
                 throw new InvalidDataException("回放条目的模块名长度无效。");
+            if (dataLength < 0 || dataLength > remaining.Length - nameLength)
+                throw new InvalidDataException("回放条目的数据长度无效。");
             var name = Utf8.GetString(remaining.Span[..nameLength]);
             if (string.IsNullOrWhiteSpace(name))
                 throw new InvalidDataException("回放条目缺少有效的模块名。");
-            if (dataLength < 0 || dataLength > remaining.Length - nameLength)
-                throw new InvalidDataException($"{name} 条目的数据长度无效。");
             if (!entries.TryAdd(name, remaining.Slice(nameLength, dataLength)))
                 throw new InvalidDataException($"回放条目的模块名 {name} 重复。");
             remaining = remaining[(nameLength + dataLength)..];

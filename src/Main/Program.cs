@@ -89,7 +89,7 @@ internal static class Program
         }
         catch (Exception error)
         {
-            Console.Error.WriteLine($"导航程序发生错误，已停止运行。{Environment.NewLine}{error}");
+            ReportFailure("导航程序发生错误，已停止运行", error);
             return 1;
         }
     }
@@ -194,12 +194,16 @@ internal static class Program
         }
         catch (Exception error) when (rerecord is not null)
         {
-            var location = error.Data["NavigationFrame"] is long frame &&
-                error.Data["NavigationModule"] is string module ? $"第 {frame} 帧的 {module} 模块发生错误。" : "";
-            Console.Error.WriteLine($"重录失败。{location}{Environment.NewLine}{error}");
+            ReportFailure("重录失败", error);
             ReportIncompleteOutput(rerecord);
             return 1;
         }
+    }
+
+    private static void ReportFailure(string message, Exception error)
+    {
+        var location = error.Data[NavigationSession.ErrorFrameKey] is long frame ? $"（第 {frame} 帧）" : "";
+        Console.Error.WriteLine($"{message}{location}。{Environment.NewLine}{error}");
     }
 
     [SupportedOSPlatform("windows")]
@@ -237,7 +241,7 @@ internal static class Program
     {
         var input = GameInputSession.StartReplay(onStop, recorder, diagnostics);
         var gdm = GameDataManager.StartReplay(onStop, recorder, diagnostics, input);
-        return new(input, ReplayModules(input, gdm), GameDataManager.ModuleName, gdm.SynchronizeFrame);
+        return new(input, ReplayModules(input, gdm), gdm.SynchronizeFrame);
     }
 
     [SupportedOSPlatform("windows")]

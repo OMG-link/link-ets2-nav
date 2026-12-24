@@ -22,34 +22,42 @@ public sealed class DriverFrameExecutionTests
     [Fact]
     public async Task BothFormalDriversExecuteAndCompleteAFrameThroughTheSameMethods()
     {
+        // Earlier tests can warm up the JIT until RunGameFrame is inlined and disappears
+        // from both stacks. Observe the first live and rerecorded frames in a fresh process.
         var directory = Directory.CreateTempSubdirectory("driver-frames-");
         try
         {
-            var live = directory.CreateSubdirectory("live");
-            await File.WriteAllTextAsync(Path.Combine(live.FullName, "game.log.txt"), GameLogLine + Environment.NewLine,
-                TestContext.Current.CancellationToken);
-            var snapshot = GameSample.Full(userDirectory: live.FullName);
-            var liveStack = await ObserveLiveFrame(live, snapshot, port: 0);
-            AssertCompletedFrame(Assert.Single(live.GetFiles("*.lnr", SearchOption.AllDirectories)).FullName);
-
-            var offline = directory.CreateSubdirectory("offline");
-            var source = Path.Combine(offline.FullName, "source.log");
-            var output = Path.Combine(offline.FullName, "output.log");
-            var inputs = GameReplayData.EncodeFrame(
-                [new(GamePipeInputKind.Connected), new(GamePipeInputKind.Message, snapshot)],
-                [new(GameLogInputKind.History, GameLogLine)]);
-            Write(source, [Keyframe(0), (1, RecordKind.Input, Entries((GameInputSession.ModuleName, inputs))), End(1)]);
-            var rerecordStack = await ObserveFrame(TestHost.Isolated(offline.FullName), new RerecordSession(source, output));
-            AssertCompletedFrame(output);
-
-            var dispatch = typeof(NavigationSession).GetMethod("RunGameFrame", BindingFlags.NonPublic | BindingFlags.Static);
-            var execute = typeof(NavigationSession).GetMethod("ExecuteFrame", BindingFlags.NonPublic | BindingFlags.Instance);
-            Assert.NotNull(dispatch);
-            Assert.NotNull(execute);
-            AssertFrameMethods("Live", liveStack, dispatch, execute);
-            AssertFrameMethods("Rerecord", rerecordStack, dispatch, execute);
+            var result = await StartupTests.Run(directory, TestHost.FrameProbe);
+            Assert.True(result.Exit == 0, result.Output + result.Error);
         }
         finally { directory.Delete(recursive: true); }
+    }
+
+    internal static async Task ObserveBothDrivers(DirectoryInfo directory)
+    {
+        var live = directory.CreateSubdirectory("live");
+        await File.WriteAllTextAsync(Path.Combine(live.FullName, "game.log.txt"), GameLogLine + Environment.NewLine,
+            TestContext.Current.CancellationToken);
+        var snapshot = GameSample.Full(userDirectory: live.FullName);
+        var liveStack = await ObserveLiveFrame(live, snapshot, port: 0);
+        AssertCompletedFrame(Assert.Single(live.GetFiles("*.lnr", SearchOption.AllDirectories)).FullName);
+
+        var offline = directory.CreateSubdirectory("offline");
+        var source = Path.Combine(offline.FullName, "source.log");
+        var output = Path.Combine(offline.FullName, "output.log");
+        var inputs = GameReplayData.EncodeFrame(
+            [new(GamePipeInputKind.Connected), new(GamePipeInputKind.Message, snapshot)],
+            [new(GameLogInputKind.History, GameLogLine)]);
+        Write(source, [Keyframe(0), (1, RecordKind.Input, Entries((GameInputSession.ModuleName, inputs))), End(1)]);
+        var rerecordStack = await ObserveFrame(TestHost.Isolated(offline.FullName), new RerecordSession(source, output));
+        AssertCompletedFrame(output);
+
+        var dispatch = typeof(NavigationSession).GetMethod("RunGameFrame", BindingFlags.NonPublic | BindingFlags.Static);
+        var execute = typeof(NavigationSession).GetMethod("ExecuteFrame", BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.NotNull(dispatch);
+        Assert.NotNull(execute);
+        AssertFrameMethods("Live", liveStack, dispatch, execute);
+        AssertFrameMethods("Rerecord", rerecordStack, dispatch, execute);
     }
 
     [Fact]

@@ -21,6 +21,7 @@ public sealed class RerecordInputTests
     {
         using var exit = new CancellationTokenSource(TimeSpan.FromSeconds(35));
         var state = new ObservedInput();
+        var rejection = new FormatException("Test decoder rejected the frame.");
         var executed = new List<long>();
         long final = -1;
         var injected = new List<long>();
@@ -61,6 +62,12 @@ public sealed class RerecordInputTests
             }
         }
 
+        void ObserveInput(ReadOnlyMemory<byte> data)
+        {
+            injected.Add(session!.CurrentFrame());
+            if (fault == "bad input" && data.Span[0] == 51) throw rejection;
+        }
+
         var error = Record.Exception(() => NavigationSession.Run(exit.Token, owner =>
         {
             session = owner;
@@ -69,11 +76,7 @@ public sealed class RerecordInputTests
             Assert.True(source.ReadInitialKeyframe());
             owner.OnStop(() => final = owner.CurrentFrame());
             owner.ConfigureRecording(owner.StartRecorder(output.FullName));
-            state.OnInput = data =>
-            {
-                injected.Add(owner.CurrentFrame());
-                if (fault == "bad input" && data.Span[0] == 51) throw new FormatException("Test decoder rejected the frame.");
-            };
+            state.OnInput = ObserveInput;
             owner.StartMainLoop(() =>
             {
                 executed.Add(owner.CurrentFrame());
@@ -101,18 +104,25 @@ public sealed class RerecordInputTests
             Assert.InRange(startedAt, endOffered[frame], enteredFrame[frame]);
         }
         if (fault is "cancel" or "valid") Assert.Null(error);
-        else Assert.Contains("51", Assert.IsType<InvalidDataException>(error).Message);
-        if (fault == "bad input") Assert.IsType<FormatException>(error!.InnerException);
+        else if (fault == "bad input")
+        {
+            Assert.Same(rejection, error);
+            Assert.Contains(nameof(ObserveInput), rejection.StackTrace);
+            Assert.Equal(51L, rejection.Data[NavigationSession.ErrorFrameKey]);
+        }
+        else Assert.Contains("第 51 帧", Assert.IsType<InvalidDataException>(error).Message);
     }
 
-    [Fact]
-    public void FirstInputReportsItsFrameModuleAndExpectedCheckpoint()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(4)]
+    public void FirstInputReportsItsFrameAndExpectedCheckpoint(long frame)
     {
-        var input = (0L, RecordKind.Input, (IReadOnlyDictionary<string, ReadOnlyMemory<byte>>)
+        var input = (frame, RecordKind.Input, (IReadOnlyDictionary<string, ReadOnlyMemory<byte>>)
             Entries(("GameInput", new byte[] { 7 })));
         using var source = new RerecordInput(new[] { input }.AsEnumerable().GetEnumerator(), () => false);
         var error = Assert.Throws<InvalidDataException>(() => source.ReadInitialKeyframe());
-        Assert.Contains("第 0 帧的 GameInput", error.Message);
+        Assert.Contains($"第 {frame} 帧", error.Message);
         Assert.Contains("应为第 0 帧全局关键帧", error.Message);
     }
 
@@ -134,6 +144,7 @@ public sealed class RerecordInputTests
         Assert.True(source.PrepareFrame(1, input));
         var error = Assert.Throws<InvalidDataException>(() => source.PrepareFrame(2, input));
         Assert.Contains($"第 {extra.Item1} 帧", error.Message);
+        Assert.Contains("应为第 2 帧", error.Message);
         Assert.False(input.Pending);
     }
 

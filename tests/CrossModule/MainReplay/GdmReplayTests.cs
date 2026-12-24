@@ -105,7 +105,7 @@ public sealed class GdmReplayTests
             Assert.Equal([51L, 52L], synchronized);
             var error = Assert.Throws<InvalidDataException>(() => ReplayPlayback.Run(path, 0, Start, frames.Add,
                 static () => false));
-            Assert.Contains("0", error.Message);
+            Assert.Equal(0L, error.Data[NavigationSession.ErrorFrameKey]);
             Assert.Contains(Gdm.ModuleName, error.Message);
         }
         finally
@@ -182,7 +182,40 @@ public sealed class GdmReplayTests
     }
 
     [Fact]
-    public void InvalidEntryLengthReportsTheRecordFrameAndTheDecodedModule()
+    public void FrameFailureKeepsItsOriginalStackAndTakesPrecedenceOverCleanup()
+    {
+        using var recording = new Recording();
+        var frame = -1L;
+        var recorder = ReplayRecorder.StartBlackHole();
+        var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frame, DiagnosticLevel.Error);
+        var original = new IOException("Frame failed.");
+        var cleanedUp = false;
+        void FailInContinuation(Gdm _) => throw original;
+
+        try
+        {
+            var error = Assert.Throws<IOException>(() => ReplayPlayback.Run(recording.Path, null, onStop =>
+            {
+                onStop(() => cleanedUp = true);
+                var session = Program.StartReplayModules(onStop, recorder, diagnostics);
+                onStop(() => throw new InvalidOperationException("Later cleanup failure."));
+                ObserveGdmFrames(session, FailInContinuation);
+                return session;
+            }, next => frame = next, static () => false));
+            Assert.Same(original, error);
+            Assert.Contains(nameof(FailInContinuation), error.StackTrace);
+            Assert.Equal(1L, error.Data[NavigationSession.ErrorFrameKey]);
+            Assert.True(cleanedUp);
+        }
+        finally
+        {
+            recorder.Stop();
+            diagnostics.Stop();
+        }
+    }
+
+    [Fact]
+    public void InvalidEntryLengthReportsTheRecordFrameAndTheParsingError()
     {
         using var recording = new Recording();
         var path = recording.WriteVariant(() => recording.Rows.Where(row => row.Frame <= 50));
@@ -197,9 +230,10 @@ public sealed class GdmReplayTests
 
         var result = Play(recording, path, null);
         var error = Assert.IsType<InvalidDataException>(result.Error);
-        Assert.Contains("50", error.Message);
-        Assert.Contains(Gdm.ModuleName, error.Message);
-        Assert.IsType<InvalidDataException>(error.InnerException);
+        Assert.Contains("第 50 帧", error.Message);
+        var cause = Assert.IsType<InvalidDataException>(error.InnerException);
+        Assert.Contains("数据长度无效", cause.Message);
+        Assert.Contains(nameof(ReplayReader), cause.StackTrace);
         Assert.Equal(result.Sessions, result.Stopped);
     }
 
@@ -211,26 +245,27 @@ public sealed class GdmReplayTests
             row.Frame < 50 || row.Frame == 52 && (row.Kind == RecordKind.FrameEnd || row.Entries.ContainsKey(Gdm.ModuleName))));
         var result = Play(recording, path, null);
         var error = Assert.IsType<InvalidDataException>(result.Error);
-        Assert.Contains("52", error.Message);
-        Assert.Contains(Gdm.ModuleName, error.Message);
+        Assert.Equal(52L, error.Data[NavigationSession.ErrorFrameKey]);
+        Assert.Contains("帧号不连续", error.Message);
+        Assert.Contains("上一帧为 49", error.Message);
         Assert.Equal(49, result.Frames.Last().Number);
     }
 
     [Theory]
     [InlineData(null)]
     [InlineData(50L)]
-    public void DamagedMapReportsTheSameFrameAndModuleDuringInputAndRestore(long? start)
+    public void DamagedMapPreservesTheReadFailureAndRecordFrameDuringInputAndRestore(long? start)
     {
         using var recording = new Recording();
         var broken = recording.Map.CreateMap("damaged", corruptFirst: true);
         File.Copy(broken, recording.Archive, overwrite: true);
         var result = Play(recording, recording.Path, start);
         var error = Assert.IsType<InvalidDataException>(result.Error);
-        Assert.Contains("50", error.Message);
-        Assert.Contains(Gdm.ModuleName, error.Message);
-        var readError = Assert.IsType<InvalidDataException>(error.InnerException);
-        Assert.Contains("sec+0000+0000", readError.Message);
-        Assert.IsType<EndOfStreamException>(readError.InnerException);
+        Assert.Equal(start is null ? 49L : 50L, Assert.Single(result.Reads).Frame);
+        Assert.Equal(50L, error.Data[NavigationSession.ErrorFrameKey]);
+        Assert.Contains("sec+0000+0000", error.Message);
+        Assert.Contains(nameof(MapReader.LoadSector), error.StackTrace);
+        Assert.IsType<EndOfStreamException>(error.InnerException);
         Assert.Equal(result.Sessions, result.Stopped);
     }
 
@@ -238,7 +273,7 @@ public sealed class GdmReplayTests
     [InlineData("missing")]
     [InlineData("corrupt")]
     [InlineData("failed restore")]
-    public void PlaybackFailureIdentifiesTheFrameAndModuleAndCleansUp(string fault)
+    public void CheckpointFailurePreservesTheCauseAndFrameAndCleansUp(string fault)
     {
         using var recording = new Recording();
         var broken = fault == "failed restore" ? recording.Map.CreateMap("broken", corruptSecond: true, alternate: true) : null;
@@ -258,17 +293,23 @@ public sealed class GdmReplayTests
         }));
         var result = Play(recording, path, null);
         var error = Assert.IsType<InvalidDataException>(result.Error);
-        Assert.Contains("50", error.Message);
-        Assert.Contains(Gdm.ModuleName, error.Message);
+        Assert.Equal(50L, error.Data[NavigationSession.ErrorFrameKey]);
         Assert.Equal(fault == "failed restore" ? 2 : 1, result.Sessions.Count);
         Assert.Equal(result.Sessions, result.Stopped);
         Assert.Equal(50, result.Frames.Last().Number);
         if (fault == "failed restore")
         {
-            Assert.Contains("sec+0001+0000", Assert.IsType<InvalidDataException>(error.InnerException).Message);
+            Assert.Contains("sec+0001+0000", error.Message);
+            Assert.Contains(nameof(MapReader.LoadSector), error.StackTrace);
+            Assert.IsType<EndOfStreamException>(error.InnerException);
             Assert.Contains((2, 50L, new SectorCoordinate(1, 0)), result.Reads);
         }
-        if (fault == "corrupt") Assert.IsType<InvalidDataException>(error.InnerException);
+        if (fault == "corrupt")
+        {
+            Assert.Contains("地图来源标记无效", error.Message);
+            Assert.Contains(nameof(SectorKeyframe), error.StackTrace);
+        }
+        if (fault == "missing") Assert.Contains($"缺少 {Gdm.ModuleName} 关键帧状态", error.Message);
     }
 
     [Theory]
@@ -346,7 +387,7 @@ public sealed class GdmReplayTests
 
                 var callbacks = (ISectorLoadCallbackRegistry)gdm;
                 var registered = false;
-                return new ReplayFrameSession(input, modules, Gdm.ModuleName, () =>
+                return new ReplayFrameSession(input, modules, () =>
                 {
                     if (!registered)
                     {

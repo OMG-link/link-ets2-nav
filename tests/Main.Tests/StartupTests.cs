@@ -149,11 +149,9 @@ public sealed class StartupTests
             var result = await Run(directory, "--rerecord", "source.log", "--output", "new/out.log");
             Assert.Equal(1, result.Exit);
             Assert.Contains("第 0 帧", result.Error);
+            if (fault == "late checkpoint") Assert.Contains("第 50 帧", result.Error);
             if (fault == "input")
-            {
-                Assert.Contains("GameInput", result.Error);
                 Assert.Contains("应为第 0 帧全局关键帧", result.Error);
-            }
             Assert.DoesNotContain("已保留", result.Error);
             Assert.False(Directory.Exists(Path.Combine(directory.FullName, "new")));
         }
@@ -190,6 +188,47 @@ public sealed class StartupTests
         finally { directory.Delete(recursive: true); }
     }
 
+    [Theory]
+    [InlineData("--replay", false)]
+    [InlineData("--replay", true)]
+    [InlineData("--rerecord", false)]
+    [InlineData("--rerecord", true)]
+    [SupportedOSPlatform("windows")]
+    public async Task ReportsTheFailedFrameAndOriginalStack(string command, bool duringFrame)
+    {
+        var directory = Directory.CreateTempSubdirectory("Standalone-");
+        try
+        {
+            var checkpoint = Entries(("Main", Number(0)),
+                ("GameInput", GameInputKeyframe.Encode(default, null, new GameLogParser())),
+                ("GameDataManager", SectorKeyframe.Encode(null, new byte[sizeof(int)])));
+            // An unknown version fails at injection. A disconnect before connecting fails at synchronization.
+            byte[] input = duringFrame ? GameReplayData.EncodeFrame([new(GamePipeInputKind.Disconnected)], []) : [255];
+            Write(Path.Combine(directory.FullName, "source.log"),
+                [(0, RecordKind.Keyframe, checkpoint), End(1), (2, RecordKind.Input, Entries(("GameInput", input))), End(2)]);
+
+            var result = command == "--replay"
+                ? await Run(directory, command, "source.log")
+                : await Run(directory, command, "source.log", "--output", "output.log");
+
+            Assert.Equal(1, result.Exit);
+            Assert.Contains("第 2 帧", result.Error);
+            Assert.DoesNotContain("第 1 帧", result.Error);
+            Assert.Contains(nameof(InvalidDataException), result.Error);
+            Assert.Contains(duringFrame ? nameof(GameInputSession.SynchronizeFrame) : nameof(GameReplayData.DecodeFrame), result.Error);
+            if (command == "--rerecord")
+            {
+                var output = Path.Combine(directory.FullName, "output.log");
+                Assert.Contains("重录失败", result.Error);
+                Assert.DoesNotContain("重录结束", result.Output);
+                Assert.Contains("文件可能不完整", result.Error);
+                Assert.Contains(output, result.Error);
+                Assert.Equal(1, ReplayFile.Read(output).Last().Frame);
+            }
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     [Fact]
     [SupportedOSPlatform("windows")]
     public async Task CorruptEntryReportsItsFrameAndRetainsOnlyTheCompletedPrefix()
@@ -206,7 +245,6 @@ public sealed class StartupTests
             var result = await Run(directory, "--rerecord", "source.log", "--output", "new.log");
             Assert.Equal(1, result.Exit);
             Assert.Contains("第 2 帧", result.Error);
-            Assert.Contains("GameInput", result.Error);
             Assert.Contains("数据长度无效", result.Error);
             Assert.Contains("文件可能不完整", result.Error);
             Assert.Equal(1, ReplayFile.Read(Path.Combine(directory.FullName, "new.log")).Last().Frame);

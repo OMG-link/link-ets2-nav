@@ -126,7 +126,7 @@ public sealed class RerecordTests : IDisposable
             Assert.Contains($"原回放仍有第 {restart + 1} 帧", stderr);
             Assert.Contains("文件可能不完整", stderr);
             Assert.Contains(path, stderr);
-            Assert.DoesNotContain("无法注入", stderr);
+            Assert.DoesNotContain(nameof(GameReplayData.DecodeFrame), stderr);
         }
         else
         {
@@ -183,7 +183,6 @@ public sealed class RerecordTests : IDisposable
         Assert.Equal(1, exit);
         Assert.Contains("第 2 帧触发插件重启", stderr);
         Assert.Contains($"原回放第 {frame} 帧", stderr);
-        Assert.Contains(module, stderr);
         Assert.Contains(reason, stderr);
         Assert.Contains(path, stderr);
         Assert.Contains("文件可能不完整", stderr);
@@ -208,9 +207,16 @@ public sealed class RerecordTests : IDisposable
             .Append(Input(51, malformed ? [255] : valid)));
         var run = new RerecordSession(source, path);
         var error = Assert.Throws<InvalidDataException>(() => Run(run, 50));
-        Assert.Contains("第 51 帧", error.Message);
-        Assert.Contains("GameInput", error.Message);
-        if (malformed) Assert.IsType<InvalidDataException>(error.InnerException);
+        if (malformed)
+        {
+            Assert.Equal(51L, error.Data[NavigationSession.ErrorFrameKey]);
+            Assert.Contains(nameof(GameReplayData.DecodeFrame), error.StackTrace);
+        }
+        else
+        {
+            Assert.Contains("第 51 帧", error.Message);
+            Assert.Contains("缺少对应的帧末记录", error.Message);
+        }
         Assert.Null(run.CompletedFrame);
         Assert.Equal(50, ReplayFile.Read(path).Last().Frame);
         Assert.DoesNotContain(ReplayFile.Read(path), row => row.Kind == 2);
@@ -224,9 +230,8 @@ public sealed class RerecordTests : IDisposable
         var input = GameReplayData.EncodeFrame([], [new(GameLogInputKind.History, "history")]);
         Write(source, [Keyframe(0), End(1), Input(2, input), Input(2, input), End(2)]);
         var error = Assert.Throws<InvalidDataException>(() => Run(new(source, path), 1));
-        Assert.Contains("GameInput", error.Message);
-        Assert.Contains("2", error.Message);
-        Assert.IsType<InvalidDataException>(error.InnerException);
+        Assert.Equal(2L, error.Data[NavigationSession.ErrorFrameKey]);
+        Assert.Contains(nameof(IReplayInput.AcceptReplayInput), error.StackTrace);
         Assert.Equal(1, ReplayFile.Read(path).Last().Frame);
     }
 
@@ -240,8 +245,7 @@ public sealed class RerecordTests : IDisposable
         var run = new RerecordSession(source, path);
         var error = Assert.Throws<InvalidOperationException>(() => Run(run, 1));
         Assert.Contains("20000000", error.Message);
-        Assert.Equal(2L, error.Data["NavigationFrame"]);
-        Assert.Equal("GameInput", error.Data["NavigationModule"]);
+        Assert.Equal(2L, error.Data[NavigationSession.ErrorFrameKey]);
         Assert.Equal(1, ReplayFile.Read(path).Last().Frame);
     }
 

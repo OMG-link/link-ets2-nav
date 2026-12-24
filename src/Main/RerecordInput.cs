@@ -19,10 +19,7 @@ internal sealed class RerecordInput(IEnumerator<ReplayRow> records, Func<bool> s
 
         var (frame, kind, entries) = records.Current;
         if (frame != 0 || kind != RecordKind.Keyframe)
-        {
-            var modules = string.Join("、", entries.Keys);
-            throw new InvalidDataException($"无法重录。原回放首条记录是第 {frame} 帧的 {modules} 记录，应为第 0 帧全局关键帧。");
-        }
+            throw new InvalidDataException($"无法重录。原回放首条记录无效（第 {frame} 帧），应为第 0 帧全局关键帧。");
         SessionRecording.ValidateMainKeyframe(frame, entries);
         return true;
     }
@@ -35,11 +32,12 @@ internal sealed class RerecordInput(IEnumerator<ReplayRow> records, Func<bool> s
             var (frame, kind, entries) = records.Current;
             if (kind == RecordKind.Input && entries.TryGetValue(GameInputSession.ModuleName, out var data))
             {
-                CheckFrame(frame, nextFrame, GameInputSession.ModuleName);
+                CheckFrame(frame, nextFrame);
                 try { input.AcceptReplayInput(data); }
                 catch (Exception error)
                 {
-                    throw new InvalidDataException($"原回放第 {frame} 帧的 GameInput 输入无法注入。{error.Message}", error);
+                    NavigationSession.AddFrameContext(error, frame);
+                    throw;
                 }
                 injected = true;
             }
@@ -51,7 +49,7 @@ internal sealed class RerecordInput(IEnumerator<ReplayRow> records, Func<bool> s
         }
 
         if (injected && !stopping())
-            throw new InvalidDataException($"原回放第 {nextFrame} 帧未结束。GameInput 输入缺少对应的帧末记录。");
+            throw new InvalidDataException($"原回放第 {nextFrame} 帧未结束，已注入的输入缺少对应的帧末记录。");
         return false;
     }
 
@@ -70,7 +68,7 @@ internal sealed class RerecordInput(IEnumerator<ReplayRow> records, Func<bool> s
                 if (kind == RecordKind.FrameEnd)
                     ValidateFrameEnd(frame, nextFrame, entries);
                 else
-                    CheckFrame(frame, nextFrame, GameInputSession.ModuleName);
+                    CheckFrame(frame, nextFrame);
             }
             catch (InvalidDataException error)
             {
@@ -85,19 +83,17 @@ internal sealed class RerecordInput(IEnumerator<ReplayRow> records, Func<bool> s
 
     private static void ValidateFrameEnd(long frame, long expected, IReadOnlyDictionary<string, ReadOnlyMemory<byte>> entries)
     {
-        var hasMain = entries.TryGetValue("Main", out var time);
-        var module = hasMain ? "Main" : string.Join("、", entries.Keys);
-        CheckFrame(frame, expected, module);
-        if (!hasMain)
-            throw new InvalidDataException($"原回放第 {frame} 帧的 {module} 帧末记录缺少 Main 条目。");
+        CheckFrame(frame, expected);
+        if (!entries.TryGetValue("Main", out var time))
+            throw new InvalidDataException($"原回放第 {frame} 帧的帧末记录缺少 Main 条目。");
         if (time.Length != sizeof(long))
-            throw new InvalidDataException($"原回放第 {frame} 帧 Main 帧末记录缺少有效的帧开始时间。");
+            throw new InvalidDataException($"原回放第 {frame} 帧的帧末记录缺少有效的帧开始时间。");
     }
 
-    private static void CheckFrame(long frame, long expected, string module)
+    private static void CheckFrame(long frame, long expected)
     {
         if (frame != expected)
-            throw new InvalidDataException($"原回放第 {frame} 帧的 {module} 记录帧号不连续，应为第 {expected} 帧。");
+            throw new InvalidDataException($"原回放第 {frame} 帧的记录帧号不连续，应为第 {expected} 帧。");
     }
 
     public void Dispose() => records.Dispose();

@@ -7,6 +7,7 @@ namespace LinkEts2Nav;
 
 internal sealed class NavigationSession
 {
+    internal const string ErrorFrameKey = "NavigationFrame";
     private readonly ManualResetEventSlim wake;
     private readonly Stack<Action> cleanup = new();
     private ExceptionDispatchInfo? failure;
@@ -114,27 +115,15 @@ internal sealed class NavigationSession
     internal static bool RunGameFrame(GameInputSession input, GameInputSession.SessionEventSubscription saves,
         GameInputSession.SessionEventSubscription reconnects, Action continueFrame)
     {
-        var module = GameInputSession.ModuleName;
-        try
-        {
-            input.SynchronizeFrame();
-            // Reconnection is visible even while waiting for the new connection's first snapshot.
-            var saveLoaded = saves.ReadNew();
-            var reconnected = reconnects.ReadNew();
-            if (saveLoaded || reconnected)
-                return true;
-            if (input.GetGameAvailability())
-            {
-                module = "GameDataManager";
-                continueFrame();
-            }
-            return false;
-        }
-        catch (Exception error)
-        {
-            error.Data["NavigationModule"] = module;
-            throw;
-        }
+        input.SynchronizeFrame();
+        // Reconnection is visible even while waiting for the new connection's first snapshot.
+        var saveLoaded = saves.ReadNew();
+        var reconnected = reconnects.ReadNew();
+        if (saveLoaded || reconnected)
+            return true;
+        if (input.GetGameAvailability())
+            continueFrame();
+        return false;
     }
 
     internal void SetReplayFrame(long frame) => Interlocked.Exchange(ref frameNumber, frame);
@@ -201,7 +190,7 @@ internal sealed class NavigationSession
         try { recording?.SaveKeyframe(CurrentFrame()); }
         catch (Exception error)
         {
-            AddFrameContext(error, CurrentFrame(), "Replay");
+            AddFrameContext(error, CurrentFrame());
             throw;
         }
     }
@@ -210,24 +199,19 @@ internal sealed class NavigationSession
     {
         var startedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var number = Interlocked.Increment(ref frameNumber);
-        var module = "Main";
         try
         {
             var restart = frame();
-            module = "Replay";
             recording?.FinishFrame(number, startedAt, restart);
             return restart;
         }
         catch (Exception error)
         {
-            AddFrameContext(error, number, module);
+            AddFrameContext(error, number);
             throw;
         }
     }
 
-    internal static void AddFrameContext(Exception error, long frame, string module)
-    {
-        if (!error.Data.Contains("NavigationFrame")) error.Data["NavigationFrame"] = frame;
-        if (!error.Data.Contains("NavigationModule")) error.Data["NavigationModule"] = module;
-    }
+    // The incoming record can be ahead of the last frame the session executed.
+    internal static void AddFrameContext(Exception error, long frame) => error.Data[ErrorFrameKey] ??= frame;
 }

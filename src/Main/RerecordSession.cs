@@ -29,7 +29,7 @@ internal sealed class RerecordSession(string sourcePath, string outputPath)
             try { recorder.Stop(); }
             catch (Exception error)
             {
-                NavigationSession.AddFrameContext(error, session.CurrentFrame(), "Replay");
+                NavigationSession.AddFrameContext(error, session.CurrentFrame());
                 throw;
             }
         });
@@ -39,7 +39,7 @@ internal sealed class RerecordSession(string sourcePath, string outputPath)
         state.RestoreReplayKeyframe(state.CaptureKeyframe());
         var gdm = GameDataManager.Start(session.Stopping, error =>
         {
-            NavigationSession.AddFrameContext(error, session.CurrentFrame(), GameDataManager.ModuleName);
+            NavigationSession.AddFrameContext(error, session.CurrentFrame());
             session.ReportException(error);
         }, session.OnStop, recorder, diagnostics, input);
         Program.StartRecordingGameLoop(session, recorder, input, gdm,

@@ -1,5 +1,7 @@
 using System.Runtime.Versioning;
+using System.Text.RegularExpressions;
 using LinkEts2Nav;
+using LinkEts2Nav.Input;
 using LinkEts2Nav.Replay;
 using Replay.Tests;
 using static Main.Tests.RerecordInputTests;
@@ -27,7 +29,15 @@ public sealed class RerecordCommandTests
         {
             var source = Path.Combine(directory.FullName, "source.log");
             var output = Path.Combine(directory.FullName, "rerecorded.log");
-            Write(source, new[] { Keyframe(0) }.Concat(Enumerable.Range(1, 150).Select(i => End(i))));
+            var sourceRows = Enumerable.Range(1, 150).Select(i => End(i));
+            if (failDuringStop)
+            {
+                // Each frame emits a warning, including those buffered beyond the last disk write.
+                var input = GameReplayData.EncodeFrame([], [new(GameLogInputKind.History, "[ufs] dlc pool: 1 packs")]);
+                var entries = Entries((GameInputSession.ModuleName, input));
+                sourceRows = sourceRows.SelectMany(end => new[] { end with { Kind = RecordKind.Input, Entries = entries }, end });
+            }
+            Write(source, sourceRows.Prepend(Keyframe(0)));
             var history = Path.Combine(directory.CreateSubdirectory("Replay").FullName, "earlier.lnr");
             byte[] historyBytes = [1, 2, 3];
             File.WriteAllBytes(history, historyBytes);
@@ -57,8 +67,10 @@ public sealed class RerecordCommandTests
             var error = captured.ToString();
             if (failDuringStop)
             {
-                Assert.Contains("重录失败", error);
-                Assert.Contains("Replay", error);
+                var lastWarning = Regex.Match(error, @"\[(\d+)\] \[GameInput\]", RegexOptions.RightToLeft);
+                Assert.True(lastWarning.Success, error);
+                Assert.Contains($"重录失败（第 {lastWarning.Groups[1].Value} 帧）", error);
+                Assert.Contains("ReplayRecorder.Stop", error);
                 Assert.Contains("IOException", error);
                 Assert.DoesNotContain("重录已取消", error);
             }

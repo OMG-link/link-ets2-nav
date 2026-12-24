@@ -11,7 +11,7 @@ internal sealed record ReplayModule(string Name, IReplayState State, IReplayInpu
 }
 
 [SupportedOSPlatform("windows")]
-internal sealed class ReplayFrameSession(GameInputSession input, ReplayModule[] modules, string continuationModule, Action continueFrame)
+internal sealed class ReplayFrameSession(GameInputSession input, ReplayModule[] modules, Action continueFrame)
 {
     private GameInputSession.SessionEventSubscription saves = null!;
     private GameInputSession.SessionEventSubscription reconnects = null!;
@@ -25,22 +25,7 @@ internal sealed class ReplayFrameSession(GameInputSession input, ReplayModule[] 
         onStop(reconnects.Dispose);
     }
 
-    internal void RunFrame(long frame)
-    {
-        var module = GameInputSession.ModuleName;
-        try
-        {
-            NavigationSession.RunGameFrame(input, saves, reconnects, () =>
-            {
-                module = continuationModule;
-                continueFrame();
-            });
-        }
-        catch (Exception error)
-        {
-            throw ReplayPlayback.ModuleError(frame, module, error);
-        }
-    }
+    internal void RunFrame() => NavigationSession.RunGameFrame(input, saves, reconnects, continueFrame);
 }
 
 [SupportedOSPlatform("windows")]
@@ -71,81 +56,97 @@ internal static class ReplayPlayback
                 var (frame, kind, entries) = records.Current;
                 if (stopping()) return;
 
-                if (kind == RecordKind.Keyframe)
+                // Reading the next record can fail before its frame number is known.
+                try
                 {
-                    if (current is null && startFrame is not null && startFrame != frame)
-                        continue;
-                    if (current is not null && (!afterFrameEnd || current != frame))
-                        throw new InvalidDataException($"回放第 {frame} 帧 Main 关键帧与最近的帧末记录不一致。");
-
-                    session ??= start(cleanup.Push);
-                    var missing = MissingModule(entries, session.Modules);
-                    if (missing is not null)
+                    if (kind == RecordKind.Keyframe)
                     {
-                        var error = new InvalidDataException($"回放第 {frame} 帧缺少 {missing} 关键帧状态。");
-                        if (current is not null || startFrame is not null)
-                            throw error;
-                        incompleteStart ??= error;
+                        ApplyKeyframe(frame, entries);
                         continue;
                     }
-
-                    SessionRecording.ValidateMainKeyframe(frame, entries);
 
                     if (current is null)
+                        continue;
+                    if (kind == RecordKind.PluginRestart)
                     {
-                        setFrame(frame);
-                        current = frame;
+                        if (!afterFrameEnd || current != frame)
+                            throw new InvalidDataException("插件重启记录与最近的帧末记录不一致。");
+                        return;
                     }
-                    else if (Check(frame, session.Modules, entries))
+
+                    afterFrameEnd = false;
+                    if (frame - 1 != current)
+                        throw new InvalidDataException($"回放记录帧号不连续，上一帧为 {current}。");
+                    if (kind == RecordKind.Input)
                     {
-                        afterFrameEnd = false;
+                        foreach (var module in session!.Modules)
+                            if (entries.TryGetValue(module.Name, out var data))
+                                module.Input.AcceptReplayInput(data);
                         continue;
                     }
-                    else
-                    {
-                        session = null;
-                        NavigationSession.StopModules(cleanup, RecordFailure);
-                        failure?.Throw();
-                        session = start(cleanup.Push);
-                    }
 
-                    Restore(frame, session, entries, cleanup.Push);
-                    afterFrameEnd = false;
-                    continue;
+                    if (!entries.TryGetValue("Main", out var end) || end.Length != sizeof(long))
+                        throw new InvalidDataException("回放帧末记录缺少帧开始时间。");
+                    setFrame(frame);
+                    current = frame;
+                    session!.RunFrame();
+                    afterFrameEnd = true;
                 }
-
-                if (current is null)
-                    continue;
-                if (kind == RecordKind.PluginRestart)
+                catch (Exception error)
                 {
-                    if (!afterFrameEnd || current != frame)
-                        throw new InvalidDataException($"回放第 {frame} 帧 Main 插件重启记录与最近的帧末记录不一致。");
-                    return;
+                    NavigationSession.AddFrameContext(error, frame);
+                    throw;
                 }
-
-                afterFrameEnd = false;
-                if (frame - 1 != current)
-                    throw new InvalidDataException($"回放第 {frame} 帧的 {entries.Keys.Single()} 记录帧号不连续，上一帧为 {current}。");
-                if (kind == RecordKind.Input)
-                {
-                    foreach (var module in session!.Modules)
-                        if (entries.TryGetValue(module.Name, out var data))
-                            InModule(frame, module.Name, () => module.Input.AcceptReplayInput(data));
-                    continue;
-                }
-
-                if (!entries.TryGetValue("Main", out var end) || end.Length != sizeof(long))
-                    throw new InvalidDataException($"回放第 {frame} 帧 Main 帧末记录缺少帧开始时间。");
-                setFrame(frame);
-                current = frame;
-                session!.RunFrame(frame);
-                afterFrameEnd = true;
             }
 
             if (current is null && !stopping())
                 throw incompleteStart ?? new InvalidDataException(startFrame is long target
                     ? $"无法开始回放。找不到第 {target} 帧的全局关键帧。"
                     : "无法开始回放。找不到完整的全局关键帧。");
+
+            void ApplyKeyframe(long frame, IReadOnlyDictionary<string, ReadOnlyMemory<byte>> entries)
+            {
+                if (current is null && startFrame is not null && startFrame != frame)
+                    return;
+                if (current is not null && (!afterFrameEnd || current != frame))
+                    throw new InvalidDataException("回放关键帧与最近的帧末记录不一致。");
+                afterFrameEnd = false;
+
+                session ??= start(cleanup.Push);
+                var missing = MissingModule(entries, session.Modules);
+                if (missing is not null)
+                {
+                    var error = new InvalidDataException($"回放缺少 {missing} 关键帧状态。");
+                    if (current is not null || startFrame is not null)
+                        throw error;
+                    NavigationSession.AddFrameContext(error, frame);
+                    incompleteStart ??= error;
+                    return;
+                }
+
+                SessionRecording.ValidateMainKeyframe(frame, entries);
+                if (current is null)
+                {
+                    setFrame(frame);
+                    current = frame;
+                }
+                else
+                {
+                    var matches = true;
+                    foreach (var module in session.Modules)
+                        matches &= module.State.CheckReplayKeyframe(entries[module.Name]);
+                    if (matches) return;
+
+                    session = null;
+                    NavigationSession.StopModules(cleanup, RecordFailure);
+                    failure?.Throw();
+                    session = start(cleanup.Push);
+                }
+
+                foreach (var module in session.Modules)
+                    module.State.RestoreReplayKeyframe(entries[module.Name]);
+                session.Subscribe(cleanup.Push);
+            }
         }
     }
 
@@ -157,30 +158,4 @@ internal static class ReplayPlayback
             if (!entries.ContainsKey(module.Name)) return module.Name;
         return null;
     }
-
-    private static bool Check(long frame, IReadOnlyList<ReplayModule> modules,
-        IReadOnlyDictionary<string, ReadOnlyMemory<byte>> entries)
-    {
-        var matches = true;
-        foreach (var module in modules)
-            InModule(frame, module.Name, () => matches &= module.State.CheckReplayKeyframe(entries[module.Name]));
-        return matches;
-    }
-
-    private static void Restore(long frame, ReplayFrameSession session,
-        IReadOnlyDictionary<string, ReadOnlyMemory<byte>> entries, Action<Action> onStop)
-    {
-        foreach (var module in session.Modules)
-            InModule(frame, module.Name, () => module.State.RestoreReplayKeyframe(entries[module.Name]));
-        InModule(frame, GameInputSession.ModuleName, () => session.Subscribe(onStop));
-    }
-
-    private static void InModule(long frame, string module, Action action)
-    {
-        try { action(); }
-        catch (Exception error) { throw ModuleError(frame, module, error); }
-    }
-
-    internal static InvalidDataException ModuleError(long frame, string module, Exception error) =>
-        new($"回放第 {frame} 帧的 {module} 模块发生错误。{error.Message}", error);
 }

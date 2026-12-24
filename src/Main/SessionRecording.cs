@@ -19,12 +19,7 @@ internal sealed class SessionRecording(ReplayRecorder recorder,
         for (var i = 0; i < sources.Count; i++)
         {
             var source = sources[i];
-            try { states[i + 1] = (source.Module, source.Capture()); }
-            catch (Exception error)
-            {
-                NavigationSession.AddFrameContext(error, frame, source.Module);
-                throw;
-            }
+            states[i + 1] = (source.Module, source.Capture());
         }
         recorder.SaveKeyframe(states);
     }

@@ -702,7 +702,7 @@ internal static partial class GameReplayAcceptance
         {
             var input = GameInputSession.StartReplay(onStop, recorder, diagnostics);
             if (beforeStop is not null) onStop(() => beforeStop(input));
-            return new(input, [new(Module, input, input)], "Main", () => afterFrame?.Invoke(input));
+            return new(input, [new(Module, input, input)], () => afterFrame?.Invoke(input));
         }
 
         public void Dispose()

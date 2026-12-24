@@ -1,4 +1,5 @@
 using LinkEts2Nav;
+using LinkEts2Nav.Replay;
 
 namespace Main.Tests;
 
@@ -66,14 +67,46 @@ public sealed class NavigationSessionTests
         var error = Assert.Throws<InvalidOperationException>(() => NavigationSession.Run(exit.Token, session =>
         {
             session.OnStop(() => cleanup = Environment.CurrentManagedThreadId);
+            session.OnStop(() => throw new IOException("Later cleanup failure."));
             session.StartMainLoop(FailedFrame);
         }));
 
         Assert.Same(expected, error);
         Assert.Contains(nameof(FailedFrame), error.StackTrace);
+        Assert.Equal(1L, error.Data[NavigationSession.ErrorFrameKey]);
         Assert.NotEqual(main, worker);
         Assert.Equal(main, cleanup);
         Assert.Equal(1, frames);
+        Assert.False(exit.IsCancellationRequested);
+    }
+
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(50L)]
+    public void FailedKeyframeCapturePreservesTheExceptionAndFrame(long failedFrame)
+    {
+        using var exit = new CancellationTokenSource(Timeout);
+        var expected = new InvalidOperationException();
+        var frames = 0;
+        ReadOnlyMemory<byte> ReadBrokenState()
+        {
+            if (failedFrame == 0 || frames == 1) throw expected;
+            return ReadOnlyMemory<byte>.Empty;
+        }
+
+        var error = Assert.Throws<InvalidOperationException>(() => NavigationSession.Run(exit.Token, session =>
+        {
+            if (failedFrame == 50) session.SetReplayFrame(49);
+            var recorder = ReplayRecorder.StartBlackHole();
+            session.OnStop(recorder.Stop);
+            session.ConfigureRecording(recorder, ("GameInput", ReadBrokenState));
+            session.StartMainLoop(() => frames++);
+        }));
+
+        Assert.Same(expected, error);
+        Assert.Contains(nameof(ReadBrokenState), error.StackTrace);
+        Assert.Equal(failedFrame, error.Data[NavigationSession.ErrorFrameKey]);
+        Assert.Equal(failedFrame == 0 ? 0 : 1, frames);
         Assert.False(exit.IsCancellationRequested);
     }
 

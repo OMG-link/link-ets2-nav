@@ -163,6 +163,40 @@ public sealed class RerecordTests : IDisposable
     }
 
     [Theory]
+    [InlineData(2, "Main", 8, "帧号不连续")]
+    [InlineData(1, "Main", 8, "帧号不连续")]
+    [InlineData(4, "Main", 8, "帧号不连续")]
+    [InlineData(3, "Main", 1, "帧开始时间")]
+    [InlineData(3, "GameInput", 8, "缺少 Main 条目")]
+    public async Task RestartStillRejectsAnInvalidTrailingFrameEnd(long frame, string module, int bytes, string reason)
+    {
+        var source = Path.Combine(directory.FullName, "original.log");
+        var path = Path.Combine(directory.FullName, "rerecorded.log");
+        var save = GameReplayData.EncodeFrame([], [new(GameLogInputKind.NewLine, Save)]);
+        Write(source, [Keyframe(0), End(1), Input(2, save), End(2),
+            (2, RecordKind.PluginRestart, Entries(("Main", Array.Empty<byte>()))),
+            (frame, RecordKind.FrameEnd, Entries((module, new byte[bytes])))]);
+        var original = File.ReadAllBytes(source);
+
+        var (exit, stdout, stderr) = await StartupTests.Run(directory,
+            "--rerecord", "original.log", "--output", "rerecorded.log");
+        Assert.Equal(1, exit);
+        Assert.Contains("第 2 帧触发插件重启", stderr);
+        Assert.Contains($"原回放第 {frame} 帧", stderr);
+        Assert.Contains(module, stderr);
+        Assert.Contains(reason, stderr);
+        Assert.Contains(path, stderr);
+        Assert.Contains("文件可能不完整", stderr);
+        Assert.DoesNotContain("重录结束", stdout);
+        Assert.Equal(original, File.ReadAllBytes(source));
+
+        var output = ReplayFile.Read(path);
+        Assert.Equal([1L, 2L], output.Where(row => row.Kind == (byte)RecordKind.FrameEnd).Select(row => row.Frame));
+        Assert.Equal((byte)RecordKind.PluginRestart, output.Last().Kind);
+        Assert.Equal(2L, output.Last().Frame);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void DropsAPendingFrameAfterBadInputOrMissingEnd(bool malformed)

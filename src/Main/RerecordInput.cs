@@ -45,9 +45,7 @@ internal sealed class RerecordInput(IEnumerator<ReplayRow> records, Func<bool> s
             }
             else if (kind == RecordKind.FrameEnd)
             {
-                CheckFrame(frame, nextFrame, "Main");
-                if (!entries.TryGetValue("Main", out var time) || time.Length != sizeof(long))
-                    throw new InvalidDataException($"原回放第 {frame} 帧 Main 帧末记录缺少有效的帧开始时间。");
+                ValidateFrameEnd(frame, nextFrame, entries);
                 return true;
             }
         }
@@ -59,16 +57,42 @@ internal sealed class RerecordInput(IEnumerator<ReplayRow> records, Func<bool> s
 
     internal void CheckRestart(long restartFrame)
     {
+        var nextFrame = restartFrame + 1;
         while (MoveNext())
         {
             var (frame, kind, entries) = records.Current;
-            if (frame > restartFrame && (kind == RecordKind.FrameEnd ||
-                kind == RecordKind.Input && entries.ContainsKey(GameInputSession.ModuleName)))
-                throw new InvalidDataException($"重录在第 {restartFrame} 帧触发插件重启，原回放仍有第 {frame} 帧。");
+            if (kind != RecordKind.FrameEnd &&
+                (kind != RecordKind.Input || !entries.ContainsKey(GameInputSession.ModuleName)))
+                continue;
+
+            try
+            {
+                if (kind == RecordKind.FrameEnd)
+                    ValidateFrameEnd(frame, nextFrame, entries);
+                else
+                    CheckFrame(frame, nextFrame, GameInputSession.ModuleName);
+            }
+            catch (InvalidDataException error)
+            {
+                throw new InvalidDataException($"重录在第 {restartFrame} 帧触发插件重启。{error.Message}", error);
+            }
+
+            throw new InvalidDataException($"重录在第 {restartFrame} 帧触发插件重启，原回放仍有第 {frame} 帧。");
         }
     }
 
     private bool MoveNext() => !stopping() && records.MoveNext() && !stopping();
+
+    private static void ValidateFrameEnd(long frame, long expected, IReadOnlyDictionary<string, ReadOnlyMemory<byte>> entries)
+    {
+        var hasMain = entries.TryGetValue("Main", out var time);
+        var module = hasMain ? "Main" : string.Join("、", entries.Keys);
+        CheckFrame(frame, expected, module);
+        if (!hasMain)
+            throw new InvalidDataException($"原回放第 {frame} 帧的 {module} 帧末记录缺少 Main 条目。");
+        if (time.Length != sizeof(long))
+            throw new InvalidDataException($"原回放第 {frame} 帧 Main 帧末记录缺少有效的帧开始时间。");
+    }
 
     private static void CheckFrame(long frame, long expected, string module)
     {

@@ -1,12 +1,5 @@
 using System.Diagnostics;
-using System.Runtime.Versioning;
 using System.Text;
-using LinkEts2Nav.Diagnostics;
-using LinkEts2Nav.Infrastructure;
-using LinkEts2Nav.Input;
-using LinkEts2Nav.Map;
-using LinkEts2Nav.Replay;
-using LinkEts2Nav.Ui;
 
 namespace LinkEts2Nav;
 
@@ -39,7 +32,7 @@ internal static class Program
 
         string? replay = null;
         long? startFrame = null;
-        RerecordSession? rerecord = null;
+        (string Source, string Output)? rerecord = null;
         if (args is ["--rerecord", var source, "--output", var output] &&
             IsPathArgument(source) && IsPathArgument(output))
         {
@@ -49,7 +42,7 @@ internal static class Program
                 return 2;
             }
 
-            try { rerecord = new(Path.GetFullPath(source), Path.GetFullPath(output)); }
+            try { rerecord = (Path.GetFullPath(source), Path.GetFullPath(output)); }
             catch (Exception error) when (error is ArgumentException or NotSupportedException)
             {
                 Console.Error.WriteLine("重录路径无效。请使用 --help 查看用法。");
@@ -75,7 +68,7 @@ internal static class Program
             if (args is ["--check"])
             {
                 var temp = Directory.CreateTempSubdirectory("LinkEts2Nav-");
-                try { return Run(host with { DataDirectory = temp.FullName }, check: true); }
+                try { return RunWithExit(exit => NavigationDriver.SelfTest(temp.FullName, exit)); }
                 finally { temp.Delete(recursive: true); }
             }
 
@@ -86,11 +79,18 @@ internal static class Program
                 return 1;
             }
 
-            return Run(host, check: false, replay, startFrame, rerecord);
+            return RunWithExit(exit =>
+            {
+                if (rerecord is { } command)
+                    return NavigationDriver.Rerecord(host.DataDirectory, command.Source, command.Output, exit);
+                if (replay is not null)
+                    return NavigationDriver.Replay(host.DataDirectory, replay, startFrame, exit);
+                return NavigationDriver.Run(host.DataDirectory, host.PipeName, host.Port, host.OpenBrowser, exit);
+            });
         }
         catch (Exception error)
         {
-            ReportFailure("导航程序发生错误，已停止运行", error);
+            Console.Error.WriteLine($"导航程序发生错误，已停止运行。{Environment.NewLine}{error}");
             return 1;
         }
     }
@@ -99,8 +99,7 @@ internal static class Program
         !string.IsNullOrWhiteSpace(value) &&
         value is not ("--check" or "--replay" or "--from-frame" or "--rerecord" or "--output" or "--help");
 
-    private static int Run(DriverHost host, bool check, string? replay = null, long? startFrame = null,
-        RerecordSession? rerecord = null)
+    private static int RunWithExit(Func<CancellationToken, int> run)
     {
         using var exit = new CancellationTokenSource();
         void RequestStop(object? sender, ConsoleCancelEventArgs args)
@@ -110,142 +109,7 @@ internal static class Program
         }
 
         Console.CancelKeyPress += RequestStop;
-        try { return Run(host, check, replay, startFrame, rerecord, exit); }
+        try { return run(exit.Token); }
         finally { Console.CancelKeyPress -= RequestStop; }
     }
-
-    internal static int Run(DriverHost host, bool check, string? replay, long? startFrame,
-        RerecordSession? rerecord, CancellationTokenSource exit)
-    {
-        try
-        {
-            var logPath = Path.Combine(host.DataDirectory, "Diagnostics");
-            SessionRecording? recording = null;
-            NavigationSession.Run(exit.Token, session =>
-            {
-                var diagnostics = DiagnosticLog.Start(logPath, session.Id, session.CurrentFrame, DiagnosticLevel.Information);
-                session.OnStop(diagnostics.Stop);
-                var log = diagnostics.Register(NavigationSession.ModuleName);
-                log.Write(DiagnosticLevel.Information, "导航会话已启动。");
-
-                if (rerecord is not null)
-                {
-                    if (!OperatingSystem.IsWindows())
-                        throw new PlatformNotSupportedException("游戏输入仅支持 Windows。");
-                    rerecord.Start(session, diagnostics, exit.Cancel);
-                    return;
-                }
-
-                if (replay is not null)
-                {
-                    if (!OperatingSystem.IsWindows())
-                        throw new PlatformNotSupportedException("游戏输入仅支持 Windows。");
-                    var playbackRecorder = ReplayRecorder.StartBlackHole();
-                    session.OnStop(playbackRecorder.Stop);
-                    ReplayPlayback.Run(replay, startFrame, CreatePlaybackFactory(playbackRecorder, diagnostics),
-                        session.SetReplayFrame, session.IsStopping);
-                    exit.Cancel();
-                    return;
-                }
-
-                var recorder = session.StartRecorder(Path.Combine(host.DataDirectory, "Replay"));
-
-                // The self-test must leave the game's pipe free for a running instance.
-                if (check)
-                {
-                    recording = session.ConfigureRecording(recorder);
-                    session.StartMainLoop(exit.Cancel);
-                    return;
-                }
-
-                if (!OperatingSystem.IsWindows())
-                    throw new PlatformNotSupportedException("游戏输入仅支持 Windows。");
-
-                StartLive(session, recorder, diagnostics, host);
-            });
-
-            if (rerecord is not null)
-            {
-                if (rerecord.CompletedFrame is long frame)
-                {
-                    Console.WriteLine($"重录结束，已处理至第 {frame} 帧。输出文件：{rerecord.OutputPath}");
-                    return 0;
-                }
-
-                Console.Error.WriteLine("重录已取消。");
-                ReportIncompleteOutput(rerecord);
-                return 1;
-            }
-
-            if (check)
-            {
-                if (!Directory.Exists(logPath) || !Directory.EnumerateFiles(logPath, "*.log").Any(file => new FileInfo(file).Length > 0))
-                {
-                    Console.Error.WriteLine("诊断写入自检失败。");
-                    return 1;
-                }
-                if (recording?.LastCompleteFrame != 1)
-                {
-                    Console.Error.WriteLine("回放写入自检失败。");
-                    return 1;
-                }
-                Console.WriteLine("启动、诊断及回放写入自检通过。");
-            }
-            return 0;
-        }
-        catch (Exception error) when (rerecord is not null)
-        {
-            ReportFailure("重录失败", error);
-            ReportIncompleteOutput(rerecord);
-            return 1;
-        }
-    }
-
-    private static void ReportFailure(string message, Exception error)
-    {
-        var location = error.Data[NavigationSession.ErrorFrameKey] is long frame ? $"（第 {frame} 帧）" : "";
-        Console.Error.WriteLine($"{message}{location}。{Environment.NewLine}{error}");
-    }
-
-    [SupportedOSPlatform("windows")]
-    private static void StartLive(NavigationSession session, ReplayRecorder recorder, DiagnosticLog diagnostics, DriverHost host)
-    {
-        var context = session.Modules.CreateContext(diagnostics);
-        var input = GameInputSession.Start(context, recorder, host.PipeName);
-        var gdm = GameDataManager.Start(context, recorder, input);
-        PluginUi.Start(context, recorder, input, host.Port, host.OpenBrowser);
-        StartRecordingGameLoop(session, recorder, input, gdm);
-        Console.WriteLine("游戏输入已启动，导航功能尚未接入。按 Ctrl+C 退出。");
-    }
-
-    [SupportedOSPlatform("windows")]
-    internal static void StartRecordingGameLoop(NavigationSession session, ReplayRecorder recorder,
-        GameInputSession input, GameDataManager gdm, (Func<bool> Prepare, Action<bool> Finish)? source = null)
-    {
-        session.ConfigureRecording(recorder, ReplayModules(input, gdm)
-            .Select(module => module.CaptureSource()).ToArray());
-        session.StartGameLoop(input, gdm.SynchronizeFrame, source);
-    }
-
-    private static void ReportIncompleteOutput(RerecordSession rerecord)
-    {
-        if (rerecord.CreatedOutput)
-            Console.Error.WriteLine($"已保留输出文件，文件可能不完整：{rerecord.OutputPath}");
-    }
-
-    [SupportedOSPlatform("windows")]
-    private static Func<ModuleLifetime, ReplayFrameSession> CreatePlaybackFactory(ReplayRecorder recorder,
-        DiagnosticLog diagnostics) => lifetime => StartReplayModules(lifetime.CreateContext(diagnostics), recorder);
-
-    [SupportedOSPlatform("windows")]
-    internal static ReplayFrameSession StartReplayModules(IModuleContext context, ReplayRecorder recorder)
-    {
-        var input = GameInputSession.StartReplay(context, recorder);
-        var gdm = GameDataManager.StartReplay(context, recorder, input);
-        return new(input, ReplayModules(input, gdm), gdm.SynchronizeFrame);
-    }
-
-    [SupportedOSPlatform("windows")]
-    internal static ReplayModule[] ReplayModules(GameInputSession input, GameDataManager gdm) =>
-        [new(GameInputSession.ModuleName, input, input), new(GameDataManager.ModuleName, gdm, gdm)];
 }

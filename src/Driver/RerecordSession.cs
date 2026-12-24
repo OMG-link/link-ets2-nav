@@ -43,7 +43,7 @@ internal sealed class RerecordSession(string sourcePath, string outputPath)
         var state = (IReplayState)input;
         state.RestoreReplayKeyframe(state.CaptureKeyframe());
         var gdm = GameDataManager.Start(context, recorder, input);
-        Program.StartRecordingGameLoop(session, recorder, input, gdm,
+        NavigationDriver.StartRecordingGameLoop(session, recorder, input, gdm,
             (() => source.PrepareFrame(session.CurrentFrame() + 1, input), Finish));
 
         void Finish(bool restart)

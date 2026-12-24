@@ -21,7 +21,7 @@ git submodule update --init --recursive
 
 ## 工程结构
 
-`src/` 下的[各工程](project-references.md)独立编译。[驱动模块](../src/Main/LinkEts2Nav.csproj)生成 `LinkEts2Nav.exe`。[基础设施工程](../src/Infrastructure/)提供诊断日志和 `IModuleContext`。共用源码放在 `src/Shared/`，由使用它的工程显式引入。导航资源放在 `assets/navigation/`。
+`src/` 下的[各工程](project-references.md)独立编译。[程序入口](../src/Main/Program.cs)和[驱动模块](../src/Driver/NavigationDriver.cs)由同一工程编译成 `LinkEts2Nav.exe`。[基础设施工程](../src/Infrastructure/)提供诊断日志和 `IModuleContext`。共用源码放在 `src/Shared/`，由使用它的工程显式引入。导航资源放在 `assets/navigation/`。
 
 工程只引用[引用图](project-references.md)中直接使用的模块。例如规划模块引用了导航路线与定位，仍然无法通过它引用游戏输入与会话。
 

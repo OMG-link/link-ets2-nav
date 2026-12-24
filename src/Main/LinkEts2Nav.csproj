@@ -5,6 +5,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Main.Tests" />
     <Compile Include="../../scripts/ProbeRunner/ProbeCrashHandling.cs" Link="ProbeCrashHandling.cs" />
+    <Compile Include="../Driver/*.cs" Link="Driver/%(Filename)%(Extension)" />
     <RuntimeHostConfigurationOption Include="LinkEts2Nav.NavigationOnly" Value="true" />
     <ProjectReference Include="../Infrastructure/LinkEts2Nav.Infrastructure.csproj" />
     <ProjectReference Include="../GameDataManager/LinkEts2Nav.GameDataManager.csproj" />

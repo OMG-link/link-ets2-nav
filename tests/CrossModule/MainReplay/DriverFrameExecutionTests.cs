@@ -49,7 +49,7 @@ public sealed class DriverFrameExecutionTests
             [new(GamePipeInputKind.Connected), new(GamePipeInputKind.Message, snapshot)],
             [new(GameLogInputKind.History, GameLogLine)]);
         Write(source, [Keyframe(0), (1, RecordKind.Input, Entries((GameInputSession.ModuleName, inputs))), End(1)]);
-        var rerecordStack = await ObserveFrame(TestHost.Isolated(offline.FullName), new RerecordSession(source, output));
+        var rerecordStack = await ObserveFrame(exit => NavigationDriver.Rerecord(offline.FullName, source, output, exit));
         AssertCompletedFrame(output);
 
         var dispatch = typeof(NavigationSession).GetMethod("RunGameFrame", BindingFlags.NonPublic | BindingFlags.Static);
@@ -86,11 +86,13 @@ public sealed class DriverFrameExecutionTests
         var host = TestHost.Isolated(directory.FullName) with { Port = port, OpenBrowser = opened.Add };
         using var pipe = new NamedPipeServerStream(host.PipeName, PipeDirection.Out, 1,
             PipeTransmissionMode.Message, PipeOptions.Asynchronous | PipeOptions.FirstPipeInstance, 0, 128 * 1024);
-        var stack = await ObserveFrame(host, null, async stopping =>
-        {
-            await pipe.WaitForConnectionAsync(stopping);
-            await pipe.WriteAsync(snapshot, stopping);
-        });
+        var stack = await ObserveFrame(
+            exit => NavigationDriver.Run(host.DataDirectory, host.PipeName, host.Port, host.OpenBrowser, exit),
+            async stopping =>
+            {
+                await pipe.WaitForConnectionAsync(stopping);
+                await pipe.WriteAsync(snapshot, stopping);
+            });
         if (port == 0)
         {
             var page = Assert.Single(opened);
@@ -101,7 +103,7 @@ public sealed class DriverFrameExecutionTests
         return stack;
     }
 
-    private static async Task<MethodBase[]> ObserveFrame(DriverHost host, RerecordSession? rerecord,
+    private static async Task<MethodBase[]> ObserveFrame(Func<CancellationToken, int> run,
         Func<CancellationToken, Task>? send = null)
     {
         var original = Console.Error;
@@ -110,8 +112,7 @@ public sealed class DriverFrameExecutionTests
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         using var exit = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         Console.SetError(observer);
-        var command = Task.Run(() => Program.Run(host, false, null, null, rerecord, exit),
-            TestContext.Current.CancellationToken);
+        var command = Task.Run(() => run(exit.Token), TestContext.Current.CancellationToken);
         try
         {
             if (send is not null) await send(timeout.Token);

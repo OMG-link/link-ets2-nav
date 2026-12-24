@@ -116,7 +116,7 @@ public sealed class GdmReplayTests
 
         ReplayFrameSession Start(ModuleLifetime lifetime)
         {
-            var session = Program.StartReplayModules(lifetime.CreateContext(diagnostics), recorder);
+            var session = NavigationDriver.StartReplayModules(lifetime.CreateContext(diagnostics), recorder);
             ObserveGdmFrames(session, _ => synchronized.Add(frames.Last()));
             return session;
         }
@@ -161,7 +161,7 @@ public sealed class GdmReplayTests
         {
             ReplayPlayback.Run(path, null, lifetime =>
             {
-                var session = Program.StartReplayModules(lifetime.CreateContext(diagnostics), recorder);
+                var session = NavigationDriver.StartReplayModules(lifetime.CreateContext(diagnostics), recorder);
                 ObserveGdmFrames(session, gdm =>
                 {
                     synchronized.Add(frame);
@@ -197,7 +197,7 @@ public sealed class GdmReplayTests
             var error = Assert.Throws<IOException>(() => ReplayPlayback.Run(recording.Path, null, lifetime =>
             {
                 lifetime.OnStop(() => cleanedUp = true);
-                var session = Program.StartReplayModules(lifetime.CreateContext(diagnostics), recorder);
+                var session = NavigationDriver.StartReplayModules(lifetime.CreateContext(diagnostics), recorder);
                 lifetime.OnStop(() => throw new InvalidOperationException("Later cleanup failure."));
                 ObserveGdmFrames(session, FailInContinuation);
                 return session;
@@ -389,7 +389,7 @@ public sealed class GdmReplayTests
                     _ => new CountingReader(new ReplaySectorReadDriver(context.OnStop),
                         coordinate => result.Reads.Add((index, frame, coordinate))), context.OnStop);
                 oldCallbacks = gdm;
-                var modules = Program.ReplayModules(input, gdm).Select(module => module with
+                var modules = NavigationDriver.ReplayModules(input, gdm).Select(module => module with
                 {
                     State = new CheckedState(module.State, () => result.Checks.Add((frame, module.Name)))
                 }).ToArray();
@@ -491,7 +491,7 @@ public sealed class GdmReplayTests
                 using var saves = input.SubscribeSaveLoads();
                 using var reconnects = input.SubscribeReconnects();
                 var recording = new SessionRecording(recorder,
-                    Program.ReplayModules(input, gdm).Select(module => module.CaptureSource()).ToArray());
+                    NavigationDriver.ReplayModules(input, gdm).Select(module => module.CaptureSource()).ToArray());
                 recording.SaveKeyframe(0);
                 for (frame = 1; frame <= 52; frame++)
                 {

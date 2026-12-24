@@ -11,6 +11,7 @@ internal sealed class NavigationSession
     internal const string ErrorFrameKey = "NavigationFrame";
     private readonly ManualResetEventSlim wake;
     private ExceptionDispatchInfo? failure;
+    private bool completed;
     private long frameNumber;
     private SessionRecording? recording;
 
@@ -49,12 +50,19 @@ internal sealed class NavigationSession
             session.Modules.Dispose();
 
             session.failure?.Throw();
+            if (session.completed) return;
             // Only a restart can wake us without a failure or an application exit request.
         }
     }
 
     internal void RequestRestart()
     {
+        wake.Set();
+    }
+
+    internal void RequestCompletion()
+    {
+        completed = true;
         wake.Set();
     }
 

@@ -371,7 +371,7 @@ public sealed class RerecordTests : IDisposable
         internal ReplayFrameSession Start(ModuleLifetime modules)
         {
             Starts++;
-            var session = Program.StartReplayModules(modules.CreateContext(log), recorder);
+            var session = NavigationDriver.StartReplayModules(modules.CreateContext(log), recorder);
             Input = (GameInputSession)session.Modules.Single(module => module.Name == GameInputSession.ModuleName).State;
             gdm = session.Modules.Single(module => module.Name == Gdm.ModuleName).State;
             var input = Input;
@@ -421,7 +421,7 @@ public sealed class RerecordTests : IDisposable
         var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frames.LastOrDefault(), DiagnosticLevel.Error);
         try
         {
-            ReplayPlayback.Run(path, from, modules => Program.StartReplayModules(modules.CreateContext(diagnostics), recorder),
+            ReplayPlayback.Run(path, from, modules => NavigationDriver.StartReplayModules(modules.CreateContext(diagnostics), recorder),
                 frames.Add, static () => false);
         }
         finally

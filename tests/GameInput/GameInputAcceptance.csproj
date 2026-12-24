@@ -10,16 +10,16 @@
     <Compile Remove="ObservationGenerator/**" />
     <ProjectReference Include="ObservationGenerator/ObservationGenerator.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
-    <AdditionalFiles Include="../../src/Main/NavigationSession.cs" />
+    <AdditionalFiles Include="../../src/Driver/NavigationSession.cs" />
     <AdditionalFiles Include="../../src/GameInput/GameInputFrame.cs;../../src/GameInput/GameInputSession.cs;
                               ../../src/GameInput/GameInputSource.cs;../../src/GameInput/GameLogTail.cs;
                               ../../src/GameInput/GameStateDecoder.cs" />
     <Compile Include="../../src/GameInput/Game*.cs" Exclude="@(AdditionalFiles)" Link="GameInput/%(Filename)%(Extension)" />
     <Compile Include="../../src/Shared/EventBuffer.cs" Link="EventBuffer.cs" />
 
-    <Compile Include="../../src/Main/ModuleLifetime.cs" Link="ModuleLifetime.cs" />
-    <Compile Include="../../src/Main/SessionRecording.cs" Link="SessionRecording.cs" />
-    <Compile Include="../../src/Main/ReplayPlayback.cs" Link="ReplayPlayback.cs" />
+    <Compile Include="../../src/Driver/ModuleLifetime.cs" Link="ModuleLifetime.cs" />
+    <Compile Include="../../src/Driver/SessionRecording.cs" Link="SessionRecording.cs" />
+    <Compile Include="../../src/Driver/ReplayPlayback.cs" Link="ReplayPlayback.cs" />
     <ProjectReference Include="../../src/Replay/LinkEts2Nav.Replay.csproj" />
     <ProjectReference Include="../../src/Infrastructure/LinkEts2Nav.Infrastructure.csproj" />
     <Compile Include="../CrossModule/MainGameInput/GameLoopAcceptance.cs" Link="GameLoopAcceptance.cs" />

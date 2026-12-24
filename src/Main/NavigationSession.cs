@@ -5,20 +5,18 @@ using LinkEts2Nav.Replay;
 
 namespace LinkEts2Nav;
 
-internal sealed partial class NavigationSession
+internal sealed class NavigationSession
 {
     private readonly ManualResetEventSlim wake;
-    private readonly int frameIntervalMs;
     private readonly Stack<Action> cleanup = new();
     private ExceptionDispatchInfo? failure;
     private long frameNumber;
     private SessionRecording? recording;
 
-    private NavigationSession(ManualResetEventSlim wake, CancellationToken stopping, int frameIntervalMs)
+    private NavigationSession(ManualResetEventSlim wake, CancellationToken stopping)
     {
         this.wake = wake;
         Stopping = stopping;
-        this.frameIntervalMs = frameIntervalMs;
     }
 
     internal CancellationToken Stopping { get; }
@@ -26,13 +24,13 @@ internal sealed partial class NavigationSession
     internal long CurrentFrame() => Interlocked.Read(ref frameNumber);
 
     // The application exit request survives a restart. Everything else belongs to one session.
-    internal static void Run(CancellationToken exit, Action<NavigationSession> initialize, int frameIntervalMs = 200)
+    internal static void Run(CancellationToken exit, Action<NavigationSession> initialize)
     {
         while (!exit.IsCancellationRequested)
         {
             using var wake = new ManualResetEventSlim();
             using var stopping = new CancellationTokenSource();
-            var session = new NavigationSession(wake, stopping.Token, frameIntervalMs);
+            var session = new NavigationSession(wake, stopping.Token);
             using var registration = exit.Register(wake.Set);
             if (wake.IsSet) return;
 
@@ -57,7 +55,6 @@ internal sealed partial class NavigationSession
 
     internal void RequestRestart()
     {
-        BeforeRestart();
         wake.Set();
     }
 
@@ -102,20 +99,15 @@ internal sealed partial class NavigationSession
     }
 
     [SupportedOSPlatform("windows")]
-    internal void StartGameLoop(GameInputSession input, Action? synchronizeMap = null,
+    internal void StartGameLoop(GameInputSession input, Action synchronizeMap,
         (Func<bool> Prepare, Action<bool> Finish)? source = null)
     {
-        synchronizeMap ??= static () => { };
         var saves = input.SubscribeSaveLoads();
         OnStop(saves.Dispose);
         var reconnects = input.SubscribeReconnects();
         OnStop(reconnects.Dispose);
 
-        StartMainLoop(() =>
-        {
-            BeforeGameFrame(CurrentFrame());
-            return RunGameFrame(input, saves, reconnects, synchronizeMap);
-        }, source);
+        StartMainLoop(() => RunGameFrame(input, saves, reconnects, synchronizeMap), source);
     }
 
     [SupportedOSPlatform("windows")]
@@ -165,8 +157,7 @@ internal sealed partial class NavigationSession
 
     private void RunFrames(Func<bool> frame, (Func<bool> Prepare, Action<bool> Finish)? source)
     {
-        var intervalMs = frameIntervalMs;
-        ConfigureFrameInterval(ref intervalMs);
+        const int intervalMs = 200;
         try
         {
             if (wake.IsSet) return;
@@ -239,8 +230,4 @@ internal sealed partial class NavigationSession
         if (!error.Data.Contains("NavigationFrame")) error.Data["NavigationFrame"] = frame;
         if (!error.Data.Contains("NavigationModule")) error.Data["NavigationModule"] = module;
     }
-
-    partial void ConfigureFrameInterval(ref int intervalMs);
-    partial void BeforeGameFrame(long frame);
-    partial void BeforeRestart();
 }

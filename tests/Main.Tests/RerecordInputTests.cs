@@ -12,17 +12,21 @@ namespace Main.Tests;
 public sealed class RerecordInputTests
 {
     [Theory]
+    [InlineData("valid")]
     [InlineData("eof")]
     [InlineData("bad end")]
     [InlineData("cancel")]
     [InlineData("bad input")]
     public void AStagedFrameOnlyRunsAfterAValidEnd(string fault)
     {
-        using var exit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var exit = new CancellationTokenSource(TimeSpan.FromSeconds(35));
         var state = new ObservedInput();
         var executed = new List<long>();
         long final = -1;
         var injected = new List<long>();
+        var endOffered = new Dictionary<int, long>();
+        var enteredFrame = new Dictionary<long, long>();
+        var output = Directory.CreateTempSubdirectory("rerecord-frames-");
         var advancedAfterInput = new List<long>();
         NavigationSession? session = null;
 
@@ -42,14 +46,17 @@ public sealed class RerecordInputTests
                     Assert.Equal(before, session.CurrentFrame());
                     Assert.True(state.Pending);
                 }
-                if (i == 51)
+                if (i == 51 && fault != "valid")
                 {
                     if (fault == "cancel") exit.Cancel();
                     if (fault != "bad end") yield break;
                     yield return (i, RecordKind.FrameEnd, Entries(("Main", new byte[] { 1 })));
                     yield break;
                 }
+                endOffered[i] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 yield return End(i);
+                Assert.Equal(i, session!.CurrentFrame());
+                Assert.Equal(i, executed.Last());
                 if (i == 50) yield return Keyframe(50);
             }
         }
@@ -61,6 +68,7 @@ public sealed class RerecordInputTests
             owner.OnStop(source.Dispose);
             Assert.True(source.ReadInitialKeyframe());
             owner.OnStop(() => final = owner.CurrentFrame());
+            owner.ConfigureRecording(owner.StartRecorder(output.FullName));
             state.OnInput = data =>
             {
                 injected.Add(owner.CurrentFrame());
@@ -69,19 +77,43 @@ public sealed class RerecordInputTests
             owner.StartMainLoop(() =>
             {
                 executed.Add(owner.CurrentFrame());
-                Assert.Equal(owner.CurrentFrame() == 1, state.Pending);
+                enteredFrame[owner.CurrentFrame()] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                Assert.Equal(owner.CurrentFrame() is 1 or 51, state.Pending);
                 state.Pending = false;
                 return false;
             }, (() => source.PrepareFrame(owner.CurrentFrame() + 1, state), _ => exit.Cancel()));
-        }, frameIntervalMs: 0));
+        }));
+
+        Replay.Tests.ReplayFile[] rows;
+        try { rows = Replay.Tests.ReplayFile.Read(output.GetFiles("*.lnr").Single().FullName); }
+        finally { output.Delete(recursive: true); }
 
         Assert.Equal([0L, 50L], injected);
         Assert.Equal(fault == "bad input" ? [0L] : new long[] { 0, 50 }, advancedAfterInput);
-        Assert.Equal(Enumerable.Range(1, 50).Select(number => (long)number), executed);
-        Assert.Equal(50, final);
-        if (fault == "cancel") Assert.Null(error);
+        var lastFrame = fault == "valid" ? 51 : 50;
+        Assert.Equal(Enumerable.Range(1, lastFrame).Select(number => (long)number), executed);
+        Assert.Equal(lastFrame, final);
+        Assert.Equal(executed, rows.Where(row => row.Kind == (byte)RecordKind.FrameEnd).Select(row => row.Frame));
+        foreach (var frame in lastFrame == 51 ? new[] { 1, 51 } : [1])
+        {
+            var end = Assert.Single(rows, row => row.Frame == frame && row.Kind == (byte)RecordKind.FrameEnd);
+            var startedAt = BinaryPrimitives.ReadInt64LittleEndian(Assert.Single(end.Entries).Data);
+            Assert.InRange(startedAt, endOffered[frame], enteredFrame[frame]);
+        }
+        if (fault is "cancel" or "valid") Assert.Null(error);
         else Assert.Contains("51", Assert.IsType<InvalidDataException>(error).Message);
         if (fault == "bad input") Assert.IsType<FormatException>(error!.InnerException);
+    }
+
+    [Fact]
+    public void FirstInputReportsItsFrameModuleAndExpectedCheckpoint()
+    {
+        var input = (0L, RecordKind.Input, (IReadOnlyDictionary<string, ReadOnlyMemory<byte>>)
+            Entries(("GameInput", new byte[] { 7 })));
+        using var source = new RerecordInput(new[] { input }.AsEnumerable().GetEnumerator(), () => false);
+        var error = Assert.Throws<InvalidDataException>(() => source.ReadInitialKeyframe());
+        Assert.Contains("第 0 帧的 GameInput", error.Message);
+        Assert.Contains("应为第 0 帧全局关键帧", error.Message);
     }
 
     [Theory]

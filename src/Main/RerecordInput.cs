@@ -19,7 +19,10 @@ internal sealed class RerecordInput(IEnumerator<ReplayRow> records, Func<bool> s
 
         var (frame, kind, entries) = records.Current;
         if (frame != 0 || kind != RecordKind.Keyframe)
-            throw new InvalidDataException($"无法重录。原回放首条记录是第 {frame} 帧记录，应为第 0 帧全局关键帧。");
+        {
+            var modules = string.Join("、", entries.Keys);
+            throw new InvalidDataException($"无法重录。原回放首条记录是第 {frame} 帧的 {modules} 记录，应为第 0 帧全局关键帧。");
+        }
         SessionRecording.ValidateMainKeyframe(frame, entries);
         return true;
     }

@@ -57,7 +57,7 @@ internal static class GameLoopAcceptance
                 pipe.Connect();
                 pipe.Enqueue(GameSample.Full(userDirectory: directory.FullName));
 
-                NavigationSession.Restarting = () =>
+                GameLoopObservations.Restarting = () =>
                 {
                     Check.Equal(true, old);
                     Check.Equal(target, session.CurrentFrame());
@@ -68,7 +68,7 @@ internal static class GameLoopAcceptance
                     VerifyRestart(rows, session.Id, target);
                     ++wakeups;
                 };
-                NavigationSession.GameFrameStarting = frame =>
+                GameLoopObservations.GameFrameStarting = frame =>
                 {
                     if (!old)
                     {
@@ -90,7 +90,7 @@ internal static class GameLoopAcceptance
                         pipe.Connect(); // The new pipe sends no full state this frame.
                     }
                 };
-                NavigationSession.RunFramesWithoutDelay = true;
+                GameLoopObservations.RunFramesWithoutDelay = true;
                 session.StartGameLoop(pipe.Session, () =>
                 {
                     if (old) oldGdmFrames.Add(session.CurrentFrame());
@@ -127,9 +127,9 @@ internal static class GameLoopAcceptance
         }
         finally
         {
-            NavigationSession.GameFrameStarting = null;
-            NavigationSession.Restarting = null;
-            NavigationSession.RunFramesWithoutDelay = false;
+            GameLoopObservations.GameFrameStarting = null;
+            GameLoopObservations.Restarting = null;
+            GameLoopObservations.RunFramesWithoutDelay = false;
             directory.Delete(recursive: true);
         }
     }
@@ -158,12 +158,12 @@ internal static class GameLoopAcceptance
                     pipe.Enqueue(GameSample.Full(userDirectory: directory.FullName));
                 }
 
-                NavigationSession.GameFrameStarting = frame =>
+                GameLoopObservations.GameFrameStarting = frame =>
                 {
                     if (frame == 51)
                         exit.Cancel();
                 };
-                NavigationSession.RunFramesWithoutDelay = true;
+                GameLoopObservations.RunFramesWithoutDelay = true;
                 session.StartGameLoop(pipe.Session, () => gdmFrames.Add(session.CurrentFrame()));
             });
 
@@ -179,8 +179,8 @@ internal static class GameLoopAcceptance
         }
         finally
         {
-            NavigationSession.GameFrameStarting = null;
-            NavigationSession.RunFramesWithoutDelay = false;
+            GameLoopObservations.GameFrameStarting = null;
+            GameLoopObservations.RunFramesWithoutDelay = false;
             directory.Delete(recursive: true);
         }
     }

@@ -1,12 +1,18 @@
 using System.Diagnostics;
 using System.Text;
 using System.Runtime.Versioning;
+using LinkEts2Nav.Input;
+using LinkEts2Nav.Map;
 using LinkEts2Nav.Replay;
 using Replay.Tests;
 using static Main.Tests.RerecordInputTests;
 
 namespace Main.Tests;
 
+[CollectionDefinition(nameof(StandaloneCommands))]
+public sealed class StandaloneCommands;
+
+[Collection(nameof(StandaloneCommands))]
 public sealed class StartupTests
 {
     [Theory]
@@ -59,6 +65,15 @@ public sealed class StartupTests
             var checkpoint = Assert.Single(ReplayFile.Read(target));
             Assert.Equal(1L, checkpoint.Sequence);
             Assert.Equal(0L, checkpoint.Frame);
+            Assert.Equal((byte)RecordKind.Keyframe, checkpoint.Kind);
+            Assert.Equal(["Main", "GameInput", "GameDataManager"], checkpoint.Entries.Select(entry => entry.Module));
+            Assert.Equal(Number(0), checkpoint.Entries[0].Data);
+            var input = GameInputKeyframe.Decode(checkpoint.Entries[1].Data);
+            Assert.Equal(default, input.Connection);
+            Assert.Null(input.State);
+            var gdm = SectorKeyframe.Decode(checkpoint.Entries[2].Data);
+            Assert.Null(gdm.Source);
+            Assert.Equal(Number(0)[..sizeof(int)], gdm.Coordinates.ToArray());
             Assert.NotEqual(session, checkpoint.Session);
             Assert.Equal(2, directory.EnumerateFiles("*", SearchOption.AllDirectories).Count());
         }
@@ -123,6 +138,11 @@ public sealed class StartupTests
             var result = await Run(directory, "--rerecord", "source.log", "--output", "new/out.log");
             Assert.Equal(1, result.Exit);
             Assert.Contains("第 0 帧", result.Error);
+            if (fault == "input")
+            {
+                Assert.Contains("GameInput", result.Error);
+                Assert.Contains("应为第 0 帧全局关键帧", result.Error);
+            }
             Assert.DoesNotContain("已保留", result.Error);
             Assert.False(Directory.Exists(Path.Combine(directory.FullName, "new")));
         }
@@ -184,7 +204,7 @@ public sealed class StartupTests
         finally { directory.Delete(recursive: true); }
     }
 
-    private static async Task<(int Exit, string Output, string Error)> Run(DirectoryInfo directory, params string[] arguments)
+    internal static async Task<(int Exit, string Output, string Error)> Run(DirectoryInfo directory, params string[] arguments)
     {
         var start = new ProcessStartInfo("dotnet")
         {

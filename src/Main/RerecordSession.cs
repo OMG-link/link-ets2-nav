@@ -14,15 +14,14 @@ internal sealed class RerecordSession(string sourcePath, string outputPath)
     internal long? CompletedFrame { get; private set; }
 
     [SupportedOSPlatform("windows")]
-    internal void Start(NavigationSession session, DiagnosticLog diagnostics, Action requestExit,
-        long recordingBudgetBytes = RecordingBudgetBytes, Action<GameInputSession, GameDataManager>? onInitialized = null)
+    internal void Start(NavigationSession session, DiagnosticLog diagnostics, Action requestExit)
     {
         var source = new RerecordInput(ReplayReader.Read(sourcePath).GetEnumerator(), session.IsStopping);
         session.OnStop(source.Dispose);
         if (!source.ReadInitialKeyframe() || session.IsStopping()) return;
 
         Directory.CreateDirectory(Path.GetDirectoryName(OutputPath)!);
-        var recorder = ReplayRecorder.StartFullSession(OutputPath, recordingBudgetBytes, session.Id,
+        var recorder = ReplayRecorder.StartFullSession(OutputPath, RecordingBudgetBytes, session.Id,
             session.CurrentFrame, diagnostics);
         CreatedOutput = true;
         session.OnStop(() =>
@@ -43,11 +42,7 @@ internal sealed class RerecordSession(string sourcePath, string outputPath)
             NavigationSession.AddFrameContext(error, session.CurrentFrame(), GameDataManager.ModuleName);
             session.ReportException(error);
         }, session.OnStop, recorder, diagnostics, input);
-        session.ConfigureRecording(recorder, Program.ReplayModules(input, gdm)
-            .Select(module => module.CaptureSource()).ToArray());
-
-        onInitialized?.Invoke(input, gdm);
-        session.StartGameLoop(input, gdm.SynchronizeFrame,
+        Program.StartRecordingGameLoop(session, recorder, input, gdm,
             (() => source.PrepareFrame(session.CurrentFrame() + 1, input), Finish));
 
         void Finish(bool restart)

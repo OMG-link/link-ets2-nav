@@ -95,6 +95,13 @@ internal static class Program
         }
 
         Console.CancelKeyPress += RequestStop;
+        try { return Run(directory, check, replay, startFrame, rerecord, exit); }
+        finally { Console.CancelKeyPress -= RequestStop; }
+    }
+
+    internal static int Run(string directory, bool check, string? replay, long? startFrame,
+        RerecordSession? rerecord, CancellationTokenSource exit)
+    {
         try
         {
             var logPath = Path.Combine(directory, "Diagnostics");
@@ -139,13 +146,7 @@ internal static class Program
                 if (!OperatingSystem.IsWindows())
                     throw new PlatformNotSupportedException("游戏输入仅支持 Windows。");
 
-                var input = GameInputSession.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics);
-                var gdm = GameDataManager.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics, input);
-                recording = session.ConfigureRecording(recorder, ReplayModules(input, gdm)
-                    .Select(module => module.CaptureSource()).ToArray());
-                PluginUi.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics, input);
-                session.StartGameLoop(input, gdm.SynchronizeFrame);
-                Console.WriteLine("游戏输入已启动，导航功能尚未接入。按 Ctrl+C 退出。");
+                StartLive(session, recorder, diagnostics);
             });
 
             if (rerecord is not null)
@@ -185,10 +186,25 @@ internal static class Program
             ReportIncompleteOutput(rerecord);
             return 1;
         }
-        finally
-        {
-            Console.CancelKeyPress -= RequestStop;
-        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void StartLive(NavigationSession session, ReplayRecorder recorder, DiagnosticLog diagnostics)
+    {
+        var input = GameInputSession.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics);
+        var gdm = GameDataManager.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics, input);
+        PluginUi.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics, input);
+        StartRecordingGameLoop(session, recorder, input, gdm);
+        Console.WriteLine("游戏输入已启动，导航功能尚未接入。按 Ctrl+C 退出。");
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal static void StartRecordingGameLoop(NavigationSession session, ReplayRecorder recorder,
+        GameInputSession input, GameDataManager gdm, (Func<bool> Prepare, Action<bool> Finish)? source = null)
+    {
+        session.ConfigureRecording(recorder, ReplayModules(input, gdm)
+            .Select(module => module.CaptureSource()).ToArray());
+        session.StartGameLoop(input, gdm.SynchronizeFrame, source);
     }
 
     private static void ReportIncompleteOutput(RerecordSession rerecord)

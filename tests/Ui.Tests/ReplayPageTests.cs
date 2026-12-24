@@ -2,12 +2,14 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Runtime.Versioning;
 using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Replay;
 using LinkEts2Nav.Ui;
 
 namespace Ui.Tests;
 
+[SupportedOSPlatform("windows")]
 public sealed class ReplayPageTests
 {
     [Fact]
@@ -25,24 +27,23 @@ public sealed class ReplayPageTests
     private static async Task VerifySessions(string root, CancellationToken token)
     {
         var custom = Directory.CreateDirectory(Path.Combine(root, "回放 测试")).FullName;
-        var opens = 0;
-        VerifyListenFailure(Path.Combine(root, "occupied"), IPAddress.Loopback, exclusive: false, token);
-        if (OperatingSystem.IsWindows())
-            VerifyListenFailure(Path.Combine(root, "denied"), IPAddress.Any, exclusive: true, token);
+        var opened = new List<Uri>();
+        var candidate = OperatingSystem.IsWindows()
+            ? VerifyListenFailure(Path.Combine(root, "denied"), IPAddress.Any, 0, exclusive: true, token)
+            : 0;
+        var port = VerifyListenFailure(Path.Combine(root, "occupied"), IPAddress.Loopback, candidate, exclusive: false, token);
 
-        using var client = new HttpClient(new HttpClientHandler { UseProxy = false })
-        {
-            BaseAddress = new Uri(UiRequests.Origin)
-        };
         using var first = new UiSession(Path.Combine(root, "first"));
         using var second = new UiSession(Path.Combine(root, "second"));
         var exporter = new ExportProbe(first.Recorder);
-        first.Start(exporter, true, () => opens++);
+        first.Start(exporter, true, port, opened.Add);
 
-        Assert.Equal(1, opens);
-        Assert.Equal(new IPEndPoint(IPAddress.Loopback, UiRequests.Port),
+        var address = Assert.Single(opened);
+        Assert.Equal($"http://127.0.0.1:{port}/", address.AbsoluteUri);
+        using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = address };
+        Assert.Equal(new IPEndPoint(IPAddress.Loopback, address.Port),
             Assert.Single(IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners(),
-                endpoint => endpoint.Port == UiRequests.Port));
+                endpoint => endpoint.Port == address.Port));
 
         Assert.Contains("保存最近回放", await client.GetStringAsync("/", token));
         Assert.Contains("pollGame", await client.GetStringAsync("/replay.js", token));
@@ -88,7 +89,7 @@ public sealed class ReplayPageTests
         {
             await exportAdmitted.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
             stopping = Task.Run(first.Stop, token);
-            await WaitForListenerToClose(token);
+            await WaitForListenerToClose(address.Port, token);
             Assert.False(stopping.IsCompleted);
         }
         finally { allowExport.Set(); }
@@ -99,8 +100,8 @@ public sealed class ReplayPageTests
         Assert.Equal(File.ReadAllBytes(Path.Combine(firstExport, "replay.log")),
             File.ReadAllBytes(Path.Combine(finalOldExport, "replay.log")));
 
-        second.Start(second.Recorder, false, () => opens++);
-        Assert.Equal(1, opens);
+        second.Start(second.Recorder, false, address.Port, opened.Add);
+        Assert.Single(opened);
         Assert.Equal("false", await client.GetStringAsync("/game-connected", token));
         var newExport = await Export(client, new { directory = custom }, token);
         Assert.NotEqual(finalOldExport, newExport);
@@ -111,20 +112,20 @@ public sealed class ReplayPageTests
         Assert.Empty(second.Failures);
     }
 
-    private static async Task WaitForListenerToClose(CancellationToken token)
+    private static async Task WaitForListenerToClose(int port, CancellationToken token)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
         while (true)
         {
             using var socket = new TcpClient(AddressFamily.InterNetwork);
-            try { await socket.ConnectAsync(IPAddress.Loopback, UiRequests.Port, deadline.Token); }
+            try { await socket.ConnectAsync(IPAddress.Loopback, port, deadline.Token); }
             catch (SocketException error) when (error.SocketErrorCode == SocketError.ConnectionRefused) { return; }
             await Task.Delay(25, deadline.Token);
         }
     }
 
-    private static void VerifyListenFailure(string directory, IPAddress address, bool exclusive,
+    private static int VerifyListenFailure(string directory, IPAddress address, int requestedPort, bool exclusive,
         CancellationToken token)
     {
         // Windows rejects the second bind without a listener. Listening on IPAddress.Any
@@ -133,16 +134,18 @@ public sealed class ReplayPageTests
         {
             ExclusiveAddressUse = exclusive
         };
-        reservation.Bind(new IPEndPoint(address, UiRequests.Port));
+        reservation.Bind(new IPEndPoint(address, requestedPort));
+        var port = ((IPEndPoint)reservation.LocalEndPoint!).Port;
         Assert.DoesNotContain(IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners(),
-            endpoint => endpoint.Port == UiRequests.Port);
+            endpoint => endpoint.Port == port);
 
         using var probe = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        var socketError = Assert.Throws<SocketException>(() => probe.Bind(new IPEndPoint(IPAddress.Loopback, UiRequests.Port)));
+        var socketError = Assert.Throws<SocketException>(() => probe.Bind(new IPEndPoint(IPAddress.Loopback, port)));
         Assert.Equal(exclusive ? SocketError.AccessDenied : SocketError.AddressAlreadyInUse, socketError.SocketErrorCode);
 
         VerifyWarning(directory);
         VerifyWarning(null);
+        return port;
 
         void VerifyWarning(string? logDirectory)
         {
@@ -154,8 +157,8 @@ public sealed class ReplayPageTests
             {
                 var exporter = new ExportProbe();
                 PluginUi.Start(token, error => Assert.Fail(error.ToString()), _ => Assert.Fail("The port cannot start"),
-                    exporter, diagnostics, new TestAvailability(),
-                    () => Assert.Fail("Listening must succeed before opening the browser"));
+                    exporter, diagnostics, new TestAvailability(), port,
+                    _ => Assert.Fail("Listening must succeed before opening the browser"));
                 Assert.Equal(0, exporter.Saves);
             }
             finally
@@ -169,7 +172,7 @@ public sealed class ReplayPageTests
                 Assert.Equal(warning, Assert.Single(File.ReadLines(Assert.Single(Directory.GetFiles(logDirectory, "*.log")))));
             Assert.Contains("[WRN]", warning);
             Assert.Contains("[Ui]", warning);
-            Assert.Contains(UiRequests.Origin, warning);
+            Assert.Contains($"http://127.0.0.1:{port}/", warning);
             Assert.Contains("将继续运行", warning);
             Assert.Contains(socketError.Message, warning);
         }
@@ -186,7 +189,7 @@ public sealed class ReplayPageTests
     private static async Task<HttpResponseMessage> Save(HttpClient client, object payload, CancellationToken token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/save") { Content = JsonContent.Create(payload) };
-        request.Headers.Add("Origin", UiRequests.Origin);
+        request.Headers.Add("Origin", client.BaseAddress!.GetLeftPart(UriPartial.Authority));
         return await client.SendAsync(request, token);
     }
 
@@ -208,10 +211,10 @@ public sealed class ReplayPageTests
             Path.Combine(directory, "recording"), 100_000_000, Guid.NewGuid(), () => 1);
         internal System.Collections.Concurrent.ConcurrentQueue<Exception> Failures { get; } = new();
 
-        internal void Start(IReplayExporter exporter, bool available, Action openBrowser)
+        internal void Start(IReplayExporter exporter, bool available, int port, Action<Uri> openBrowser)
         {
             PluginUi.Start(stopping.Token, Failures.Enqueue, cleanup => stop = cleanup,
-                exporter, diagnostics, new TestAvailability { Available = available }, openBrowser);
+                exporter, diagnostics, new TestAvailability { Available = available }, port, openBrowser);
             Assert.NotNull(stop);
         }
 

@@ -35,7 +35,7 @@ internal sealed class GamePipeSession : IDisposable
 
     internal GameInputSession Session { get; }
     internal CancellationToken Stopping { get; }
-    internal GameState? DynamicState => Session.DynamicState;
+    internal GameState? DynamicState => Session.DynamicState();
     internal int ReportCount => reportCount;
 
     private int reportCount;
@@ -43,15 +43,15 @@ internal sealed class GamePipeSession : IDisposable
     internal GamePipeSession(IReplayAppender? recorder = null, IModuleLoggerRegistry? diagnostics = null)
     {
         var initialized = new TaskCompletionSource<(GameInputSession, CancellationToken)>();
-        LiveGameInputSource.MessageEnqueued = type => enqueued.Add(type);
-        LiveGameInputSource.Connected = () => connections.Release();
+        ReceiverObservations.MessageEnqueued = type => enqueued.Add(type);
+        ReceiverObservations.Connected = () => connections.Release();
         navigation = Task.Factory.StartNew(() =>
         {
             try
             {
                 NavigationSession.Run(exit.Token, owner =>
                 {
-                    var session = new GameInputSession(owner.Stopping, error =>
+                    var session = GameInputSession.Start(owner.Stopping, error =>
                     {
                         Interlocked.Increment(ref reportCount);
                         owner.ReportException(error);
@@ -120,15 +120,15 @@ internal sealed class GamePipeSession : IDisposable
         finally
         {
             ClosePipe();
-            LiveGameInputSource.MessageEnqueued = null;
-            LiveGameInputSource.Connected = null;
-            LiveGameInputSource.Enqueuing = null;
-            LiveGameInputSource.TakingBatch = null;
-            LiveGameInputSource.Disconnected = null;
-            LiveGameInputSource.WaitingForReceiver = null;
-            GameInputSession.Processing = null;
-            GameInputSession.Publishing = null;
-            GameInputFrame.Copying = null;
+            ReceiverObservations.MessageEnqueued = null;
+            ReceiverObservations.Connected = null;
+            ReceiverObservations.Enqueuing = null;
+            ReceiverObservations.TakingBatch = null;
+            ReceiverObservations.Disconnected = null;
+            ReceiverObservations.WaitingForReceiver = null;
+            ReceiverObservations.Processing = null;
+            ReceiverObservations.Publishing = null;
+            ReceiverObservations.Copying = null;
             exit.Dispose();
             enqueued.Dispose();
             connections.Dispose();

@@ -21,15 +21,13 @@ internal sealed class ReplaySegments : IReplayStorage
     private readonly StorageWarning cleanupWarning = new("旧回放");
     private readonly string directory;
     private readonly long budget;
-    private readonly Func<string, Stream> create;
     private Segment? current;
     private long nextPart;
 
-    internal ReplaySegments(string directory, long budget, Func<string, Stream>? create)
+    internal ReplaySegments(string directory, long budget)
     {
         this.directory = directory;
         this.budget = budget;
-        this.create = create ?? Open;
         var folder = Directory.CreateDirectory(directory);
         foreach (var (number, file) in ExistingSegments(folder).OrderBy(item => item.Number))
         {
@@ -74,7 +72,7 @@ internal sealed class ReplaySegments : IReplayStorage
     private void OpenNextSegment()
     {
         var path = Path.Combine(directory, SegmentName(nextPart));
-        current = new Segment(path, create(path));
+        current = new Segment(path, Open(path));
         parts.Enqueue(current);
         nextPart++;
     }

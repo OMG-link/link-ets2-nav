@@ -37,7 +37,7 @@ internal sealed class SessionRecording(ReplayRecorder recorder,
             throw new InvalidDataException($"回放第 {frame} 帧 Main 关键帧中的帧号无效。");
     }
 
-    internal void FinishFrame(long frame, long startedAt, bool restart = false)
+    internal void FinishFrame(long frame, long startedAt, bool restart)
     {
         Span<byte> end = stackalloc byte[sizeof(long)];
         BinaryPrimitives.WriteInt64LittleEndian(end, startedAt);

@@ -298,18 +298,26 @@ public sealed class DiagnosticLogTests : IDisposable
     [Fact]
     public void RotationKeepsOnlyTheSevenLatestFiles()
     {
-        var diagnostics = new DiagnosticLog(directory.FullName, Guid.NewGuid(), () => 0, DiagnosticLevel.Error, fileSize: 64);
-        var log = diagnostics.Register("Main");
+        var diagnostics = DiagnosticLog.Start(directory.FullName, Guid.NewGuid(), () => 0, DiagnosticLevel.Error);
         try
         {
+            var log = diagnostics.Register("Main");
+            // Keep individual writes small while crossing the real 10 MB limit in one session.
+            var padding = new string('字', 33_334);
             for (var i = 0; i < 10; i++)
+            {
                 log.Write(DiagnosticLevel.Information, "Entry {Number}", i);
+                if (i < 9)
+                    for (var j = 0; j < 100; j++)
+                        log.Write(DiagnosticLevel.Information, "{Padding}", padding);
+            }
         }
         finally { diagnostics.Stop(); }
 
         var files = directory.GetFiles("*.log");
         Assert.Equal(7, files.Length);
-        var contents = files.Select(file => File.ReadAllText(file.FullName)).ToArray();
+        Assert.Equal(6, files.Count(file => file.Length >= 10_000_000));
+        var contents = files.Select(file => File.ReadLines(file.FullName).First()).ToArray();
         for (var i = 3; i < 10; i++)
             Assert.Contains(contents, line => line.Contains($"Entry {i}"));
     }

@@ -100,7 +100,7 @@ internal sealed class NavigationSession
 
     [SupportedOSPlatform("windows")]
     internal void StartGameLoop(GameInputSession input, Action synchronizeMap,
-        (Func<bool> Prepare, Action<bool> Finish)? source = null)
+        (Func<bool> Prepare, Action<bool> Finish)? source)
     {
         var saves = input.SubscribeSaveLoads();
         OnStop(saves.Dispose);

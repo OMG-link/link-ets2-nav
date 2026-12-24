@@ -34,8 +34,8 @@ public sealed class DiagnosticLog : IModuleLoggerRegistry
     public static DiagnosticLog Start(string? directory, Guid sessionId, Func<long> currentFrame,
         DiagnosticLevel consoleMinimumLevel) => new(directory, sessionId, currentFrame, consoleMinimumLevel);
 
-    internal DiagnosticLog(string? directory, Guid sessionId, Func<long> currentFrame,
-        DiagnosticLevel consoleMinimumLevel, long fileSize = 10_000_000)
+    private DiagnosticLog(string? directory, Guid sessionId, Func<long> currentFrame,
+        DiagnosticLevel consoleMinimumLevel)
     {
         this.sessionId = sessionId;
         this.currentFrame = currentFrame;
@@ -48,7 +48,7 @@ public sealed class DiagnosticLog : IModuleLoggerRegistry
                 Directory.CreateDirectory(directory);
                 configuration.WriteTo.Fallible(sinks => sinks.File(EventFormatter,
                     Path.Combine(directory, "diagnostics-.log"), rollingInterval: RollingInterval.Day,
-                    fileSizeLimitBytes: fileSize, rollOnFileSizeLimit: true, retainedFileCountLimit: 7), failures);
+                    fileSizeLimitBytes: 10_000_000, rollOnFileSizeLimit: true, retainedFileCountLimit: 7), failures);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException
                 or NotSupportedException)

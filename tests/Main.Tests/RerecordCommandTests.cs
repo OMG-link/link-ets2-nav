@@ -36,7 +36,7 @@ public sealed class RerecordCommandTests
             var sourceTime = File.GetLastWriteTimeUtc(source);
             if (!afterOutput) cancellation.Cancel();
             Console.SetError(captured);
-            var command = Task.Run(() => Program.Run(directory.FullName, false, null, null,
+            var command = Task.Run(() => Program.Run(TestHost.Isolated(directory.FullName), false, null, null,
                 new RerecordSession(source, output), cancellation), TestContext.Current.CancellationToken);
 
             FileStream? blocker = null;

@@ -1,4 +1,3 @@
-using TruckLib;
 using MapSource = (string MapPath, System.Collections.Generic.IReadOnlyList<string> ExtraSectorSources,
     System.Collections.Generic.IReadOnlyList<string> OfficialArchivePaths);
 
@@ -25,15 +24,12 @@ internal sealed class ThreadedSectorReadDriver : ISectorReadDriver
     private readonly CancellationTokenSource stopping;
     private readonly CancellationTokenRegistration wakeOnStop;
     private readonly Thread worker;
-    private readonly Func<IFileSystem, IFileSystem>? wrapSectorFiles;
     private MapReader? map;
     private bool stopped;
 
     internal ThreadedSectorReadDriver(CancellationToken stopping, Action<Exception> reportException,
-        Action<IReadOnlyList<SectorResult>> submit, Action<Action> onStop,
-        Func<IFileSystem, IFileSystem>? wrapSectorFiles = null)
+        Action<IReadOnlyList<SectorResult>> submit, Action<Action> onStop)
     {
-        this.wrapSectorFiles = wrapSectorFiles;
         this.stopping = CancellationTokenSource.CreateLinkedTokenSource(stopping);
         wakeOnStop = this.stopping.Token.Register(() =>
         {
@@ -100,7 +96,7 @@ internal sealed class ThreadedSectorReadDriver : ISectorReadDriver
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(stopped, this);
-            map = new MapReader(source, stopping.Token, wrapSectorFiles);
+            map = new MapReader(source, stopping.Token);
             Monitor.PulseAll(gate);
         }
     }
@@ -122,13 +118,7 @@ internal sealed class ReplaySectorReadDriver : IReplaySectorReadDriver
     private MapReader? map;
     private bool stopped;
 
-    private readonly Func<IFileSystem, IFileSystem>? wrapSectorFiles;
-
-    internal ReplaySectorReadDriver(Action<Action> onStop, Func<IFileSystem, IFileSystem>? wrapSectorFiles = null)
-    {
-        this.wrapSectorFiles = wrapSectorFiles;
-        onStop(Stop);
-    }
+    internal ReplaySectorReadDriver(Action<Action> onStop) => onStop(Stop);
 
     public void RequestSector(int x, int z) { }
 
@@ -137,7 +127,7 @@ internal sealed class ReplaySectorReadDriver : IReplaySectorReadDriver
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(stopped, this);
-            map = new MapReader(source, CancellationToken.None, wrapSectorFiles);
+            map = new MapReader(source, CancellationToken.None);
         }
     }
 

@@ -10,6 +10,12 @@ internal static class DecoderAtomicity
 
     internal static void Check()
     {
+        try
+        {
+            GamePipeMessage.Parse(new byte[] { 3, 0 });
+            throw new InvalidOperationException("The application accepted the framing probe's private message type.");
+        }
+        catch (InvalidDataException error) when (error.Message == "Unsupported game pipe message type: 0.") { }
         CheckRejectedChanges();
         CheckTelemetryChanges();
         CheckEventIsolation();

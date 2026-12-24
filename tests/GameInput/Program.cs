@@ -133,9 +133,9 @@ static void SynchronizationBoundary(bool afterCopy, bool eventFirst)
         Check.Wait(release);
     };
     if (afterCopy)
-        GameInputSession.Publishing = hold;
+        ReceiverObservations.Publishing = hold;
     else
-        GameInputFrame.Copying = hold;
+        ReceiverObservations.Copying = hold;
     var frameTask = Task.Run(session.SynchronizeFrame);
     try
     {
@@ -149,8 +149,8 @@ static void SynchronizationBoundary(bool afterCopy, bool eventFirst)
     {
         release.Set();
         Check.Wait(frameTask);
-        GameInputFrame.Copying = null;
-        GameInputSession.Publishing = null;
+        ReceiverObservations.Copying = null;
+        ReceiverObservations.Publishing = null;
     }
 
     Check.Distinct(previous, session.FrameSnapshot);
@@ -232,7 +232,7 @@ static void DisconnectAndRebuild()
         pipe.Enqueue(GameSample.Event(0x20));
 
         using var disconnected = new ManualResetEventSlim();
-        LiveGameInputSource.Disconnected = disconnected.Set;
+        ReceiverObservations.Disconnected = disconnected.Set;
         pipe.ClosePipe();
         Check.Wait(disconnected);
         Check.Wait(Task.Run(() => VerifyPublishedFrame(previous, published, available: true)));
@@ -404,7 +404,7 @@ static void Pressure()
     Check.Equal<GameState?>(null, pipe.DynamicState);
     Check.Equal<GameInputFrame?>(null, session.Frame);
     var copies = 0;
-    GameInputFrame.Copying = () => copies++;
+    ReceiverObservations.Copying = () => copies++;
 
     session.SynchronizeFrame();
     var dynamic = Check.Present(pipe.DynamicState);
@@ -524,17 +524,17 @@ static void StopWhileReading()
     pipe.Enqueue(GameSample.Full());
     using var waiting = new ManualResetEventSlim();
     using var disconnected = new ManualResetEventSlim();
-    LiveGameInputSource.WaitingForReceiver = () =>
+    ReceiverObservations.WaitingForReceiver = () =>
     {
         Check.Equal(true, pipe.Stopping.IsCancellationRequested);
         waiting.Set();
     };
-    LiveGameInputSource.Enqueuing = kind =>
+    ReceiverObservations.Enqueuing = kind =>
     {
         if (kind == GamePipeInputKind.Disconnected)
             Check.Wait(waiting);
     };
-    LiveGameInputSource.Disconnected = disconnected.Set;
+    ReceiverObservations.Disconnected = disconnected.Set;
     Check.Wait(pipe.RequestStop());
     Check.Equal(true, disconnected.IsSet);
     Check.Equal<GameInputFrame?>(null, pipe.Session.Frame);
@@ -550,18 +550,18 @@ static void StopWhileEnqueueWaits()
     using var enqueuing = new ManualResetEventSlim();
     using var waiting = new ManualResetEventSlim();
     using var disconnected = new ManualResetEventSlim();
-    LiveGameInputSource.TakingBatch = () =>
+    ReceiverObservations.TakingBatch = () =>
     {
         locked.Set();
         Check.Wait(released);
     };
-    LiveGameInputSource.Enqueuing = kind =>
+    ReceiverObservations.Enqueuing = kind =>
     {
         if (kind == GamePipeInputKind.Message)
             enqueuing.Set();
     };
-    LiveGameInputSource.Disconnected = disconnected.Set;
-    LiveGameInputSource.WaitingForReceiver = waiting.Set;
+    ReceiverObservations.Disconnected = disconnected.Set;
+    ReceiverObservations.WaitingForReceiver = waiting.Set;
     var frame = Task.Run(pipe.Session.SynchronizeFrame);
     Task? stopped = null;
     try

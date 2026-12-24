@@ -172,7 +172,7 @@ public sealed class ReplaySegmentTests
         using var temp = new TestDirectory();
         FillHistory(temp);
         var file = new ControlledStream { BeforeFlush = () => throw new IOException("Injected failure") };
-        var recorder = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => 0, 10_000, _ => file);
+        var recorder = WithStream(temp.Path, file, budget: 10_000);
         try
         {
             recorder.Key();
@@ -247,14 +247,15 @@ public sealed class ReplaySegmentTests
         using var temp = new TestDirectory();
         var error = new IOException("Injected close failure");
         var first = new ControlledStream { AfterClose = () => throw error };
-        var second = new ControlledStream();
-        var streams = new Queue<Stream>([first, second]);
-        var recorder = new ReplayRecorder(temp.Path, Guid.NewGuid(), () => 0, 100_000_000, _ => streams.Dequeue());
+        var recorder = WithStream(temp.Path, first, budget: 100_000_000);
         recorder.SaveKeyframe([("Main", Bytes(20_000_000))]);
         recorder.Key();
         recorder.Key();
         Assert.Same(error, Assert.Throws<IOException>(recorder.Stop));
-        Assert.False(second.CanWrite);
+        Assert.False(first.CanWrite);
+        var second = Assert.Single(Directory.GetFiles(temp.Path, "*.lnr"));
+        using var reopened = File.Open(second, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        Assert.True(reopened.Length > 0);
         recorder.Stop();
     }
 

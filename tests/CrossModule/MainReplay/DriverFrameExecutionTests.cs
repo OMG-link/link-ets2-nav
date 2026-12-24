@@ -29,7 +29,7 @@ public sealed class DriverFrameExecutionTests
             await File.WriteAllTextAsync(Path.Combine(live.FullName, "game.log.txt"), GameLogLine + Environment.NewLine,
                 TestContext.Current.CancellationToken);
             var snapshot = GameSample.Full(userDirectory: live.FullName);
-            var liveStack = await ObserveLiveFrame(live, snapshot);
+            var liveStack = await ObserveLiveFrame(live, snapshot, port: 0);
             AssertCompletedFrame(Assert.Single(live.GetFiles("*.lnr", SearchOption.AllDirectories)).FullName);
 
             var offline = directory.CreateSubdirectory("offline");
@@ -39,7 +39,7 @@ public sealed class DriverFrameExecutionTests
                 [new(GamePipeInputKind.Connected), new(GamePipeInputKind.Message, snapshot)],
                 [new(GameLogInputKind.History, GameLogLine)]);
             Write(source, [Keyframe(0), (1, RecordKind.Input, Entries((GameInputSession.ModuleName, inputs))), End(1)]);
-            var rerecordStack = await ObserveFrame(offline, new RerecordSession(source, output));
+            var rerecordStack = await ObserveFrame(TestHost.Isolated(offline.FullName), new RerecordSession(source, output));
             AssertCompletedFrame(output);
 
             var dispatch = typeof(NavigationSession).GetMethod("RunGameFrame", BindingFlags.NonPublic | BindingFlags.Static);
@@ -52,21 +52,48 @@ public sealed class DriverFrameExecutionTests
         finally { directory.Delete(recursive: true); }
     }
 
-    private static async Task<MethodBase[]> ObserveLiveFrame(DirectoryInfo directory, byte[] snapshot)
+    [Fact]
+    public async Task OccupiedManagementPortDoesNotInterruptLiveFramesOrRecording()
     {
-        // Keep the management page from launching a browser during the normal live startup.
-        using var uiPort = new TcpListener(IPAddress.Loopback, 28571) { ExclusiveAddressUse = true };
-        uiPort.Start();
-        using var pipe = new NamedPipeServerStream("LinkEts2Nav.Game", PipeDirection.Out, 1,
+        var directory = Directory.CreateTempSubdirectory("driver-occupied-");
+        try
+        {
+            using var occupied = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            occupied.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            var port = ((IPEndPoint)occupied.LocalEndPoint!).Port;
+            await File.WriteAllTextAsync(Path.Combine(directory.FullName, "game.log.txt"),
+                GameLogLine + Environment.NewLine, TestContext.Current.CancellationToken);
+            await ObserveLiveFrame(directory, GameSample.Full(userDirectory: directory.FullName), port);
+            AssertCompletedFrame(Assert.Single(directory.GetFiles("*.lnr", SearchOption.AllDirectories)).FullName);
+            var warnings = directory.GetFiles("*.log", SearchOption.AllDirectories)
+                .SelectMany(file => File.ReadLines(file.FullName)).Where(line => line.Contains("[Ui]"));
+            Assert.Contains($"127.0.0.1:{port}/", Assert.Single(warnings));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    private static async Task<MethodBase[]> ObserveLiveFrame(DirectoryInfo directory, byte[] snapshot, int port)
+    {
+        var opened = new List<Uri>();
+        var host = TestHost.Isolated(directory.FullName) with { Port = port, OpenBrowser = opened.Add };
+        using var pipe = new NamedPipeServerStream(host.PipeName, PipeDirection.Out, 1,
             PipeTransmissionMode.Message, PipeOptions.Asynchronous | PipeOptions.FirstPipeInstance, 0, 128 * 1024);
-        return await ObserveFrame(directory, null, async stopping =>
+        var stack = await ObserveFrame(host, null, async stopping =>
         {
             await pipe.WaitForConnectionAsync(stopping);
             await pipe.WriteAsync(snapshot, stopping);
         });
+        if (port == 0)
+        {
+            var page = Assert.Single(opened);
+            Assert.Equal("127.0.0.1", page.Host);
+            Assert.True(page.Port > 0);
+        }
+        else Assert.Empty(opened);
+        return stack;
     }
 
-    private static async Task<MethodBase[]> ObserveFrame(DirectoryInfo directory, RerecordSession? rerecord,
+    private static async Task<MethodBase[]> ObserveFrame(DriverHost host, RerecordSession? rerecord,
         Func<CancellationToken, Task>? send = null)
     {
         var original = Console.Error;
@@ -75,7 +102,7 @@ public sealed class DriverFrameExecutionTests
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         using var exit = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         Console.SetError(observer);
-        var command = Task.Run(() => Program.Run(directory.FullName, false, null, null, rerecord, exit),
+        var command = Task.Run(() => Program.Run(host, false, null, null, rerecord, exit),
             TestContext.Current.CancellationToken);
         try
         {

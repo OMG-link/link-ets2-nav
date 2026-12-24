@@ -15,6 +15,17 @@ public sealed class StandaloneCommands;
 [Collection(nameof(StandaloneCommands))]
 public sealed class StartupTests
 {
+    [Fact]
+    public void StandaloneHostUsesTheGameAndManagementPageEndpoints()
+    {
+        var host = LinkEts2Nav.DriverHost.Standalone;
+        Assert.Equal("LinkEts2Nav.Game", host.PipeName);
+        Assert.Equal(28571, host.Port);
+        Assert.Equal("LinkEts2Nav.Standalone", host.InstanceName);
+        Assert.Equal(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "LinkEts2Nav"), host.DataDirectory);
+    }
+
     [Theory]
     [InlineData("--check", 0)]
     [InlineData("--unknown", 2)]
@@ -206,9 +217,10 @@ public sealed class StartupTests
 
     internal static async Task<(int Exit, string Output, string Error)> Run(DirectoryInfo directory, params string[] arguments)
     {
+        var isolate = arguments is not (["--check"] or ["--help"] or ["--unknown"]);
         var start = new ProcessStartInfo("dotnet")
         {
-            ArgumentList = { Path.Combine(AppContext.BaseDirectory, "LinkEts2Nav.dll") },
+            ArgumentList = { isolate ? typeof(TestHost).Assembly.Location : Path.Combine(AppContext.BaseDirectory, "LinkEts2Nav.dll") },
             UseShellExecute = false,
             CreateNoWindow = true,
             WorkingDirectory = directory.FullName,
@@ -217,6 +229,7 @@ public sealed class StartupTests
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8
         };
+        if (isolate) start.ArgumentList.Add("--isolated-command");
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         start.Environment["TEMP"] = start.Environment["TMP"] = start.Environment["TMPDIR"] = directory.FullName;
         using var child = Process.Start(start)!;

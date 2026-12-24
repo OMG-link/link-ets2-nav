@@ -29,16 +29,14 @@ var pauseAfterPartialRead = mode is "pause-partial" or "state-partial";
 var decodeGameState = mode is "state" or "state-partial";
 using var stopping = new CancellationTokenSource();
 using var readGate = new ManualResetEventSlim(!pauseAfterPartialRead && mode is not ("paused" or "fail-on-stop"));
-var receiver = new GamePipeReceiver(args[0])
+var receiver = new GamePipeReceiver(args[0]);
+GamePipeReceiverProbe.IncompleteMessageRead = length =>
 {
-    IncompleteMessageRead = length =>
-    {
-        if (!pauseAfterPartialRead || readGate.IsSet)
-            return;
+    if (!pauseAfterPartialRead || readGate.IsSet)
+        return;
 
-        Console.WriteLine($"partial {length}");
-        readGate.Wait(stopping.Token);
-    }
+    Console.WriteLine($"partial {length}");
+    readGate.Wait(stopping.Token);
 };
 var failed = false;
 Console.WriteLine("ready");
@@ -53,13 +51,15 @@ var worker = Task.Run(() => receiver.RunAsync(Connected, () =>
     }
 }, raw =>
 {
-    var message = GamePipeMessage.Parse(raw);
+    var message = GamePipeReceiverProbe.Parse(raw);
     if (profile)
         AcceptProfiled(message);
     else if (decodeGameState)
         Accepted(message, stateDecoder.Commit(stateDecoder.DecodeAndValidate(message)));
-    else
+    else if (message.Type == 0)
         Console.WriteLine($"message {Convert.ToHexString(message.Payload.Span)}");
+    else
+        Console.WriteLine($"business {Convert.ToHexString(message.Raw.Span)}");
 }, stopping.Token, Report));
 
 while (true)

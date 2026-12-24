@@ -34,6 +34,8 @@ internal sealed class ExportProbe(IReplayExporter? recorder = null) : IReplayExp
 
 public sealed class UiRequestTests
 {
+    private const int Port = 49123;
+    private const string Origin = "http://127.0.0.1:49123";
     private readonly TestAvailability input = new();
     private readonly ExportProbe exporter = new();
     private readonly UiRequests requests;
@@ -60,17 +62,21 @@ public sealed class UiRequestTests
             Assert.Equal(++queries, input.Queries);
         }
 
-        var wrongHost = Request("/game-connected");
-        wrongHost.Request.Host = new HostString("localhost", UiRequests.Port);
-        await requests.Handle(wrongHost);
-        Assert.Equal(StatusCodes.Status403Forbidden, wrongHost.Response.StatusCode);
+        foreach (var host in new[] { new HostString("localhost", Port), new HostString("127.0.0.1", Port + 1) })
+        {
+            var wrongHost = Request("/game-connected");
+            wrongHost.Request.Host = host;
+            await requests.Handle(wrongHost);
+            Assert.Equal(StatusCodes.Status403Forbidden, wrongHost.Response.StatusCode);
+        }
         Assert.Equal(queries, input.Queries);
         Assert.Equal(0, exporter.Saves);
     }
 
     [Theory]
     [InlineData(null)]
-    [InlineData("http://localhost:28571")]
+    [InlineData("http://localhost:49123")]
+    [InlineData("http://127.0.0.1:49124")]
     [InlineData("http://example.test")]
     public async Task ForeignOrMissingOriginsCannotExport(string? origin) =>
         await RejectSave(new { directory = AppContext.BaseDirectory }, StatusCodes.Status403Forbidden, origin);
@@ -85,7 +91,7 @@ public sealed class UiRequestTests
             StatusCodes.Status400BadRequest);
     }
 
-    private async Task RejectSave(object payload, int status, string? origin = UiRequests.Origin)
+    private async Task RejectSave(object payload, int status, string? origin = Origin)
     {
         var context = Request("/save");
         context.Request.Method = HttpMethods.Post;
@@ -102,7 +108,8 @@ public sealed class UiRequestTests
     {
         var context = new DefaultHttpContext();
         context.Connection.RemoteIpAddress = IPAddress.Loopback;
-        context.Request.Host = new HostString("127.0.0.1", UiRequests.Port);
+        context.Connection.LocalPort = Port;
+        context.Request.Host = new HostString("127.0.0.1", Port);
         context.Request.Method = HttpMethods.Get;
         context.Request.Path = path;
         return context;

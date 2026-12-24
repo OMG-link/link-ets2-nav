@@ -153,7 +153,7 @@ public sealed class PlaybackRecorderTests
         (string[] Files, byte[] FirstExport, byte[] NextExport) RunLive(string path, bool interleave)
         {
             long frame = 0;
-            var recorder = new ReplayRecorder(path, first, () => frame, recordingBudgetBytes: 1500, create: null);
+            var recorder = ReplayRecorder.StartRolling(path, 1500, first, () => frame);
             var playback = interleave ? ReplayRecorder.StartBlackHole() : null;
             var firstCopy = Path.Combine(path, "first");
             try
@@ -184,7 +184,7 @@ public sealed class PlaybackRecorderTests
                 recorder.Stop();
             }
 
-            var next = new ReplayRecorder(path, second, () => 0, recordingBudgetBytes: 1500, create: null);
+            var next = ReplayRecorder.StartRolling(path, 1500, second, () => 0);
             var nextCopy = Path.Combine(path, "next");
             try
             {

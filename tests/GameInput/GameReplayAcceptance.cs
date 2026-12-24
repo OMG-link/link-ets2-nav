@@ -47,14 +47,14 @@ internal static partial class GameReplayAcceptance
         pipe.Connect();
         pipe.Enqueue(GameSample.Full());
         using var disconnected = new ManualResetEventSlim();
-        LiveGameInputSource.Disconnected = disconnected.Set;
+        ReceiverObservations.Disconnected = disconnected.Set;
         recording.Frame(input, events, afterSync: () =>
         {
             pipe.ClosePipe();
             Check.Wait(disconnected);
             Check.Equal(true, input.GetGameAvailability());
         });
-        LiveGameInputSource.Disconnected = null;
+        ReceiverObservations.Disconnected = null;
         recording.Frame(input, events);
 
         var rows = recording.Export();
@@ -132,7 +132,7 @@ internal static partial class GameReplayAcceptance
             var lists = GameSample.ChangeLists();
             var fineAfter = GameSample.Event(0x20, speed: 55, time: 202);
             pipe.Enqueue(speed);
-            GameInputSession.Publishing = () => pipe.Enqueue(lists);
+            ReceiverObservations.Publishing = () => pipe.Enqueue(lists);
             try
             {
                 recording.Frame(input, events, afterSync: () =>
@@ -143,7 +143,7 @@ internal static partial class GameReplayAcceptance
             }
             finally
             {
-                GameInputSession.Publishing = null;
+                ReceiverObservations.Publishing = null;
             }
 
             log.AppendLines("[fs] device mods/other.scs mounted to mod pool.",
@@ -151,7 +151,7 @@ internal static partial class GameReplayAcceptance
                 "Map loaded");
             recording.Frame(input, events);
             using var disconnected = new ManualResetEventSlim();
-            LiveGameInputSource.Disconnected = disconnected.Set;
+            ReceiverObservations.Disconnected = disconnected.Set;
             pipe.ClosePipe();
             Check.Wait(disconnected);
             while (recording.Number < 100)
@@ -165,7 +165,7 @@ internal static partial class GameReplayAcceptance
             recording.Frame(input, events);
             pipe.Enqueue(GameSample.NewConnection());
             recording.Frame(input, events);
-            LiveGameInputSource.Disconnected = null;
+            ReceiverObservations.Disconnected = null;
 
             var records = recording.Export();
             var frames = records.Where(record => record.Kind == RecordKind.Input && record.Entries.ContainsKey(Module))
@@ -650,7 +650,7 @@ internal static partial class GameReplayAcceptance
             input.SynchronizeFrame();
             Observations.Add(Number, receipts.Capture());
             afterSync?.Invoke();
-            recording.FinishFrame(Number, 1000 + Number);
+            recording.FinishFrame(Number, 1000 + Number, restart: false);
         }
 
         internal string ExportPath()

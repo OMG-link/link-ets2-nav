@@ -10,9 +10,6 @@ namespace LinkEts2Nav.Ui;
 internal sealed class UiRequests(IReplayExporter recorder, IGameAvailability input,
     CancellationToken stopping, Action<Exception> reportException)
 {
-    internal const int Port = 28571;
-    private const string Authority = "127.0.0.1:28571";
-    internal const string Origin = "http://" + Authority;
     private const int CommentLimit = 4000;
     private static readonly string DefaultDirectory =
         Path.Combine(AppContext.BaseDirectory, "Cache", "LinkEts2Nav", "Replays");
@@ -82,13 +79,14 @@ internal sealed class UiRequests(IReplayExporter recorder, IGameAvailability inp
 
     private static bool IsLocalRequest(HttpRequest request)
     {
-        if (!string.Equals(request.Host.Value, Authority, StringComparison.Ordinal))
+        var authority = $"127.0.0.1:{request.HttpContext.Connection.LocalPort}";
+        if (!string.Equals(request.Host.Value, authority, StringComparison.Ordinal))
             return false;
 
         var origin = request.Headers.Origin;
         if (origin.Count != 0 || HttpMethods.IsPost(request.Method))
         {
-            if (origin.Count != 1 || !string.Equals(origin[0], Origin, StringComparison.Ordinal))
+            if (origin.Count != 1 || !string.Equals(origin[0], "http://" + authority, StringComparison.Ordinal))
                 return false;
         }
 

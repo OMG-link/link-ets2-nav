@@ -221,6 +221,49 @@ public sealed class NavigationSessionTests
     }
 
     [Fact]
+    public async Task ExitDuringTheFrameIntervalDoesNotBeginTheNextFrame()
+    {
+        using var exit = new CancellationTokenSource(Timeout);
+        using var preparingSecond = new ManualResetEventSlim();
+        var executed = new List<long>();
+        var finalFrame = -1L;
+        var finished = false;
+        Thread? loop = null;
+        var sessionTask = Task.Run(() => NavigationSession.Run(exit.Token, session =>
+        {
+            session.OnStop(() => finalFrame = session.CurrentFrame());
+            session.StartMainLoop(() =>
+            {
+                executed.Add(session.CurrentFrame());
+                return false;
+            }, (() =>
+            {
+                if (session.CurrentFrame() == 1)
+                {
+                    loop = Thread.CurrentThread;
+                    preparingSecond.Set();
+                }
+                return true;
+            }, _ => finished = true));
+        }), TestContext.Current.CancellationToken);
+
+        try
+        {
+            Assert.True(preparingSecond.Wait(Timeout, TestContext.Current.CancellationToken));
+            var frameThread = Assert.IsAssignableFrom<Thread>(loop);
+            Assert.True(SpinWait.SpinUntil(
+                () => (frameThread.ThreadState & ThreadState.WaitSleepJoin) != 0 || sessionTask.IsCompleted,
+                TimeSpan.FromSeconds(2)));
+            Assert.False(sessionTask.IsCompleted);
+        }
+        finally { exit.Cancel(); }
+        await sessionTask.WaitAsync(Timeout, TestContext.Current.CancellationToken);
+        Assert.False(finished);
+        Assert.Equal([1L], executed);
+        Assert.Equal(1, finalFrame);
+    }
+
+    [Fact]
     public void UnrelatedCancellationDuringShutdownIsStillAnError()
     {
         using var exit = new CancellationTokenSource(Timeout);

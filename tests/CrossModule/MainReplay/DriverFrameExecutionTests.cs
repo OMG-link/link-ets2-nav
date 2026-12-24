@@ -1,0 +1,134 @@
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Runtime.Versioning;
+using System.Text;
+using LinkEts2Nav;
+using LinkEts2Nav.Input;
+using LinkEts2Nav.Replay;
+using LinkEts2Nav.Tests;
+using static Main.Tests.RerecordInputTests;
+
+namespace Main.Tests;
+
+[Collection(nameof(ConsoleOutputCollection))]
+[SupportedOSPlatform("windows")]
+public sealed class DriverFrameExecutionTests
+{
+    private const string GameLogLine = "[ufs] dlc pool: 1 packs";
+
+    [Fact]
+    public async Task BothFormalDriversExecuteAndCompleteAFrameThroughTheSameMethods()
+    {
+        var directory = Directory.CreateTempSubdirectory("driver-frames-");
+        try
+        {
+            var live = directory.CreateSubdirectory("live");
+            await File.WriteAllTextAsync(Path.Combine(live.FullName, "game.log.txt"), GameLogLine + Environment.NewLine,
+                TestContext.Current.CancellationToken);
+            var snapshot = GameSample.Full(userDirectory: live.FullName);
+            var liveStack = await ObserveLiveFrame(live, snapshot);
+            AssertCompletedFrame(Assert.Single(live.GetFiles("*.lnr", SearchOption.AllDirectories)).FullName);
+
+            var offline = directory.CreateSubdirectory("offline");
+            var source = Path.Combine(offline.FullName, "source.log");
+            var output = Path.Combine(offline.FullName, "output.log");
+            var inputs = GameReplayData.EncodeFrame(
+                [new(GamePipeInputKind.Connected), new(GamePipeInputKind.Message, snapshot)],
+                [new(GameLogInputKind.History, GameLogLine)]);
+            Write(source, [Keyframe(0), (1, RecordKind.Input, Entries((GameInputSession.ModuleName, inputs))), End(1)]);
+            var rerecordStack = await ObserveFrame(offline, new RerecordSession(source, output));
+            AssertCompletedFrame(output);
+
+            var dispatch = typeof(NavigationSession).GetMethod("RunGameFrame", BindingFlags.NonPublic | BindingFlags.Static);
+            var execute = typeof(NavigationSession).GetMethod("ExecuteFrame", BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.NotNull(dispatch);
+            Assert.NotNull(execute);
+            AssertFrameMethods("Live", liveStack, dispatch, execute);
+            AssertFrameMethods("Rerecord", rerecordStack, dispatch, execute);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    private static async Task<MethodBase[]> ObserveLiveFrame(DirectoryInfo directory, byte[] snapshot)
+    {
+        // Keep the management page from launching a browser during the normal live startup.
+        using var uiPort = new TcpListener(IPAddress.Loopback, 28571) { ExclusiveAddressUse = true };
+        uiPort.Start();
+        using var pipe = new NamedPipeServerStream("LinkEts2Nav.Game", PipeDirection.Out, 1,
+            PipeTransmissionMode.Message, PipeOptions.Asynchronous | PipeOptions.FirstPipeInstance, 0, 128 * 1024);
+        return await ObserveFrame(directory, null, async stopping =>
+        {
+            await pipe.WaitForConnectionAsync(stopping);
+            await pipe.WriteAsync(snapshot, stopping);
+        });
+    }
+
+    private static async Task<MethodBase[]> ObserveFrame(DirectoryInfo directory, RerecordSession? rerecord,
+        Func<CancellationToken, Task>? send = null)
+    {
+        var original = Console.Error;
+        using var observer = new WarningObserver(original);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        using var exit = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        Console.SetError(observer);
+        var command = Task.Run(() => Program.Run(directory.FullName, false, null, null, rerecord, exit),
+            TestContext.Current.CancellationToken);
+        try
+        {
+            if (send is not null) await send(timeout.Token);
+            await Task.WhenAny(command, observer.ObservedFrame.Task).WaitAsync(timeout.Token);
+            Assert.True(observer.ObservedFrame.Task.IsCompleted, "The command ended before the observed frame executed.");
+            return await observer.ObservedFrame.Task;
+        }
+        finally
+        {
+            if (send is not null || !observer.ObservedFrame.Task.IsCompleted) exit.Cancel();
+            try { Assert.Equal(0, await command.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None)); }
+            finally { Console.SetError(original); }
+        }
+    }
+
+    private static void AssertFrameMethods(string driver, MethodBase[] stack, MethodInfo dispatch, MethodInfo execute)
+    {
+        var dispatchIndex = Array.IndexOf(stack, dispatch);
+        Assert.True(dispatchIndex >= 0, $"{driver} did not enter {dispatch.DeclaringType}.{dispatch.Name}. Stack: {Describe(stack)}");
+        Assert.True(Array.IndexOf(stack, execute) > dispatchIndex,
+            $"{driver} did not enter {execute.DeclaringType}.{execute.Name}. Stack: {Describe(stack)}");
+    }
+
+    private static string Describe(IEnumerable<MethodBase> stack) =>
+        string.Join(" <- ", stack.Where(method => method.Module == typeof(NavigationSession).Module)
+            .Select(method => $"{method.DeclaringType}.{method.Name}"));
+
+    private static void AssertCompletedFrame(string path)
+    {
+        var rows = ReplayReader.Read(path).ToArray();
+        var input = Assert.Single(rows, row => row.Kind == RecordKind.Input &&
+            row.Entries.TryGetValue(GameInputSession.ModuleName, out var data) &&
+            GameReplayData.DecodeFrame(data).Log.Any(line => line.Line == GameLogLine));
+        var end = Assert.Single(rows, row => row.Kind == RecordKind.FrameEnd && row.Frame == input.Frame);
+        Assert.True(Array.IndexOf(rows, input) < Array.IndexOf(rows, end));
+    }
+
+    private sealed class WarningObserver(TextWriter output) : TextWriter
+    {
+        public override Encoding Encoding => output.Encoding;
+
+        public override void WriteLine(string? value) => output.WriteLine(value);
+        internal TaskCompletionSource<MethodBase[]> ObservedFrame { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override void Write(string? value)
+        {
+            if (value is not null && value.Contains("[GameInput]", StringComparison.Ordinal) &&
+                value.Contains("数量不符", StringComparison.Ordinal))
+                ObservedFrame.TrySetResult(new StackTrace().GetFrames().Select(frame => frame.GetMethod())
+                    .OfType<MethodBase>().ToArray());
+            output.Write(value);
+        }
+    }
+}

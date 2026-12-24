@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Runtime.ExceptionServices;
 using System.Runtime.Versioning;
 using LinkEts2Nav.Input;
@@ -90,9 +89,7 @@ internal static class ReplayPlayback
                         continue;
                     }
 
-                    if (entries["Main"].Length != sizeof(long) ||
-                        BinaryPrimitives.ReadInt64LittleEndian(entries["Main"].Span) != frame)
-                        throw new InvalidDataException($"回放第 {frame} 帧 Main 关键帧中的帧号无效。");
+                    SessionRecording.ValidateMainKeyframe(frame, entries);
 
                     if (current is null)
                     {

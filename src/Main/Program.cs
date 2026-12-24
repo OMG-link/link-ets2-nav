@@ -16,16 +16,34 @@ internal static class Program
         if (args is ["--help"])
         {
             Console.WriteLine("LinkEts2Nav [--check | --replay <文件> [--from-frame <帧号>]]");
+            Console.WriteLine("LinkEts2Nav --rerecord <原回放文件> --output <输出文件>");
             Console.WriteLine("使用 --check 在临时目录自检。使用 --replay 回放导出的 replay.log。");
             return 0;
         }
 
         string? replay = null;
         long? startFrame = null;
-        if (args is ["--replay", var path])
+        RerecordSession? rerecord = null;
+        if (args is ["--rerecord", var source, "--output", var output] &&
+            IsPathArgument(source) && IsPathArgument(output))
+        {
+            if (Path.EndsInDirectorySeparator(output) || Directory.Exists(output))
+            {
+                Console.Error.WriteLine("重录输出需要提供文件名。请使用 --help 查看用法。");
+                return 2;
+            }
+
+            try { rerecord = new(Path.GetFullPath(source), Path.GetFullPath(output)); }
+            catch (Exception error) when (error is ArgumentException or NotSupportedException)
+            {
+                Console.Error.WriteLine("重录路径无效。请使用 --help 查看用法。");
+                return 2;
+            }
+        }
+        else if (args is ["--replay", var path] && IsPathArgument(path))
             replay = path;
         else if (args is ["--replay", var replayPath, "--from-frame", var start] &&
-            long.TryParse(start, out var number) && number >= 0)
+            IsPathArgument(replayPath) && long.TryParse(start, out var number) && number >= 0)
         {
             replay = replayPath;
             startFrame = number;
@@ -53,7 +71,7 @@ internal static class Program
             }
 
             var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return Run(Path.Combine(root, "LinkEts2Nav"), check: false, replay, startFrame);
+            return Run(Path.Combine(root, "LinkEts2Nav"), check: false, replay, startFrame, rerecord);
         }
         catch (Exception error)
         {
@@ -62,7 +80,12 @@ internal static class Program
         }
     }
 
-    private static int Run(string directory, bool check, string? replay = null, long? startFrame = null)
+    private static bool IsPathArgument(string value) =>
+        !string.IsNullOrWhiteSpace(value) &&
+        value is not ("--check" or "--replay" or "--from-frame" or "--rerecord" or "--output" or "--help");
+
+    private static int Run(string directory, bool check, string? replay = null, long? startFrame = null,
+        RerecordSession? rerecord = null)
     {
         using var exit = new CancellationTokenSource();
         void RequestStop(object? sender, ConsoleCancelEventArgs args)
@@ -72,6 +95,13 @@ internal static class Program
         }
 
         Console.CancelKeyPress += RequestStop;
+        try { return Run(directory, check, replay, startFrame, rerecord, exit); }
+        finally { Console.CancelKeyPress -= RequestStop; }
+    }
+
+    internal static int Run(string directory, bool check, string? replay, long? startFrame,
+        RerecordSession? rerecord, CancellationTokenSource exit)
+    {
         try
         {
             var logPath = Path.Combine(directory, "Diagnostics");
@@ -82,6 +112,14 @@ internal static class Program
                 session.OnStop(diagnostics.Stop);
                 var log = diagnostics.Register("Main");
                 log.Write(DiagnosticLevel.Information, "导航会话已启动。");
+
+                if (rerecord is not null)
+                {
+                    if (!OperatingSystem.IsWindows())
+                        throw new PlatformNotSupportedException("游戏输入仅支持 Windows。");
+                    rerecord.Start(session, diagnostics, exit.Cancel);
+                    return;
+                }
 
                 if (replay is not null)
                 {
@@ -108,14 +146,21 @@ internal static class Program
                 if (!OperatingSystem.IsWindows())
                     throw new PlatformNotSupportedException("游戏输入仅支持 Windows。");
 
-                var input = GameInputSession.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics);
-                var gdm = GameDataManager.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics, input);
-                recording = session.ConfigureRecording(recorder, ReplayModules(input, gdm)
-                    .Select(module => module.CaptureSource()).ToArray());
-                PluginUi.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics, input);
-                session.StartGameLoop(input, gdm.SynchronizeFrame);
-                Console.WriteLine("游戏输入已启动，导航功能尚未接入。按 Ctrl+C 退出。");
+                StartLive(session, recorder, diagnostics);
             });
+
+            if (rerecord is not null)
+            {
+                if (rerecord.CompletedFrame is long frame)
+                {
+                    Console.WriteLine($"重录结束，已处理至第 {frame} 帧。输出文件：{rerecord.OutputPath}");
+                    return 0;
+                }
+
+                Console.Error.WriteLine("重录已取消。");
+                ReportIncompleteOutput(rerecord);
+                return 1;
+            }
 
             if (check)
             {
@@ -133,10 +178,39 @@ internal static class Program
             }
             return 0;
         }
-        finally
+        catch (Exception error) when (rerecord is not null)
         {
-            Console.CancelKeyPress -= RequestStop;
+            var location = error.Data["NavigationFrame"] is long frame &&
+                error.Data["NavigationModule"] is string module ? $"第 {frame} 帧的 {module} 模块发生错误。" : "";
+            Console.Error.WriteLine($"重录失败。{location}{Environment.NewLine}{error}");
+            ReportIncompleteOutput(rerecord);
+            return 1;
         }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void StartLive(NavigationSession session, ReplayRecorder recorder, DiagnosticLog diagnostics)
+    {
+        var input = GameInputSession.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics);
+        var gdm = GameDataManager.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics, input);
+        PluginUi.Start(session.Stopping, session.ReportException, session.OnStop, recorder, diagnostics, input);
+        StartRecordingGameLoop(session, recorder, input, gdm);
+        Console.WriteLine("游戏输入已启动，导航功能尚未接入。按 Ctrl+C 退出。");
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal static void StartRecordingGameLoop(NavigationSession session, ReplayRecorder recorder,
+        GameInputSession input, GameDataManager gdm, (Func<bool> Prepare, Action<bool> Finish)? source = null)
+    {
+        session.ConfigureRecording(recorder, ReplayModules(input, gdm)
+            .Select(module => module.CaptureSource()).ToArray());
+        session.StartGameLoop(input, gdm.SynchronizeFrame, source);
+    }
+
+    private static void ReportIncompleteOutput(RerecordSession rerecord)
+    {
+        if (rerecord.CreatedOutput)
+            Console.Error.WriteLine($"已保留输出文件，文件可能不完整：{rerecord.OutputPath}");
     }
 
     [SupportedOSPlatform("windows")]

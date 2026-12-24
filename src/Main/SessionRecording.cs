@@ -19,9 +19,22 @@ internal sealed class SessionRecording(ReplayRecorder recorder,
         for (var i = 0; i < sources.Count; i++)
         {
             var source = sources[i];
-            states[i + 1] = (source.Module, source.Capture());
+            try { states[i + 1] = (source.Module, source.Capture()); }
+            catch (Exception error)
+            {
+                NavigationSession.AddFrameContext(error, frame, source.Module);
+                throw;
+            }
         }
         recorder.SaveKeyframe(states);
+    }
+
+    internal static void ValidateMainKeyframe(long frame, IReadOnlyDictionary<string, ReadOnlyMemory<byte>> entries)
+    {
+        if (!entries.TryGetValue("Main", out var data))
+            throw new InvalidDataException($"回放第 {frame} 帧缺少 Main 关键帧状态。");
+        if (data.Length != sizeof(long) || BinaryPrimitives.ReadInt64LittleEndian(data.Span) != frame)
+            throw new InvalidDataException($"回放第 {frame} 帧 Main 关键帧中的帧号无效。");
     }
 
     internal void FinishFrame(long frame, long startedAt, bool restart = false)

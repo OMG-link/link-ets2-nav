@@ -5,7 +5,7 @@ using LinkEts2Nav.Replay;
 
 namespace LinkEts2Nav;
 
-internal sealed partial class NavigationSession
+internal sealed class NavigationSession
 {
     private readonly ManualResetEventSlim wake;
     private readonly Stack<Action> cleanup = new();
@@ -55,7 +55,6 @@ internal sealed partial class NavigationSession
 
     internal void RequestRestart()
     {
-        BeforeRestart();
         wake.Set();
     }
 
@@ -100,34 +99,42 @@ internal sealed partial class NavigationSession
     }
 
     [SupportedOSPlatform("windows")]
-    internal void StartGameLoop(GameInputSession input, Action? synchronizeMap = null)
+    internal void StartGameLoop(GameInputSession input, Action synchronizeMap,
+        (Func<bool> Prepare, Action<bool> Finish)? source = null)
     {
-        synchronizeMap ??= static () => { };
         var saves = input.SubscribeSaveLoads();
         OnStop(saves.Dispose);
         var reconnects = input.SubscribeReconnects();
         OnStop(reconnects.Dispose);
 
-        StartMainLoop(() =>
-        {
-            BeforeGameFrame(CurrentFrame());
-            return RunGameFrame(input, saves, reconnects, synchronizeMap);
-        });
+        StartMainLoop(() => RunGameFrame(input, saves, reconnects, synchronizeMap), source);
     }
 
     [SupportedOSPlatform("windows")]
     internal static bool RunGameFrame(GameInputSession input, GameInputSession.SessionEventSubscription saves,
         GameInputSession.SessionEventSubscription reconnects, Action continueFrame)
     {
-        input.SynchronizeFrame();
-        // Reconnection is visible even while waiting for the new connection's first snapshot.
-        var saveLoaded = saves.ReadNew();
-        var reconnected = reconnects.ReadNew();
-        if (saveLoaded || reconnected)
-            return true;
-        if (input.GetGameAvailability())
-            continueFrame();
-        return false;
+        var module = GameInputSession.ModuleName;
+        try
+        {
+            input.SynchronizeFrame();
+            // Reconnection is visible even while waiting for the new connection's first snapshot.
+            var saveLoaded = saves.ReadNew();
+            var reconnected = reconnects.ReadNew();
+            if (saveLoaded || reconnected)
+                return true;
+            if (input.GetGameAvailability())
+            {
+                module = "GameDataManager";
+                continueFrame();
+            }
+            return false;
+        }
+        catch (Exception error)
+        {
+            error.Data["NavigationModule"] = module;
+            throw;
+        }
     }
 
     internal void SetReplayFrame(long frame) => Interlocked.Exchange(ref frameNumber, frame);
@@ -140,36 +147,42 @@ internal sealed partial class NavigationSession
         return false;
     });
 
-    internal void StartMainLoop(Func<bool> frame)
+    internal void StartMainLoop(Func<bool> frame, (Func<bool> Prepare, Action<bool> Finish)? source = null)
     {
         if (wake.IsSet) return;
-        var thread = new Thread(() => RunFrames(frame)) { Name = "Navigation" };
+        var thread = new Thread(() => RunFrames(frame, source)) { Name = "Navigation" };
         thread.Start();
         OnStop(thread.Join);
     }
 
-    private void RunFrames(Func<bool> frame)
+    private void RunFrames(Func<bool> frame, (Func<bool> Prepare, Action<bool> Finish)? source)
     {
-        var intervalMs = 200;
-        ConfigureFrameInterval(ref intervalMs);
+        const int intervalMs = 200;
         try
         {
             if (wake.IsSet) return;
-            recording?.SaveKeyframe(CurrentFrame());
+            SaveInitialKeyframe();
+            var nextStart = Environment.TickCount64;
             while (!wake.IsSet)
             {
-                var next = Environment.TickCount64 + intervalMs;
-                var startedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                var number = Interlocked.Increment(ref frameNumber);
-                var restart = frame();
-                recording?.FinishFrame(number, startedAt, restart);
-                if (restart)
+                if (source is { } input && !input.Prepare())
                 {
-                    RequestRestart();
+                    if (!wake.IsSet) input.Finish(false);
                     return;
                 }
-                var remaining = next - Environment.TickCount64;
+                var remaining = nextStart - Environment.TickCount64;
                 if (remaining > 0) wake.Wait((int)remaining);
+                if (wake.IsSet) return;
+
+                nextStart = Environment.TickCount64 + intervalMs;
+                if (ExecuteFrame(frame))
+                {
+                    if (source is null)
+                        RequestRestart();
+                    else if (!wake.IsSet)
+                        source.Value.Finish(true);
+                    return;
+                }
             }
         }
         catch (OperationCanceledException error) when (
@@ -183,7 +196,38 @@ internal sealed partial class NavigationSession
         }
     }
 
-    partial void ConfigureFrameInterval(ref int intervalMs);
-    partial void BeforeGameFrame(long frame);
-    partial void BeforeRestart();
+    private void SaveInitialKeyframe()
+    {
+        try { recording?.SaveKeyframe(CurrentFrame()); }
+        catch (Exception error)
+        {
+            AddFrameContext(error, CurrentFrame(), "Replay");
+            throw;
+        }
+    }
+
+    private bool ExecuteFrame(Func<bool> frame)
+    {
+        var startedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var number = Interlocked.Increment(ref frameNumber);
+        var module = "Main";
+        try
+        {
+            var restart = frame();
+            module = "Replay";
+            recording?.FinishFrame(number, startedAt, restart);
+            return restart;
+        }
+        catch (Exception error)
+        {
+            AddFrameContext(error, number, module);
+            throw;
+        }
+    }
+
+    internal static void AddFrameContext(Exception error, long frame, string module)
+    {
+        if (!error.Data.Contains("NavigationFrame")) error.Data["NavigationFrame"] = frame;
+        if (!error.Data.Contains("NavigationModule")) error.Data["NavigationModule"] = module;
+    }
 }

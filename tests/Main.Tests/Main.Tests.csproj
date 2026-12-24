@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <Compile Include="../CrossModule/MainReplay/DriverFrameExecutionTests.cs" Link="DriverFrameExecutionTests.cs" />
     <Compile Include="../CrossModule/MainReplay/RerecordTests.cs" Link="RerecordTests.cs" />
     <Compile Include="../CrossModule/MainReplay/GdmReplayTests.cs" Link="GdmReplayTests.cs" />
     <Compile Include="../GameInput/GameSample.cs" Link="GameSample.cs" />

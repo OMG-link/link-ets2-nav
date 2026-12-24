@@ -67,7 +67,10 @@ public sealed class ModuleBuildTests
             Assert.True(denied.ExitCode != 0, denied.Output);
             Assert.Contains("NAV001", denied.Output);
             Assert.Contains("IReplayExporter.SaveReplay", denied.Output);
+            Assert.Contains("IModuleContext.GetDiagnostics", denied.Output);
             Assert.Contains("NAV004", denied.Output);
+            Assert.Contains("Call AppendData", denied.Output);
+            Assert.Contains("Call Register", denied.Output);
             Assert.Contains("NAV003", denied.Output);
             Assert.Contains("OpenExisting", denied.Output);
         }

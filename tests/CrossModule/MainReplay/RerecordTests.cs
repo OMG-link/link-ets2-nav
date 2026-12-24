@@ -319,14 +319,14 @@ public sealed class RerecordTests : IDisposable
     public void CommonFrameConsumesBothReceiptsAndOnlyDispatchesWhenAvailable(
         bool available, bool save, bool reconnect)
     {
-        var stops = new Stack<Action>();
+        var modules = new ModuleLifetime(error => throw error);
         var recorder = ReplayRecorder.StartBlackHole();
-        stops.Push(recorder.Stop);
+        modules.OnStop(recorder.Stop);
         var log = DiagnosticLog.Start(null, Guid.NewGuid(), () => 1, DiagnosticLevel.Error);
-        stops.Push(log.Stop);
+        modules.OnStop(log.Stop);
         try
         {
-            var input = GameInputSession.StartReplay(stops.Push, recorder, log);
+            var input = GameInputSession.StartReplay(modules.CreateContext(log), recorder);
             var state = (IReplayState)input;
             state.RestoreReplayKeyframe(state.CaptureKeyframe());
             using var saves = input.SubscribeSaveLoads();
@@ -353,7 +353,7 @@ public sealed class RerecordTests : IDisposable
             Assert.False(reconnects.ReadNew());
             Assert.Equal(available && !save && !reconnect ? 1 : 0, updates);
         }
-        finally { NavigationSession.StopModules(stops, error => throw error); }
+        finally { modules.Dispose(); }
     }
 
     private sealed class ReplayObservation : IDisposable
@@ -368,16 +368,16 @@ public sealed class RerecordTests : IDisposable
         internal float? LastSpeed { get; private set; }
         internal ulong[] FinalFines { get; private set; } = [];
 
-        internal ReplayFrameSession Start(Action<Action> onStop)
+        internal ReplayFrameSession Start(ModuleLifetime modules)
         {
             Starts++;
-            var session = Program.StartReplayModules(onStop, recorder, log);
+            var session = Program.StartReplayModules(modules.CreateContext(log), recorder);
             Input = (GameInputSession)session.Modules.Single(module => module.Name == GameInputSession.ModuleName).State;
             gdm = session.Modules.Single(module => module.Name == Gdm.ModuleName).State;
             var input = Input;
             var receipt = fines = input.Fines.Subscribe();
-            onStop(receipt.Dispose);
-            onStop(() =>
+            modules.OnStop(receipt.Dispose);
+            modules.OnStop(() =>
             {
                 LastSpeed = input.Frame?.Telemetry.Speed.Value;
                 FinalFines = input.Fines.ReadNew(receipt).Select(fine => fine.SimulationTime).ToArray();
@@ -421,7 +421,7 @@ public sealed class RerecordTests : IDisposable
         var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frames.LastOrDefault(), DiagnosticLevel.Error);
         try
         {
-            ReplayPlayback.Run(path, from, onStop => Program.StartReplayModules(onStop, recorder, diagnostics),
+            ReplayPlayback.Run(path, from, modules => Program.StartReplayModules(modules.CreateContext(diagnostics), recorder),
                 frames.Add, static () => false);
         }
         finally

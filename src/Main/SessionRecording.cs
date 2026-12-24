@@ -15,7 +15,7 @@ internal sealed class SessionRecording(ReplayRecorder recorder,
         var states = new (string Module, ReadOnlyMemory<byte> Data)[sources.Count + 1];
         var main = new byte[sizeof(long)];
         BinaryPrimitives.WriteInt64LittleEndian(main, frame);
-        states[0] = ("Main", main);
+        states[0] = (NavigationSession.ModuleName, main);
         for (var i = 0; i < sources.Count; i++)
         {
             var source = sources[i];
@@ -26,7 +26,7 @@ internal sealed class SessionRecording(ReplayRecorder recorder,
 
     internal static void ValidateMainKeyframe(long frame, IReadOnlyDictionary<string, ReadOnlyMemory<byte>> entries)
     {
-        if (!entries.TryGetValue("Main", out var data))
+        if (!entries.TryGetValue(NavigationSession.ModuleName, out var data))
             throw new InvalidDataException($"回放第 {frame} 帧缺少 Main 关键帧状态。");
         if (data.Length != sizeof(long) || BinaryPrimitives.ReadInt64LittleEndian(data.Span) != frame)
             throw new InvalidDataException($"回放第 {frame} 帧 Main 关键帧中的帧号无效。");
@@ -36,7 +36,7 @@ internal sealed class SessionRecording(ReplayRecorder recorder,
     {
         Span<byte> end = stackalloc byte[sizeof(long)];
         BinaryPrimitives.WriteInt64LittleEndian(end, startedAt);
-        recorder.AppendData("Main", end);
+        recorder.AppendData(NavigationSession.ModuleName, end);
         LastCompleteFrame = frame;
         if (restart)
             recorder.AppendPluginRestart();

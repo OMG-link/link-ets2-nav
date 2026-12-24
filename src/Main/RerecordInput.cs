@@ -84,7 +84,7 @@ internal sealed class RerecordInput(IEnumerator<ReplayRow> records, Func<bool> s
     private static void ValidateFrameEnd(long frame, long expected, IReadOnlyDictionary<string, ReadOnlyMemory<byte>> entries)
     {
         CheckFrame(frame, expected);
-        if (!entries.TryGetValue("Main", out var time))
+        if (!entries.TryGetValue(NavigationSession.ModuleName, out var time))
             throw new InvalidDataException($"原回放第 {frame} 帧的帧末记录缺少 Main 条目。");
         if (time.Length != sizeof(long))
             throw new InvalidDataException($"原回放第 {frame} 帧的帧末记录缺少有效的帧开始时间。");

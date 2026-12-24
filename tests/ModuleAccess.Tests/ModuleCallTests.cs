@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Reflection;
 using LinkEts2Nav.ModuleAccess;
 using LinkEts2Nav.Diagnostics;
+using LinkEts2Nav.Infrastructure;
 using LinkEts2Nav.Input;
 using System.Text.Json;
 using LinkEts2Nav.Replay;
@@ -18,8 +19,8 @@ public sealed class ModuleCallTests
     [Theory]
     [InlineData("TruckLib", "GameDataManager")]
     [InlineData("TruckLib.HashFs", "GameDataManager")]
-    [InlineData("Serilog", "Diagnostics")]
-    [InlineData("Serilog.Sinks.File", "Diagnostics")]
+    [InlineData("Serilog", "Infrastructure")]
+    [InlineData("Serilog.Sinks.File", "Infrastructure")]
     [InlineData("SoundFlow.Codecs.FFMpeg", "SpeechPlayback")]
     [InlineData("Microsoft.AspNetCore.Hosting", "Ui")]
     [InlineData("ETS2LA.Game", null)]
@@ -217,8 +218,8 @@ public sealed class ModuleCallTests
     public async Task OnlyMainCanRunGameInputAndSubscribeToSessionEvents(string module)
     {
         var driver = module == "Main";
-        await CheckAccess(module, "GameInputSession.Start", "default, null, onStop, appender, registry, path", driver);
-        await CheckAccess(module, "GameInputSession.StartReplay", "onStop, appender, registry", driver);
+        await CheckAccess(module, "GameInputSession.Start", "context, appender, path", driver);
+        await CheckAccess(module, "GameInputSession.StartReplay", "context, appender", driver);
         await CheckAccess(module, "input.GetGameAvailability", "", driver);
         await CheckAccess(module, "availability.GetGameAvailability", "", module == "Ui");
         var errors = await Analyze(Caller(module, """
@@ -243,6 +244,25 @@ public sealed class ModuleCallTests
         await CheckAccess(module, "maps.GetOfficialMapSource", "", allowed);
     }
 
+    [Theory]
+    [InlineData("GameInput", true)]
+    [InlineData("GameDataManager", true)]
+    [InlineData("Ui", true)]
+    [InlineData("NavigationRoute", false)]
+    [InlineData("NavigationActions", false)]
+    [InlineData("TrafficWarnings", false)]
+    [InlineData("SpeechTrigger", false)]
+    [InlineData("SpeechPlayback", false)]
+    [InlineData("Replay", false)]
+    [InlineData("Main", false)]
+    public async Task OnlyApprovedModulesCanUseTheContext(string module, bool allowed)
+    {
+        await CheckAccess(module, "context.GetStoppingToken", "", allowed);
+        await CheckAccess(module, "context.ReportException", "new Exception()", allowed);
+        await CheckAccess(module, "context.OnStop", "static () => { }", allowed);
+        await CheckAccess(module, "context.GetDiagnostics", "", allowed);
+    }
+
     [Fact]
     public void SessionStartupRequiresInterfaceDependencies()
     {
@@ -250,13 +270,10 @@ public sealed class ModuleCallTests
         var input = typeof(GameInputSession);
         var ui = typeof(LinkEts2Nav.Ui.PluginUi);
         var nullability = new NullabilityInfoContext();
-        Check(input, "Start", input, typeof(CancellationToken), typeof(Action<Exception>), typeof(Action<Action>),
-            typeof(IReplayAppender), typeof(IModuleLoggerRegistry), typeof(string));
-        Check(input, "StartReplay", input, typeof(Action<Action>), typeof(IReplayAppender), typeof(IModuleLoggerRegistry));
-        Check(gdm, "Start", gdm, typeof(CancellationToken), typeof(Action<Exception>), typeof(Action<Action>),
-            typeof(IReplayAppender), typeof(IModuleLoggerRegistry), typeof(IOfficialMapSourceProvider));
-        Check(gdm, "StartReplay", gdm, typeof(Action<Action>), typeof(IReplayAppender),
-            typeof(IModuleLoggerRegistry), typeof(IOfficialMapSourceProvider));
+        Check(input, "Start", input, typeof(IModuleContext), typeof(IReplayAppender), typeof(string));
+        Check(input, "StartReplay", input, typeof(IModuleContext), typeof(IReplayAppender));
+        foreach (var method in new[] { "Start", "StartReplay" })
+            Check(gdm, method, gdm, typeof(IModuleContext), typeof(IReplayAppender), typeof(IOfficialMapSourceProvider));
         foreach (var type in new[] { input, gdm })
         {
             Assert.Contains(typeof(IReplayState), type.GetInterfaces());
@@ -266,8 +283,8 @@ public sealed class ModuleCallTests
                 Assert.Null(type.GetMethod(method));
         }
         Assert.Equal("GameDataManager", gdm.GetField("ModuleName")!.GetRawConstantValue());
-        Check(ui, "Start", typeof(void), typeof(CancellationToken), typeof(Action<Exception>), typeof(Action<Action>),
-            typeof(IReplayExporter), typeof(IModuleLoggerRegistry), typeof(IGameAvailability), typeof(int), typeof(Action<Uri>));
+        Check(ui, "Start", typeof(void), typeof(IModuleContext), typeof(IReplayExporter),
+            typeof(IGameAvailability), typeof(int), typeof(Action<Uri>));
         Assert.Equal(typeof(void), input.GetMethod(nameof(GameInputSession.SynchronizeFrame))!.ReturnType);
         foreach (var name in new[] { "recorder", "logger", "input" })
         {
@@ -275,8 +292,8 @@ public sealed class ModuleCallTests
             Assert.NotNull(field);
             Assert.Equal(NullabilityState.NotNull, nullability.Create(field).ReadState);
         }
-        var old = Caller("Main", "_ = GameInputSession.StartReplay(onStop, registry);");
-        Assert.Contains(old.GetDiagnostics(TestContext.Current.CancellationToken), error => error.Id == "CS7036");
+        var old = Caller("Main", "_ = GameInputSession.StartReplay(onStop, appender, registry);");
+        Assert.Contains(old.GetDiagnostics(TestContext.Current.CancellationToken), error => error.Id == "CS1501");
 
         void Check(Type type, string name, Type result, params Type[] expected)
         {
@@ -300,7 +317,7 @@ public sealed class ModuleCallTests
     [InlineData("GameInput", false)]
     [InlineData("NavigationRoute", false)]
     public Task OnlyMainCanStartUi(string module, bool allowed) =>
-        CheckAccess(module, "LinkEts2Nav.Ui.PluginUi.Start", "default, null, onStop, exporter, registry, availability, 0, null", allowed);
+        CheckAccess(module, "LinkEts2Nav.Ui.PluginUi.Start", "context, exporter, availability, 0, null", allowed);
 
     [Theory]
     [InlineData("Main")]
@@ -318,8 +335,8 @@ public sealed class ModuleCallTests
         var driver = module == "Main";
         await CheckAccess(module, "DiagnosticLog.Start", "path, default, frame, DiagnosticLevel.Information", driver);
         await CheckAccess(module, "diagnostics.Stop", "", driver);
-        await CheckAccess(module, "diagnostics.Register", "path", driver);
-        await CheckAccess(module, "registry.Register", "path", !driver);
+        await CheckAccess(module, "diagnostics.Register", $"\"{module}\"", driver);
+        await CheckAccess(module, "registry.Register", $"\"{module}\"", !driver);
         await CheckAccess(module, "log.Write", "DiagnosticLevel.Information, path", true);
     }
 
@@ -342,7 +359,7 @@ public sealed class ModuleCallTests
     [InlineData("TrafficWarnings")]
     [InlineData("SpeechTrigger")]
     [InlineData("SpeechPlayback")]
-    [InlineData("Diagnostics")]
+    [InlineData("Infrastructure")]
     public async Task ReplayPermissionsFollowTheCallerAndTheModuleName(string module)
     {
         var driver = module == "Main";
@@ -356,7 +373,7 @@ public sealed class ModuleCallTests
         await CheckAccess(module, "exporter.SaveReplay", "path, null", module == "Ui");
         var args = $"data: default, module: \"{module}\"";
         await CheckAccess(module, "recorder.AppendData", args, driver);
-        await CheckAccess(module, "appender.AppendData", args, !driver && module != "Diagnostics");
+        await CheckAccess(module, "appender.AppendData", args, !driver && module != "Infrastructure");
     }
 
     [Theory]
@@ -377,7 +394,11 @@ public sealed class ModuleCallTests
     [InlineData("GameDataManager", "appender.AppendData(\"GameInput\", default);")]
     [InlineData("Main", "recorder.AppendData(\"GameInput\", default);")]
     [InlineData("Main", "recorder.AppendData(path, default);")]
-    public async Task ReplayModuleNameMustBeVerifiableAtCompileTime(string module, string body)
+    [InlineData("Main", "diagnostics.Register(\"Ui\");")]
+    [InlineData("Main", "diagnostics.Register(path);")]
+    [InlineData("Ui", "registry.Register(\"Main\");")]
+    [InlineData("GameInput", "registry.Register(path);")]
+    public async Task ModuleNameMustBeVerifiableAtCompileTime(string module, string body)
     {
         var error = Assert.Single(await Analyze(Caller(module, body)));
         Assert.Equal("NAV004", error.Id);
@@ -395,8 +416,8 @@ public sealed class ModuleCallTests
         await CheckAccess(module, "requester.RequestSector", "0, 0", canRequest);
         await CheckAccess(module, "callbacks.RegisterSectorLoaded", "0, 0, static () => { }", canRegister);
         var main = module == "Main";
-        await CheckAccess(module, "GameDataManager.Start", "default, null, onStop, appender, registry, maps", main);
-        await CheckAccess(module, "GameDataManager.StartReplay", "onStop, appender, registry, maps", main);
+        await CheckAccess(module, "GameDataManager.Start", "context, appender, maps", main);
+        await CheckAccess(module, "GameDataManager.StartReplay", "context, appender, maps", main);
         await CheckAccess(module, "gdm.SynchronizeFrame", "", main);
     }
 
@@ -411,7 +432,7 @@ public sealed class ModuleCallTests
     [InlineData("SpeechTrigger")]
     [InlineData("SpeechPlayback")]
     [InlineData("Ui")]
-    [InlineData("Diagnostics")]
+    [InlineData("Infrastructure")]
     public async Task ReplayMethodsAndMethodReferencesAreRestrictedToMain(string module)
     {
         var main = module == "Main";
@@ -434,7 +455,7 @@ public sealed class ModuleCallTests
                 Assert.Contains(method[method.LastIndexOf('.')..], error.GetMessage());
             });
         }
-        else if (method.EndsWith(".AppendData", StringComparison.Ordinal))
+        else if (method.EndsWith(".AppendData", StringComparison.Ordinal) || method.EndsWith(".Register", StringComparison.Ordinal))
         {
             // An approved caller must supply the module name at the call site.
             var error = Assert.Single(errors);
@@ -470,12 +491,13 @@ public sealed class ModuleCallTests
         var source = $$"""
             using System;
             using LinkEts2Nav.Diagnostics;
+            using LinkEts2Nav.Infrastructure;
             using LinkEts2Nav.Input;
             using LinkEts2Nav.Map;
             using LinkEts2Nav.Replay;
             class Caller
             {
-                void Run(GameInputSession input, IGameAvailability availability, IOfficialMapSourceProvider maps,
+                void Run(IModuleContext context, GameInputSession input, IGameAvailability availability, IOfficialMapSourceProvider maps,
                     Action<Action> onStop, ReplayRecorder recorder, IReplayAppender appender, IReplayExporter exporter,
                     DiagnosticLog diagnostics, IModuleLoggerRegistry registry, IModuleLogger log, string path, Func<long> frame,
                     GameDataManager gdm, ISectorLoadRequester requester, ISectorLoadCallbackRegistry callbacks,

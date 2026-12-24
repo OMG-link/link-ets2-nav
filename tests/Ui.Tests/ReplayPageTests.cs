@@ -4,6 +4,7 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.Versioning;
 using LinkEts2Nav.Diagnostics;
+using LinkEts2Nav.Infrastructure;
 using LinkEts2Nav.Replay;
 using LinkEts2Nav.Ui;
 
@@ -156,8 +157,9 @@ public sealed class ReplayPageTests
             try
             {
                 var exporter = new ExportProbe();
-                PluginUi.Start(token, error => Assert.Fail(error.ToString()), _ => Assert.Fail("The port cannot start"),
-                    exporter, diagnostics, new TestAvailability(), port,
+                var context = new UiContext(token, error => Assert.Fail(error.ToString()),
+                    _ => Assert.Fail("The port cannot start"), diagnostics);
+                PluginUi.Start(context, exporter, new TestAvailability(), port,
                     _ => Assert.Fail("Listening must succeed before opening the browser"));
                 Assert.Equal(0, exporter.Saves);
             }
@@ -199,6 +201,15 @@ public sealed class ReplayPageTests
         Directory.Delete(export, recursive: true);
     }
 
+    private sealed class UiContext(CancellationToken stopping, Action<Exception> report,
+        Action<Action> onStop, IModuleLoggerRegistry diagnostics) : IModuleContext
+    {
+        public CancellationToken GetStoppingToken() => stopping;
+        public void ReportException(Exception error) => report(error);
+        public void OnStop(Action cleanup) => onStop(cleanup);
+        public IModuleLoggerRegistry GetDiagnostics() => diagnostics;
+    }
+
     private sealed class UiSession(string directory) : IDisposable
     {
         private readonly CancellationTokenSource stopping = new();
@@ -213,8 +224,8 @@ public sealed class ReplayPageTests
 
         internal void Start(IReplayExporter exporter, bool available, int port, Action<Uri> openBrowser)
         {
-            PluginUi.Start(stopping.Token, Failures.Enqueue, cleanup => stop = cleanup,
-                exporter, diagnostics, new TestAvailability { Available = available }, port, openBrowser);
+            var context = new UiContext(stopping.Token, Failures.Enqueue, cleanup => stop = cleanup, diagnostics);
+            PluginUi.Start(context, exporter, new TestAvailability { Available = available }, port, openBrowser);
             Assert.NotNull(stop);
         }
 

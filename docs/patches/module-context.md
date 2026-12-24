@@ -1,0 +1,91 @@
+# 统一模块启动参数和模块名
+
+## 人工审批
+
+已确认使用一个 `IModuleContext`，包含停止信号、异常上报、清理登记和诊断日志注册。录制与导出能力按需单传。模块名使用编译期常量，无需模块基类。
+
+### 1. 将诊断日志工程改为基础设施工程
+
+已批准复用现有工程及以下迁移范围。
+
+将 `LinkEts2Nav.Diagnostics` 工程更名为 `LinkEts2Nav.Infrastructure`，同步更新解决方案和引用路径。工程数量和引用关系保持不变。
+
+```text
+src/Infrastructure/
+├── LinkEts2Nav.Infrastructure.csproj
+├── IModuleContext.cs
+└── Diagnostics/
+    └── DiagnosticLog.cs
+```
+
+- `IModuleContext` 定义在 `LinkEts2Nav.Infrastructure` 命名空间，由驱动模块实现。停止信号、异常上报和清理顺序仍由驱动管理。
+- 诊断日志仍是独立模块，保留 `LinkEts2Nav.Diagnostics` 命名空间、原有签名和调用权限。[调用清单](../../src/ApprovedCalls.txt)中的日志接口仅变更所属程序集。
+- [编译检查](../../tools/ModuleAccess/ModuleCallAnalyzer.cs)按程序集区分调用方。工程内由人工审查确认只有诊断日志使用 Serilog，诊断日志仍独立于 `IModuleContext`。
+- `src/Shared` 继续存放由各使用方独立编译的源码。`EventBuffer` 和 `StorageWarning` 保持原样。
+
+### 2. 新增 IModuleContext
+
+已批准以下四个方法，仅向游戏输入与会话、GDM 和 UI 开放。
+
+```csharp
+public interface IModuleContext
+{
+    CancellationToken GetStoppingToken();
+    void ReportException(Exception error);
+    void OnStop(Action cleanup);
+    IModuleLoggerRegistry GetDiagnostics();
+}
+```
+
+### 3–7. 替换启动方法
+
+第 3、5、7 项按原参数合并获批。第 4、6 项已单独批准使用同一个 `IModuleContext`，保持同步回放。五项均仅限驱动模块调用。
+
+用 `context` 替换 `stopping`、`reportException`、`onStop` 和 `diagnostics`。两个 `StartReplay` 原来只接收其中的 `onStop` 和 `diagnostics`，改后也能取得停止信号和上报异常。保留其余参数和返回类型，移除旧签名。
+
+```text
+3. GameInputSession.Start(IModuleContext context, IReplayAppender recorder,
+       string pipeName) → GameInputSession
+4. GameInputSession.StartReplay(IModuleContext context, IReplayAppender recorder)
+       → GameInputSession
+5. GameDataManager.Start(IModuleContext context, IReplayAppender recorder,
+       IOfficialMapSourceProvider maps) → GameDataManager
+6. GameDataManager.StartReplay(IModuleContext context, IReplayAppender recorder,
+       IOfficialMapSourceProvider maps) → GameDataManager
+7. PluginUi.Start(IModuleContext context, IReplayExporter recorder,
+       IGameAvailability input, int port, Action<Uri> openBrowser) → void
+```
+
+### 8. 扩展模块名编译检查（已批准）
+
+将 [NAV004](../development.md#模块名nav004) 扩展到 `IModuleLoggerRegistry.Register` 和 `DiagnosticLog.Register`。与追加回放输入一样，调用方须直接传入本模块的名称常量。
+
+## 运行环境
+
+主驱动的初始化代码应能直接看出各模块的业务依赖。
+
+```csharp
+var input = GameInputSession.Start(context, recorder, host.PipeName);
+var gdm = GameDataManager.Start(context, recorder, input);
+PluginUi.Start(context, recorder, input, host.Port, host.OpenBrowser);
+```
+
+- 模块初始化时用 `context.OnStop` 登记清理动作，通过 `context.GetDiagnostics().Register(ModuleName)` 自行注册日志。诊断日志和录制与回放自身的启动入口保持不变。
+- **停止信号和清理动作归属于同一批模块实例。** 主驱动和重录驱动按会话清理。[回放驱动全量重建](../tasks/driver/replay-v1.1.0.md#驱动模块)时，先取消旧实例的停止令牌，按登记的逆序清理旧订阅和旧实例，再为新实例提供新的运行环境。沿用本轮日志和录制器。
+- 异步入口沿用[异常传递约定](../rules-manual/module-boundaries.md#通用约定)，以 `context.ReportException` 作为异常上报回调。保留[重录驱动](../../src/Main/RerecordSession.cs)对 GDM 后台异常的帧号标注。
+- 沿用[回放参与条件](../tasks/driver/replay-v1.1.0.md#接口变更)。本轮参与回放的业务模块仍为游戏输入与会话和 GDM，文件格式不变。
+
+## 模块名
+
+各模块在需要使用模块名时定义一个 `const string ModuleName`，值为工程名后缀，驱动沿用 `Main`。日志注册、追加输入、关键帧登记和回放分发复用同一常量。
+
+沿用 `GameInputSession.ModuleName` 和 `GameDataManager.ModuleName`。驱动、UI 和录制与回放新增的常量仅在工程内可见，取值依次为 `Main`、`Ui` 和 `Replay`。录制与回放仍按文件格式识别驱动条目键 `Main`。
+
+## 自动验收
+
+- 主解决方案和原有测试工程均可构建。[工程引用图](../project-references.md)和[工程引用检查](../../tests/ModuleAccess.Tests/ModuleGraph.cs)与实际引用一致。
+- 旧启动签名已移除。已引用基础设施工程但未获批的模块调用 `IModuleContext` 仍报 `NAV001`。
+- 基础设施工程可以使用 Serilog，其他模块直接使用 Serilog 仍报 `NAV003`。
+- 日志和回放中的模块名保持不变。冒用其他模块名、传入运行时计算的名称或通过方法引用绕开日志注册检查均报 `NAV004`。
+- 初始化中途失败、会话重启和回放全量重建时，已登记的清理动作均逆序执行一次。重建后旧令牌已取消，旧订阅和回调已失效，新实例能继续工作。
+- 保留[异常报告](driver-exception-reporting.md#自动验收)和[测试资源隔离](noninvasive-tests.md)的验收能力。主驱动、回放驱动、重录驱动及 UI 导出行为不变。

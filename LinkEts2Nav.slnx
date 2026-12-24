@@ -1,6 +1,6 @@
 <Solution>
   <Folder Name="/src/">
-    <Project Path="src/Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
+    <Project Path="src/Infrastructure/LinkEts2Nav.Infrastructure.csproj" />
     <Project Path="src/GameDataManager/LinkEts2Nav.GameDataManager.csproj" />
     <Project Path="src/GameInput/LinkEts2Nav.GameInput.csproj" />
     <Project Path="src/Main/LinkEts2Nav.csproj" />

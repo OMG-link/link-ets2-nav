@@ -21,7 +21,7 @@ git submodule update --init --recursive
 
 ## 工程结构
 
-`src/` 下的[各模块](project-references.md)独立编译。[主逻辑](../src/Main/LinkEts2Nav.csproj)生成 `LinkEts2Nav.exe`。共用源码放在 `src/Shared/`，由使用它的工程显式引入。导航资源放在 `assets/navigation/`。
+`src/` 下的[各工程](project-references.md)独立编译。[驱动模块](../src/Main/LinkEts2Nav.csproj)生成 `LinkEts2Nav.exe`。[基础设施工程](../src/Infrastructure/)提供诊断日志和 `IModuleContext`。共用源码放在 `src/Shared/`，由使用它的工程显式引入。导航资源放在 `assets/navigation/`。
 
 工程只引用[引用图](project-references.md)中直接使用的模块。例如规划模块引用了导航路线与定位，仍然无法通过它引用游戏输入与会话。
 
@@ -29,7 +29,7 @@ git submodule update --init --recursive
 
 ### 调用方限制范例
 
-按[模块接口约定](rules-manual/module-boundaries.md#通用约定)，功能模块只接收对方提供的 [C# 接口类型](patches/module-interfaces.md)。主逻辑和回放驱动可直接使用实现类。模块边界测试还会检查编译产物中的类型引用，包括只用作字段或参数的实现类。
+按[模块接口约定](rules-manual/module-boundaries.md#通用约定)，功能模块只接收对方提供的 [C# 接口类型](patches/module-interfaces.md)。驱动模块可直接使用实现类。模块边界测试还会检查编译产物中的类型引用，包括只用作字段或参数的实现类。
 
 例如[导航动作规划](../tests/ModuleAccess.Tests/BuildProbe/Planner.cs)可以通过 `IReplayAppender.AppendData` 追加自己的输入。即使取得了 `IReplayExporter`，调用 `SaveReplay` 也会报编译错误 `NAV001`，只有 UI 获准导出。
 
@@ -54,11 +54,11 @@ var recorder = Create<ReplayRecorder>();
 
 ### 外部依赖（NAV003）
 
-只有游戏输入与会话可以用 `MemoryMappedFile.OpenExisting` 或 `CreateOrOpen` 打开命名共享内存。TruckLib、SoundFlow、ASP.NET Core、Serilog 分别限 GDM、语音播放、UI、诊断日志直接使用。各模块均禁止引用 ETS2LA 宿主程序集。
+只有游戏输入与会话可以用 `MemoryMappedFile.OpenExisting` 或 `CreateOrOpen` 打开命名共享内存。TruckLib、SoundFlow、ASP.NET Core 分别限 GDM、语音播放、UI 直接使用。编译器将 Serilog 限于基础设施工程，审查时确认工程内只有诊断日志使用它。各模块均禁止引用 ETS2LA 宿主程序集。
 
-### 回放来源（NAV004）
+### 模块名（NAV004）
 
-功能模块直接调用 [`IReplayAppender.AppendData`](../src/Replay/ReplayRecorder.cs)，以调用工程后缀作为模块名常量，如 `"GameInput"`。只有主逻辑可用 `ReplayRecorder.AppendData("Main", data)` 结束一帧。两种调用都禁止方法引用和运行时计算的模块名。
+[注册日志](../src/Infrastructure/Diagnostics/DiagnosticLog.cs)和[追加回放输入](../src/Replay/ReplayRecorder.cs)时，直接调用 `Register` 和 `AppendData`，传入本模块的名称常量。模块名取工程名后缀，如 `"GameInput"`，驱动模块使用 `"Main"`。方法引用和运行时计算的模块名均会报错。
 
 ## 维护依赖
 

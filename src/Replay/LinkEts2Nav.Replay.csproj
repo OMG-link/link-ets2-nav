@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <Compile Include="../Shared/StorageWarning.cs" Link="Shared/StorageWarning.cs" />
-    <ProjectReference Include="../Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
+    <ProjectReference Include="../Infrastructure/LinkEts2Nav.Infrastructure.csproj" />
     <InternalsVisibleTo Include="Replay.Tests" />
   </ItemGroup>
 </Project>

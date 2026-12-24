@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <ProjectReference Include="../Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
+    <ProjectReference Include="../Infrastructure/LinkEts2Nav.Infrastructure.csproj" />
     <ProjectReference Include="../GameInput/LinkEts2Nav.GameInput.csproj" />
     <ProjectReference Include="../Replay/LinkEts2Nav.Replay.csproj" />
     <EmbeddedResource Include="Assets/index.html;Assets/replay.css;Assets/replay.js;../../docs/tasks/ui/replay-page.png"

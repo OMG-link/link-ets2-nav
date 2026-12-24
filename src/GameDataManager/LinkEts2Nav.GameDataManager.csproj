@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
-    <ProjectReference Include="../Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
+    <ProjectReference Include="../Infrastructure/LinkEts2Nav.Infrastructure.csproj" />
     <InternalsVisibleTo Include="GameDataManager.Tests" />
     <InternalsVisibleTo Include="Main.Tests" />
     <InternalsVisibleTo Include="GameDataManager.MapScan" />

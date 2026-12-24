@@ -45,7 +45,7 @@ public static class ReplayReader
             {
                 stream.ReadExactly(body);
                 entries = ReadEntries(body, length, count);
-                if (kind == RecordKind.PluginRestart && (!entries.TryGetValue("Main", out var marker) || !marker.IsEmpty))
+                if (kind == RecordKind.PluginRestart && (!entries.TryGetValue(ReplayRecord.DriverEntry, out var marker) || !marker.IsEmpty))
                     throw new InvalidDataException("插件重启记录必须包含一个空的 Main 条目。");
             }
             catch (Exception error) when (error is IOException or InvalidDataException or DecoderFallbackException)

@@ -3,7 +3,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Main.Tests" />
     <Compile Include="../Shared/EventBuffer.cs" Link="Shared/EventBuffer.cs" />
-    <ProjectReference Include="../Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
+    <ProjectReference Include="../Infrastructure/LinkEts2Nav.Infrastructure.csproj" />
     <ProjectReference Include="../Replay/LinkEts2Nav.Replay.csproj" />
   </ItemGroup>
 </Project>

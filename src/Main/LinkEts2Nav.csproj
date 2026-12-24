@@ -6,7 +6,7 @@
     <InternalsVisibleTo Include="Main.Tests" />
     <Compile Include="../../scripts/ProbeRunner/ProbeCrashHandling.cs" Link="ProbeCrashHandling.cs" />
     <RuntimeHostConfigurationOption Include="LinkEts2Nav.NavigationOnly" Value="true" />
-    <ProjectReference Include="../Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
+    <ProjectReference Include="../Infrastructure/LinkEts2Nav.Infrastructure.csproj" />
     <ProjectReference Include="../GameDataManager/LinkEts2Nav.GameDataManager.csproj" />
     <ProjectReference Include="../GameInput/LinkEts2Nav.GameInput.csproj" />
     <ProjectReference Include="../NavigationActions/LinkEts2Nav.NavigationActions.csproj" />

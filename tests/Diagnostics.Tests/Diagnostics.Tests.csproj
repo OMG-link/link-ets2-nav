@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
-    <ProjectReference Include="../../src/Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
+    <ProjectReference Include="../../src/Infrastructure/LinkEts2Nav.Infrastructure.csproj" />
   </ItemGroup>
 </Project>

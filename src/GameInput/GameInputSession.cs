@@ -1,4 +1,5 @@
 using LinkEts2Nav.Diagnostics;
+using LinkEts2Nav.Infrastructure;
 using LinkEts2Nav.Replay;
 using LinkEts2Nav.Shared;
 using System.Runtime.Versioning;
@@ -36,15 +37,14 @@ public sealed class GameInputSession : IGameAvailability, IOfficialMapSourceProv
     private GameConnection connection;
     private bool stopped;
 
-    public static GameInputSession Start(CancellationToken stopping, Action<Exception> reportException,
-        Action<Action> onStop, IReplayAppender recorder, IModuleLoggerRegistry diagnostics, string pipeName) =>
-        new(new LiveGameInputSource(pipeName), stopping, reportException, onStop, recorder, diagnostics);
+    public static GameInputSession Start(IModuleContext context, IReplayAppender recorder, string pipeName) =>
+        new(new LiveGameInputSource(pipeName), context, recorder);
 
-    public static GameInputSession StartReplay(Action<Action> onStop, IReplayAppender recorder, IModuleLoggerRegistry diagnostics)
+    public static GameInputSession StartReplay(IModuleContext context, IReplayAppender recorder)
     {
-        ArgumentNullException.ThrowIfNull(onStop);
-        var session = new GameInputSession(new ReplayGameInputSource(), recorder, diagnostics);
-        onStop(session.Stop);
+        ArgumentNullException.ThrowIfNull(context);
+        var session = new GameInputSession(new ReplayGameInputSource(), recorder, context.GetDiagnostics());
+        context.OnStop(session.Stop);
         return session;
     }
 
@@ -71,13 +71,12 @@ public sealed class GameInputSession : IGameAvailability, IOfficialMapSourceProv
         Reconnects = new(gate);
     }
 
-    private GameInputSession(LiveGameInputSource input, CancellationToken stopping, Action<Exception> reportException,
-        Action<Action> onStop, IReplayAppender recorder, IModuleLoggerRegistry diagnostics)
-        : this(input, recorder, diagnostics)
+    private GameInputSession(LiveGameInputSource input, IModuleContext context, IReplayAppender recorder)
+        : this(input, recorder, context.GetDiagnostics())
     {
         stopInput = input.Stop;
-        onStop(Stop);
-        input.Start(stopping, reportException);
+        context.OnStop(Stop);
+        input.Start(context.GetStoppingToken(), context.ReportException);
     }
 
     internal PublishedFrame FrameSnapshot => Volatile.Read(ref publishedFrame);

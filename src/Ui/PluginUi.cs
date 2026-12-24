@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.Versioning;
 using LinkEts2Nav.Diagnostics;
+using LinkEts2Nav.Infrastructure;
 using LinkEts2Nav.Input;
 using LinkEts2Nav.Replay;
 using Microsoft.AspNetCore.Builder;
@@ -16,18 +17,19 @@ namespace LinkEts2Nav.Ui;
 
 public static class PluginUi
 {
+    private const string ModuleName = "Ui";
     private static int browserOpened;
 
     [SupportedOSPlatform("windows")]
-    public static void Start(CancellationToken stopping, Action<Exception> reportException, Action<Action> onStop,
-        IReplayExporter recorder, IModuleLoggerRegistry diagnostics, IGameAvailability input, int port,
-        Action<Uri> openBrowser)
+    public static void Start(IModuleContext context, IReplayExporter recorder, IGameAvailability input,
+        int port, Action<Uri> openBrowser)
     {
+        ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(recorder);
-        ArgumentNullException.ThrowIfNull(diagnostics);
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(openBrowser);
-        var log = diagnostics.Register("Ui");
+        var stopping = context.GetStoppingToken();
+        var log = context.GetDiagnostics().Register(ModuleName);
         var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
         builder.Logging.ClearProviders();
         builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = Timeout.InfiniteTimeSpan);
@@ -41,7 +43,7 @@ public static class PluginUi
         var app = builder.Build();
         try
         {
-            app.Run(new UiRequests(recorder, input, stopping, reportException).Handle);
+            app.Run(new UiRequests(recorder, input, stopping, context.ReportException).Handle);
             app.StartAsync(stopping).GetAwaiter().GetResult();
         }
         catch (OperationCanceledException error) when (
@@ -63,7 +65,7 @@ public static class PluginUi
             throw;
         }
 
-        onStop(() =>
+        context.OnStop(() =>
         {
             try { app.StopAsync().GetAwaiter().GetResult(); }
             finally { Dispose(app); }

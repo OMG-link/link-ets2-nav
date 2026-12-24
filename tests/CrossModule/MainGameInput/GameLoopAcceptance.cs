@@ -122,7 +122,7 @@ internal static class GameLoopAcceptance
             var bad = Path.Combine(directory.FullName, "bad-marker.log");
             File.WriteAllBytes(bad, bytes);
             using var playback = new GameReplayAcceptance.Playback();
-            Check.Reject<InvalidDataException>(() => ReplayPlayback.Run(bad, null, onStop => playback.StartFrames(onStop),
+            Check.Reject<InvalidDataException>(() => ReplayPlayback.Run(bad, null, lifetime => playback.StartFrames(lifetime),
                 _ => { }, static () => false));
         }
         finally
@@ -261,7 +261,7 @@ internal static class GameLoopAcceptance
 
                     playback.SaveKeyframe([("Main", new byte[] { 0 })]);
                     ReplayPlayback.Run(Path.Combine(recorder, file), fromFrame,
-                        onStop => GameReplayAcceptance.Playback.CreateFrames(onStop, playback, diagnostics, _ =>
+                        lifetime => GameReplayAcceptance.Playback.CreateFrames(lifetime, playback, diagnostics, _ =>
                     {
                         playing.Add(session.CurrentFrame());
                         playback.AppendData("GameInput", [1]);
@@ -334,7 +334,7 @@ internal static class GameLoopAcceptance
             var recorder = ReplayRecorder.StartBlackHole();
             try
             {
-                ReplayPlayback.Run(path, null, onStop => GameReplayAcceptance.Playback.CreateFrames(onStop, recorder,
+                ReplayPlayback.Run(path, null, lifetime => GameReplayAcceptance.Playback.CreateFrames(lifetime, recorder,
                     diagnostics, _ => ran.Add(frame), input => available = input.GetGameAvailability()),
                     number => frame = number, static () => false);
             }

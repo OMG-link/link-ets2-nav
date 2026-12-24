@@ -10,6 +10,7 @@ public enum RecordKind : byte { Keyframe = 1, Input = 2, FrameEnd = 3, PluginRes
 // A payload may contain any byte, including the magic or an entire nested record.
 internal readonly ref struct ReplayRecord
 {
+    internal const string DriverEntry = "Main";
     internal const int HeaderSize = 4 + 4 + 16 + 8 + 8 + 1 + 4;
     internal const int EnvelopeSize = HeaderSize + sizeof(int);
     internal static ReadOnlySpan<byte> Magic => "LNR1"u8;
@@ -31,7 +32,7 @@ internal readonly ref struct ReplayRecord
     }
 
     internal ReplayRecord(string module, ReadOnlySpan<byte> data)
-        : this(module, data, module == "Main" ? RecordKind.FrameEnd : RecordKind.Input) { }
+        : this(module, data, module == DriverEntry ? RecordKind.FrameEnd : RecordKind.Input) { }
 
     private ReplayRecord(string module, ReadOnlySpan<byte> data, RecordKind kind)
     {
@@ -41,7 +42,7 @@ internal readonly ref struct ReplayRecord
         Size = EnvelopeSize + EntrySize(module, data.Length);
     }
 
-    internal static ReplayRecord PluginRestart() => new("Main", [], RecordKind.PluginRestart);
+    internal static ReplayRecord PluginRestart() => new(DriverEntry, [], RecordKind.PluginRestart);
 
     private static long EntrySize(string module, int dataLength)
     {

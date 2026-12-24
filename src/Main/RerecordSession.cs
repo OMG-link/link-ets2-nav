@@ -34,14 +34,15 @@ internal sealed class RerecordSession(string sourcePath, string outputPath)
             }
         });
 
-        var input = GameInputSession.StartReplay(session.OnStop, recorder, diagnostics);
-        var state = (IReplayState)input;
-        state.RestoreReplayKeyframe(state.CaptureKeyframe());
-        var gdm = GameDataManager.Start(session.Stopping, error =>
+        var context = session.Modules.CreateContext(diagnostics, error =>
         {
             NavigationSession.AddFrameContext(error, session.CurrentFrame());
             session.ReportException(error);
-        }, session.OnStop, recorder, diagnostics, input);
+        });
+        var input = GameInputSession.StartReplay(context, recorder);
+        var state = (IReplayState)input;
+        state.RestoreReplayKeyframe(state.CaptureKeyframe());
+        var gdm = GameDataManager.Start(context, recorder, input);
         Program.StartRecordingGameLoop(session, recorder, input, gdm,
             (() => source.PrepareFrame(session.CurrentFrame() + 1, input), Finish));
 

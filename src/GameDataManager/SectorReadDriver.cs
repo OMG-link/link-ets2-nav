@@ -1,3 +1,4 @@
+using LinkEts2Nav.Infrastructure;
 using MapSource = (string MapPath, System.Collections.Generic.IReadOnlyList<string> ExtraSectorSources,
     System.Collections.Generic.IReadOnlyList<string> OfficialArchivePaths);
 
@@ -27,17 +28,16 @@ internal sealed class ThreadedSectorReadDriver : ISectorReadDriver
     private MapReader? map;
     private bool stopped;
 
-    internal ThreadedSectorReadDriver(CancellationToken stopping, Action<Exception> reportException,
-        Action<IReadOnlyList<SectorResult>> submit, Action<Action> onStop)
+    internal ThreadedSectorReadDriver(IModuleContext context, Action<IReadOnlyList<SectorResult>> submit)
     {
-        this.stopping = CancellationTokenSource.CreateLinkedTokenSource(stopping);
-        wakeOnStop = this.stopping.Token.Register(() =>
+        stopping = CancellationTokenSource.CreateLinkedTokenSource(context.GetStoppingToken());
+        wakeOnStop = stopping.Token.Register(() =>
         {
             lock (gate) Monitor.PulseAll(gate);
         });
-        worker = new Thread(() => Run(reportException, submit)) { Name = "GDM sector reader" };
+        worker = new Thread(() => Run(context.ReportException, submit)) { Name = "GDM sector reader" };
         worker.Start();
-        onStop(Stop);
+        context.OnStop(Stop);
     }
 
     private void Run(Action<Exception> reportException, Action<IReadOnlyList<SectorResult>> submit)

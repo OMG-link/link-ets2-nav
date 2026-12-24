@@ -1,4 +1,5 @@
 using LinkEts2Nav;
+using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Replay;
 
 namespace Main.Tests;
@@ -15,9 +16,15 @@ public sealed class NavigationSessionTests
         var stopped = new List<int>();
         var error = Assert.Throws<InvalidOperationException>(() => NavigationSession.Run(exit.Token, session =>
         {
+            var diagnostics = DiagnosticLog.Start(null, session.Id, session.CurrentFrame, DiagnosticLevel.Error);
+            session.OnStop(diagnostics.Stop);
+            var context = session.Modules.CreateContext(diagnostics);
+            Assert.Same(diagnostics, context.GetDiagnostics());
+            Assert.Equal(session.Stopping, context.GetStoppingToken());
             session.OnStop(() => stopped.Add(1));
-            session.OnStop(() =>
+            context.OnStop(() =>
             {
+                Assert.True(context.GetStoppingToken().IsCancellationRequested);
                 stopped.Add(2);
                 throw new IOException();
             });
@@ -36,7 +43,9 @@ public sealed class NavigationSessionTests
         var frames = 0;
         var error = Assert.Throws<InvalidOperationException>(() => NavigationSession.Run(exit.Token, session =>
         {
-            Action<Exception> report = session.ReportException;
+            var diagnostics = DiagnosticLog.Start(null, session.Id, session.CurrentFrame, DiagnosticLevel.Error);
+            session.OnStop(diagnostics.Stop);
+            Action<Exception> report = session.Modules.CreateContext(diagnostics).ReportException;
             report(first);
             Parallel.For(0, 16, _ => report(new IOException()));
             session.StartMainLoop(() => frames++);

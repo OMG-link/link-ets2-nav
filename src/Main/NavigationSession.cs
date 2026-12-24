@@ -7,20 +7,21 @@ namespace LinkEts2Nav;
 
 internal sealed class NavigationSession
 {
+    internal const string ModuleName = "Main";
     internal const string ErrorFrameKey = "NavigationFrame";
     private readonly ManualResetEventSlim wake;
-    private readonly Stack<Action> cleanup = new();
     private ExceptionDispatchInfo? failure;
     private long frameNumber;
     private SessionRecording? recording;
 
-    private NavigationSession(ManualResetEventSlim wake, CancellationToken stopping)
+    private NavigationSession(ManualResetEventSlim wake)
     {
         this.wake = wake;
-        Stopping = stopping;
+        Modules = new ModuleLifetime(ReportException);
     }
 
-    internal CancellationToken Stopping { get; }
+    internal ModuleLifetime Modules { get; }
+    internal CancellationToken Stopping => Modules.Stopping;
     internal Guid Id { get; } = Guid.NewGuid();
     internal long CurrentFrame() => Interlocked.Read(ref frameNumber);
 
@@ -30,11 +31,10 @@ internal sealed class NavigationSession
         while (!exit.IsCancellationRequested)
         {
             using var wake = new ManualResetEventSlim();
-            using var stopping = new CancellationTokenSource();
-            var session = new NavigationSession(wake, stopping.Token);
             using var registration = exit.Register(wake.Set);
             if (wake.IsSet) return;
 
+            var session = new NavigationSession(wake);
             try
             {
                 initialize(session);
@@ -46,8 +46,7 @@ internal sealed class NavigationSession
             }
 
             // Keep accepting failures until even the last module has drained its callbacks.
-            session.Stop(stopping.Cancel);
-            StopModules(session.cleanup, session.ReportException);
+            session.Modules.Dispose();
 
             session.failure?.Throw();
             // Only a restart can wake us without a failure or an application exit request.
@@ -68,22 +67,7 @@ internal sealed class NavigationSession
 
     // Register on the main thread as each module starts. Stop in reverse dependency order.
     // Each stop action must wait for its workers and callbacks before releasing their resources.
-    internal void OnStop(Action stop) => cleanup.Push(stop);
-
-    internal static void StopModules(Stack<Action> actions, Action<Exception> reportException)
-    {
-        while (actions.TryPop(out var stop))
-        {
-            try { stop(); }
-            catch (Exception error) { reportException(error); }
-        }
-    }
-
-    private void Stop(Action stop)
-    {
-        try { stop(); }
-        catch (Exception error) { ReportException(error); }
-    }
+    internal void OnStop(Action stop) => Modules.OnStop(stop);
 
     internal ReplayRecorder StartRecorder(string directory)
     {

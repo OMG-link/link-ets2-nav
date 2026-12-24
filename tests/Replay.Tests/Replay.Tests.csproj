@@ -3,7 +3,7 @@
     <StartupObject>Replay.Tests.Program</StartupObject>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
+    <ProjectReference Include="../../src/Infrastructure/LinkEts2Nav.Infrastructure.csproj" />
     <ProjectReference Include="../../src/Replay/LinkEts2Nav.Replay.csproj" />
   </ItemGroup>
 </Project>

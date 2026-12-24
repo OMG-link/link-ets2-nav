@@ -2,16 +2,20 @@
 
 ## 人工审批
 
-已同意先在补丁分支实现，以下两项签名和调用权限均待审批。各自替换原有的 `Start`，仅驱动模块可调用。
+已获准在补丁分支先行实现。以下两项均替换原有的 `Start`。
 
 1. 游戏输入与会话在末尾增加管道名。回放入口不变。
+
+   签名已批准。调用权限已批准，仅限驱动模块。
 
    ```csharp
    public static GameInputSession Start(CancellationToken stopping, Action<Exception> reportException,
        Action<Action> onStop, IReplayAppender recorder, IModuleLoggerRegistry diagnostics, string pipeName)
    ```
 
-2. UI 在末尾增加监听端口和打开浏览器的回调。首次监听成功后调用一次，传入实际的管理页地址。
+2. UI 在末尾增加监听端口和打开浏览器的回调。UI 在本次运行首次监听成功时调用一次，宿主负责打开实际的管理页地址。
+
+   签名待审批。调用权限待审批，申请仅限驱动模块。
 
    ```csharp
    public static void Start(CancellationToken stopping, Action<Exception> reportException,

@@ -2,7 +2,7 @@
 
 ## 人工审批
 
-已获准在补丁分支先行实现。以下两项均替换原有的 `Start`。
+已获准在补丁分支先行实现。第 1、2 项均替换原有的 `Start`。
 
 1. 游戏输入与会话在末尾增加管道名。回放入口不变。
 
@@ -15,7 +15,7 @@
 
 2. UI 在末尾增加监听端口和打开浏览器的回调。UI 在本次运行首次监听成功时调用一次，宿主负责打开实际的管理页地址。
 
-   签名待审批。调用权限待审批，申请仅限驱动模块。
+   签名已批准。调用权限已批准，仅限驱动模块。
 
    ```csharp
    public static void Start(CancellationToken stopping, Action<Exception> reportException,
@@ -25,7 +25,36 @@
 
 沿用[调用方限制](../development.md#调用方限制范例)。[UI 原验收](../tasks/ui/v1.0.0.md#验收)中的固定地址由正式驱动指定，监听及端口冲突验收改用独立端口。
 
-另有一项[地图文件解析](../rules-manual/game-data-manager.md#地图文件解析)待人工复核。[MapReader.ParseSector](../../src/GameDataManager/MapReader.cs) 删除了测试包装，`map.Read` 的调用点、参数和重读条件不变。
+### 3. GDM 内部接口与区块解析
+
+依据[地图文件解析约定](../rules-manual/game-data-manager.md#地图文件解析)，以下改动**待审批**。GDM 对外接口和调用权限不变。
+
+原来测试通过 `wrapSectorFiles` 包装区块文件系统，统计文件打开次数。正式运行时该参数始终为 `null`。现在由[测试工程](../../tests/GameDataManager.Tests/SectorSessionTests.cs#L429)自行观察文件读取，以下三个内部构造函数删除末尾参数。
+
+```diff
+ ThreadedSectorReadDriver(CancellationToken stopping, Action<Exception> reportException,
+-    Action<IReadOnlyList<SectorResult>> submit, Action<Action> onStop,
+-    Func<IFileSystem, IFileSystem>? wrapSectorFiles = null)
++    Action<IReadOnlyList<SectorResult>> submit, Action<Action> onStop)
+
+-ReplaySectorReadDriver(Action<Action> onStop, Func<IFileSystem, IFileSystem>? wrapSectorFiles = null)
++ReplaySectorReadDriver(Action<Action> onStop)
+
+-MapReader(MapSource source, CancellationToken stopping, Func<IFileSystem, IFileSystem>? wrapSectorFiles)
++MapReader(MapSource source, CancellationToken stopping)
+```
+
+[后台读取](../../src/GameDataManager/SectorReadDriver.cs#L94)和[回放读取](../../src/GameDataManager/SectorReadDriver.cs#L125)的 `SetMapSource` 创建 `MapReader` 时相应移除第三个实参。[ParseSector](../../src/GameDataManager/MapReader.cs#L121) 直接把 `BatchFiles` 交给 TruckLib。
+
+```diff
+ IFileSystem subset = new BatchFiles(files!, source.MapPath, header, mapDirectory, path);
+-if (wrapSectorFiles is not null) subset = wrapSectorFiles(subset);
+ map.Read(source.MapPath, subset, [new(coordinate.X, coordinate.Z)], strict: true);
+```
+
+`LoadSector` 仍是 `ParseSector` 的唯一调用方。解析字段、缓存、去重和重读条件不变。
+
+另删除 [GameDataManager](../../src/GameDataManager/GameDataManager.cs#L103) 的内部属性 `internal Action? FrameSynchronizing { get; set; }` 及其在 `SynchronizeFrame()` 开头的调用。[回放验收](../../tests/CrossModule/MainReplay/GdmReplayTests.cs#L125)改为观察驱动实际绑定的 `SynchronizeFrame`。
 
 ## 运行约定
 

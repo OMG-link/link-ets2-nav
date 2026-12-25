@@ -64,9 +64,9 @@ public interface IModuleContext
 
 已确认拆分职责及[驱动改名和回放兼容](#模块名)。`Main` 保留命令行解析、帮助、单实例检查和 Ctrl+C 处理。主驱动、回放驱动、重录驱动及共用的会话管理、模块初始化和插件帧调度移入 `src/Driver`。自检也由驱动执行。
 
-两处源码目前由同一工程编译。拟由 `LinkEts2Nav.Driver` 工程接替 `Main` 对各模块的引用和调用权限，原可执行工程只引用驱动工程。
+`LinkEts2Nav.Driver` 工程接替 `Main` 对各模块的引用和调用权限。原可执行工程只引用驱动工程。
 
-以下 `NavigationDriver` 的四个静态方法目前是内部方法。对外签名和调用权限待审批，拟仅向 `Main` 开放。
+已批准将 `NavigationDriver` 的以下四个内部方法改为公开静态方法，签名不变，仅限 `Main` 调用。
 
 ```csharp
 int Run(string dataDirectory, string pipeName, int port, Action<Uri> openBrowser, CancellationToken exit);
@@ -101,7 +101,7 @@ PluginUi.Start(context, recorder, input, port, openBrowser);
 ## 自动验收
 
 - 主解决方案和原有测试工程均可构建。[工程引用图](../project-references.md)和[工程引用检查](../../tests/ModuleAccess.Tests/ModuleGraph.cs)与实际引用一致。
-- `Main` 只通过驱动运行业务。除驱动名称外，命令行用法、输出和退出码保持不变。独立工程获批后，`Main` 直接调用业务模块应编译失败。
+- `Main` 只通过驱动运行业务。除驱动名称外，命令行用法、输出和退出码保持不变。`Main` 直接调用业务模块或其他模块调用驱动入口均应编译失败。
 - 旧启动签名已移除。已引用基础设施工程但未获批的模块调用 `IModuleContext` 仍报 `NAV001`。
 - 基础设施工程可以使用 Serilog，其他模块直接使用 Serilog 仍报 `NAV003`。
 - 旧回放能从头和从关键帧起播。重录后检查文件中的驱动条目名均为 `Driver`，新回放仍能正常播放。

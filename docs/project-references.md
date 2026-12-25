@@ -25,9 +25,10 @@ flowchart TB
         Route -->|查询、请求加载| Map
         Route ---->|位置、SDK 路线快照| Input
 
-        Main["驱动模块"] -->|初始化、帧同步、存档加载、重新连接游戏| Input
-        Main -->|实现 IModuleContext、启停日志| Infra["基础设施<br/>IModuleContext、诊断日志"]
-        Main -->|启停、帧末、全局关键帧| Replay["录制与回放"]
+        Main["程序入口 · Main"] -->|主驱动、回放、重录、自检| Driver["驱动模块 · Driver"]
+        Driver -->|初始化、帧同步、存档加载、重新连接游戏| Input
+        Driver -->|实现 IModuleContext、启停日志| Infra["基础设施<br/>IModuleContext、诊断日志"]
+        Driver -->|启停、帧末、全局关键帧| Replay["录制与回放"]
         Replay -->|完整录制超预算警告| Infra
         UI["UI"] -->|保存回放| Replay
         UI -->|查询游戏可用性| Input
@@ -37,7 +38,7 @@ flowchart TB
     style Plan fill:transparent,stroke:#94a3b8,stroke-dasharray:4 3
 ```
 
-图中省略重复连线。驱动模块直接引用其余工程，各业务模块均引用基础设施和录制与回放。
+[程序入口](../src/Main/Program.cs)只引用[驱动模块](../src/Driver/NavigationDriver.cs)。图中省略重复连线，驱动模块直接引用基础设施、录制与回放和各业务模块，各业务模块均引用基础设施和录制与回放。
 
 驱动模块向游戏输入与会话、GDM 和 UI 提供 [`IModuleContext`](patches/module-context.md)，用于获取停止信号、上报异常、登记清理动作和注册日志。录制和导出能力按需单独传入。
 

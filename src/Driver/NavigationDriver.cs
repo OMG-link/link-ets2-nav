@@ -15,7 +15,7 @@ public static class NavigationDriver
     {
         RunSession(Path.Combine(dataDirectory, "Diagnostics"), exit, (session, diagnostics) =>
         {
-            var recorder = session.StartRecorder(Path.Combine(dataDirectory, "Replay"));
+            var recorder = session.StartRecorder(Path.Combine(dataDirectory, "Replay"), diagnostics);
             if (!OperatingSystem.IsWindows())
                 throw new PlatformNotSupportedException("游戏输入仅支持 Windows。");
             StartLive(session, recorder, diagnostics, pipeName, port, openBrowser);
@@ -68,10 +68,10 @@ public static class NavigationDriver
     {
         var logPath = Path.Combine(dataDirectory, "Diagnostics");
         SessionRecording? recording = null;
-        RunSession(logPath, exit, (session, _) =>
+        RunSession(logPath, exit, (session, diagnostics) =>
         {
             // Leave the game's pipe free for a running instance.
-            var recorder = session.StartRecorder(Path.Combine(dataDirectory, "Replay"));
+            var recorder = session.StartRecorder(Path.Combine(dataDirectory, "Replay"), diagnostics);
             recording = session.ConfigureRecording(recorder);
             session.StartMainLoop(session.RequestCompletion);
         });

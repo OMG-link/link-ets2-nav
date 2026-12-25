@@ -12,7 +12,8 @@ public sealed class PlaybackRecorderTests
     {
         using var temp = new TestDirectory();
         long frame = 77;
-        var recorder = ReplayRecorder.StartRolling(temp.At("live"), 100_000_000, Guid.NewGuid(), () => frame);
+        var recorder = ReplayRecorder.StartRolling(temp.At("live"), 100_000_000, Guid.NewGuid(), () => frame,
+            new ReplayTestDiagnostics());
         try
         {
             recorder.Key("PreviousModule");
@@ -39,7 +40,8 @@ public sealed class PlaybackRecorderTests
     {
         using var temp = new TestDirectory();
         long frame = 0;
-        var live = ReplayRecorder.StartRolling(temp.At("live"), 100_000_000, Guid.NewGuid(), () => frame);
+        var live = ReplayRecorder.StartRolling(temp.At("live"), 100_000_000, Guid.NewGuid(), () => frame,
+            new ReplayTestDiagnostics());
         var playback = ReplayRecorder.StartBlackHole();
         try
         {
@@ -58,7 +60,8 @@ public sealed class PlaybackRecorderTests
             Assert.Equal(RecordKind.PluginRestart, actual[^1].Kind);
 
             var denied = temp.At("denied");
-            var empty = ReplayRecorder.StartRolling(temp.At("empty"), 100_000_000, Guid.NewGuid(), () => frame);
+            var empty = ReplayRecorder.StartRolling(temp.At("empty"), 100_000_000, Guid.NewGuid(), () => frame,
+                new ReplayTestDiagnostics());
             try
             {
                 var noRecords = Assert.Throws<ReplaySaveException>(() => empty.SaveReplay(denied, null));
@@ -153,7 +156,7 @@ public sealed class PlaybackRecorderTests
         (string[] Files, byte[] FirstExport, byte[] NextExport) RunLive(string path, bool interleave)
         {
             long frame = 0;
-            var recorder = ReplayRecorder.StartRolling(path, 1500, first, () => frame);
+            var recorder = ReplayRecorder.StartRolling(path, 1500, first, () => frame, new ReplayTestDiagnostics());
             var playback = interleave ? ReplayRecorder.StartBlackHole() : null;
             var firstCopy = Path.Combine(path, "first");
             try
@@ -184,7 +187,7 @@ public sealed class PlaybackRecorderTests
                 recorder.Stop();
             }
 
-            var next = ReplayRecorder.StartRolling(path, 1500, second, () => 0);
+            var next = ReplayRecorder.StartRolling(path, 1500, second, () => 0, new ReplayTestDiagnostics());
             var nextCopy = Path.Combine(path, "next");
             try
             {

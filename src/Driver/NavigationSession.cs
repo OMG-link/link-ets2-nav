@@ -1,5 +1,6 @@
 using System.Runtime.ExceptionServices;
 using System.Runtime.Versioning;
+using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Input;
 using LinkEts2Nav.Replay;
 
@@ -77,9 +78,9 @@ internal sealed class NavigationSession
     // Each stop action must wait for its workers and callbacks before releasing their resources.
     internal void OnStop(Action stop) => Modules.OnStop(stop);
 
-    internal ReplayRecorder StartRecorder(string directory)
+    internal ReplayRecorder StartRecorder(string directory, IModuleLoggerRegistry diagnostics)
     {
-        var recorder = ReplayRecorder.StartRolling(directory, 100_000_000, Id, CurrentFrame);
+        var recorder = ReplayRecorder.StartRolling(directory, 100_000_000, Id, CurrentFrame, diagnostics);
         OnStop(recorder.Stop);
         return recorder;
     }

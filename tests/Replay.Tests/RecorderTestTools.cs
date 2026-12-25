@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Replay;
 
 namespace Replay.Tests;
@@ -12,16 +13,18 @@ internal static class RecorderTestTools
         ReplayFile.Read(Path.Combine(path, ReplayRecorder.ReplayFileName));
 
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    private static extern ReplayRecorder CreateRecorder(Guid session, Func<long> frame, IReplayStorage storage);
+    private static extern ReplayRecorder CreateRecorder(Guid session, Func<long> frame, IReplayStorage storage, IModuleLogger log);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "OpenNextSegment")]
     private static extern void OpenNextSegment(ReplaySegments segments);
 
-    internal static ReplayRecorder WithStream(string directory, Stream stream, Func<long>? frame = null, long budget = 50_000)
+    internal static ReplayRecorder WithStream(string directory, Stream stream, Func<long>? frame = null,
+        long budget = 50_000, IModuleLogger? log = null)
     {
         // Let the rolling store register its first segment. Replace only its empty file so
         // writes, flushes, export, retention and shutdown all use the real storage logic.
-        var segments = new ReplaySegments(directory, budget);
+        log ??= new ReplayTestDiagnostics();
+        var segments = new ReplaySegments(directory, budget, log);
         OpenNextSegment(segments);
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
         var part = typeof(ReplaySegments).GetField("current", flags)!.GetValue(segments)!;
@@ -31,7 +34,7 @@ internal static class RecorderTestTools
         empty.Dispose();
         File.Delete(path);
         file.SetValue(part, stream);
-        return CreateRecorder(Guid.NewGuid(), frame ?? (() => 0), segments);
+        return CreateRecorder(Guid.NewGuid(), frame ?? (() => 0), segments, log);
     }
 
     internal static void Key(this ReplayRecorder recorder, string name = "Driver") =>

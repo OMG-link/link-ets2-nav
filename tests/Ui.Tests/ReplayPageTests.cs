@@ -210,17 +210,22 @@ public sealed class ReplayPageTests
         public IModuleLoggerRegistry GetDiagnostics() => diagnostics;
     }
 
-    private sealed class UiSession(string directory) : IDisposable
+    private sealed class UiSession : IDisposable
     {
         private readonly CancellationTokenSource stopping = new();
-        private readonly DiagnosticLog diagnostics = DiagnosticLog.Start(
-            Path.Combine(directory, "diagnostics"), Guid.NewGuid(), () => 0, DiagnosticLevel.Information);
+        private readonly DiagnosticLog diagnostics;
         private Action? stop;
         private bool stopped;
 
-        internal ReplayRecorder Recorder { get; } = ReplayRecorder.StartRolling(
-            Path.Combine(directory, "recording"), 100_000_000, Guid.NewGuid(), () => 1);
+        internal ReplayRecorder Recorder { get; }
         internal System.Collections.Concurrent.ConcurrentQueue<Exception> Failures { get; } = new();
+
+        internal UiSession(string directory)
+        {
+            var session = Guid.NewGuid();
+            diagnostics = DiagnosticLog.Start(Path.Combine(directory, "diagnostics"), session, () => 0, DiagnosticLevel.Information);
+            Recorder = ReplayRecorder.StartRolling(Path.Combine(directory, "recording"), 100_000_000, session, () => 1, diagnostics);
+        }
 
         internal void Start(IReplayExporter exporter, bool available, int port, Action<Uri> openBrowser)
         {

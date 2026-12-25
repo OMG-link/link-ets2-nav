@@ -106,7 +106,7 @@ internal static class ModuleGraph
             {
                 "GameDataManager" => $"_ = typeof({type}); _ = new {type}(null, null, null, null, null);",
                 "GameInput" => $"_ = typeof({type}); _ = new {type}(input: null, context: null, recorder: null);",
-                "Replay" => $"_ = typeof({type}); _ = new {type}(); _ = new {type}(default, null, null);",
+                "Replay" => $"_ = typeof({type}); _ = new {type}(); _ = new {type}(default, null, null, null);",
                 "Infrastructure" => $"_ = typeof({type}); _ = new {type}((string)null, default, null, default); _ = typeof(LinkEts2Nav.Diagnostics.ModuleLogger);",
                 _ => $"_ = typeof({type});"
             };

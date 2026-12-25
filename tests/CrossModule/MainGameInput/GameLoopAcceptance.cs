@@ -41,7 +41,7 @@ internal static class GameLoopAcceptance
             NavigationSession.Run(exit.Token, session =>
             {
                 ids.Add(session.Id);
-                var recorder = session.StartRecorder(replayDirectory);
+                var recorder = session.StartRecorder(replayDirectory, new ReplayTestDiagnostics());
                 recorders.Add(recorder);
                 var old = ids.Count == 1;
                 var pipe = new GamePipeSession(recorder);
@@ -144,7 +144,7 @@ internal static class GameLoopAcceptance
         {
             NavigationSession.Run(exit.Token, session =>
             {
-                var recorder = session.StartRecorder(directory.FullName);
+                var recorder = session.StartRecorder(directory.FullName, new ReplayTestDiagnostics());
                 var pipe = new GamePipeSession(recorder);
                 session.OnStop(pipe.Dispose);
                 session.ConfigureRecording(recorder, (GameInputSession.ModuleName, () =>

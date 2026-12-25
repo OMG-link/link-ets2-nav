@@ -1,0 +1,21 @@
+# 文件操作失败时的警告
+
+## 人工审批
+
+已批准修改滚动模式启动接口，仍仅限驱动调用。末尾增加与完整模式相同的日志注册器，移除旧签名。
+
+```csharp
+ReplayRecorder StartRolling(string cacheDirectory, long recordingBudgetBytes,
+    Guid sessionId, Func<long> currentFrame, IModuleLoggerRegistry diagnostics)
+```
+
+## 职责
+
+- 诊断日志自身的文件故障由 [FileFailures](../../src/Infrastructure/Diagnostics/DiagnosticLog.cs) 直接向标准错误输出。移除共享源码 `StorageWarning`。
+- 录制与回放以 `Replay` 注册日志记录器。清理旧分片和清理导出临时目录失败时，分别记录警告。
+
+## 自动验收
+
+- 诊断文件故障每轮只提示一次，控制台仍正常输出。
+- 两类清理失败各自每轮只警告一次。旧分片仍在下次新建分片时重试，导出仍报告原有失败原因。
+- 保留录制写入失败时的异常传递、完整模式预算停写警告及黑洞模式行为。

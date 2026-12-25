@@ -2,6 +2,7 @@ using System.Text;
 using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Input;
 using LinkEts2Nav.Replay;
+using Replay.Tests;
 using LogFixture = LinkEts2Nav.Tests.GameLogAcceptance.LogFixture;
 using MapSource = (string MapPath, System.Collections.Generic.IReadOnlyList<string> ExtraSectorSources,
     System.Collections.Generic.IReadOnlyList<string> OfficialArchivePaths);
@@ -316,7 +317,7 @@ internal static partial class GameReplayAcceptance
         {
             NavigationSession.Run(exit.Token, owner =>
             {
-                var recorder = owner.StartRecorder(temp.Directory.FullName);
+                var recorder = owner.StartRecorder(temp.Directory.FullName, new ReplayTestDiagnostics());
                 var pipe = new GamePipeSession(new TestReplayAppender((_, _) => throw original));
                 owner.OnStop(pipe.Dispose);
                 pipe.Connect();
@@ -634,7 +635,8 @@ internal static partial class GameReplayAcceptance
 
         internal Recording()
         {
-            Recorder = ReplayRecorder.StartRolling(directory.Directory.FullName, 100_000_000, Guid.NewGuid(), () => Number);
+            Recorder = ReplayRecorder.StartRolling(directory.Directory.FullName, 100_000_000, Guid.NewGuid(), () => Number,
+                new ReplayTestDiagnostics());
             recording = new(Recorder, [(Module, () => capture!())]);
         }
 

@@ -1,5 +1,4 @@
 using LinkEts2Nav.Diagnostics;
-using LinkEts2Nav.Shared;
 
 namespace LinkEts2Nav.Replay;
 
@@ -23,18 +22,19 @@ public sealed class ReplayRecorder : IReplayAppender, IReplayExporter
 
     private readonly object lifetime = new();
     private readonly object fileLock = new();
-    private readonly StorageWarning warning = new("回放");
     private readonly LiveRecording? live;
+    private bool exportCleanupReported;
     private int active;
     private bool saving;
     private bool stopping;
     private bool closed;
 
     public static ReplayRecorder StartRolling(string cacheDirectory, long recordingBudgetBytes,
-        Guid sessionId, Func<long> currentFrame)
+        Guid sessionId, Func<long> currentFrame, IModuleLoggerRegistry diagnostics)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(recordingBudgetBytes);
-        return new(sessionId, currentFrame, new ReplaySegments(cacheDirectory, recordingBudgetBytes));
+        var log = diagnostics.Register(ModuleName);
+        return new(sessionId, currentFrame, new ReplaySegments(cacheDirectory, recordingBudgetBytes, log), log);
     }
 
     public static ReplayRecorder StartFullSession(string outputFilePath, long recordingBudgetBytes,
@@ -42,17 +42,17 @@ public sealed class ReplayRecorder : IReplayAppender, IReplayExporter
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(recordingBudgetBytes);
         var log = diagnostics.Register(ModuleName);
-        return new(sessionId, currentFrame, new ReplaySessionFile(outputFilePath, recordingBudgetBytes, log));
+        return new(sessionId, currentFrame, new ReplaySessionFile(outputFilePath, recordingBudgetBytes, log), log);
     }
 
     public static ReplayRecorder StartBlackHole() => new();
 
     private ReplayRecorder() { }
 
-    private sealed record LiveRecording(ReplayUnits Units, Func<long> CurrentFrame);
+    private sealed record LiveRecording(ReplayUnits Units, Func<long> CurrentFrame, IModuleLogger Log);
 
-    private ReplayRecorder(Guid sessionId, Func<long> currentFrame, IReplayStorage storage) =>
-        live = new(new ReplayUnits(sessionId, storage), currentFrame);
+    private ReplayRecorder(Guid sessionId, Func<long> currentFrame, IReplayStorage storage, IModuleLogger log) =>
+        live = new(new ReplayUnits(sessionId, storage), currentFrame, log);
 
     public void SaveKeyframe(IReadOnlyList<(string Module, ReadOnlyMemory<byte> Data)> states) =>
         Submit(RecordKind.Keyframe, states, null, []);
@@ -99,7 +99,7 @@ public sealed class ReplayRecorder : IReplayAppender, IReplayExporter
                 throw new ReplaySaveException("回放备注最多可输入 4,000 个字符。");
 
             lock (fileLock)
-                Export(recording.Units, directory, comment);
+                Export(recording, directory, comment);
         }
         catch (Exception error) when (IsFileError(error))
         {
@@ -111,9 +111,9 @@ public sealed class ReplayRecorder : IReplayAppender, IReplayExporter
         }
     }
 
-    private void Export(ReplayUnits units, string directory, string? comment)
+    private void Export(LiveRecording recording, string directory, string? comment)
     {
-        if (!units.HasRecords)
+        if (!recording.Units.HasRecords)
             throw new ReplaySaveException(NoReplay);
 
         string target;
@@ -143,7 +143,7 @@ public sealed class ReplayRecorder : IReplayAppender, IReplayExporter
             Directory.CreateDirectory(temporary);
             created = true;
             using (var destination = new FileStream(replayPath, FileMode.CreateNew, FileAccess.Write))
-                units.CopyTo(destination);
+                recording.Units.CopyTo(destination);
             if (comment is not null)
                 File.WriteAllText(commentPath, comment);
             try
@@ -169,7 +169,12 @@ public sealed class ReplayRecorder : IReplayAppender, IReplayExporter
                 }
                 catch (Exception error) when (IsFileError(error))
                 {
-                    warning.Report(error.Message);
+                    if (!exportCleanupReported)
+                    {
+                        exportCleanupReported = true;
+                        recording.Log.Write(DiagnosticLevel.Warning, "清理回放导出临时目录 {Directory} 失败。{Reason}",
+                            temporary, error.Message);
+                    }
                 }
             }
         }

@@ -1,5 +1,5 @@
 using System.Runtime.ExceptionServices;
-using LinkEts2Nav.Shared;
+using LinkEts2Nav.Diagnostics;
 
 namespace LinkEts2Nav.Replay;
 
@@ -18,14 +18,16 @@ internal sealed class ReplaySegments : IReplayStorage
     // History shares the retention budget. Only this session's streams participate in export.
     private readonly Queue<FileInfo> history = new();
     private readonly Queue<Segment> parts = new();
-    private readonly StorageWarning cleanupWarning = new("旧回放");
+    private readonly IModuleLogger log;
+    private bool cleanupReported;
     private readonly string directory;
     private readonly long budget;
     private Segment? current;
     private long nextPart;
 
-    internal ReplaySegments(string directory, long budget)
+    internal ReplaySegments(string directory, long budget, IModuleLogger log)
     {
+        this.log = log;
         this.directory = directory;
         this.budget = budget;
         var folder = Directory.CreateDirectory(directory);
@@ -104,7 +106,9 @@ internal sealed class ReplaySegments : IReplayStorage
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             // Leave the oldest undeleted segment at the head. Never sacrifice newer data instead.
-            cleanupWarning.Report($"清理旧分片失败，将在下次新建分片时重试。{error.Message}");
+            if (cleanupReported) return;
+            cleanupReported = true;
+            log.Write(DiagnosticLevel.Warning, "清理旧回放分片失败，将在下次新建分片时重试。{Reason}", error.Message);
         }
     }
 

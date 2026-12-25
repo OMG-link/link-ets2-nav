@@ -14,7 +14,8 @@ internal static class Program
         try
         {
             long frame = 0;
-            var recorder = ReplayRecorder.StartRolling(directory, 100_000_000, Guid.NewGuid(), () => frame);
+            var recorder = ReplayRecorder.StartRolling(directory, 100_000_000, Guid.NewGuid(), () => frame,
+                new ReplayTestDiagnostics());
             recorder.Key();
             frame++;
             recorder.AppendData("GameInput", Value);
@@ -47,7 +48,8 @@ public sealed class ReplaySegmentTests
         var frameEndSize = (int)new ReplayRecord("Driver", new byte[8]).Size;
         var state = new (string Module, ReadOnlyMemory<byte> Data)[] { ("Driver", Bytes(completeFrameSize - frameEndSize)) };
         long frame = 0;
-        var recorder = ReplayRecorder.StartRolling(temp.Path, 1, Guid.NewGuid(), () => frame);
+        var recorder = ReplayRecorder.StartRolling(temp.Path, 1, Guid.NewGuid(), () => frame,
+            new ReplayTestDiagnostics());
         try
         {
             recorder.SaveKeyframe(state);
@@ -118,7 +120,8 @@ public sealed class ReplaySegmentTests
     {
         using var temp = new TestDirectory();
         long frame = 0;
-        var recorder = ReplayRecorder.StartRolling(temp.Path, budget, Guid.NewGuid(), () => frame++);
+        var recorder = ReplayRecorder.StartRolling(temp.Path, budget, Guid.NewGuid(), () => frame++,
+            new ReplayTestDiagnostics());
         try
         {
             recorder.SaveKeyframe([("Driver", Bytes(20_000_000))]);
@@ -160,7 +163,8 @@ public sealed class ReplaySegmentTests
 
         void StartAndStop()
         {
-            var recorder = ReplayRecorder.StartRolling(temp.Path, 10_000, Guid.NewGuid(), () => 0);
+            var recorder = ReplayRecorder.StartRolling(temp.Path, 10_000, Guid.NewGuid(), () => 0,
+                new ReplayTestDiagnostics());
             try { recorder.Key(); }
             finally { recorder.Stop(); }
         }
@@ -182,7 +186,7 @@ public sealed class ReplaySegmentTests
         }
         finally { recorder.Stop(); }
 
-        var next = ReplayRecorder.StartRolling(temp.Path, 10_000, Guid.NewGuid(), () => 0);
+        var next = ReplayRecorder.StartRolling(temp.Path, 10_000, Guid.NewGuid(), () => 0, new ReplayTestDiagnostics());
         try
         {
             next.Key();
@@ -206,16 +210,25 @@ public sealed class ReplaySegmentTests
 
         using var temp = new TestDirectory();
         FillHistory(temp);
-        var recorder = ReplayRecorder.StartRolling(temp.Path, 10_000, Guid.NewGuid(), () => 0);
+        var diagnostics = new ReplayTestDiagnostics();
+        var recorder = ReplayRecorder.StartRolling(temp.Path, 10_000, Guid.NewGuid(), () => 0, diagnostics);
         try
         {
+            Assert.Equal(["Replay"], diagnostics.Registrations);
             var locked = temp.At("part-00000001.lnr");
             using (File.Open(locked, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                recorder.SaveKeyframe([("Driver", Bytes(20_000_000))]);
-                recorder.SaveKeyframe([("Driver", Bytes(1_000_000))]);
+                var large = Bytes(20_000_000);
+                recorder.SaveKeyframe([("Driver", large)]);
+                recorder.Key();
                 Assert.False(File.Exists(temp.At("part-00000000.lnr")));
                 Assert.Equal(5, Directory.GetFiles(temp.Path, "*.lnr").Length);
+                Assert.Contains("旧回放分片", Assert.Single(diagnostics.Warnings).Template);
+
+                recorder.SaveKeyframe([("Driver", large)]);
+                recorder.Key();
+                Assert.Equal(6, Directory.GetFiles(temp.Path, "*.lnr").Length);
+                Assert.Single(diagnostics.Warnings);
             }
 
             recorder.Key();
@@ -223,7 +236,7 @@ public sealed class ReplaySegmentTests
             recorder.Key();
             Assert.False(File.Exists(locked));
             Assert.False(File.Exists(temp.At("part-00000002.lnr")));
-            Assert.EndsWith("part-00000006.lnr", Assert.Single(Directory.GetFiles(temp.Path, "*.lnr")));
+            Assert.EndsWith("part-00000007.lnr", Assert.Single(Directory.GetFiles(temp.Path, "*.lnr")));
             recorder.SaveReplay(temp.At("saved"), null);
             Assert.Equal(2, ReadSaved(temp.At("saved")).Length);
         }
@@ -235,7 +248,8 @@ public sealed class ReplaySegmentTests
     {
         for (var i = 0; i < 5; i++)
         {
-            var recorder = ReplayRecorder.StartRolling(temp.Path, 10_000, Guid.NewGuid(), () => 0);
+            var recorder = ReplayRecorder.StartRolling(temp.Path, 10_000, Guid.NewGuid(), () => 0,
+                new ReplayTestDiagnostics());
             try { recorder.SaveKeyframe([("Driver", Bytes(i == 4 ? 4000 : 2500))]); }
             finally { recorder.Stop(); }
         }
@@ -267,7 +281,8 @@ public sealed class ReplaySegmentTests
         using var temp = new TestDirectory();
         long frame = 0;
         const int limit = ReplayUnits.MaximumUnitBytes;
-        var recorder = ReplayRecorder.StartRolling(temp.Path, 100_000_000, Guid.NewGuid(), () => frame);
+        var recorder = ReplayRecorder.StartRolling(temp.Path, 100_000_000, Guid.NewGuid(), () => frame,
+            new ReplayTestDiagnostics());
         try
         {
             recorder.SaveKeyframe([("Driver", Bytes(limit))]);

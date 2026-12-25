@@ -1,4 +1,3 @@
-using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Replay;
 using static Replay.Tests.RecorderTestTools;
 using static Replay.Tests.ReplaySegmentTests;
@@ -13,10 +12,10 @@ public sealed class FullSessionTests
     public void NonPositiveBudgetsFailBeforeAccessingTheDestination(long budget)
     {
         using var temp = new TestDirectory();
-        var diagnostics = new TestDiagnostics();
+        var diagnostics = new ReplayTestDiagnostics();
         var folder = temp.At("missing");
         Assert.Throws<ArgumentOutOfRangeException>(() =>
-            ReplayRecorder.StartRolling(folder, budget, default, () => 0));
+            ReplayRecorder.StartRolling(folder, budget, default, () => 0, diagnostics));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             ReplayRecorder.StartFullSession(Path.Combine(folder, "sample.log"), budget, default, () => 0, diagnostics));
         Assert.Empty(Directory.EnumerateFileSystemEntries(temp.Path));
@@ -32,9 +31,10 @@ public sealed class FullSessionTests
         File.WriteAllBytes(temp.At("replay.log"), [1, 2, 3]);
         File.WriteAllBytes(temp.At("part-00000001.lnr"), [4, 5, 6]);
         var session = Guid.NewGuid();
-        var diagnostics = new TestDiagnostics();
+        var diagnostics = new ReplayTestDiagnostics();
         long frame = 0;
-        var rolling = ReplayRecorder.StartRolling(rollingPath, 100_000_000, session, () => frame);
+        var rolling = ReplayRecorder.StartRolling(rollingPath, 100_000_000, session, () => frame,
+            new ReplayTestDiagnostics());
         var full = ReplayRecorder.StartFullSession(fullPath, 22_000_000, session, () => frame, diagnostics);
         try
         {
@@ -77,7 +77,7 @@ public sealed class FullSessionTests
     public void FullBudgetAllowsAnExactUnitAndDropsOneByteOver(bool atStop, long budget)
     {
         using var temp = new TestDirectory();
-        var diagnostics = new TestDiagnostics();
+        var diagnostics = new ReplayTestDiagnostics();
         long frame = 0;
         var file = temp.At("sample.log");
         var recorder = ReplayRecorder.StartFullSession(file, budget, Guid.NewGuid(), () => frame, diagnostics);
@@ -106,7 +106,7 @@ public sealed class FullSessionTests
     public void OnceAUnitExhaustsTheBudgetEvenSmallerSubmissionsAreIgnored()
     {
         using var temp = new TestDirectory();
-        var diagnostics = new TestDiagnostics();
+        var diagnostics = new ReplayTestDiagnostics();
         long frame = 0;
         var reads = 0;
         var file = temp.At("sample.log");
@@ -135,28 +135,10 @@ public sealed class FullSessionTests
         Assert.Single(diagnostics.Warnings);
     }
 
-    private static void AssertWarning(TestDiagnostics diagnostics, long frame, long total, long budget)
+    private static void AssertWarning(ReplayTestDiagnostics diagnostics, long frame, long total, long budget)
     {
         var warning = Assert.Single(diagnostics.Warnings);
         Assert.Contains("舍弃单元", warning.Template);
         Assert.Equal(new object?[] { frame, total, budget }, warning.Values);
-    }
-
-    private sealed class TestDiagnostics : IModuleLoggerRegistry, IModuleLogger
-    {
-        internal List<string> Registrations { get; } = [];
-        internal List<(string Template, object?[] Values)> Warnings { get; } = [];
-
-        public IModuleLogger Register(string module)
-        {
-            Registrations.Add(module);
-            return this;
-        }
-
-        public void Write(DiagnosticLevel level, string messageTemplate, params object?[] values)
-        {
-            Assert.Equal(DiagnosticLevel.Warning, level);
-            Warnings.Add((messageTemplate, values));
-        }
     }
 }

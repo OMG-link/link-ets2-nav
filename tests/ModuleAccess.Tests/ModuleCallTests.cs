@@ -402,7 +402,7 @@ public sealed class ModuleCallTests
     public async Task ReplayPermissionsFollowTheCallerAndTheModuleName(string module)
     {
         var driver = module == "Driver";
-        await CheckAccess(module, "ReplayRecorder.StartRolling", "path, 100, default, frame", driver);
+        await CheckAccess(module, "ReplayRecorder.StartRolling", "path, 100, default, frame, registry", driver);
         await CheckAccess(module, "ReplayRecorder.StartFullSession", "path, 100, default, frame, registry", driver);
         await CheckAccess(module, "ReplayRecorder.StartBlackHole", "", driver);
         await CheckAccess(module, "recorder.Stop", "", driver);
@@ -416,12 +416,13 @@ public sealed class ModuleCallTests
     }
 
     [Theory]
-    [InlineData("ReplayRecorder.Start(path, default, frame)")]
-    [InlineData("ReplayRecorder.StartReplay()")]
-    public void PreviousReplayFactoriesAreUnavailable(string call)
+    [InlineData("ReplayRecorder.Start(path, default, frame)", "CS0117")]
+    [InlineData("ReplayRecorder.StartRolling(path, 100, default, frame)", "CS7036")]
+    [InlineData("ReplayRecorder.StartReplay()", "CS0117")]
+    public void PreviousReplayFactoriesAreUnavailable(string call, string expectedError)
     {
         var caller = Caller("Driver", $"_ = {call};");
-        Assert.Equal("CS0117", Assert.Single(caller.GetDiagnostics(TestContext.Current.CancellationToken),
+        Assert.Equal(expectedError, Assert.Single(caller.GetDiagnostics(TestContext.Current.CancellationToken),
             entry => entry.Severity == DiagnosticSeverity.Error).Id);
     }
 

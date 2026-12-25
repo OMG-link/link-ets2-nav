@@ -3,6 +3,7 @@ using System.Runtime.Versioning;
 using LinkEts2Nav;
 using LinkEts2Nav.Input;
 using LinkEts2Nav.Replay;
+using Replay.Tests;
 using Row = (long Frame, LinkEts2Nav.Replay.RecordKind Kind,
     System.Collections.Generic.IReadOnlyDictionary<string, System.ReadOnlyMemory<byte>> Entries);
 
@@ -75,7 +76,7 @@ public sealed class RerecordInputTests
             owner.OnStop(source.Dispose);
             Assert.True(source.ReadInitialKeyframe());
             owner.OnStop(() => final = owner.CurrentFrame());
-            owner.ConfigureRecording(owner.StartRecorder(output.FullName));
+            owner.ConfigureRecording(owner.StartRecorder(output.FullName, new ReplayTestDiagnostics()));
             state.OnInput = ObserveInput;
             owner.StartMainLoop(() =>
             {

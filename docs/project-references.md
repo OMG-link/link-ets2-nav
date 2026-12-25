@@ -29,7 +29,7 @@ flowchart TB
         Driver -->|初始化、帧同步、存档加载、重新连接游戏| Input
         Driver -->|实现 IModuleContext、启停日志| Infra["基础设施<br/>IModuleContext、诊断日志"]
         Driver -->|启停、帧末、全局关键帧| Replay["录制与回放"]
-        Replay -->|完整录制超预算警告| Infra
+        Replay -->|清理失败、完整录制超预算警告| Infra
         UI["UI"] -->|保存回放| Replay
         UI -->|查询游戏可用性| Input
     end

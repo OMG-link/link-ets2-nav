@@ -8,6 +8,7 @@ using LinkEts2Nav.Diagnostics;
 using LinkEts2Nav.Input;
 using LinkEts2Nav.Map;
 using LinkEts2Nav.Replay;
+using Replay.Tests;
 using LinkEts2Nav.Tests;
 using Gdm = LinkEts2Nav.Map.GameDataManager;
 using ReplayRow = (long Frame, LinkEts2Nav.Replay.RecordKind Kind,
@@ -478,7 +479,7 @@ public sealed class GdmReplayTests
             long frame = 0;
             var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frame, DiagnosticLevel.Error);
             lifetime.OnStop(diagnostics.Stop);
-            var recorder = ReplayRecorder.StartRolling(directory.FullName, 100_000_000, Guid.NewGuid(), () => frame);
+            var recorder = ReplayRecorder.StartRolling(directory.FullName, 100_000_000, Guid.NewGuid(), () => frame, diagnostics);
             lifetime.OnStop(recorder.Stop);
             try
             {
@@ -533,7 +534,8 @@ public sealed class GdmReplayTests
         {
             long frame = 0;
             var dir = Map.Directory.CreateSubdirectory("variant");
-            var recorder = ReplayRecorder.StartRolling(dir.FullName, 100_000_000, Guid.NewGuid(), () => frame);
+            var recorder = ReplayRecorder.StartRolling(dir.FullName, 100_000_000, Guid.NewGuid(), () => frame,
+                new ReplayTestDiagnostics());
             try
             {
                 foreach (var row in rows())

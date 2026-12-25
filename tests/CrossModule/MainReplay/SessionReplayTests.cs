@@ -19,7 +19,7 @@ public sealed class SessionReplayTests : IDisposable
         NavigationSession.Run(exit.Token, session =>
         {
             ids.Add(session.Id);
-            var recorder = session.StartRecorder(directory.FullName);
+            var recorder = session.StartRecorder(directory.FullName, new ReplayTestDiagnostics());
             recorders.Add(recorder);
             session.ConfigureRecording(recorder);
             session.StartMainLoop(() =>
@@ -60,7 +60,8 @@ public sealed class SessionReplayTests : IDisposable
     {
         long frame = 0;
         var id = Guid.NewGuid();
-        var recorder = ReplayRecorder.StartRolling(directory.FullName, 100_000_000, id, () => frame);
+        var recorder = ReplayRecorder.StartRolling(directory.FullName, 100_000_000, id, () => frame,
+            new ReplayTestDiagnostics());
         var captured = new List<long>();
         var recording = new SessionRecording(recorder, [
             ("GameInput", () => { captured.Add(frame); return new byte[] { (byte)frame }; }),
@@ -119,7 +120,7 @@ public sealed class SessionReplayTests : IDisposable
             // Keep the second unit's destination locked through recorder cleanup.
             session.OnStop(() => blocker?.Dispose());
             session.SetReplayFrame(49);
-            var recorder = session.StartRecorder(directory.FullName);
+            var recorder = session.StartRecorder(directory.FullName, new ReplayTestDiagnostics());
             session.ConfigureRecording(recorder, ("GameInput", () =>
             {
                 captures.Add(session.CurrentFrame());

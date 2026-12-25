@@ -11,7 +11,8 @@ public sealed class ReplayRecorderTests
         using var temp = new TestDirectory();
         long frame = 0;
         var session = Guid.NewGuid();
-        var recorder = ReplayRecorder.StartRolling(temp.Path, 100_000_000, session, () => frame);
+        var recorder = ReplayRecorder.StartRolling(temp.Path, 100_000_000, session, () => frame,
+            new ReplayTestDiagnostics());
         try
         {
             Assert.Throws<ReplaySaveException>(() => recorder.SaveReplay(temp.At("empty"), null));
@@ -49,16 +50,17 @@ public sealed class ReplayRecorderTests
     public void HistoryStaysInPlaceButOnlyTheCurrentSessionIsExported()
     {
         using var temp = new TestDirectory();
-        var old = ReplayRecorder.StartRolling(temp.Path, 100_000_000, Guid.NewGuid(), () => 0);
+        var old = ReplayRecorder.StartRolling(temp.Path, 100_000_000, Guid.NewGuid(), () => 0,
+            new ReplayTestDiagnostics());
         try { old.Key(); }
         finally { old.Stop(); }
         var path = Assert.Single(Directory.GetFiles(temp.Path, "*.lnr"));
         var original = File.ReadAllBytes(path);
         var unrelated = temp.At("part-unrelate.lnr");
         File.WriteAllText(unrelated, "keep");
-        ReplayRecorder.StartRolling(temp.Path, 100_000_000, Guid.NewGuid(), () => 0).Stop();
+        ReplayRecorder.StartRolling(temp.Path, 100_000_000, Guid.NewGuid(), () => 0, new ReplayTestDiagnostics()).Stop();
         var session = Guid.NewGuid();
-        var fresh = ReplayRecorder.StartRolling(temp.Path, 100_000_000, session, () => 0);
+        var fresh = ReplayRecorder.StartRolling(temp.Path, 100_000_000, session, () => 0, new ReplayTestDiagnostics());
         try
         {
             Assert.Throws<ReplaySaveException>(() => fresh.SaveReplay(temp.At("empty"), null));
@@ -81,7 +83,8 @@ public sealed class ReplayRecorderTests
         using var temp = new TestDirectory();
         var path = temp.At("obstacle");
         File.WriteAllText(path, "keep");
-        Assert.ThrowsAny<IOException>(() => ReplayRecorder.StartRolling(path, 100_000_000, Guid.NewGuid(), () => 0));
+        Assert.ThrowsAny<IOException>(() => ReplayRecorder.StartRolling(path, 100_000_000, Guid.NewGuid(), () => 0,
+            new ReplayTestDiagnostics()));
         Assert.Equal("keep", File.ReadAllText(path));
     }
 
@@ -89,7 +92,8 @@ public sealed class ReplayRecorderTests
     public void AnAppendBeforeTheInitialKeyframeThrows()
     {
         using var temp = new TestDirectory();
-        var recorder = ReplayRecorder.StartRolling(temp.Path, 100_000_000, Guid.NewGuid(), () => 0);
+        var recorder = ReplayRecorder.StartRolling(temp.Path, 100_000_000, Guid.NewGuid(), () => 0,
+            new ReplayTestDiagnostics());
         try
         {
             Assert.Throws<InvalidOperationException>(() => recorder.AppendData("GameInput", Value));
@@ -145,6 +149,40 @@ public sealed class ReplayRecorderTests
         recorder.Stop();
         Assert.Equal(1, attempts);
         Assert.False(file.CanWrite);
+    }
+
+    [Fact]
+    public void FailedExportCleanupWarnsOnceAndPreservesTheExportFailure()
+    {
+        using var temp = new TestDirectory();
+        var file = new ControlledStream();
+        var diagnostics = new ReplayTestDiagnostics();
+        var recorder = WithStream(temp.Path, file, log: diagnostics);
+        try
+        {
+            recorder.Key();
+            recorder.Key();
+            var failure = new IOException("Injected export failure");
+            foreach (var folder in new[] { "first", "second" })
+            {
+                var parent = Directory.CreateDirectory(temp.At(folder));
+                file.BeforeRead = () =>
+                {
+                    var staging = Assert.Single(parent.GetDirectories(".replay-*"));
+                    File.WriteAllText(Path.Combine(staging.FullName, "keep"), "Keep the directory nonempty");
+                    throw failure;
+                };
+                var error = Assert.Throws<ReplaySaveException>(() => recorder.SaveReplay(temp.At(folder + "/saved"), null));
+                Assert.Same(failure, error.InnerException);
+                Assert.Contains("临时目录", Assert.Single(diagnostics.Warnings).Template);
+            }
+
+            file.BeforeRead = null;
+            recorder.Key();
+            recorder.SaveReplay(temp.At("saved"), null);
+            Assert.Equal(3, ReadSaved(temp.At("saved")).Length);
+        }
+        finally { recorder.Stop(); }
     }
 
     [Fact]

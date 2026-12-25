@@ -10,7 +10,8 @@ public sealed class ReplayUnitTests
     {
         using var temp = new TestDirectory();
         var frame = 0L;
-        var recorder = ReplayRecorder.StartRolling(temp.Path, 1_000_000, Guid.NewGuid(), () => frame);
+        var recorder = ReplayRecorder.StartRolling(temp.Path, 1_000_000, Guid.NewGuid(), () => frame,
+            new ReplayTestDiagnostics());
         var state = new byte[] { 4 };
         var input = new byte[] { 9 };
         var rows = new (string, ReadOnlyMemory<byte>)[] { ("GameInput", state) };
@@ -61,7 +62,8 @@ public sealed class ReplayUnitTests
     {
         using var temp = new TestDirectory();
         long frame = 0;
-        var recorder = ReplayRecorder.StartRolling(temp.Path, 1_000_000, Guid.NewGuid(), () => frame);
+        var recorder = ReplayRecorder.StartRolling(temp.Path, 1_000_000, Guid.NewGuid(), () => frame,
+            new ReplayTestDiagnostics());
         recorder.Key();
         frame++;
         recorder.AppendData("GameInput", [1]);
@@ -83,7 +85,8 @@ public sealed class ReplayUnitTests
     {
         using var temp = new TestDirectory();
         long frame = 0;
-        var recorder = ReplayRecorder.StartRolling(temp.Path, 1_000_000, Guid.NewGuid(), () => frame);
+        var recorder = ReplayRecorder.StartRolling(temp.Path, 1_000_000, Guid.NewGuid(), () => frame,
+            new ReplayTestDiagnostics());
         try
         {
             recorder.Key();

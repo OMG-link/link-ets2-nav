@@ -1,4 +1,3 @@
-using LinkEts2Nav.Shared;
 using Serilog;
 using Serilog.Core;
 using Serilog.Events;
@@ -53,7 +52,7 @@ public sealed class DiagnosticLog : IModuleLoggerRegistry
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException
                 or NotSupportedException)
             {
-                failures.Warning.Report(error.Message);
+                failures.Report(error.Message);
             }
         }
 
@@ -102,7 +101,7 @@ public sealed class DiagnosticLog : IModuleLoggerRegistry
             try { logger.Dispose(); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                failures.Warning.Report(error.Message);
+                failures.Report(error.Message);
             }
         }
     }
@@ -150,10 +149,22 @@ public sealed class DiagnosticLog : IModuleLoggerRegistry
     // Keep Serilog's failure reporting local to this session, including failures during file rotation.
     private sealed class FileFailures : ILoggingFailureListener
     {
-        internal readonly StorageWarning Warning = new("诊断日志");
+        private int reported;
+
         public void OnLoggingFailed(object sender, LoggingFailureKind kind, string message,
             IReadOnlyCollection<LogEvent>? events, Exception? exception) =>
-            Warning.Report(exception?.Message ?? message);
+            Report(exception?.Message ?? message);
+
+        internal void Report(string detail)
+        {
+            if (Interlocked.Exchange(ref reported, 1) != 0) return;
+            // Reporting through the logger would send the warning back to the failing file sink.
+            try { Console.Error.WriteLine($"诊断日志文件操作失败，导航继续运行。本轮仅提示一次。{detail}"); }
+            catch (Exception error) when (error is IOException or ObjectDisposedException)
+            {
+                // Standard error may already be closed.
+            }
+        }
     }
 }
 

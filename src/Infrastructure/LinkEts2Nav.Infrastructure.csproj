@@ -1,8 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
-    <Compile Include="../Shared/StorageWarning.cs" Link="Shared/StorageWarning.cs" />
-  </ItemGroup>
-  <ItemGroup>
     <PackageReference Include="Serilog" Version="4.4.2" PrivateAssets="compile;contentfiles;analyzers;build" />
     <PackageReference Include="Serilog.Sinks.File" Version="8.0.0" PrivateAssets="compile;contentfiles;analyzers;build" />
   </ItemGroup>

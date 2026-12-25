@@ -2,7 +2,10 @@
 
 ## 人工审批
 
-已批准修改滚动模式启动接口，仍仅限驱动调用。末尾增加与完整模式相同的日志注册器，移除旧签名。
+清理 `StorageWarning` 的方向已确认。录制器如何取得诊断日志仍在讨论。
+
+- 接口待审批。草案拟在[原四参数入口](../tasks/replay/v1.2.0.md#人工审批)末尾增加 `IModuleLoggerRegistry diagnostics`，替换旧签名。
+- 新签名的调用权限待审批。拟仍仅限主驱动（含自检）调用。
 
 ```csharp
 ReplayRecorder StartRolling(string cacheDirectory, long recordingBudgetBytes,

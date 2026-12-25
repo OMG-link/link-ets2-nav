@@ -2,13 +2,11 @@
 
 ## 人工审批
 
-清理 `StorageWarning` 的方向已确认。录制器如何取得诊断日志仍在讨论。
-
-- 接口待审批。草案拟在[原四参数入口](../tasks/replay/v1.2.0.md#人工审批)末尾增加 `IModuleLoggerRegistry diagnostics`，替换旧签名。
-- 新签名的调用权限待审批。拟仍仅限主驱动（含自检）调用。
+- 已批准替换 `ReplayRecorder.StartRolling`，在原签名末尾增加 `IModuleLoggerRegistry diagnostics`。
+- 调用权限沿用[原审批](../tasks/replay/v1.2.0.md#人工审批)，仅限主驱动（含自检）调用。
 
 ```csharp
-ReplayRecorder StartRolling(string cacheDirectory, long recordingBudgetBytes,
+public static ReplayRecorder StartRolling(string cacheDirectory, long recordingBudgetBytes,
     Guid sessionId, Func<long> currentFrame, IModuleLoggerRegistry diagnostics)
 ```
 

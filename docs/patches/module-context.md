@@ -58,7 +58,7 @@ public interface IModuleContext
 
 ### 8. 扩展模块名编译检查（已批准）
 
-将 [NAV004](../development.md#模块名nav004) 扩展到 `IModuleLoggerRegistry.Register` 和 `DiagnosticLog.Register`。与追加回放输入一样，调用方须直接传入本模块的名称常量。
+将 [NAV004](../development.md#模块名nav004) 扩展到 `IModuleLoggerRegistry.Register` 和 `DiagnosticLog.Register`。日志注册和追加回放输入时，仅当编译器已绑定目标方法，且模块名的常量值与调用方不符时，才报 `NAV004`。
 
 ### 9. 分离程序入口和驱动模块
 
@@ -105,6 +105,6 @@ PluginUi.Start(context, recorder, input, port, openBrowser);
 - 旧启动签名已移除。已引用基础设施工程但未获批的模块调用 `IModuleContext` 仍报 `NAV001`。
 - 基础设施工程可以使用 Serilog，其他模块直接使用 Serilog 仍报 `NAV003`。
 - 旧回放能从头和从关键帧起播。重录后检查文件中的驱动条目名均为 `Driver`，新回放仍能正常播放。
-- 驱动日志使用 `Driver`，其他模块的名称保持不变。冒用其他模块名、传入运行时计算的名称或通过方法引用绕开日志注册检查均报 `NAV004`。
+- 驱动日志使用 `Driver`，其他模块的名称保持不变。传错名称常量报 `NAV004`。目标或名称无法确定时跳过名称检查。能确定越权的调用和方法引用仍报 `NAV001`。
 - 初始化中途失败、会话重启和回放全量重建时，已登记的清理动作均逆序执行一次。重建后旧令牌已取消，旧订阅和回调已失效，新实例能继续工作。
 - 保留[异常报告](driver-exception-reporting.md#自动验收)和[测试资源隔离](noninvasive-tests.md)的验收能力。主驱动、回放驱动、重录驱动及 UI 导出行为不变。

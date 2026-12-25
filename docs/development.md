@@ -58,9 +58,9 @@ var recorder = Create<ReplayRecorder>();
 
 ### 模块名（NAV004）
 
-[注册日志](../src/Infrastructure/Diagnostics/DiagnosticLog.cs)和[追加回放输入](../src/Replay/ReplayRecorder.cs)时，直接调用 `Register` 和 `AppendData`，传入本模块的名称常量。模块名取工程名后缀，如 `"GameInput"`，驱动模块使用 `"Driver"`。方法引用和运行时计算的模块名均会报错。
+[注册日志](../src/Infrastructure/Diagnostics/DiagnosticLog.cs)和[追加回放输入](../src/Replay/ReplayRecorder.cs)时，向 `Register` 和 `AppendData` 传入本模块的 `ModuleName`。模块名取工程名后缀，如 `"GameInput"` 和 `"Driver"`。
 
-这两个调用必须在编译时确定目标方法。接收对象为 `dynamic` 时，`NAV004` 会拦截非泛型的 `Register(x)` 和 `AppendData(x, y)`。调用其他库的同名方法前，将对象转为对应的类型或接口。
+只有编译器能确定目标方法，且名称常量与调用模块不符时，才报 `NAV004`。运行时计算的名称、尚未调用的方法引用和目标不明的动态调用跳过名称检查。`NAV001` 仍独立检查调用权限。
 
 ## 维护依赖
 

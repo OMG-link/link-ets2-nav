@@ -62,7 +62,7 @@ public interface IModuleContext
 
 ### 9. 分离程序入口和驱动模块
 
-已确认拆分职责。`Main` 保留命令行解析、帮助、单实例检查和 Ctrl+C 处理。主驱动、回放驱动、重录驱动及共用的会话管理、模块初始化和插件帧调度移入 `src/Driver`。自检也由驱动执行。
+已确认拆分职责及[驱动改名和回放兼容](#模块名)。`Main` 保留命令行解析、帮助、单实例检查和 Ctrl+C 处理。主驱动、回放驱动、重录驱动及共用的会话管理、模块初始化和插件帧调度移入 `src/Driver`。自检也由驱动执行。
 
 两处源码目前由同一工程编译。拟由 `LinkEts2Nav.Driver` 工程接替 `Main` 对各模块的引用和调用权限，原可执行工程只引用驱动工程。
 
@@ -88,20 +88,23 @@ PluginUi.Start(context, recorder, input, port, openBrowser);
 - 模块初始化时用 `context.OnStop` 登记清理动作，通过 `context.GetDiagnostics().Register(ModuleName)` 自行注册日志。诊断日志和录制与回放自身的启动入口保持不变。
 - **停止信号和清理动作归属于同一批模块实例。** 主驱动和重录驱动按会话清理。[回放驱动全量重建](../tasks/driver/replay-v1.1.0.md#驱动模块)时，先取消旧实例的停止令牌，按登记的逆序清理旧订阅和旧实例，再为新实例提供新的运行环境。沿用本轮日志和录制器。
 - 异步入口沿用[异常传递约定](../rules-manual/module-boundaries.md#通用约定)，以 `context.ReportException` 作为异常上报回调。保留[重录驱动](../../src/Driver/RerecordSession.cs)对 GDM 后台异常的帧号标注。
-- 沿用[回放参与条件](../tasks/driver/replay-v1.1.0.md#接口变更)。本轮参与回放的业务模块仍为游戏输入与会话和 GDM，文件格式不变。
+- 沿用[回放参与条件](../tasks/driver/replay-v1.1.0.md#接口变更)。本轮参与回放的业务模块仍为游戏输入与会话和 GDM，回放记录的二进制结构不变。
 
 ## 模块名
 
-各模块在需要使用模块名时定义一个 `const string ModuleName`，值为工程名后缀，驱动沿用 `Main`。日志注册、追加输入、关键帧登记和回放分发复用同一常量。
+各模块用 `const string ModuleName` 标识自己。日志注册、追加输入、关键帧登记和回放分发复用同一常量。
 
-沿用 `GameInputSession.ModuleName` 和 `GameDataManager.ModuleName`。驱动、UI 和录制与回放新增的常量仅在工程内可见，取值依次为 `Main`、`Ui` 和 `Replay`。录制与回放仍按文件格式识别驱动条目键 `Main`。
+沿用 `GameInputSession.ModuleName` 和 `GameDataManager.ModuleName`。驱动、UI 和录制与回放的常量仅在工程内可见，取值依次为 `Driver`、`Ui` 和 `Replay`。
+
+新录制和重录的全局关键帧、帧末记录和重启记录统一写入 `Driver`。仅在[解析回放](../../src/Replay/ReplayReader.cs)时将旧条目名 `Main` 转为 `Driver`。同一条记录里两者同时出现，按模块名重复处理。
 
 ## 自动验收
 
 - 主解决方案和原有测试工程均可构建。[工程引用图](../project-references.md)和[工程引用检查](../../tests/ModuleAccess.Tests/ModuleGraph.cs)与实际引用一致。
-- `Main` 只通过驱动运行业务，命令行用法、输出和退出码保持不变。独立工程获批后，`Main` 直接调用业务模块应编译失败。
+- `Main` 只通过驱动运行业务。除驱动名称外，命令行用法、输出和退出码保持不变。独立工程获批后，`Main` 直接调用业务模块应编译失败。
 - 旧启动签名已移除。已引用基础设施工程但未获批的模块调用 `IModuleContext` 仍报 `NAV001`。
 - 基础设施工程可以使用 Serilog，其他模块直接使用 Serilog 仍报 `NAV003`。
-- 日志和回放中的模块名保持不变。冒用其他模块名、传入运行时计算的名称或通过方法引用绕开日志注册检查均报 `NAV004`。
+- 旧回放能从头和从关键帧起播。重录后检查文件中的驱动条目名均为 `Driver`，新回放仍能正常播放。
+- 驱动日志使用 `Driver`，其他模块的名称保持不变。冒用其他模块名、传入运行时计算的名称或通过方法引用绕开日志注册检查均报 `NAV004`。
 - 初始化中途失败、会话重启和回放全量重建时，已登记的清理动作均逆序执行一次。重建后旧令牌已取消，旧订阅和回调已失效，新实例能继续工作。
 - 保留[异常报告](driver-exception-reporting.md#自动验收)和[测试资源隔离](noninvasive-tests.md)的验收能力。主驱动、回放驱动、重录驱动及 UI 导出行为不变。

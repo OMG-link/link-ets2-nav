@@ -26,14 +26,14 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
         DiagnosticSeverity.Error, isEnabledByDefault: true,
         customTags: [WellKnownDiagnosticTags.NotConfigurable]);
 
-    private static readonly DiagnosticDescriptor ReplaySource = new(
-        "NAV004", "Replay data must identify its caller",
-        "Call AppendData directly with the constant module name '{0}'", "Architecture",
+    private static readonly DiagnosticDescriptor ModuleSource = new(
+        "NAV004", "Module name must identify the caller",
+        "Call {0} with the module name '{1}'", "Architecture",
         DiagnosticSeverity.Error, isEnabledByDefault: true,
         customTags: [WellKnownDiagnosticTags.NotConfigurable]);
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        [Denied, PublicParameterlessConstructor, ExternalDependency, ReplaySource];
+        [Denied, PublicParameterlessConstructor, ExternalDependency, ModuleSource];
 
     public override void Initialize(AnalysisContext context)
     {
@@ -50,7 +50,8 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
                 .Select(line => line.ToString().Trim()).ToHashSet(StringComparer.Ordinal) ?? [];
 
             start.RegisterOperationAction(op => Check(op, approvals),
-                OperationKind.Invocation, OperationKind.MethodReference, OperationKind.ObjectCreation);
+                OperationKind.Invocation, OperationKind.MethodReference, OperationKind.ObjectCreation,
+                OperationKind.DynamicInvocation);
         });
     }
 
@@ -63,7 +64,7 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
             start.RegisterCompilationEndAction(end => end.ReportDiagnostic(Diagnostic.Create(
                 ExternalDependency, Location.None, caller, host.Name, "The application runs without the ETS2LA host.")));
 
-        // A framework reference in Ui also exposes ASP.NET Core to Main. Inspect the
+        // A framework reference in Ui also exposes ASP.NET Core to its dependents. Inspect the
         // symbols named by the caller, including aliases and extension methods.
         var restricted = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var reference in compilation.ReferencedAssemblyNames)
@@ -72,7 +73,7 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
             string? owner = name switch
             {
                 _ when InFamily(name, "TruckLib") => "LinkEts2Nav.GameDataManager",
-                _ when InFamily(name, "Serilog") => "LinkEts2Nav.Diagnostics",
+                _ when InFamily(name, "Serilog") => "LinkEts2Nav.Infrastructure",
                 _ when InFamily(name, "SoundFlow") => "LinkEts2Nav.SpeechPlayback",
                 _ when InFamily(name, "Microsoft.AspNetCore") => "LinkEts2Nav.Ui",
                 _ => null
@@ -125,6 +126,7 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
             IInvocationOperation call => call.TargetMethod,
             IMethodReferenceOperation reference => reference.Method,
             IObjectCreationOperation creation => creation.Constructor,
+            IDynamicInvocationOperation call => ResolveDynamicPermissionTarget(context, call),
             _ => null
         };
         if (method is null) return;
@@ -155,17 +157,39 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        // Main's record closes a frame. A method group would defer the name until after this check.
-        if (owner == "LinkEts2Nav.Replay" && definition.Name == "AppendData" &&
-            definition.ContainingType.ToDisplayString() is
-                "LinkEts2Nav.Replay.IReplayAppender" or "LinkEts2Nav.Replay.ReplayRecorder")
-        {
-            var expected = caller == "LinkEts2Nav" ? "Main" : caller!.Substring("LinkEts2Nav.".Length);
-            var argument = (context.Operation as IInvocationOperation)?.Arguments
-                .FirstOrDefault(a => a.Parameter?.Ordinal == 0);
-            if (argument?.Value.ConstantValue is not { HasValue: true, Value: string module } || module != expected)
-                context.ReportDiagnostic(Diagnostic.Create(ReplaySource, context.Operation.Syntax.GetLocation(), expected));
-        }
+        if (context.Operation is IInvocationOperation invocation && RequiresModuleName(definition))
+            CheckModuleName(context, invocation, caller!);
+    }
+
+    private static IMethodSymbol? ResolveDynamicPermissionTarget(OperationAnalysisContext context,
+        IDynamicInvocationOperation call)
+    {
+        if (call.Operation is not IDynamicMemberReferenceOperation member ||
+            member.Instance?.Type is IDynamicTypeSymbol ||
+            member.MemberName is not ("Register" or "AppendData"))
+            return null;
+
+        // A known receiver alone cannot establish which overload runtime binding will select.
+        var semanticModel = context.Compilation.GetSemanticModel(call.Syntax.SyntaxTree);
+        var candidates = semanticModel.GetMemberGroup(member.Syntax, context.CancellationToken);
+        return candidates is [IMethodSymbol method] && RequiresModuleName(method) ? method : null;
+    }
+
+    private static bool RequiresModuleName(IMethodSymbol method) =>
+        (method.ContainingAssembly?.Name, method.Name, method.ContainingType.ToDisplayString()) is
+            ("LinkEts2Nav.Replay", "AppendData", "LinkEts2Nav.Replay.IReplayAppender" or "LinkEts2Nav.Replay.ReplayRecorder") or
+            ("LinkEts2Nav.Infrastructure", "Register", "LinkEts2Nav.Diagnostics.IModuleLoggerRegistry" or "LinkEts2Nav.Diagnostics.DiagnosticLog");
+
+    private static void CheckModuleName(OperationAnalysisContext context, IInvocationOperation call, string caller)
+    {
+        var argument = call.Arguments.FirstOrDefault(a => a.Parameter?.Ordinal == 0);
+        if (argument?.Value.ConstantValue is not { HasValue: true } name)
+            return;
+
+        var expected = caller == "LinkEts2Nav" ? "Main" : caller.Substring("LinkEts2Nav.".Length);
+        if (!Equals(name.Value, expected))
+            context.ReportDiagnostic(Diagnostic.Create(ModuleSource, call.Syntax.GetLocation(),
+                call.TargetMethod.Name, expected));
     }
 
     private static string Signature(IMethodSymbol method)

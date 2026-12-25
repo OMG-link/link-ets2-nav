@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using TruckLib;
 using LinkEts2Nav.Diagnostics;
+using LinkEts2Nav.Infrastructure;
 using LinkEts2Nav.Input;
 using LinkEts2Nav.Map;
 using LinkEts2Nav.Replay;
@@ -483,7 +484,8 @@ public sealed class SectorSessionTests
         public string ReadAllText(string path, Encoding encoding) => source.ReadAllText(path, encoding);
     }
 
-    private sealed class Session : IModuleLoggerRegistry, IModuleLogger, IOfficialMapSourceProvider, IReplayAppender, IDisposable
+    private sealed class Session : IModuleContext, IModuleLoggerRegistry, IModuleLogger,
+        IOfficialMapSourceProvider, IReplayAppender, IDisposable
     {
         private readonly Stack<Action> cleanup = new();
         private readonly CancellationTokenSource stopping = new();
@@ -493,8 +495,13 @@ public sealed class SectorSessionTests
         internal MapSource? Map { get; set; }
         internal int SourceQueries { get; private set; }
 
+        public CancellationToken GetStoppingToken() => stopping.Token;
+        public void ReportException(Exception error) => Errors.Enqueue(error);
+        public void OnStop(Action stop) => cleanup.Push(stop);
+        public IModuleLoggerRegistry GetDiagnostics() => this;
+
         internal LinkEts2Nav.Map.GameDataManager Start() =>
-            LinkEts2Nav.Map.GameDataManager.Start(stopping.Token, Errors.Enqueue, cleanup.Push, this, this, this);
+            LinkEts2Nav.Map.GameDataManager.Start(this, this, this);
 
         internal LinkEts2Nav.Map.GameDataManager StartReplay(Action<string> opened, Action<string>? observe = null)
         {
@@ -503,7 +510,7 @@ public sealed class SectorSessionTests
         }
 
         internal LinkEts2Nav.Map.GameDataManager StartReplay() =>
-            LinkEts2Nav.Map.GameDataManager.StartReplay(cleanup.Push, this, this, this);
+            LinkEts2Nav.Map.GameDataManager.StartReplay(this, this, this);
 
         public MapSource? GetOfficialMapSource()
         {

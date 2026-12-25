@@ -18,7 +18,7 @@ public sealed class PlaybackRecorderTests
             recorder.Key("PreviousModule");
             frame++;
             recorder.AppendData("CurrentModule", Value);
-            recorder.AppendData("Main", Value);
+            recorder.AppendData("Driver", Value);
             recorder.SaveReplay(temp.At("saved"), null);
         }
         finally { recorder.Stop(); }
@@ -83,12 +83,12 @@ public sealed class PlaybackRecorderTests
             {
                 if (frame == 50)
                     Data("GameInput", Value, RecordKind.Input);
-                Data("Main", [(byte)frame], RecordKind.FrameEnd);
+                Data("Driver", [(byte)frame], RecordKind.FrameEnd);
                 if (frame == 50)
                     Keyframe();
                 if (frame == 51)
                 {
-                    calls.Add((frame, RecordKind.PluginRestart, Entries([("Main", ReadOnlyMemory<byte>.Empty)])));
+                    calls.Add((frame, RecordKind.PluginRestart, Entries([("Driver", ReadOnlyMemory<byte>.Empty)])));
                     recorder.AppendPluginRestart();
                 }
             }
@@ -96,7 +96,7 @@ public sealed class PlaybackRecorderTests
 
             void Keyframe()
             {
-                (string, ReadOnlyMemory<byte>)[] states = [("Main", new byte[] { (byte)frame }), ("GameInput", Value)];
+                (string, ReadOnlyMemory<byte>)[] states = [("Driver", new byte[] { (byte)frame }), ("GameInput", Value)];
                 calls.Add((frame, RecordKind.Keyframe, Entries(states)));
                 recorder.SaveKeyframe(states);
             }
@@ -162,18 +162,18 @@ public sealed class PlaybackRecorderTests
                 for (frame = 0; frame < 25; frame++)
                 {
                     state[0] = (byte)frame;
-                    recorder.SaveKeyframe([("Main", state)]);
-                    recorder.AppendData("Main", [state[0]]);
+                    recorder.SaveKeyframe([("Driver", state)]);
+                    recorder.AppendData("Driver", [state[0]]);
                     if (frame < 15)
                     {
-                        playback?.AppendData("Main", Value);
-                        playback?.SaveKeyframe([("Main", state)]);
+                        playback?.AppendData("Driver", Value);
+                        playback?.SaveKeyframe([("Driver", state)]);
                     }
                     if (frame == 15 && playback is not null)
                     {
                         playback.Stop();
                         playback.Stop();
-                        Assert.Throws<ObjectDisposedException>(() => playback.AppendData("Main", []));
+                        Assert.Throws<ObjectDisposedException>(() => playback.AppendData("Driver", []));
                     }
                 }
                 recorder.SaveReplay(firstCopy, null);

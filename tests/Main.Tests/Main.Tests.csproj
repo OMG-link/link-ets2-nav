@@ -15,7 +15,8 @@
     <Compile Include="../CrossModule/MainReplay/SessionReplayTests.cs" Link="SessionReplayTests.cs" />
     <ProjectReference Include="../../src/Replay/LinkEts2Nav.Replay.csproj" />
     <ProjectReference Include="../../src/GameDataManager/LinkEts2Nav.GameDataManager.csproj" />
+    <ProjectReference Include="../../src/Driver/LinkEts2Nav.Driver.csproj" />
     <ProjectReference Include="../../src/Main/LinkEts2Nav.csproj" />
-    <ProjectReference Include="../../src/Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
+    <ProjectReference Include="../../src/Infrastructure/LinkEts2Nav.Infrastructure.csproj" />
   </ItemGroup>
 </Project>

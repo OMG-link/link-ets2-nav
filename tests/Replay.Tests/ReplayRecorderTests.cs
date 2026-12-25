@@ -15,17 +15,17 @@ public sealed class ReplayRecorderTests
         try
         {
             Assert.Throws<ReplaySaveException>(() => recorder.SaveReplay(temp.At("empty"), null));
-            recorder.SaveKeyframe([("Main", new byte[] { 0 }), ("GameInput", Value)]);
+            recorder.SaveKeyframe([("Driver", new byte[] { 0 }), ("GameInput", Value)]);
             frame = 1;
             var input = Enumerable.Range(0, 256).Select(i => (byte)i).ToArray();
             recorder.AppendData("GameInput", input);
             recorder.AppendData("GameDataManager", "LNR1"u8);
             recorder.SaveReplay(temp.At("during"), null);
             Assert.Single(ReadSaved(temp.At("during")));
-            recorder.AppendData("Main", [1]);
+            recorder.AppendData("Driver", [1]);
             recorder.Key();
             frame = 2;
-            recorder.AppendData("Main", [2]);
+            recorder.AppendData("Driver", [2]);
             recorder.SaveReplay(temp.At("saved"), null);
             var saved = ReadSaved(temp.At("saved"));
             Assert.Equal([0L, 1L, 1L, 1L, 1L, 2L], saved.Select(row => row.Frame));
@@ -41,7 +41,7 @@ public sealed class ReplayRecorderTests
         }
         finally { recorder.Stop(); }
         Assert.Throws<ObjectDisposedException>(() => recorder.Key());
-        Assert.Throws<ObjectDisposedException>(() => recorder.AppendData("Main", []));
+        Assert.Throws<ObjectDisposedException>(() => recorder.AppendData("Driver", []));
         recorder.Stop();
     }
 
@@ -112,11 +112,11 @@ public sealed class ReplayRecorderTests
         recorder.Key("previous");
         frame = 1;
         recorder.AppendData("GameInput", Value);
-        recorder.AppendData("Main", [1]);
+        recorder.AppendData("Driver", [1]);
         recorder.Key("next");
         frame = 2;
         recorder.AppendData("GameInput", Value);
-        recorder.AppendData("Main", [2]);
+        recorder.AppendData("Driver", [2]);
         var failure = new IOException("Injected unit write failure");
         var attempts = 0;
         if (atFlush)
@@ -138,7 +138,7 @@ public sealed class ReplayRecorderTests
         {
             Assert.Same(failure, Assert.Throws<IOException>(() => recorder.Key("unused")));
             recorder.SaveReplay(temp.At("saved"), null);
-            Assert.Equal(["previous", "GameInput", "Main"], Modules(ReadSaved(temp.At("saved"))));
+            Assert.Equal(["previous", "GameInput", "Driver"], Modules(ReadSaved(temp.At("saved"))));
             recorder.Stop();
         }
 
@@ -157,11 +157,11 @@ public sealed class ReplayRecorderTests
         var destination = temp.At("saved");
         try
         {
-            recorder.SaveKeyframe([("Main", new byte[] { 0 })]);
+            recorder.SaveKeyframe([("Driver", new byte[] { 0 })]);
             frame = 1;
             recorder.AppendData("GameInput", [0xA1]);
-            recorder.AppendData("Main", [1]);
-            recorder.SaveKeyframe([("Main", new byte[] { 1 })]);
+            recorder.AppendData("Driver", [1]);
+            recorder.SaveKeyframe([("Driver", new byte[] { 1 })]);
             frame = 2;
             recorder.AppendData("GameInput", [0xA2]);
 
@@ -170,24 +170,24 @@ public sealed class ReplayRecorderTests
             Assert.Empty(Directory.EnumerateFileSystemEntries(temp.Path));
             file.BeforeRead = null;
 
-            recorder.AppendData("Main", [2]);
-            recorder.SaveKeyframe([("Main", new byte[] { 2 })]);
+            recorder.AppendData("Driver", [2]);
+            recorder.SaveKeyframe([("Driver", new byte[] { 2 })]);
             frame = 3;
-            recorder.AppendData("Main", [3]);
+            recorder.AppendData("Driver", [3]);
             recorder.AppendPluginRestart();
             recorder.SaveReplay(destination, null);
 
             Assert.Equal(
                 [
-                    (1L, 0L, RecordKind.Keyframe, "Main", "00"),
+                    (1L, 0L, RecordKind.Keyframe, "Driver", "00"),
                     (2L, 1L, RecordKind.Input, "GameInput", "A1"),
-                    (3L, 1L, RecordKind.FrameEnd, "Main", "01"),
-                    (4L, 1L, RecordKind.Keyframe, "Main", "01"),
+                    (3L, 1L, RecordKind.FrameEnd, "Driver", "01"),
+                    (4L, 1L, RecordKind.Keyframe, "Driver", "01"),
                     (5L, 2L, RecordKind.Input, "GameInput", "A2"),
-                    (6L, 2L, RecordKind.FrameEnd, "Main", "02"),
-                    (7L, 2L, RecordKind.Keyframe, "Main", "02"),
-                    (8L, 3L, RecordKind.FrameEnd, "Main", "03"),
-                    (9L, 3L, RecordKind.PluginRestart, "Main", "")
+                    (6L, 2L, RecordKind.FrameEnd, "Driver", "02"),
+                    (7L, 2L, RecordKind.Keyframe, "Driver", "02"),
+                    (8L, 3L, RecordKind.FrameEnd, "Driver", "03"),
+                    (9L, 3L, RecordKind.PluginRestart, "Driver", "")
                 ],
                 ReadSaved(destination).Select(row =>
                 {

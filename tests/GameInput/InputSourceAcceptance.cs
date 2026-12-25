@@ -167,13 +167,13 @@ internal static class InputSourceAcceptance
             var liveConnections = 0;
             ReceiverObservations.Connected = () => Interlocked.Increment(ref liveConnections);
             var replayed = new List<byte[]>();
-            Action? stop = null;
-            var replay = GameInputSession.StartReplay(cleanup => stop = cleanup,
+            var lifetime = new ModuleLifetime(error => throw error);
+            var replay = GameInputSession.StartReplay(lifetime.CreateContext(new GamePipeSession.SilentDiagnostics()),
                 new TestReplayAppender((module, data) =>
                 {
                     Check.Equal(GameInputSession.ModuleName, module);
                     replayed.Add(data.ToArray());
-                }), new GamePipeSession.SilentDiagnostics());
+                }));
             using var replaySaves = replay.SubscribeSaveLoads();
             try
             {
@@ -192,7 +192,7 @@ internal static class InputSourceAcceptance
                 Check.Equal(0, liveConnections);
                 Check.Sequence(writes, replayed, (left, right) => left.AsSpan().SequenceEqual(right));
             }
-            finally { stop!(); }
+            finally { lifetime.Dispose(); }
         }
         finally
         {
@@ -211,10 +211,10 @@ internal static class InputSourceAcceptance
             [new(GamePipeInputKind.Connected), new(GamePipeInputKind.Message, GameSample.Full()),
                 new(GamePipeInputKind.Message, GameSample.Event(0x20))],
             [new(GameLogInputKind.NewLine, save)]);
-        Action? stop = null;
+        var lifetime = new ModuleLifetime(error => throw error);
         var writes = 0;
-        var replay = GameInputSession.StartReplay(cleanup => stop = cleanup,
-            new TestReplayAppender((_, _) => writes++), new GamePipeSession.SilentDiagnostics());
+        var replay = GameInputSession.StartReplay(lifetime.CreateContext(new GamePipeSession.SilentDiagnostics()),
+            new TestReplayAppender((_, _) => writes++));
         var state = (IReplayState)replay;
         var inputs = (IReplayInput)replay;
         using var saves = replay.SaveLoads.Subscribe();
@@ -250,7 +250,7 @@ internal static class InputSourceAcceptance
 
             inputs.AcceptReplayInput(GameReplayData.EncodeFrame([], [new(GameLogInputKind.NewLine, save)]));
         }
-        finally { stop!(); }
+        finally { lifetime.Dispose(); }
         Check.Equal(1, writes);
 
         Reject([new(GamePipeInputKind.Message, GameSample.Full())]);
@@ -259,17 +259,12 @@ internal static class InputSourceAcceptance
 
         void Reject(IReadOnlyList<GamePipeInput> invalid)
         {
-            Action? cleanup = null;
-            var instance = GameInputSession.StartReplay(action => cleanup = action,
-                new TestReplayAppender((_, _) => throw new InvalidOperationException("Unexpected submission.")),
-                new GamePipeSession.SilentDiagnostics());
-            try
-            {
-                ((IReplayState)instance).RestoreReplayKeyframe(initial);
-                ((IReplayInput)instance).AcceptReplayInput(GameReplayData.EncodeFrame(invalid, []));
-                Check.Reject<InvalidDataException>(instance.SynchronizeFrame);
-            }
-            finally { cleanup!(); }
+            using var invalidLifetime = new ModuleLifetime(error => throw error);
+            var instance = GameInputSession.StartReplay(invalidLifetime.CreateContext(new GamePipeSession.SilentDiagnostics()),
+                new TestReplayAppender((_, _) => throw new InvalidOperationException("Unexpected submission.")));
+            ((IReplayState)instance).RestoreReplayKeyframe(initial);
+            ((IReplayInput)instance).AcceptReplayInput(GameReplayData.EncodeFrame(invalid, []));
+            Check.Reject<InvalidDataException>(instance.SynchronizeFrame);
         }
     }
 

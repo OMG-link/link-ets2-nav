@@ -51,11 +51,12 @@ internal sealed class GamePipeSession : IDisposable
             {
                 NavigationSession.Run(exit.Token, owner =>
                 {
-                    var session = GameInputSession.Start(owner.Stopping, error =>
+                    var context = owner.Modules.CreateContext(diagnostics ?? new SilentDiagnostics(), error =>
                     {
                         Interlocked.Increment(ref reportCount);
                         owner.ReportException(error);
-                    }, owner.OnStop, recorder ?? new TestReplayAppender(), diagnostics ?? new SilentDiagnostics(), name);
+                    });
+                    var session = GameInputSession.Start(context, recorder ?? new TestReplayAppender(), name);
                     initialized.SetResult((session, owner.Stopping));
                 });
             }

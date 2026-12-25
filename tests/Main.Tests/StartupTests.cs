@@ -42,7 +42,7 @@ public sealed class StartupTests
                 var startup = Assert.Single(output.Split(Environment.NewLine),
                     line => line.Contains("导航会话已启动。"));
                 Assert.Contains("[INF]", startup);
-                Assert.Contains("[0] [Main]", startup);
+                Assert.Contains("[0] [Driver]", startup);
                 Assert.Empty(error);
             }
             else
@@ -77,7 +77,7 @@ public sealed class StartupTests
             Assert.Equal(1L, checkpoint.Sequence);
             Assert.Equal(0L, checkpoint.Frame);
             Assert.Equal((byte)RecordKind.Keyframe, checkpoint.Kind);
-            Assert.Equal(["Main", "GameInput", "GameDataManager"], checkpoint.Entries.Select(entry => entry.Module));
+            Assert.Equal(["Driver", "GameInput", "GameDataManager"], checkpoint.Entries.Select(entry => entry.Module));
             Assert.Equal(Number(0), checkpoint.Entries[0].Data);
             var input = GameInputKeyframe.Decode(checkpoint.Entries[1].Data);
             Assert.Equal(default, input.Connection);
@@ -89,6 +89,53 @@ public sealed class StartupTests
             Assert.Equal(2, directory.EnumerateFiles("*", SearchOption.AllDirectories).Count());
         }
         finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public async Task LegacyReplayPlaysFromEitherCheckpointAndRerecordsWithCurrentDriverNames()
+    {
+        var directory = Directory.CreateTempSubdirectory("legacy-driver-");
+        try
+        {
+            var source = Path.Combine(directory.FullName, "legacy.log");
+            Write(source,
+            [
+                LegacyKeyframe(0), (1, RecordKind.FrameEnd, Entries(("Main", Number(1000)))),
+                LegacyKeyframe(1), (2, RecordKind.FrameEnd, Entries(("Main", Number(1200)))),
+                (2, RecordKind.PluginRestart, Entries(("Main", Array.Empty<byte>())))
+            ]);
+            var original = File.ReadAllBytes(source);
+            Assert.All(ReplayReader.Read(source), row =>
+            {
+                Assert.Contains("Driver", row.Entries.Keys);
+                Assert.DoesNotContain("Main", row.Entries.Keys);
+            });
+            string[][] replayCommands = [["--replay", "legacy.log"], ["--replay", "legacy.log", "--from-frame", "1"]];
+            foreach (var args in replayCommands)
+            {
+                var replay = await Run(directory, args);
+                Assert.True(replay.Exit == 0, replay.Output + replay.Error);
+            }
+
+            var rerecord = await Run(directory, "--rerecord", "legacy.log", "--output", "current.log");
+            Assert.True(rerecord.Exit == 0, rerecord.Output + rerecord.Error);
+            Assert.Contains("第 2 帧", rerecord.Output);
+            var rows = ReplayFile.Read(Path.Combine(directory.FullName, "current.log"));
+            Assert.Equal(new byte[] { 1, 3, 3 }, rows.Select(row => row.Kind));
+            Assert.All(rows, row => Assert.Equal("Driver", row.Entries[0].Module));
+            Assert.DoesNotContain(rows.SelectMany(row => row.Entries), entry => entry.Module == "Main");
+            Assert.Equal(original, File.ReadAllBytes(source));
+
+            var current = await Run(directory, "--replay", "current.log");
+            Assert.True(current.Exit == 0, current.Output + current.Error);
+        }
+        finally { directory.Delete(recursive: true); }
+
+        static (long Frame, RecordKind Kind, IReadOnlyDictionary<string, ReadOnlyMemory<byte>> Entries) LegacyKeyframe(long frame) =>
+            (frame, RecordKind.Keyframe, Entries(("Main", Number(frame)),
+                ("GameInput", GameInputKeyframe.Encode(default, null, new GameLogParser())),
+                ("GameDataManager", SectorKeyframe.Encode(null, new byte[sizeof(int)]))));
     }
 
     [Fact]

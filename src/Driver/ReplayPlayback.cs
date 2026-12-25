@@ -31,17 +31,18 @@ internal sealed class ReplayFrameSession(GameInputSession input, ReplayModule[] 
 [SupportedOSPlatform("windows")]
 internal static class ReplayPlayback
 {
-    internal static void Run(string path, long? startFrame, Func<Action<Action>, ReplayFrameSession> start,
+    internal static void Run(string path, long? startFrame, Func<ModuleLifetime, ReplayFrameSession> start,
         Action<long> setFrame, Func<bool> stopping)
     {
-        var cleanup = new Stack<Action>();
         ExceptionDispatchInfo? failure = null;
+        var lifetime = new ModuleLifetime(RecordFailure);
         try { Play(); }
         catch (Exception error) { RecordFailure(error); }
-        NavigationSession.StopModules(cleanup, RecordFailure);
+        finally { lifetime.Dispose(); }
         failure?.Throw();
 
-        void RecordFailure(Exception error) => failure ??= ExceptionDispatchInfo.Capture(error);
+        void RecordFailure(Exception error) =>
+            Interlocked.CompareExchange(ref failure, ExceptionDispatchInfo.Capture(error), null);
 
         void Play()
         {
@@ -51,7 +52,7 @@ internal static class ReplayPlayback
             var afterFrameEnd = false;
 
             using var records = ReplayReader.Read(path).GetEnumerator();
-            while (!stopping() && records.MoveNext())
+            while (!stopping() && Volatile.Read(ref failure) is null && records.MoveNext())
             {
                 var (frame, kind, entries) = records.Current;
                 if (stopping()) return;
@@ -85,7 +86,7 @@ internal static class ReplayPlayback
                         continue;
                     }
 
-                    if (!entries.TryGetValue("Main", out var end) || end.Length != sizeof(long))
+                    if (!entries.TryGetValue(NavigationSession.ModuleName, out var end) || end.Length != sizeof(long))
                         throw new InvalidDataException("回放帧末记录缺少帧开始时间。");
                     setFrame(frame);
                     current = frame;
@@ -112,7 +113,7 @@ internal static class ReplayPlayback
                     throw new InvalidDataException("回放关键帧与最近的帧末记录不一致。");
                 afterFrameEnd = false;
 
-                session ??= start(cleanup.Push);
+                session ??= start(lifetime);
                 var missing = MissingModule(entries, session.Modules);
                 if (missing is not null)
                 {
@@ -124,7 +125,7 @@ internal static class ReplayPlayback
                     return;
                 }
 
-                SessionRecording.ValidateMainKeyframe(frame, entries);
+                SessionRecording.ValidateDriverKeyframe(frame, entries);
                 if (current is null)
                 {
                     setFrame(frame);
@@ -138,14 +139,15 @@ internal static class ReplayPlayback
                     if (matches) return;
 
                     session = null;
-                    NavigationSession.StopModules(cleanup, RecordFailure);
+                    lifetime.Dispose();
                     failure?.Throw();
-                    session = start(cleanup.Push);
+                    lifetime = new ModuleLifetime(RecordFailure);
+                    session = start(lifetime);
                 }
 
                 foreach (var module in session.Modules)
                     module.State.RestoreReplayKeyframe(entries[module.Name]);
-                session.Subscribe(cleanup.Push);
+                session.Subscribe(lifetime.OnStop);
             }
         }
     }
@@ -153,7 +155,7 @@ internal static class ReplayPlayback
     private static string? MissingModule(IReadOnlyDictionary<string, ReadOnlyMemory<byte>> entries,
         IReadOnlyList<ReplayModule> modules)
     {
-        if (!entries.ContainsKey("Main")) return "Main";
+        if (!entries.ContainsKey(NavigationSession.ModuleName)) return NavigationSession.ModuleName;
         foreach (var module in modules)
             if (!entries.ContainsKey(module.Name)) return module.Name;
         return null;

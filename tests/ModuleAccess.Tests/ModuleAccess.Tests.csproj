@@ -5,7 +5,8 @@
     <Reference Include="Microsoft.CodeAnalysis" HintPath="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.dll" />
     <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll" />
     <ProjectReference Include="../../tools/ModuleAccess/ModuleAccess.csproj" />
-    <ProjectReference Include="../../src/Diagnostics/LinkEts2Nav.Diagnostics.csproj" />
+    <ProjectReference Include="../../src/Driver/LinkEts2Nav.Driver.csproj" />
+    <ProjectReference Include="../../src/Infrastructure/LinkEts2Nav.Infrastructure.csproj" />
     <ProjectReference Include="../../src/Replay/LinkEts2Nav.Replay.csproj" />
     <ProjectReference Include="../../src/GameDataManager/LinkEts2Nav.GameDataManager.csproj" />
     <ProjectReference Include="../../src/GameInput/LinkEts2Nav.GameInput.csproj" />

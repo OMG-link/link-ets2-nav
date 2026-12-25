@@ -11,20 +11,21 @@ internal static class ModuleGraph
     // Direct references from docs/project-references.md. Keep this independent of the project files.
     private static readonly Module[] Modules =
     [
-        new("Diagnostics", "Diagnostics.DiagnosticLog"),
-        new("GameDataManager", "Map.GameDataManager", "Diagnostics", "GameInput", "Replay"),
-        new("GameInput", "Input.GameInputSession", "Diagnostics", "Replay"),
-        new("NavigationRoute", "Route.NavigationRoute", "Diagnostics", "Replay", "GameDataManager", "GameInput"),
-        new("Replay", "Replay.ReplayRecorder", "Diagnostics"),
-        new("SpeechPlayback", "Playback.SpeechPlayback", "Diagnostics", "Replay"),
-        new("SpeechTrigger", "Trigger.SpeechTrigger", "Diagnostics", "Replay", "GameInput", "NavigationRoute", "SpeechPlayback"),
+        new("Infrastructure", "Diagnostics.DiagnosticLog"),
+        new("GameDataManager", "Map.GameDataManager", "Infrastructure", "GameInput", "Replay"),
+        new("GameInput", "Input.GameInputSession", "Infrastructure", "Replay"),
+        new("NavigationRoute", "Route.NavigationRoute", "Infrastructure", "Replay", "GameDataManager", "GameInput"),
+        new("Replay", "Replay.ReplayRecorder", "Infrastructure"),
+        new("SpeechPlayback", "Playback.SpeechPlayback", "Infrastructure", "Replay"),
+        new("SpeechTrigger", "Trigger.SpeechTrigger", "Infrastructure", "Replay", "GameInput", "NavigationRoute", "SpeechPlayback"),
         new("NavigationActions", "Actions.NavigationActionPlanner",
-            "Diagnostics", "Replay", "GameDataManager", "NavigationRoute", "SpeechPlayback", "SpeechTrigger"),
+            "Infrastructure", "Replay", "GameDataManager", "NavigationRoute", "SpeechPlayback", "SpeechTrigger"),
         new("TrafficWarnings", "Warnings.TrafficWarningPlanner",
-            "Diagnostics", "Replay", "GameDataManager", "NavigationRoute", "SpeechPlayback", "SpeechTrigger"),
-        new("Ui", "Ui.UiRequests", "Diagnostics", "GameInput", "Replay"),
-        new("Main", "Program", "Diagnostics", "GameDataManager", "GameInput", "NavigationActions",
-            "NavigationRoute", "Replay", "SpeechPlayback", "SpeechTrigger", "TrafficWarnings", "Ui")
+            "Infrastructure", "Replay", "GameDataManager", "NavigationRoute", "SpeechPlayback", "SpeechTrigger"),
+        new("Ui", "Ui.UiRequests", "Infrastructure", "GameInput", "Replay"),
+        new("Driver", "NavigationSession", "Infrastructure", "GameDataManager", "GameInput", "NavigationActions",
+            "NavigationRoute", "Replay", "SpeechPlayback", "SpeechTrigger", "TrafficWarnings", "Ui"),
+        new("Main", "Program", "Driver")
     ];
 
     private sealed record Module(string Name, string Entry, params string[] References);
@@ -104,9 +105,9 @@ internal static class ModuleGraph
             var body = target.Name switch
             {
                 "GameDataManager" => $"_ = typeof({type}); _ = new {type}(null, null, null, null, null);",
-                "GameInput" => $"_ = typeof({type}); _ = new {type}(null, default, null, null, null, null);",
+                "GameInput" => $"_ = typeof({type}); _ = new {type}(input: null, context: null, recorder: null);",
                 "Replay" => $"_ = typeof({type}); _ = new {type}(); _ = new {type}(default, null, null);",
-                "Diagnostics" => $"_ = typeof({type}); _ = new {type}((string)null, default, null, default); _ = typeof(LinkEts2Nav.Diagnostics.ModuleLogger);",
+                "Infrastructure" => $"_ = typeof({type}); _ = new {type}((string)null, default, null, default); _ = typeof(LinkEts2Nav.Diagnostics.ModuleLogger);",
                 _ => $"_ = typeof({type});"
             };
             return CSharpSyntaxTree.ParseText($"class Probe{target.Name} {{ void Read() {{ {body} }} }}",
@@ -115,7 +116,7 @@ internal static class ModuleGraph
         var compilation = CSharpCompilation.Create(AssemblyName(caller.Name), attempts,
             [.. ModuleCallTests.Runtime, .. binaries.Values],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, metadataImportOptions: MetadataImportOptions.All));
-        if (caller.Name != "Main")
+        if (caller.Name != "Driver")
             Assert.Empty(ImplementationReferences(compilation, binaries[caller.Name]));
 
         var errors = compilation.GetDiagnostics(TestContext.Current.CancellationToken)
@@ -124,11 +125,11 @@ internal static class ModuleGraph
         foreach (var target in others)
         {
             var failures = errors.Where(e => e.Location.SourceTree?.FilePath == target.Name).ToArray();
-            Assert.Equal(target.Name switch { "Replay" or "Diagnostics" => 2, _ => 1 }, failures.Length);
+            Assert.Equal(target.Name switch { "Replay" or "Infrastructure" => 2, _ => 1 }, failures.Length);
             var constructors = failures.Count(error => error.Location.SourceTree!
                 .GetRoot(TestContext.Current.CancellationToken).FindToken(error.Location.SourceSpan.Start)
                 .Parent!.AncestorsAndSelf().Any(node => node.IsKind(SyntaxKind.ObjectCreationExpression)));
-            Assert.Equal(target.Name switch { "Replay" => 2, "GameInput" or "GameDataManager" or "Diagnostics" => 1, _ => 0 }, constructors);
+            Assert.Equal(target.Name switch { "Replay" => 2, "GameInput" or "GameDataManager" or "Infrastructure" => 1, _ => 0 }, constructors);
         }
     }
 }

@@ -50,7 +50,7 @@ public sealed class RerecordTests : IDisposable
         Assert.Equal(Enumerable.Range(1, output.Length).Select(i => (long)i), output.Select(row => row.Sequence));
         Assert.Equal([0L, 50L], output.Where(row => row.Kind == 1).Select(row => row.Frame));
         Assert.All(output.Where(row => row.Kind == 1), row =>
-            Assert.Equal(["Main", "GameInput", "GameDataManager"], row.Entries.Select(entry => entry.Module)));
+            Assert.Equal(["Driver", "GameInput", "GameDataManager"], row.Entries.Select(entry => entry.Module)));
         Assert.Equal(Enumerable.Range(1, 50).Select(i => (long)i), output.Where(row => row.Kind == 3).Select(row => row.Frame));
         Assert.DoesNotContain(output, row => row.Kind == 4 || row.Kind == 2 && row.Entries[0].Module == "GameDataManager");
         Assert.Equal(original, File.ReadAllBytes(source));
@@ -140,7 +140,7 @@ public sealed class RerecordTests : IDisposable
         Assert.Equal((long)restart, output.Last().Frame);
         Assert.Equal(new byte[] { 2, 3, 4 }, output.TakeLast(3).Select(row => row.Kind));
         Assert.Single(output, row => row.Kind == 1);
-        Assert.Single(output, row => row.Kind == 4);
+        Assert.Equal("Driver", Assert.Single(Assert.Single(output, row => row.Kind == 4).Entries).Module);
 
         IEnumerable<Row> Rows()
         {
@@ -167,7 +167,7 @@ public sealed class RerecordTests : IDisposable
     [InlineData(1, "Main", 8, "帧号不连续")]
     [InlineData(4, "Main", 8, "帧号不连续")]
     [InlineData(3, "Main", 1, "帧开始时间")]
-    [InlineData(3, "GameInput", 8, "缺少 Main 条目")]
+    [InlineData(3, "GameInput", 8, "缺少 Driver 条目")]
     public async Task RestartStillRejectsAnInvalidTrailingFrameEnd(long frame, string module, int bytes, string reason)
     {
         var source = Path.Combine(directory.FullName, "original.log");
@@ -319,14 +319,14 @@ public sealed class RerecordTests : IDisposable
     public void CommonFrameConsumesBothReceiptsAndOnlyDispatchesWhenAvailable(
         bool available, bool save, bool reconnect)
     {
-        var stops = new Stack<Action>();
+        var modules = new ModuleLifetime(error => throw error);
         var recorder = ReplayRecorder.StartBlackHole();
-        stops.Push(recorder.Stop);
+        modules.OnStop(recorder.Stop);
         var log = DiagnosticLog.Start(null, Guid.NewGuid(), () => 1, DiagnosticLevel.Error);
-        stops.Push(log.Stop);
+        modules.OnStop(log.Stop);
         try
         {
-            var input = GameInputSession.StartReplay(stops.Push, recorder, log);
+            var input = GameInputSession.StartReplay(modules.CreateContext(log), recorder);
             var state = (IReplayState)input;
             state.RestoreReplayKeyframe(state.CaptureKeyframe());
             using var saves = input.SubscribeSaveLoads();
@@ -353,7 +353,7 @@ public sealed class RerecordTests : IDisposable
             Assert.False(reconnects.ReadNew());
             Assert.Equal(available && !save && !reconnect ? 1 : 0, updates);
         }
-        finally { NavigationSession.StopModules(stops, error => throw error); }
+        finally { modules.Dispose(); }
     }
 
     private sealed class ReplayObservation : IDisposable
@@ -368,16 +368,16 @@ public sealed class RerecordTests : IDisposable
         internal float? LastSpeed { get; private set; }
         internal ulong[] FinalFines { get; private set; } = [];
 
-        internal ReplayFrameSession Start(Action<Action> onStop)
+        internal ReplayFrameSession Start(ModuleLifetime modules)
         {
             Starts++;
-            var session = Program.StartReplayModules(onStop, recorder, log);
+            var session = NavigationDriver.StartReplayModules(modules.CreateContext(log), recorder);
             Input = (GameInputSession)session.Modules.Single(module => module.Name == GameInputSession.ModuleName).State;
             gdm = session.Modules.Single(module => module.Name == Gdm.ModuleName).State;
             var input = Input;
             var receipt = fines = input.Fines.Subscribe();
-            onStop(receipt.Dispose);
-            onStop(() =>
+            modules.OnStop(receipt.Dispose);
+            modules.OnStop(() =>
             {
                 LastSpeed = input.Frame?.Telemetry.Speed.Value;
                 FinalFines = input.Fines.ReadNew(receipt).Select(fine => fine.SimulationTime).ToArray();
@@ -421,7 +421,7 @@ public sealed class RerecordTests : IDisposable
         var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frames.LastOrDefault(), DiagnosticLevel.Error);
         try
         {
-            ReplayPlayback.Run(path, from, onStop => Program.StartReplayModules(onStop, recorder, diagnostics),
+            ReplayPlayback.Run(path, from, modules => NavigationDriver.StartReplayModules(modules.CreateContext(diagnostics), recorder),
                 frames.Add, static () => false);
         }
         finally

@@ -51,7 +51,7 @@ public sealed class RerecordInputTests
                 {
                     if (fault == "cancel") exit.Cancel();
                     if (fault != "bad end") yield break;
-                    yield return (i, RecordKind.FrameEnd, Entries(("Main", new byte[] { 1 })));
+                    yield return (i, RecordKind.FrameEnd, Entries(("Driver", new byte[] { 1 })));
                     yield break;
                 }
                 endOffered[i] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -149,9 +149,9 @@ public sealed class RerecordInputTests
     }
 
     internal static Row Keyframe(long frame) => (frame, RecordKind.Keyframe,
-        Entries(("Main", Number(frame)), ("GameInput", new byte[] { 255 })));
+        Entries(("Driver", Number(frame)), ("GameInput", new byte[] { 255 })));
 
-    internal static Row End(long frame, long time = -3000) => (frame, RecordKind.FrameEnd, Entries(("Main", Number(time))));
+    internal static Row End(long frame, long time = -3000) => (frame, RecordKind.FrameEnd, Entries(("Driver", Number(time))));
 
     internal static Dictionary<string, ReadOnlyMemory<byte>> Entries(params (string Module, byte[] Data)[] entries) =>
         entries.ToDictionary(entry => entry.Module, entry => (ReadOnlyMemory<byte>)entry.Data);

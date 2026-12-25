@@ -178,7 +178,7 @@ internal static partial class GameReplayAcceptance
             VerifyPipe(frames[52], [GamePipeInputKind.Disconnected]);
             VerifyPipe(frames[103], [GamePipeInputKind.Connected]);
             Check.Equal(false, frames.ContainsKey(3));
-            Check.Sequence(new[] { Module, "GameDataManager", "Main" }, records.Where(r => r.Frame == 50 && r.Kind != RecordKind.Keyframe)
+            Check.Sequence(new[] { Module, "GameDataManager", "Driver" }, records.Where(r => r.Frame == 50 && r.Kind != RecordKind.Keyframe)
                 .Select(r => r.Entries.Keys.Single()));
 
             Check.Equal(new GameLogInput(GameLogInputKind.NewLine, "00:10:17.557 : " + Save), frames[2].Log.Single());
@@ -299,7 +299,7 @@ internal static partial class GameReplayAcceptance
         using var playback = new Playback();
         var sequence = new List<long>();
         int? mods = null;
-        ReplayPlayback.Run(recording.Path, null, onStop => playback.StartFrames(onStop, beforeStop:
+        ReplayPlayback.Run(recording.Path, null, modules => playback.StartFrames(modules, beforeStop:
             input => mods = input.Frame?.ProfileConfiguration.Mods.Value?.Paths.Count), sequence.Add, static () => false);
         Check.Sequence(Enumerable.Range(0, (int)recording.Number + 1).Select(i => (long)i), sequence);
         Check.Equal<int?>(1, mods);
@@ -359,15 +359,15 @@ internal static partial class GameReplayAcceptance
         using (var playback = new Playback())
         {
             var frames = new List<long>();
-            ReplayPlayback.Run(recording.Path, null, onStop => playback.StartFrames(onStop), frames.Add, static () => false);
+            ReplayPlayback.Run(recording.Path, null, modules => playback.StartFrames(modules), frames.Add, static () => false);
             Check.Equal(first.Frame, frames[0]);
             Check.Equal(601L, frames[^1]);
         }
 
         using var missing = new Recording();
-        missing.Recorder.SaveKeyframe([("Main", new byte[8])]);
+        missing.Recorder.SaveKeyframe([("Driver", new byte[8])]);
         using var unstartable = new Playback();
-        Check.Reject<InvalidDataException>(() => ReplayPlayback.Run(missing.ExportPath(), null, onStop => unstartable.StartFrames(onStop),
+        Check.Reject<InvalidDataException>(() => ReplayPlayback.Run(missing.ExportPath(), null, modules => unstartable.StartFrames(modules),
             _ => { }, static () => false));
     }
 
@@ -671,7 +671,7 @@ internal static partial class GameReplayAcceptance
 
     internal sealed class Playback : IDisposable
     {
-        private readonly Stack<Action> cleanup = new();
+        private ModuleLifetime lifetime = new(error => throw error);
         private readonly IReplayAppender recorder;
         internal GameInputSession Input { get; private set; }
 
@@ -682,32 +682,33 @@ internal static partial class GameReplayAcceptance
         {
             diagnostics = DiagnosticLog.Start(directory, Guid.NewGuid(), currentFrame ?? (() => 0), consoleMinimumLevel);
             this.recorder = recorder ?? new TestReplayAppender();
-            Input = GameInputSession.StartReplay(cleanup.Push, this.recorder, diagnostics);
+            Input = GameInputSession.StartReplay(lifetime.CreateContext(diagnostics), this.recorder);
         }
 
         internal GameInputSession Reset(ReadOnlyMemory<byte> state)
         {
-            cleanup.Pop()();
-            Input = GameInputSession.StartReplay(cleanup.Push, recorder, diagnostics);
+            lifetime.Dispose();
+            lifetime = new(error => throw error);
+            Input = GameInputSession.StartReplay(lifetime.CreateContext(diagnostics), recorder);
             ((IReplayState)Input).RestoreReplayKeyframe(state);
             return Input;
         }
 
-        internal ReplayFrameSession StartFrames(Action<Action> onStop, Action<GameInputSession>? beforeStop = null) =>
-            CreateFrames(onStop, recorder, diagnostics, beforeStop: beforeStop);
+        internal ReplayFrameSession StartFrames(ModuleLifetime modules, Action<GameInputSession>? beforeStop = null) =>
+            CreateFrames(modules, recorder, diagnostics, beforeStop: beforeStop);
 
-        internal static ReplayFrameSession CreateFrames(Action<Action> onStop, IReplayAppender recorder,
+        internal static ReplayFrameSession CreateFrames(ModuleLifetime modules, IReplayAppender recorder,
             IModuleLoggerRegistry diagnostics, Action<GameInputSession>? afterFrame = null,
             Action<GameInputSession>? beforeStop = null)
         {
-            var input = GameInputSession.StartReplay(onStop, recorder, diagnostics);
-            if (beforeStop is not null) onStop(() => beforeStop(input));
+            var input = GameInputSession.StartReplay(modules.CreateContext(diagnostics), recorder);
+            if (beforeStop is not null) modules.OnStop(() => beforeStop(input));
             return new(input, [new(Module, input, input)], () => afterFrame?.Invoke(input));
         }
 
         public void Dispose()
         {
-            try { cleanup.Pop()(); }
+            try { lifetime.Dispose(); }
             finally { diagnostics.Stop(); }
         }
     }

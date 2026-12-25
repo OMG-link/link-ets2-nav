@@ -4,6 +4,7 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.Versioning;
 using LinkEts2Nav.Diagnostics;
+using LinkEts2Nav.Infrastructure;
 using LinkEts2Nav.Replay;
 using LinkEts2Nav.Ui;
 
@@ -56,8 +57,8 @@ public sealed class ReplayPageTests
             Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
             Assert.Contains("没有可保存", (await response.Content.ReadFromJsonAsync<string>(token))!);
         }
-        first.Recorder.SaveKeyframe([("Main", new byte[] { 1 })]);
-        second.Recorder.SaveKeyframe([("Main", new byte[] { 2 })]);
+        first.Recorder.SaveKeyframe([("Driver", new byte[] { 1 })]);
+        second.Recorder.SaveKeyframe([("Driver", new byte[] { 2 })]);
 
         var expectedDefault = Path.Combine(AppContext.BaseDirectory, "Cache", "LinkEts2Nav", "Replays");
         Assert.Equal(expectedDefault, await client.GetFromJsonAsync<string>("/default-directory", token));
@@ -105,8 +106,8 @@ public sealed class ReplayPageTests
         Assert.Equal("false", await client.GetStringAsync("/game-connected", token));
         var newExport = await Export(client, new { directory = custom }, token);
         Assert.NotEqual(finalOldExport, newExport);
-        Assert.Contains(ReplayReader.Read(Path.Combine(newExport, "replay.log")), item => item.Entries["Main"].Span.SequenceEqual(new byte[] { 2 }));
-        Assert.Contains(ReplayReader.Read(Path.Combine(finalOldExport, "replay.log")), item => item.Entries["Main"].Span.SequenceEqual(new byte[] { 1 }));
+        Assert.Contains(ReplayReader.Read(Path.Combine(newExport, "replay.log")), item => item.Entries["Driver"].Span.SequenceEqual(new byte[] { 2 }));
+        Assert.Contains(ReplayReader.Read(Path.Combine(finalOldExport, "replay.log")), item => item.Entries["Driver"].Span.SequenceEqual(new byte[] { 1 }));
         Assert.Equal(4, exporter.Saves);
         Assert.Empty(first.Failures);
         Assert.Empty(second.Failures);
@@ -156,8 +157,9 @@ public sealed class ReplayPageTests
             try
             {
                 var exporter = new ExportProbe();
-                PluginUi.Start(token, error => Assert.Fail(error.ToString()), _ => Assert.Fail("The port cannot start"),
-                    exporter, diagnostics, new TestAvailability(), port,
+                var context = new UiContext(token, error => Assert.Fail(error.ToString()),
+                    _ => Assert.Fail("The port cannot start"), diagnostics);
+                PluginUi.Start(context, exporter, new TestAvailability(), port,
                     _ => Assert.Fail("Listening must succeed before opening the browser"));
                 Assert.Equal(0, exporter.Saves);
             }
@@ -199,6 +201,15 @@ public sealed class ReplayPageTests
         Directory.Delete(export, recursive: true);
     }
 
+    private sealed class UiContext(CancellationToken stopping, Action<Exception> report,
+        Action<Action> onStop, IModuleLoggerRegistry diagnostics) : IModuleContext
+    {
+        public CancellationToken GetStoppingToken() => stopping;
+        public void ReportException(Exception error) => report(error);
+        public void OnStop(Action cleanup) => onStop(cleanup);
+        public IModuleLoggerRegistry GetDiagnostics() => diagnostics;
+    }
+
     private sealed class UiSession(string directory) : IDisposable
     {
         private readonly CancellationTokenSource stopping = new();
@@ -213,8 +224,8 @@ public sealed class ReplayPageTests
 
         internal void Start(IReplayExporter exporter, bool available, int port, Action<Uri> openBrowser)
         {
-            PluginUi.Start(stopping.Token, Failures.Enqueue, cleanup => stop = cleanup,
-                exporter, diagnostics, new TestAvailability { Available = available }, port, openBrowser);
+            var context = new UiContext(stopping.Token, Failures.Enqueue, cleanup => stop = cleanup, diagnostics);
+            PluginUi.Start(context, exporter, new TestAvailability { Available = available }, port, openBrowser);
             Assert.NotNull(stop);
         }
 

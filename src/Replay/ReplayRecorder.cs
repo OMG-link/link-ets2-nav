@@ -15,6 +15,7 @@ public interface IReplayExporter
 
 public sealed class ReplayRecorder : IReplayAppender, IReplayExporter
 {
+    private const string ModuleName = "Replay";
     internal const string ReplayFileName = "replay.log";
     internal const string CommentFileName = "comment.txt";
 
@@ -40,7 +41,7 @@ public sealed class ReplayRecorder : IReplayAppender, IReplayExporter
         Guid sessionId, Func<long> currentFrame, IModuleLoggerRegistry diagnostics)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(recordingBudgetBytes);
-        var log = diagnostics.Register("Replay");
+        var log = diagnostics.Register(ModuleName);
         return new(sessionId, currentFrame, new ReplaySessionFile(outputFilePath, recordingBudgetBytes, log));
     }
 

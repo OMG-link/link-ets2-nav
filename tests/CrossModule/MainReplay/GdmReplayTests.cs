@@ -114,9 +114,9 @@ public sealed class GdmReplayTests
             diagnostics.Stop();
         }
 
-        ReplayFrameSession Start(Action<Action> onStop)
+        ReplayFrameSession Start(ModuleLifetime lifetime)
         {
-            var session = Program.StartReplayModules(onStop, recorder, diagnostics);
+            var session = NavigationDriver.StartReplayModules(lifetime.CreateContext(diagnostics), recorder);
             ObserveGdmFrames(session, _ => synchronized.Add(frames.Last()));
             return session;
         }
@@ -159,9 +159,9 @@ public sealed class GdmReplayTests
         var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frame, DiagnosticLevel.Error);
         try
         {
-            ReplayPlayback.Run(path, null, onStop =>
+            ReplayPlayback.Run(path, null, lifetime =>
             {
-                var session = Program.StartReplayModules(onStop, recorder, diagnostics);
+                var session = NavigationDriver.StartReplayModules(lifetime.CreateContext(diagnostics), recorder);
                 ObserveGdmFrames(session, gdm =>
                 {
                     synchronized.Add(frame);
@@ -194,11 +194,11 @@ public sealed class GdmReplayTests
 
         try
         {
-            var error = Assert.Throws<IOException>(() => ReplayPlayback.Run(recording.Path, null, onStop =>
+            var error = Assert.Throws<IOException>(() => ReplayPlayback.Run(recording.Path, null, lifetime =>
             {
-                onStop(() => cleanedUp = true);
-                var session = Program.StartReplayModules(onStop, recorder, diagnostics);
-                onStop(() => throw new InvalidOperationException("Later cleanup failure."));
+                lifetime.OnStop(() => cleanedUp = true);
+                var session = NavigationDriver.StartReplayModules(lifetime.CreateContext(diagnostics), recorder);
+                lifetime.OnStop(() => throw new InvalidOperationException("Later cleanup failure."));
                 ObserveGdmFrames(session, FailInContinuation);
                 return session;
             }, next => frame = next, static () => false));
@@ -320,14 +320,15 @@ public sealed class GdmReplayTests
         using var map = new MapFixture();
         var original = map.CreateMap("original");
         var different = map.CreateMap("different", corruptSecond: true, alternate: true);
-        var cleanup = new Stack<Action>();
+        var lifetime = new ModuleLifetime(error => throw error);
         var recorder = ReplayRecorder.StartBlackHole();
-        cleanup.Push(recorder.Stop);
+        lifetime.OnStop(recorder.Stop);
         var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => 50, DiagnosticLevel.Error);
-        cleanup.Push(diagnostics.Stop);
+        lifetime.OnStop(diagnostics.Stop);
         try
         {
-            var input = GameInputSession.StartReplay(cleanup.Push, recorder, diagnostics);
+            var context = lifetime.CreateContext(diagnostics);
+            var input = GameInputSession.StartReplay(context, recorder);
             var inputState = (IReplayState)input;
             inputState.RestoreReplayKeyframe(inputState.CaptureKeyframe());
             ((IReplayInput)input).AcceptReplayInput(InitialInput(different));
@@ -343,7 +344,7 @@ public sealed class GdmReplayTests
                 Assert.Equal(different, Assert.Single(input.GetOfficialMapSource()!.Value.OfficialArchivePaths));
             }
 
-            var gdm = Gdm.StartReplay(cleanup.Push, recorder, diagnostics, input);
+            var gdm = Gdm.StartReplay(context, recorder, input);
             var state = (IReplayState)gdm;
             var checkpoint = SectorKeyframe.Encode(map.Source(original), Coordinates(0, 1));
             state.RestoreReplayKeyframe(checkpoint);
@@ -351,7 +352,7 @@ public sealed class GdmReplayTests
             Assert.False(state.CheckReplayKeyframe(SectorKeyframe.Encode(map.Source(different), Coordinates(0, 1))));
             Assert.Null(((ISectorLoadCallbackRegistry)gdm).RegisterSectorLoaded(1, 0, () => { }));
         }
-        finally { NavigationSession.StopModules(cleanup, error => throw error); }
+        finally { lifetime.Dispose(); }
     }
 
     private static PlaybackResult Play(Recording recording, string path, long? start, bool waitForOldCallback = false)
@@ -363,27 +364,41 @@ public sealed class GdmReplayTests
         var diagnostics = DiagnosticLog.Start(diagnosticsDirectory, Guid.NewGuid(), () => frame, DiagnosticLevel.Error);
         try
         {
-            ReplayPlayback.Run(path, start, onStop =>
+            ReplayPlayback.Run(path, start, lifetime =>
             {
+                Assert.Equal(result.Sessions, result.Stopped);
+                var context = lifetime.CreateContext(diagnostics);
+                var token = context.GetStoppingToken();
+                Assert.True(token.CanBeCanceled);
+                Assert.False(token.IsCancellationRequested);
+                Assert.Same(diagnostics, context.GetDiagnostics());
                 GameInputSession? started = null;
-                onStop(() =>
+                ISectorLoadCallbackRegistry? oldCallbacks = null;
+                context.OnStop(() =>
                 {
+                    Assert.True(token.IsCancellationRequested);
                     var stopped = Assert.IsType<GameInputSession>(started);
                     Assert.Throws<ObjectDisposedException>(() => ((IReplayState)stopped).CaptureKeyframe());
+                    Assert.Null(oldCallbacks!.RegisterSectorLoaded(0, 0, () => Assert.Fail("Stopped GDM ran a callback.")));
                     result.Stopped.Add(stopped);
                 });
-                var input = started = GameInputSession.StartReplay(onStop, recorder, diagnostics);
+                var input = started = GameInputSession.StartReplay(context, recorder);
                 result.Sessions.Add(input);
                 var index = result.Sessions.Count;
                 var gdm = new Gdm(recorder, diagnostics.Register(Gdm.ModuleName), input,
-                    _ => new CountingReader(new ReplaySectorReadDriver(onStop),
-                        coordinate => result.Reads.Add((index, frame, coordinate))), onStop);
-                var modules = Program.ReplayModules(input, gdm).Select(module => module with
+                    _ => new CountingReader(new ReplaySectorReadDriver(context.OnStop),
+                        coordinate => result.Reads.Add((index, frame, coordinate))), context.OnStop);
+                oldCallbacks = gdm;
+                var modules = NavigationDriver.ReplayModules(input, gdm).Select(module => module with
                 {
                     State = new CheckedState(module.State, () => result.Checks.Add((frame, module.Name)))
                 }).ToArray();
                 var fines = input.Fines.Subscribe();
-                onStop(fines.Dispose);
+                context.OnStop(() =>
+                {
+                    Assert.True(token.IsCancellationRequested);
+                    fines.Dispose();
+                });
 
                 var callbacks = (ISectorLoadCallbackRegistry)gdm;
                 var registered = false;
@@ -458,24 +473,25 @@ public sealed class GdmReplayTests
         {
             Archive = Map.CreateMap("recorded");
             var directory = Map.Directory.CreateSubdirectory("recording");
-            var cleanup = new Stack<Action>();
+            var lifetime = new ModuleLifetime(error => throw error);
             var errors = new ConcurrentQueue<Exception>();
             long frame = 0;
             var diagnostics = DiagnosticLog.Start(null, Guid.NewGuid(), () => frame, DiagnosticLevel.Error);
-            cleanup.Push(diagnostics.Stop);
+            lifetime.OnStop(diagnostics.Stop);
             var recorder = ReplayRecorder.StartRolling(directory.FullName, 100_000_000, Guid.NewGuid(), () => frame);
-            cleanup.Push(recorder.Stop);
+            lifetime.OnStop(recorder.Stop);
             try
             {
-                var input = GameInputSession.StartReplay(cleanup.Push, recorder, diagnostics);
+                var context = lifetime.CreateContext(diagnostics, errors.Enqueue);
+                var input = GameInputSession.StartReplay(context, recorder);
                 var state = (IReplayState)input;
                 state.RestoreReplayKeyframe(state.CaptureKeyframe());
-                var gdm = Gdm.Start(TestContext.Current.CancellationToken, errors.Enqueue, cleanup.Push, recorder, diagnostics, input);
+                var gdm = Gdm.Start(context, recorder, input);
                 using var fines = input.Fines.Subscribe();
                 using var saves = input.SubscribeSaveLoads();
                 using var reconnects = input.SubscribeReconnects();
                 var recording = new SessionRecording(recorder,
-                    Program.ReplayModules(input, gdm).Select(module => module.CaptureSource()).ToArray());
+                    NavigationDriver.ReplayModules(input, gdm).Select(module => module.CaptureSource()).ToArray());
                 recording.SaveKeyframe(0);
                 for (frame = 1; frame <= 52; frame++)
                 {
@@ -510,7 +526,7 @@ public sealed class GdmReplayTests
                     Assert.Empty(errors);
                 }
             }
-            finally { NavigationSession.StopModules(cleanup, error => throw error); }
+            finally { lifetime.Dispose(); }
         }
 
         internal string WriteVariant(Func<IEnumerable<ReplayRow>> rows)

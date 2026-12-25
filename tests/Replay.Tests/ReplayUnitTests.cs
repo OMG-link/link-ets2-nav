@@ -22,7 +22,7 @@ public sealed class ReplayUnitTests
             frame = 1;
             recorder.AppendData("GameInput", input);
             input[0] = 10;
-            recorder.AppendData("Main", [7]);
+            recorder.AppendData("Driver", [7]);
             Assert.Empty(Directory.EnumerateFiles(temp.Path));
             frame = 50;
             recorder.Key("next");
@@ -66,7 +66,7 @@ public sealed class ReplayUnitTests
         frame++;
         recorder.AppendData("GameInput", [1]);
         if (completeFrame)
-            recorder.AppendData("Main", [2]);
+            recorder.AppendData("Driver", [2]);
         if (restart)
             recorder.AppendPluginRestart();
 
@@ -88,13 +88,13 @@ public sealed class ReplayUnitTests
         {
             recorder.Key();
             for (frame = 1; frame <= 50; frame++)
-                recorder.AppendData("Main", []);
+                recorder.AppendData("Driver", []);
             Assert.Throws<InvalidOperationException>(() => recorder.AppendData("GameInput", []));
-            Assert.Throws<InvalidOperationException>(() => recorder.AppendData("Main", []));
+            Assert.Throws<InvalidOperationException>(() => recorder.AppendData("Driver", []));
             frame = 50;
             recorder.Key();
             frame++;
-            recorder.AppendData("Main", []);
+            recorder.AppendData("Driver", []);
         }
         finally { recorder.Stop(); }
         var records = ReplayReader.Read(Assert.Single(Directory.EnumerateFiles(temp.Path))).ToArray();

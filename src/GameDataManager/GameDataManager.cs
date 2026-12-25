@@ -1,4 +1,5 @@
 using LinkEts2Nav.Diagnostics;
+using LinkEts2Nav.Infrastructure;
 using LinkEts2Nav.Input;
 using LinkEts2Nav.Replay;
 using System.Buffers.Binary;
@@ -46,26 +47,19 @@ public sealed class GameDataManager : ISectorLoadRequester, ISectorLoadCallbackR
         onStop(Stop);
     }
 
-    public static GameDataManager Start(CancellationToken stopping, Action<Exception> reportException,
-        Action<Action> onStop, IReplayAppender recorder, IModuleLoggerRegistry diagnostics, IOfficialMapSourceProvider maps)
-    {
-        ArgumentNullException.ThrowIfNull(reportException);
-        return new(recorder, RegisterLog(onStop, recorder, diagnostics, maps), maps,
-            submit => new ThreadedSectorReadDriver(stopping, reportException, submit, onStop), onStop);
-    }
+    public static GameDataManager Start(IModuleContext context, IReplayAppender recorder, IOfficialMapSourceProvider maps) =>
+        new(recorder, RegisterLog(context, recorder, maps), maps,
+            submit => new ThreadedSectorReadDriver(context, submit), context.OnStop);
 
-    public static GameDataManager StartReplay(Action<Action> onStop, IReplayAppender recorder,
-        IModuleLoggerRegistry diagnostics, IOfficialMapSourceProvider maps) =>
-        new(recorder, RegisterLog(onStop, recorder, diagnostics, maps), maps, _ => new ReplaySectorReadDriver(onStop), onStop);
+    public static GameDataManager StartReplay(IModuleContext context, IReplayAppender recorder, IOfficialMapSourceProvider maps) =>
+        new(recorder, RegisterLog(context, recorder, maps), maps, _ => new ReplaySectorReadDriver(context.OnStop), context.OnStop);
 
-    private static IModuleLogger RegisterLog(Action<Action> onStop, IReplayAppender recorder,
-        IModuleLoggerRegistry diagnostics, IOfficialMapSourceProvider maps)
+    private static IModuleLogger RegisterLog(IModuleContext context, IReplayAppender recorder, IOfficialMapSourceProvider maps)
     {
-        ArgumentNullException.ThrowIfNull(onStop);
+        ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(recorder);
-        ArgumentNullException.ThrowIfNull(diagnostics);
         ArgumentNullException.ThrowIfNull(maps);
-        return diagnostics.Register(ModuleName);
+        return context.GetDiagnostics().Register(ModuleName);
     }
 
     private IReplaySectorReadDriver ReplayReader => reader as IReplaySectorReadDriver

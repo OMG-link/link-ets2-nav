@@ -21,7 +21,7 @@ git submodule update --init --recursive
 
 ## 工程结构
 
-`src/` 下的[各模块](project-references.md)独立编译。[主逻辑](../src/Main/LinkEts2Nav.csproj)生成 `LinkEts2Nav.exe`。共用源码放在 `src/Shared/`，由使用它的工程显式引入。导航资源放在 `assets/navigation/`。
+[程序入口](../src/Main/Program.cs)编译为 `LinkEts2Nav.exe`，只引用[驱动模块](../src/Driver/NavigationDriver.cs) `LinkEts2Nav.Driver.dll`。驱动负责初始化各模块和调度插件帧。[基础设施工程](../src/Infrastructure/)提供诊断日志和 `IModuleContext`。共用源码放在 `src/Shared/`，由使用它的工程显式引入。导航资源放在 `assets/navigation/`。
 
 工程只引用[引用图](project-references.md)中直接使用的模块。例如规划模块引用了导航路线与定位，仍然无法通过它引用游戏输入与会话。
 
@@ -29,7 +29,7 @@ git submodule update --init --recursive
 
 ### 调用方限制范例
 
-按[模块接口约定](rules-manual/module-boundaries.md#通用约定)，功能模块只接收对方提供的 [C# 接口类型](patches/module-interfaces.md)。主逻辑和回放驱动可直接使用实现类。模块边界测试还会检查编译产物中的类型引用，包括只用作字段或参数的实现类。
+按[模块接口约定](rules-manual/module-boundaries.md#通用约定)，功能模块只接收对方提供的 [C# 接口类型](patches/module-interfaces.md)。驱动模块可直接使用实现类。模块边界测试还会检查编译产物中的类型引用，包括只用作字段或参数的实现类。
 
 例如[导航动作规划](../tests/ModuleAccess.Tests/BuildProbe/Planner.cs)可以通过 `IReplayAppender.AppendData` 追加自己的输入。即使取得了 `IReplayExporter`，调用 `SaveReplay` 也会报编译错误 `NAV001`，只有 UI 获准导出。
 
@@ -54,11 +54,13 @@ var recorder = Create<ReplayRecorder>();
 
 ### 外部依赖（NAV003）
 
-只有游戏输入与会话可以用 `MemoryMappedFile.OpenExisting` 或 `CreateOrOpen` 打开命名共享内存。TruckLib、SoundFlow、ASP.NET Core、Serilog 分别限 GDM、语音播放、UI、诊断日志直接使用。各模块均禁止引用 ETS2LA 宿主程序集。
+只有游戏输入与会话可以用 `MemoryMappedFile.OpenExisting` 或 `CreateOrOpen` 打开命名共享内存。TruckLib、SoundFlow、ASP.NET Core 分别限 GDM、语音播放、UI 直接使用。编译器将 Serilog 限于基础设施工程，审查时确认工程内只有诊断日志使用它。各模块均禁止引用 ETS2LA 宿主程序集。
 
-### 回放来源（NAV004）
+### 模块名（NAV004）
 
-功能模块直接调用 [`IReplayAppender.AppendData`](../src/Replay/ReplayRecorder.cs)，以调用工程后缀作为模块名常量，如 `"GameInput"`。只有主逻辑可用 `ReplayRecorder.AppendData("Main", data)` 结束一帧。两种调用都禁止方法引用和运行时计算的模块名。
+[注册日志](../src/Infrastructure/Diagnostics/DiagnosticLog.cs)和[追加回放输入](../src/Replay/ReplayRecorder.cs)时，向 `Register` 和 `AppendData` 传入本模块的 `ModuleName`。模块名取工程名后缀，如 `"GameInput"` 和 `"Driver"`。
+
+只有编译器能确定目标方法，且名称常量与调用模块不符时，才报 `NAV004`。运行时计算的名称、尚未调用的方法引用和目标不明的动态调用跳过名称检查。`NAV001` 仍独立检查调用权限。
 
 ## 维护依赖
 
@@ -72,3 +74,5 @@ The native build checks the x64 DLL and its two SCS telemetry exports. Run `.\sc
 ## 回放与验收
 
 已有样本保存在 `tests/LinkEts2Nav.UnitTests/Fixtures/` 和 `tools/LinkEts2Nav.Probe/fixtures/`。旧版回放工具及配套测试在 `pre-rewrite` 标签对应的工作树中运行，使用方法见该版本的开发指南。
+
+新录制和重录将驱动条目写为 `Driver`。[回放解析](../src/Replay/ReplayReader.cs)读取旧文件时会将 `Main` 转为 `Driver`。同一条记录同时包含这两个名称时，按模块名重复报错。

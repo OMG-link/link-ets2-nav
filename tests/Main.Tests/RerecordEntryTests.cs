@@ -24,9 +24,10 @@ public sealed class RerecordEntryTests
     [Fact]
     public void FormalDriversUseTheSameMethodsAndSynchronizeTheirGdm()
     {
-        var launch = typeof(Program);
+        var launch = typeof(NavigationDriver);
         var navigation = typeof(NavigationSession);
-        var run = Method(launch, "Run", parameterCount: 6);
+        var run = Method(launch, nameof(NavigationDriver.Run));
+        var rerecordCommand = Method(launch, nameof(NavigationDriver.Rerecord));
         var live = Method(launch, "StartLive");
         var rerecord = Method(typeof(RerecordSession), "Start");
         var compose = Method(launch, "StartRecordingGameLoop");
@@ -38,7 +39,7 @@ public sealed class RerecordEntryTests
         var gdmStart = Method(typeof(Gdm), nameof(Gdm.Start));
 
         CallsOnce(ThroughDelegates(run), live);
-        CallsOnce(ThroughDelegates(run), rerecord);
+        CallsOnce(ThroughDelegates(rerecordCommand), rerecord);
         foreach (var entry in new[] { live, rerecord })
         {
             var body = Read(entry);

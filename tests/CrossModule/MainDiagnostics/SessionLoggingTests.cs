@@ -31,7 +31,7 @@ public sealed class SessionLoggingTests
                 Assert.Equal(0, session.CurrentFrame());
                 var diagnostics = DiagnosticLog.Start(path, session.Id, session.CurrentFrame, DiagnosticLevel.Information);
                 session.OnStop(diagnostics.Stop);
-                var log = diagnostics.Register("Main");
+                var log = diagnostics.Register("Driver");
                 session.StartMainLoop(() =>
                 {
                     frames.Add(session.CurrentFrame());
@@ -47,7 +47,7 @@ public sealed class SessionLoggingTests
             var console = output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
             Assert.Equal(4, console.Length);
             for (var i = 0; i < console.Length; i++)
-                Assert.Contains($"[INF] [{sessions[i / 2]}] [{frames[i]}] [Main] Frame started", console[i]);
+                Assert.Contains($"[INF] [{sessions[i / 2]}] [{frames[i]}] [Driver] Frame started", console[i]);
 
             if (blocked)
             {
@@ -61,7 +61,7 @@ public sealed class SessionLoggingTests
                 var lines = Directory.GetFiles(path, "*.log").Order().SelectMany(File.ReadLines).ToArray();
                 Assert.Equal(4, lines.Length);
                 for (var i = 0; i < lines.Length; ++i)
-                    Assert.Contains($"[{sessions[i / 2]}] [{frames[i]}] [Main] Frame started", lines[i]);
+                    Assert.Contains($"[{sessions[i / 2]}] [{frames[i]}] [Driver] Frame started", lines[i]);
             }
         }
         finally

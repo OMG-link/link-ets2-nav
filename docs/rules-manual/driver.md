@@ -11,7 +11,7 @@
 
 ## 插件帧
 
-主驱动、回放驱动和重录驱动共用 [`NavigationSession.RunGameFrame`](../../src/Main/NavigationSession.cs#L119)，按以下顺序调度插件帧。
+主驱动、回放驱动和重录驱动共用 [`NavigationSession.RunGameFrame`](../../src/Driver/NavigationSession.cs#L107)，按以下顺序调度插件帧。
 
 1. 执行游戏输入与会话模块的插件帧事件。
 2. 凭订阅回执检查存档加载和重新连接游戏事件。收到任一事件时，跳过本帧后续业务，进入帧末处理。

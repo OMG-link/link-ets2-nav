@@ -9,6 +9,7 @@ using System.Text.Json;
 using LinkEts2Nav.Replay;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 using Xunit;
@@ -427,19 +428,17 @@ public sealed class ModuleCallTests
     [Theory]
     [InlineData("GameInput", "appender.AppendData(\"Main\", default);")]
     [InlineData("Ui", "appender.AppendData(data: default, module: \"GameInput\");")]
-    [InlineData("GameInput", "appender.AppendData(path, default);")]
-    [InlineData("GameDataManager", "appender.AppendData(path, default);")]
+    [InlineData("GameInput", "const string Name = \"Game\" + \"DataManager\"; appender.AppendData(Name, default);")]
     [InlineData("GameDataManager", "appender.AppendData(\"GameInput\", default);")]
     [InlineData("Driver", "recorder.AppendData(\"GameInput\", default);")]
     [InlineData("Driver", "recorder.AppendData(\"Main\", default);")]
-    [InlineData("Driver", "recorder.AppendData(path, default);")]
     [InlineData("Driver", "diagnostics.Register(\"Ui\");")]
     [InlineData("Driver", "diagnostics.Register(\"Main\");")]
-    [InlineData("Driver", "diagnostics.Register(path);")]
+    [InlineData("Driver", "diagnostics.Register(null);")]
     [InlineData("Ui", "registry.Register(\"Main\");")]
     [InlineData("Ui", "registry.Register(\"Driver\");")]
-    [InlineData("GameInput", "registry.Register(path);")]
-    public async Task ModuleNameMustBeVerifiableAtCompileTime(string module, string body)
+    [InlineData("GameInput", "registry.Register(nameof(GameInputSession));")]
+    public async Task ModuleNameRejectsAStaticallyKnownMismatch(string module, string body)
     {
         var error = Assert.Single(await Analyze(Caller(module, body)));
         Assert.Equal("NAV004", error.Id);
@@ -447,23 +446,30 @@ public sealed class ModuleCallTests
     }
 
     [Theory]
+    [InlineData("GameInput", "appender.AppendData(path, default);")]
+    [InlineData("GameDataManager", "appender.AppendData(path, default);")]
+    [InlineData("Driver", "recorder.AppendData(path, default);")]
+    [InlineData("Driver", "diagnostics.Register(path);")]
+    [InlineData("GameInput", "registry.Register(path);")]
+    [InlineData("GameInput", "const string Name = \"Game\" + \"Input\"; registry.Register(Name);")]
+    public async Task ModuleNameAllowsMatchingConstantsAndUnknownNames(string module, string body) =>
+        Assert.Empty(await Analyze(Caller(module, body)));
+
+    [Theory]
     [InlineData("GameInput", "registry.Register((dynamic)path);")]
     [InlineData("Driver", "diagnostics.Register((dynamic)path);")]
     [InlineData("Ui", "dynamic target = registry; target.Register(path);")]
     [InlineData("Ui", "dynamic target = registry; target?.Register(path);")]
+    [InlineData("Ui", "dynamic target = registry; target.Register(\"GameInput\");")]
     [InlineData("GameInput", "((dynamic)registry).Register(\"GameInput\");")]
     [InlineData("GameInput", "appender.AppendData((dynamic)path, Array.Empty<byte>());")]
     [InlineData("Driver", "recorder.AppendData(data: Array.Empty<byte>(), module: (dynamic)path);")]
     [InlineData("Driver", "recorder.AppendData(\"Driver\", (dynamic)Array.Empty<byte>());")]
+    [InlineData("Driver", "recorder.AppendData(\"Ui\", (dynamic)Array.Empty<byte>());")]
     [InlineData("Ui", "dynamic target = appender; target.AppendData(path, Array.Empty<byte>());")]
     [InlineData("Driver", "((dynamic)recorder).AppendData(\"Driver\", Array.Empty<byte>());")]
-    public async Task DynamicModuleNameCallsMustBeStaticallyVerifiable(string module, string body)
-    {
-        var error = Assert.Single(await Analyze(Caller(module, body)));
-        Assert.Equal("NAV004", error.Id);
-        Assert.Contains($"'{module}'", error.GetMessage());
-        Assert.Contains("Use a statically bound call.", error.GetMessage());
-    }
+    public async Task DynamicCallsDoNotReportModuleNameErrors(string module, string body) =>
+        Assert.Empty(await Analyze(Caller(module, body)));
 
     [Theory]
     [InlineData("diagnostics.Register((dynamic)path);")]
@@ -472,6 +478,30 @@ public sealed class ModuleCallTests
     {
         var error = Assert.Single(await Analyze(Caller("Ui", body)));
         Assert.Equal("NAV001", error.Id);
+    }
+
+    [Theory]
+    [InlineData("IOverloadedRegistry", "target.Register((dynamic)path)")]
+    [InlineData("IOverloadedAppender", "target.AppendData((dynamic)path, Array.Empty<byte>())")]
+    public async Task DynamicOverloadsWithAnUnrelatedCandidateDoNotReportPermissionErrors(string type, string call)
+    {
+        const string declarations = """
+            interface IOverloadedRegistry : IModuleLoggerRegistry
+            {
+                void Register(int value);
+            }
+            interface IOverloadedAppender : IReplayAppender
+            {
+                void AppendData(int value, byte[] data);
+            }
+            """;
+        var caller = Caller("Driver", $"{type} target = null; {call};", declarations);
+        var tree = Assert.Single(caller.SyntaxTrees);
+        var cancellation = TestContext.Current.CancellationToken;
+        var invocation = tree.GetRoot(cancellation).DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Single(node => node.ToString() == call);
+        Assert.Equal(2, caller.GetSemanticModel(tree).GetMemberGroup(invocation.Expression, cancellation).Length);
+        Assert.Empty(await Analyze(caller));
     }
 
     [Theory]
@@ -534,13 +564,6 @@ public sealed class ModuleCallTests
                 Assert.Contains(method[method.LastIndexOf('.')..], error.GetMessage());
             });
         }
-        else if (method.EndsWith(".AppendData", StringComparison.Ordinal) || method.EndsWith(".Register", StringComparison.Ordinal))
-        {
-            // An approved caller must supply the module name at the call site.
-            var error = Assert.Single(errors);
-            Assert.Equal("NAV004", error.Id);
-            Assert.Equal(method, error.Location.SourceTree!.GetText().ToString(error.Location.SourceSpan));
-        }
         else Assert.Empty(errors);
     }
 
@@ -567,7 +590,7 @@ public sealed class ModuleCallTests
     private static CSharpCompilation Module(string source) =>
         CSharpCompilation.Create("LinkEts2Nav.Example", [CSharpSyntaxTree.ParseText(source)], Runtime, Library);
 
-    private static CSharpCompilation Caller(string module, string body)
+    private static CSharpCompilation Caller(string module, string body, string declarations = "")
     {
         var source = $$"""
             using System;
@@ -576,6 +599,7 @@ public sealed class ModuleCallTests
             using LinkEts2Nav.Input;
             using LinkEts2Nav.Map;
             using LinkEts2Nav.Replay;
+            {{declarations}}
             class Caller
             {
                 void Run(IModuleContext context, GameInputSession input, IGameAvailability availability, IOfficialMapSourceProvider maps,

@@ -28,7 +28,7 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
 
     private static readonly DiagnosticDescriptor ModuleSource = new(
         "NAV004", "Module name must identify the caller",
-        "Call {0} directly with the constant module name '{1}'{2}", "Architecture",
+        "Call {0} with the module name '{1}'", "Architecture",
         DiagnosticSeverity.Error, isEnabledByDefault: true,
         customTags: [WellKnownDiagnosticTags.NotConfigurable]);
 
@@ -126,7 +126,7 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
             IInvocationOperation call => call.TargetMethod,
             IMethodReferenceOperation reference => reference.Method,
             IObjectCreationOperation creation => creation.Constructor,
-            IDynamicInvocationOperation call => ResolveDynamicModuleNameCall(context, call),
+            IDynamicInvocationOperation call => ResolveDynamicPermissionTarget(context, call),
             _ => null
         };
         if (method is null) return;
@@ -157,32 +157,22 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        if (RequiresModuleName(definition))
-            CheckModuleName(context, definition.Name);
+        if (context.Operation is IInvocationOperation invocation && RequiresModuleName(definition))
+            CheckModuleName(context, invocation, caller!);
     }
 
-    private static IMethodSymbol? ResolveDynamicModuleNameCall(OperationAnalysisContext context,
+    private static IMethodSymbol? ResolveDynamicPermissionTarget(OperationAnalysisContext context,
         IDynamicInvocationOperation call)
     {
         if (call.Operation is not IDynamicMemberReferenceOperation member ||
+            member.Instance?.Type is IDynamicTypeSymbol ||
             member.MemberName is not ("Register" or "AppendData"))
             return null;
 
-        var caller = context.Compilation.AssemblyName;
-        if (member.Instance?.Type is IDynamicTypeSymbol)
-        {
-            // A dynamic receiver with the same call shape can resolve to a protected API.
-            if (member.TypeArguments.IsEmpty &&
-                (member.MemberName, call.Arguments.Length) is ("Register", 1) or ("AppendData", 2) &&
-                (caller == "LinkEts2Nav" || caller?.StartsWith("LinkEts2Nav.", StringComparison.Ordinal) == true))
-                CheckModuleName(context, member.MemberName);
-            return null;
-        }
-
-        // Dynamic arguments defer overload resolution even on a statically typed receiver.
+        // A known receiver alone cannot establish which overload runtime binding will select.
         var semanticModel = context.Compilation.GetSemanticModel(call.Syntax.SyntaxTree);
-        return semanticModel.GetMemberGroup(member.Syntax, context.CancellationToken)
-            .OfType<IMethodSymbol>().FirstOrDefault(RequiresModuleName);
+        var candidates = semanticModel.GetMemberGroup(member.Syntax, context.CancellationToken);
+        return candidates is [IMethodSymbol method] && RequiresModuleName(method) ? method : null;
     }
 
     private static bool RequiresModuleName(IMethodSymbol method) =>
@@ -190,18 +180,16 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
             ("LinkEts2Nav.Replay", "AppendData", "LinkEts2Nav.Replay.IReplayAppender" or "LinkEts2Nav.Replay.ReplayRecorder") or
             ("LinkEts2Nav.Infrastructure", "Register", "LinkEts2Nav.Diagnostics.IModuleLoggerRegistry" or "LinkEts2Nav.Diagnostics.DiagnosticLog");
 
-    private static void CheckModuleName(OperationAnalysisContext context, string method)
+    private static void CheckModuleName(OperationAnalysisContext context, IInvocationOperation call, string caller)
     {
-        var caller = context.Compilation.AssemblyName;
-        var expected = caller == "LinkEts2Nav" ? "Main" : caller!.Substring("LinkEts2Nav.".Length);
-        // Method groups and dynamic invocations cannot prove the bound argument is the module name.
-        var argument = (context.Operation as IInvocationOperation)?.Arguments
-            .FirstOrDefault(a => a.Parameter?.Ordinal == 0);
-        if (argument?.Value.ConstantValue is { HasValue: true, Value: string module } && module == expected)
+        var argument = call.Arguments.FirstOrDefault(a => a.Parameter?.Ordinal == 0);
+        if (argument?.Value.ConstantValue is not { HasValue: true } name)
             return;
-        var guidance = context.Operation is IDynamicInvocationOperation ? ". Use a statically bound call." : "";
-        context.ReportDiagnostic(Diagnostic.Create(ModuleSource, context.Operation.Syntax.GetLocation(),
-            method, expected, guidance));
+
+        var expected = caller == "LinkEts2Nav" ? "Main" : caller.Substring("LinkEts2Nav.".Length);
+        if (!Equals(name.Value, expected))
+            context.ReportDiagnostic(Diagnostic.Create(ModuleSource, call.Syntax.GetLocation(),
+                call.TargetMethod.Name, expected));
     }
 
     private static string Signature(IMethodSymbol method)

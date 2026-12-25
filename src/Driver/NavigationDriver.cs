@@ -8,9 +8,9 @@ using LinkEts2Nav.Ui;
 
 namespace LinkEts2Nav;
 
-internal static class NavigationDriver
+public static class NavigationDriver
 {
-    internal static int Run(string dataDirectory, string pipeName, int port, Action<Uri> openBrowser,
+    public static int Run(string dataDirectory, string pipeName, int port, Action<Uri> openBrowser,
         CancellationToken exit) => ReportNavigationFailure(() =>
     {
         RunSession(Path.Combine(dataDirectory, "Diagnostics"), exit, (session, diagnostics) =>
@@ -23,7 +23,7 @@ internal static class NavigationDriver
         return 0;
     });
 
-    internal static int Replay(string dataDirectory, string path, long? startFrame, CancellationToken exit) =>
+    public static int Replay(string dataDirectory, string path, long? startFrame, CancellationToken exit) =>
         ReportNavigationFailure(() =>
         {
             RunSession(Path.Combine(dataDirectory, "Diagnostics"), exit, (session, diagnostics) =>
@@ -36,7 +36,7 @@ internal static class NavigationDriver
             return 0;
         });
 
-    internal static int Rerecord(string dataDirectory, string source, string output, CancellationToken exit)
+    public static int Rerecord(string dataDirectory, string source, string output, CancellationToken exit)
     {
         var rerecord = new RerecordSession(source, output);
         try
@@ -64,7 +64,7 @@ internal static class NavigationDriver
         return 1;
     }
 
-    internal static int SelfTest(string dataDirectory, CancellationToken exit) => ReportNavigationFailure(() =>
+    public static int SelfTest(string dataDirectory, CancellationToken exit) => ReportNavigationFailure(() =>
     {
         var logPath = Path.Combine(dataDirectory, "Diagnostics");
         SessionRecording? recording = null;

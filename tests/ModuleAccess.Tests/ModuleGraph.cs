@@ -23,8 +23,9 @@ internal static class ModuleGraph
         new("TrafficWarnings", "Warnings.TrafficWarningPlanner",
             "Infrastructure", "Replay", "GameDataManager", "NavigationRoute", "SpeechPlayback", "SpeechTrigger"),
         new("Ui", "Ui.UiRequests", "Infrastructure", "GameInput", "Replay"),
-        new("Main", "Program", "Infrastructure", "GameDataManager", "GameInput", "NavigationActions",
-            "NavigationRoute", "Replay", "SpeechPlayback", "SpeechTrigger", "TrafficWarnings", "Ui")
+        new("Driver", "NavigationSession", "Infrastructure", "GameDataManager", "GameInput", "NavigationActions",
+            "NavigationRoute", "Replay", "SpeechPlayback", "SpeechTrigger", "TrafficWarnings", "Ui"),
+        new("Main", "Program", "Driver")
     ];
 
     private sealed record Module(string Name, string Entry, params string[] References);
@@ -115,7 +116,7 @@ internal static class ModuleGraph
         var compilation = CSharpCompilation.Create(AssemblyName(caller.Name), attempts,
             [.. ModuleCallTests.Runtime, .. binaries.Values],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, metadataImportOptions: MetadataImportOptions.All));
-        if (caller.Name != "Main")
+        if (caller.Name != "Driver")
             Assert.Empty(ImplementationReferences(compilation, binaries[caller.Name]));
 
         var errors = compilation.GetDiagnostics(TestContext.Current.CancellationToken)

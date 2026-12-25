@@ -5,17 +5,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Main.Tests" />
     <Compile Include="../../scripts/ProbeRunner/ProbeCrashHandling.cs" Link="ProbeCrashHandling.cs" />
-    <Compile Include="../Driver/*.cs" Link="Driver/%(Filename)%(Extension)" />
     <RuntimeHostConfigurationOption Include="LinkEts2Nav.NavigationOnly" Value="true" />
-    <ProjectReference Include="../Infrastructure/LinkEts2Nav.Infrastructure.csproj" />
-    <ProjectReference Include="../GameDataManager/LinkEts2Nav.GameDataManager.csproj" />
-    <ProjectReference Include="../GameInput/LinkEts2Nav.GameInput.csproj" />
-    <ProjectReference Include="../NavigationActions/LinkEts2Nav.NavigationActions.csproj" />
-    <ProjectReference Include="../NavigationRoute/LinkEts2Nav.NavigationRoute.csproj" />
-    <ProjectReference Include="../Replay/LinkEts2Nav.Replay.csproj" />
-    <ProjectReference Include="../SpeechPlayback/LinkEts2Nav.SpeechPlayback.csproj" />
-    <ProjectReference Include="../SpeechTrigger/LinkEts2Nav.SpeechTrigger.csproj" />
-    <ProjectReference Include="../TrafficWarnings/LinkEts2Nav.TrafficWarnings.csproj" />
-    <ProjectReference Include="../Ui/LinkEts2Nav.Ui.csproj" />
+    <ProjectReference Include="../Driver/LinkEts2Nav.Driver.csproj" />
   </ItemGroup>
 </Project>

@@ -63,7 +63,7 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
             start.RegisterCompilationEndAction(end => end.ReportDiagnostic(Diagnostic.Create(
                 ExternalDependency, Location.None, caller, host.Name, "The application runs without the ETS2LA host.")));
 
-        // A framework reference in Ui also exposes ASP.NET Core to Main. Inspect the
+        // A framework reference in Ui also exposes ASP.NET Core to its dependents. Inspect the
         // symbols named by the caller, including aliases and extension methods.
         var restricted = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var reference in compilation.ReferencedAssemblyNames)
@@ -160,7 +160,7 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
             ("LinkEts2Nav.Replay", "AppendData", "LinkEts2Nav.Replay.IReplayAppender" or "LinkEts2Nav.Replay.ReplayRecorder") or
             ("LinkEts2Nav.Infrastructure", "Register", "LinkEts2Nav.Diagnostics.IModuleLoggerRegistry" or "LinkEts2Nav.Diagnostics.DiagnosticLog"))
         {
-            var expected = caller == "LinkEts2Nav" ? "Driver" : caller!.Substring("LinkEts2Nav.".Length);
+            var expected = caller == "LinkEts2Nav" ? "Main" : caller!.Substring("LinkEts2Nav.".Length);
             var argument = (context.Operation as IInvocationOperation)?.Arguments
                 .FirstOrDefault(a => a.Parameter?.Ordinal == 0);
             if (argument?.Value.ConstantValue is not { HasValue: true, Value: string module } || module != expected)

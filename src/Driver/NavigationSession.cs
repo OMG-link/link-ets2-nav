@@ -7,7 +7,7 @@ namespace LinkEts2Nav;
 
 internal sealed class NavigationSession
 {
-    internal const string ModuleName = "Main";
+    internal const string ModuleName = "Driver";
     internal const string ErrorFrameKey = "NavigationFrame";
     private readonly ManualResetEventSlim wake;
     private ExceptionDispatchInfo? failure;

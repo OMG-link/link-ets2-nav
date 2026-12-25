@@ -41,7 +41,7 @@ public sealed class FullSessionTests
             Assert.Equal(0, new FileInfo(fullPath).Length);
             foreach (var size in new[] { 20_000_000, 1_000_000, 1_000_000 })
             {
-                var state = new (string, ReadOnlyMemory<byte>)[] { ("Main", Bytes(size)) };
+                var state = new (string, ReadOnlyMemory<byte>)[] { ("Driver", Bytes(size)) };
                 rolling.SaveKeyframe(state);
                 full.SaveKeyframe(state);
                 frame++;
@@ -81,9 +81,9 @@ public sealed class FullSessionTests
         long frame = 0;
         var file = temp.At("sample.log");
         var recorder = ReplayRecorder.StartFullSession(file, budget, Guid.NewGuid(), () => frame, diagnostics);
-        recorder.SaveKeyframe([("Main", Bytes(100))]);
+        recorder.SaveKeyframe([("Driver", Bytes(100))]);
         frame = 50;
-        recorder.SaveKeyframe([("Main", Bytes(200))]);
+        recorder.SaveKeyframe([("Driver", Bytes(200))]);
         Assert.Equal(100, new FileInfo(file).Length);
         if (!atStop)
         {
@@ -97,7 +97,7 @@ public sealed class FullSessionTests
         if (budget == 299)
             AssertWarning(diagnostics, 50, 300, budget);
         else if (!atStop)
-            AssertWarning(diagnostics, 100, 300 + new ReplayRecord(new[] { ("Main", (ReadOnlyMemory<byte>)Value) }).Size, budget);
+            AssertWarning(diagnostics, 100, 300 + new ReplayRecord(new[] { ("Driver", (ReadOnlyMemory<byte>)Value) }).Size, budget);
         else
             Assert.Empty(diagnostics.Warnings);
     }
@@ -115,11 +115,11 @@ public sealed class FullSessionTests
             reads++;
             return frame;
         }, diagnostics);
-        recorder.SaveKeyframe([("Main", Bytes(2_000_000))]);
+        recorder.SaveKeyframe([("Driver", Bytes(2_000_000))]);
         frame = 50;
-        recorder.SaveKeyframe([("Main", Bytes(5_000_000))]);
+        recorder.SaveKeyframe([("Driver", Bytes(5_000_000))]);
         frame = 100;
-        recorder.SaveKeyframe([("Main", Bytes(1_000_000))]);
+        recorder.SaveKeyframe([("Driver", Bytes(1_000_000))]);
         recorder.SaveKeyframe(null!);
         recorder.AppendData(null!, []);
         recorder.AppendPluginRestart();

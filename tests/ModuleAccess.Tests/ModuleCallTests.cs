@@ -335,7 +335,8 @@ public sealed class ModuleCallTests
         var driver = module == "Main";
         await CheckAccess(module, "DiagnosticLog.Start", "path, default, frame, DiagnosticLevel.Information", driver);
         await CheckAccess(module, "diagnostics.Stop", "", driver);
-        await CheckAccess(module, "diagnostics.Register", $"\"{module}\"", driver);
+        var name = driver ? "Driver" : module;
+        await CheckAccess(module, "diagnostics.Register", $"\"{name}\"", driver);
         await CheckAccess(module, "registry.Register", $"\"{module}\"", !driver);
         await CheckAccess(module, "log.Write", "DiagnosticLevel.Information, path", true);
     }
@@ -371,7 +372,8 @@ public sealed class ModuleCallTests
         await CheckAccess(module, "recorder.AppendPluginRestart", "", driver);
         await CheckAccess(module, "recorder.SaveReplay", "path, null", false);
         await CheckAccess(module, "exporter.SaveReplay", "path, null", module == "Ui");
-        var args = $"data: default, module: \"{module}\"";
+        var name = driver ? "Driver" : module;
+        var args = $"data: default, module: \"{name}\"";
         await CheckAccess(module, "recorder.AppendData", args, driver);
         await CheckAccess(module, "appender.AppendData", args, !driver && module != "Infrastructure");
     }
@@ -393,16 +395,19 @@ public sealed class ModuleCallTests
     [InlineData("GameDataManager", "appender.AppendData(path, default);")]
     [InlineData("GameDataManager", "appender.AppendData(\"GameInput\", default);")]
     [InlineData("Main", "recorder.AppendData(\"GameInput\", default);")]
+    [InlineData("Main", "recorder.AppendData(\"Main\", default);")]
     [InlineData("Main", "recorder.AppendData(path, default);")]
     [InlineData("Main", "diagnostics.Register(\"Ui\");")]
+    [InlineData("Main", "diagnostics.Register(\"Main\");")]
     [InlineData("Main", "diagnostics.Register(path);")]
     [InlineData("Ui", "registry.Register(\"Main\");")]
+    [InlineData("Ui", "registry.Register(\"Driver\");")]
     [InlineData("GameInput", "registry.Register(path);")]
     public async Task ModuleNameMustBeVerifiableAtCompileTime(string module, string body)
     {
         var error = Assert.Single(await Analyze(Caller(module, body)));
         Assert.Equal("NAV004", error.Id);
-        Assert.Contains($"'{module}'", error.GetMessage());
+        Assert.Contains($"'{(module == "Main" ? "Driver" : module)}'", error.GetMessage());
     }
 
     [Theory]

@@ -125,7 +125,7 @@ internal static class ReplayPlayback
                     return;
                 }
 
-                SessionRecording.ValidateMainKeyframe(frame, entries);
+                SessionRecording.ValidateDriverKeyframe(frame, entries);
                 if (current is null)
                 {
                     setFrame(frame);

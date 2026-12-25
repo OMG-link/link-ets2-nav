@@ -160,7 +160,7 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
             ("LinkEts2Nav.Replay", "AppendData", "LinkEts2Nav.Replay.IReplayAppender" or "LinkEts2Nav.Replay.ReplayRecorder") or
             ("LinkEts2Nav.Infrastructure", "Register", "LinkEts2Nav.Diagnostics.IModuleLoggerRegistry" or "LinkEts2Nav.Diagnostics.DiagnosticLog"))
         {
-            var expected = caller == "LinkEts2Nav" ? "Main" : caller!.Substring("LinkEts2Nav.".Length);
+            var expected = caller == "LinkEts2Nav" ? "Driver" : caller!.Substring("LinkEts2Nav.".Length);
             var argument = (context.Operation as IInvocationOperation)?.Arguments
                 .FirstOrDefault(a => a.Parameter?.Ordinal == 0);
             if (argument?.Value.ConstantValue is not { HasValue: true, Value: string module } || module != expected)

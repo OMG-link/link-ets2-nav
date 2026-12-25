@@ -46,7 +46,7 @@ public static class ReplayReader
                 stream.ReadExactly(body);
                 entries = ReadEntries(body, length, count);
                 if (kind == RecordKind.PluginRestart && (!entries.TryGetValue(ReplayRecord.DriverEntry, out var marker) || !marker.IsEmpty))
-                    throw new InvalidDataException("插件重启记录必须包含一个空的 Main 条目。");
+                    throw new InvalidDataException($"插件重启记录必须包含一个空的 {ReplayRecord.DriverEntry} 条目。");
             }
             catch (Exception error) when (error is IOException or InvalidDataException or DecoderFallbackException)
             {
@@ -84,6 +84,8 @@ public static class ReplayReader
             var name = Utf8.GetString(remaining.Span[..nameLength]);
             if (string.IsNullOrWhiteSpace(name))
                 throw new InvalidDataException("回放条目缺少有效的模块名。");
+            if (name == "Main")
+                name = ReplayRecord.DriverEntry;
             if (!entries.TryAdd(name, remaining.Slice(nameLength, dataLength)))
                 throw new InvalidDataException($"回放条目的模块名 {name} 重复。");
             remaining = remaining[(nameLength + dataLength)..];

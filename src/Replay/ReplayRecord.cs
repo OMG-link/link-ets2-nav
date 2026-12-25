@@ -10,7 +10,7 @@ public enum RecordKind : byte { Keyframe = 1, Input = 2, FrameEnd = 3, PluginRes
 // A payload may contain any byte, including the magic or an entire nested record.
 internal readonly ref struct ReplayRecord
 {
-    internal const string DriverEntry = "Main";
+    internal const string DriverEntry = "Driver";
     internal const int HeaderSize = 4 + 4 + 16 + 8 + 8 + 1 + 4;
     internal const int EnvelopeSize = HeaderSize + sizeof(int);
     internal static ReadOnlySpan<byte> Magic => "LNR1"u8;

@@ -57,8 +57,8 @@ public sealed class ReplayPageTests
             Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
             Assert.Contains("没有可保存", (await response.Content.ReadFromJsonAsync<string>(token))!);
         }
-        first.Recorder.SaveKeyframe([("Main", new byte[] { 1 })]);
-        second.Recorder.SaveKeyframe([("Main", new byte[] { 2 })]);
+        first.Recorder.SaveKeyframe([("Driver", new byte[] { 1 })]);
+        second.Recorder.SaveKeyframe([("Driver", new byte[] { 2 })]);
 
         var expectedDefault = Path.Combine(AppContext.BaseDirectory, "Cache", "LinkEts2Nav", "Replays");
         Assert.Equal(expectedDefault, await client.GetFromJsonAsync<string>("/default-directory", token));
@@ -106,8 +106,8 @@ public sealed class ReplayPageTests
         Assert.Equal("false", await client.GetStringAsync("/game-connected", token));
         var newExport = await Export(client, new { directory = custom }, token);
         Assert.NotEqual(finalOldExport, newExport);
-        Assert.Contains(ReplayReader.Read(Path.Combine(newExport, "replay.log")), item => item.Entries["Main"].Span.SequenceEqual(new byte[] { 2 }));
-        Assert.Contains(ReplayReader.Read(Path.Combine(finalOldExport, "replay.log")), item => item.Entries["Main"].Span.SequenceEqual(new byte[] { 1 }));
+        Assert.Contains(ReplayReader.Read(Path.Combine(newExport, "replay.log")), item => item.Entries["Driver"].Span.SequenceEqual(new byte[] { 2 }));
+        Assert.Contains(ReplayReader.Read(Path.Combine(finalOldExport, "replay.log")), item => item.Entries["Driver"].Span.SequenceEqual(new byte[] { 1 }));
         Assert.Equal(4, exporter.Saves);
         Assert.Empty(first.Failures);
         Assert.Empty(second.Failures);

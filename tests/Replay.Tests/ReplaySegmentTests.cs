@@ -18,7 +18,7 @@ internal static class Program
             recorder.Key();
             frame++;
             recorder.AppendData("GameInput", Value);
-            recorder.AppendData("Main", [1]);
+            recorder.AppendData("Driver", [1]);
             recorder.Key("Buffered");
             frame++;
             recorder.AppendData("GameInput", [2]);
@@ -44,8 +44,8 @@ public sealed class ReplaySegmentTests
         using var temp = new TestDirectory();
         var markerSize = (int)ReplayRecord.PluginRestart().Size;
         var completeFrameSize = ReplayUnits.MaximumUnitBytes - markerSize + (roomForMarker ? 0 : 1);
-        var frameEndSize = (int)new ReplayRecord("Main", new byte[8]).Size;
-        var state = new (string Module, ReadOnlyMemory<byte> Data)[] { ("Main", Bytes(completeFrameSize - frameEndSize)) };
+        var frameEndSize = (int)new ReplayRecord("Driver", new byte[8]).Size;
+        var state = new (string Module, ReadOnlyMemory<byte> Data)[] { ("Driver", Bytes(completeFrameSize - frameEndSize)) };
         long frame = 0;
         var recorder = ReplayRecorder.StartRolling(temp.Path, 1, Guid.NewGuid(), () => frame);
         try
@@ -53,7 +53,7 @@ public sealed class ReplaySegmentTests
             recorder.SaveKeyframe(state);
             frame = 1;
             Assert.Throws<InvalidOperationException>(recorder.AppendPluginRestart);
-            recorder.AppendData("Main", new byte[8]);
+            recorder.AppendData("Driver", new byte[8]);
             if (roomForMarker)
                 recorder.AppendPluginRestart();
             else
@@ -100,7 +100,7 @@ public sealed class ReplaySegmentTests
         var complete = (int)ReplayRecord.RecoverLength(new MemoryStream(bytes));
         Assert.Equal(bytes.Length, complete);
         var records = ReplayFile.Read(bytes[..complete]);
-        Assert.Equal(["Main", "GameInput", "Main"], Modules(records));
+        Assert.Equal(["Driver", "GameInput", "Driver"], Modules(records));
         Assert.Equal(Value, records[1].Entries[0].Data);
         var keySize = BitConverter.ToInt32(bytes, 4);
         for (var i = 0; i < bytes.Length; i++)
@@ -121,11 +121,11 @@ public sealed class ReplaySegmentTests
         var recorder = ReplayRecorder.StartRolling(temp.Path, budget, Guid.NewGuid(), () => frame++);
         try
         {
-            recorder.SaveKeyframe([("Main", Bytes(20_000_000))]);
+            recorder.SaveKeyframe([("Driver", Bytes(20_000_000))]);
             Assert.Empty(Directory.GetFiles(temp.Path, "*.lnr"));
-            recorder.SaveKeyframe([("Main", Bytes(1_000_000))]);
+            recorder.SaveKeyframe([("Driver", Bytes(1_000_000))]);
             Assert.Equal([20_000_000L], Sizes());
-            recorder.SaveKeyframe([("Main", Bytes(1_000_000))]);
+            recorder.SaveKeyframe([("Driver", Bytes(1_000_000))]);
             Assert.Equal([21_000_000L], Sizes());
             recorder.Key();
 
@@ -212,8 +212,8 @@ public sealed class ReplaySegmentTests
             var locked = temp.At("part-00000001.lnr");
             using (File.Open(locked, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                recorder.SaveKeyframe([("Main", Bytes(20_000_000))]);
-                recorder.SaveKeyframe([("Main", Bytes(1_000_000))]);
+                recorder.SaveKeyframe([("Driver", Bytes(20_000_000))]);
+                recorder.SaveKeyframe([("Driver", Bytes(1_000_000))]);
                 Assert.False(File.Exists(temp.At("part-00000000.lnr")));
                 Assert.Equal(5, Directory.GetFiles(temp.Path, "*.lnr").Length);
             }
@@ -236,7 +236,7 @@ public sealed class ReplaySegmentTests
         for (var i = 0; i < 5; i++)
         {
             var recorder = ReplayRecorder.StartRolling(temp.Path, 10_000, Guid.NewGuid(), () => 0);
-            try { recorder.SaveKeyframe([("Main", Bytes(i == 4 ? 4000 : 2500))]); }
+            try { recorder.SaveKeyframe([("Driver", Bytes(i == 4 ? 4000 : 2500))]); }
             finally { recorder.Stop(); }
         }
     }
@@ -248,7 +248,7 @@ public sealed class ReplaySegmentTests
         var error = new IOException("Injected close failure");
         var first = new ControlledStream { AfterClose = () => throw error };
         var recorder = WithStream(temp.Path, first, budget: 100_000_000);
-        recorder.SaveKeyframe([("Main", Bytes(20_000_000))]);
+        recorder.SaveKeyframe([("Driver", Bytes(20_000_000))]);
         recorder.Key();
         recorder.Key();
         Assert.Same(error, Assert.Throws<IOException>(recorder.Stop));
@@ -270,28 +270,28 @@ public sealed class ReplaySegmentTests
         var recorder = ReplayRecorder.StartRolling(temp.Path, 100_000_000, Guid.NewGuid(), () => frame);
         try
         {
-            recorder.SaveKeyframe([("Main", Bytes(limit))]);
+            recorder.SaveKeyframe([("Driver", Bytes(limit))]);
             Assert.Empty(Directory.GetFiles(temp.Path, "*.lnr"));
-            recorder.SaveKeyframe([("Main", Bytes(limit - 100))]);
+            recorder.SaveKeyframe([("Driver", Bytes(limit - 100))]);
             var path = Assert.Single(Directory.GetFiles(temp.Path, "*.lnr"));
             Assert.Equal(limit, new FileInfo(path).Length);
             frame = 37;
             var error = Assert.Throws<InvalidOperationException>(() =>
             {
-                if (keyframe) recorder.SaveKeyframe([("Main", Bytes(limit + 1))]);
-                else recorder.AppendData("Main", Bytes(101));
+                if (keyframe) recorder.SaveKeyframe([("Driver", Bytes(limit + 1))]);
+                else recorder.AppendData("Driver", Bytes(101));
             });
             Assert.Contains("37", error.Message);
             Assert.Contains("20000001", error.Message);
             Assert.Contains("20000000", error.Message);
             Assert.Equal(limit, new FileInfo(path).Length);
-            recorder.AppendData("Main", Bytes(100));
+            recorder.AppendData("Driver", Bytes(100));
             recorder.SaveReplay(temp.At("saved"), null);
             Assert.Equal(2 * limit, new FileInfo(temp.At("saved/replay.log")).Length);
         }
         finally { recorder.Stop(); }
     }
 
-    // One entry with the four-byte name "Main".
-    internal static byte[] Bytes(int encodedSize) => new byte[encodedSize - ReplayRecord.EnvelopeSize - 8 - 4];
+    // One entry with the driver name.
+    internal static byte[] Bytes(int encodedSize) => new byte[encodedSize - ReplayRecord.EnvelopeSize - 8 - "Driver"u8.Length];
 }

@@ -44,19 +44,19 @@ public sealed class SessionReplayTests : IDisposable
             Assert.Equal(restart ? new long[] { 0, 1, 1 } : [0, 1], records.Select(record => record.Frame));
             Assert.Equal(restart ? new byte[] { 1, 3, 4 } : [1, 3], records.Select(record => record.Kind));
             var end = Assert.Single(records[1].Entries);
-            Assert.Equal("Main", end.Module);
+            Assert.Equal("Driver", end.Module);
             Assert.True(BinaryPrimitives.ReadInt64LittleEndian(end.Data) > 0);
             if (restart)
             {
                 var marker = Assert.Single(records[2].Entries);
-                Assert.Equal("Main", marker.Module);
+                Assert.Equal("Driver", marker.Module);
                 Assert.Empty(marker.Data);
             }
         }
     }
 
     [Fact]
-    public void EachModuleAppendsIndependentlyAndMainCapturesStateAfterFrameFifty()
+    public void EachModuleAppendsIndependentlyAndDriverCapturesStateAfterFrameFifty()
     {
         long frame = 0;
         var id = Guid.NewGuid();
@@ -88,10 +88,10 @@ public sealed class SessionReplayTests : IDisposable
         Assert.Equal(55, entries.Length);
         Assert.Equal([50L, 50L, 50L, 50L, 51L], entries.TakeLast(5).Select(row => row.Frame));
         Assert.Equal(new byte[] { 2, 2, 3, 1, 3 }, entries.TakeLast(5).Select(row => row.Kind));
-        Assert.Equal(["GameInput", "GameDataManager", "Main"],
+        Assert.Equal(["GameInput", "GameDataManager", "Driver"],
             entries.Skip(50).Take(3).Select(row => row.Entries.Single().Module));
         Assert.Equal(1050, BinaryPrimitives.ReadInt64LittleEndian(entries[^3].Entries[0].Data));
-        Assert.Equal(["Main", "GameInput", "GameDataManager"], entries[^2].Entries.Select(e => e.Module));
+        Assert.Equal(["Driver", "GameInput", "GameDataManager"], entries[^2].Entries.Select(e => e.Module));
         Assert.Equal(50, entries[^2].Entries[1].Data.Single());
     }
 

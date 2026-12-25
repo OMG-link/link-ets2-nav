@@ -50,7 +50,7 @@ public sealed class RerecordTests : IDisposable
         Assert.Equal(Enumerable.Range(1, output.Length).Select(i => (long)i), output.Select(row => row.Sequence));
         Assert.Equal([0L, 50L], output.Where(row => row.Kind == 1).Select(row => row.Frame));
         Assert.All(output.Where(row => row.Kind == 1), row =>
-            Assert.Equal(["Main", "GameInput", "GameDataManager"], row.Entries.Select(entry => entry.Module)));
+            Assert.Equal(["Driver", "GameInput", "GameDataManager"], row.Entries.Select(entry => entry.Module)));
         Assert.Equal(Enumerable.Range(1, 50).Select(i => (long)i), output.Where(row => row.Kind == 3).Select(row => row.Frame));
         Assert.DoesNotContain(output, row => row.Kind == 4 || row.Kind == 2 && row.Entries[0].Module == "GameDataManager");
         Assert.Equal(original, File.ReadAllBytes(source));
@@ -140,7 +140,7 @@ public sealed class RerecordTests : IDisposable
         Assert.Equal((long)restart, output.Last().Frame);
         Assert.Equal(new byte[] { 2, 3, 4 }, output.TakeLast(3).Select(row => row.Kind));
         Assert.Single(output, row => row.Kind == 1);
-        Assert.Single(output, row => row.Kind == 4);
+        Assert.Equal("Driver", Assert.Single(Assert.Single(output, row => row.Kind == 4).Entries).Module);
 
         IEnumerable<Row> Rows()
         {
@@ -167,7 +167,7 @@ public sealed class RerecordTests : IDisposable
     [InlineData(1, "Main", 8, "帧号不连续")]
     [InlineData(4, "Main", 8, "帧号不连续")]
     [InlineData(3, "Main", 1, "帧开始时间")]
-    [InlineData(3, "GameInput", 8, "缺少 Main 条目")]
+    [InlineData(3, "GameInput", 8, "缺少 Driver 条目")]
     public async Task RestartStillRejectsAnInvalidTrailingFrameEnd(long frame, string module, int bytes, string reason)
     {
         var source = Path.Combine(directory.FullName, "original.log");

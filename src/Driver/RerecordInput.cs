@@ -20,7 +20,7 @@ internal sealed class RerecordInput(IEnumerator<ReplayRow> records, Func<bool> s
         var (frame, kind, entries) = records.Current;
         if (frame != 0 || kind != RecordKind.Keyframe)
             throw new InvalidDataException($"无法重录。原回放首条记录无效（第 {frame} 帧），应为第 0 帧全局关键帧。");
-        SessionRecording.ValidateMainKeyframe(frame, entries);
+        SessionRecording.ValidateDriverKeyframe(frame, entries);
         return true;
     }
 
@@ -85,7 +85,7 @@ internal sealed class RerecordInput(IEnumerator<ReplayRow> records, Func<bool> s
     {
         CheckFrame(frame, expected);
         if (!entries.TryGetValue(NavigationSession.ModuleName, out var time))
-            throw new InvalidDataException($"原回放第 {frame} 帧的帧末记录缺少 Main 条目。");
+            throw new InvalidDataException($"原回放第 {frame} 帧的帧末记录缺少 {NavigationSession.ModuleName} 条目。");
         if (time.Length != sizeof(long))
             throw new InvalidDataException($"原回放第 {frame} 帧的帧末记录缺少有效的帧开始时间。");
     }

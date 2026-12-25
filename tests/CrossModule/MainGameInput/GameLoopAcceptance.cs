@@ -19,7 +19,7 @@ internal static class GameLoopAcceptance
         }
         CheckOrdinaryFrame(available: true);
         CheckOrdinaryFrame(available: false);
-        Console.WriteLine("Main verified restart records and replay at frame boundaries.");
+        Console.WriteLine("Driver verified restart records and replay at frame boundaries.");
     }
 
     private static void CheckRestart(int target, bool save, bool reconnect)
@@ -255,17 +255,17 @@ internal static class GameLoopAcceptance
                     ++sessions;
                     var diagnostics = DiagnosticLog.Start(diagnosticsPath, session.Id, session.CurrentFrame, DiagnosticLevel.Information);
                     session.OnStop(diagnostics.Stop);
-                    diagnostics.Register("Main").Write(DiagnosticLevel.Information, "Playback storage acceptance");
+                    diagnostics.Register("Driver").Write(DiagnosticLevel.Information, "Playback storage acceptance");
                     playback = ReplayRecorder.StartBlackHole();
                     session.OnStop(playback.Stop);
 
-                    playback.SaveKeyframe([("Main", new byte[] { 0 })]);
+                    playback.SaveKeyframe([("Driver", new byte[] { 0 })]);
                     ReplayPlayback.Run(Path.Combine(recorder, file), fromFrame,
                         lifetime => GameReplayAcceptance.Playback.CreateFrames(lifetime, playback, diagnostics, _ =>
                     {
                         playing.Add(session.CurrentFrame());
                         playback.AppendData("GameInput", [1]);
-                        playback.AppendData("Main", [2]);
+                        playback.AppendData("Driver", [2]);
                         if (cancel)
                             exit.Cancel();
                     }), session.SetReplayFrame, session.IsStopping);
@@ -314,7 +314,7 @@ internal static class GameLoopAcceptance
         var final = rows.TakeLast(3).ToArray();
         Check.Sequence(new byte[] { 2, 3, 4 }, final.Select(row => row.Kind));
         Check.Sequence(new[] { frame, frame, frame }, final.Select(row => row.Frame));
-        Check.Sequence(new[] { GameInputSession.ModuleName, "Main", "Main" },
+        Check.Sequence(new[] { GameInputSession.ModuleName, "Driver", "Driver" },
             final.Select(row => row.Entries.Single().Module));
         Check.Equal(sizeof(long), final[1].Entries.Single().Data.Length);
         Check.Equal(0, final[2].Entries.Single().Data.Length);

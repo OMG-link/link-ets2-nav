@@ -12,8 +12,8 @@ internal static class Planner
         diagnostics.Register(ModuleName);
 #if CHECK_DENIED_CALL
         context.GetDiagnostics();
-        diagnostics.Register("Main");
-        replay.AppendData("Main", default);
+        diagnostics.Register("Driver");
+        replay.AppendData("Driver", default);
         exporter.SaveReplay("forbidden", null);
         using var mapping = System.IO.MemoryMappedFiles.MemoryMappedFile.OpenExisting("TestOnly");
 #endif

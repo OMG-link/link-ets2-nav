@@ -34,7 +34,7 @@ internal static class RecorderTestTools
         return CreateRecorder(Guid.NewGuid(), frame ?? (() => 0), segments);
     }
 
-    internal static void Key(this ReplayRecorder recorder, string name = "Main") =>
+    internal static void Key(this ReplayRecorder recorder, string name = "Driver") =>
         recorder.SaveKeyframe([(name, Value)]);
 
     internal static IEnumerable<string> Modules(ReplayFile[] records) =>

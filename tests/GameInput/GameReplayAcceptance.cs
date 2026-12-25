@@ -178,7 +178,7 @@ internal static partial class GameReplayAcceptance
             VerifyPipe(frames[52], [GamePipeInputKind.Disconnected]);
             VerifyPipe(frames[103], [GamePipeInputKind.Connected]);
             Check.Equal(false, frames.ContainsKey(3));
-            Check.Sequence(new[] { Module, "GameDataManager", "Main" }, records.Where(r => r.Frame == 50 && r.Kind != RecordKind.Keyframe)
+            Check.Sequence(new[] { Module, "GameDataManager", "Driver" }, records.Where(r => r.Frame == 50 && r.Kind != RecordKind.Keyframe)
                 .Select(r => r.Entries.Keys.Single()));
 
             Check.Equal(new GameLogInput(GameLogInputKind.NewLine, "00:10:17.557 : " + Save), frames[2].Log.Single());
@@ -365,7 +365,7 @@ internal static partial class GameReplayAcceptance
         }
 
         using var missing = new Recording();
-        missing.Recorder.SaveKeyframe([("Main", new byte[8])]);
+        missing.Recorder.SaveKeyframe([("Driver", new byte[8])]);
         using var unstartable = new Playback();
         Check.Reject<InvalidDataException>(() => ReplayPlayback.Run(missing.ExportPath(), null, modules => unstartable.StartFrames(modules),
             _ => { }, static () => false));

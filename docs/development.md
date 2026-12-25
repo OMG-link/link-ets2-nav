@@ -58,7 +58,7 @@ var recorder = Create<ReplayRecorder>();
 
 ### 模块名（NAV004）
 
-[注册日志](../src/Infrastructure/Diagnostics/DiagnosticLog.cs)和[追加回放输入](../src/Replay/ReplayRecorder.cs)时，直接调用 `Register` 和 `AppendData`，传入本模块的名称常量。模块名取工程名后缀，如 `"GameInput"`，驱动模块使用 `"Main"`。方法引用和运行时计算的模块名均会报错。
+[注册日志](../src/Infrastructure/Diagnostics/DiagnosticLog.cs)和[追加回放输入](../src/Replay/ReplayRecorder.cs)时，直接调用 `Register` 和 `AppendData`，传入本模块的名称常量。模块名取工程名后缀，如 `"GameInput"`，驱动模块使用 `"Driver"`。方法引用和运行时计算的模块名均会报错。
 
 ## 维护依赖
 
@@ -72,3 +72,5 @@ The native build checks the x64 DLL and its two SCS telemetry exports. Run `.\sc
 ## 回放与验收
 
 已有样本保存在 `tests/LinkEts2Nav.UnitTests/Fixtures/` 和 `tools/LinkEts2Nav.Probe/fixtures/`。旧版回放工具及配套测试在 `pre-rewrite` 标签对应的工作树中运行，使用方法见该版本的开发指南。
+
+新录制和重录将驱动条目写为 `Driver`。[回放解析](../src/Replay/ReplayReader.cs)读取旧文件时会将 `Main` 转为 `Driver`。同一条记录同时包含这两个名称时，按模块名重复报错。

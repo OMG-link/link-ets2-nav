@@ -28,7 +28,7 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
 
     private static readonly DiagnosticDescriptor ModuleSource = new(
         "NAV004", "Module name must identify the caller",
-        "Call {0} directly with the constant module name '{1}'", "Architecture",
+        "Call {0} directly with the constant module name '{1}'{2}", "Architecture",
         DiagnosticSeverity.Error, isEnabledByDefault: true,
         customTags: [WellKnownDiagnosticTags.NotConfigurable]);
 
@@ -50,7 +50,8 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
                 .Select(line => line.ToString().Trim()).ToHashSet(StringComparer.Ordinal) ?? [];
 
             start.RegisterOperationAction(op => Check(op, approvals),
-                OperationKind.Invocation, OperationKind.MethodReference, OperationKind.ObjectCreation);
+                OperationKind.Invocation, OperationKind.MethodReference, OperationKind.ObjectCreation,
+                OperationKind.DynamicInvocation);
         });
     }
 
@@ -125,6 +126,7 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
             IInvocationOperation call => call.TargetMethod,
             IMethodReferenceOperation reference => reference.Method,
             IObjectCreationOperation creation => creation.Constructor,
+            IDynamicInvocationOperation call => ResolveDynamicModuleNameCall(context, call),
             _ => null
         };
         if (method is null) return;
@@ -155,18 +157,51 @@ public sealed class ModuleCallAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        // A method group would defer the module name until after this check.
-        if ((owner, definition.Name, definition.ContainingType.ToDisplayString()) is
-            ("LinkEts2Nav.Replay", "AppendData", "LinkEts2Nav.Replay.IReplayAppender" or "LinkEts2Nav.Replay.ReplayRecorder") or
-            ("LinkEts2Nav.Infrastructure", "Register", "LinkEts2Nav.Diagnostics.IModuleLoggerRegistry" or "LinkEts2Nav.Diagnostics.DiagnosticLog"))
+        if (RequiresModuleName(definition))
+            CheckModuleName(context, definition.Name);
+    }
+
+    private static IMethodSymbol? ResolveDynamicModuleNameCall(OperationAnalysisContext context,
+        IDynamicInvocationOperation call)
+    {
+        if (call.Operation is not IDynamicMemberReferenceOperation member ||
+            member.MemberName is not ("Register" or "AppendData"))
+            return null;
+
+        var caller = context.Compilation.AssemblyName;
+        if (member.Instance?.Type is IDynamicTypeSymbol)
         {
-            var expected = caller == "LinkEts2Nav" ? "Main" : caller!.Substring("LinkEts2Nav.".Length);
-            var argument = (context.Operation as IInvocationOperation)?.Arguments
-                .FirstOrDefault(a => a.Parameter?.Ordinal == 0);
-            if (argument?.Value.ConstantValue is not { HasValue: true, Value: string module } || module != expected)
-                context.ReportDiagnostic(Diagnostic.Create(ModuleSource, context.Operation.Syntax.GetLocation(),
-                    definition.Name, expected));
+            // A dynamic receiver with the same call shape can resolve to a protected API.
+            if (member.TypeArguments.IsEmpty &&
+                (member.MemberName, call.Arguments.Length) is ("Register", 1) or ("AppendData", 2) &&
+                (caller == "LinkEts2Nav" || caller?.StartsWith("LinkEts2Nav.", StringComparison.Ordinal) == true))
+                CheckModuleName(context, member.MemberName);
+            return null;
         }
+
+        // Dynamic arguments defer overload resolution even on a statically typed receiver.
+        var semanticModel = context.Compilation.GetSemanticModel(call.Syntax.SyntaxTree);
+        return semanticModel.GetMemberGroup(member.Syntax, context.CancellationToken)
+            .OfType<IMethodSymbol>().FirstOrDefault(RequiresModuleName);
+    }
+
+    private static bool RequiresModuleName(IMethodSymbol method) =>
+        (method.ContainingAssembly?.Name, method.Name, method.ContainingType.ToDisplayString()) is
+            ("LinkEts2Nav.Replay", "AppendData", "LinkEts2Nav.Replay.IReplayAppender" or "LinkEts2Nav.Replay.ReplayRecorder") or
+            ("LinkEts2Nav.Infrastructure", "Register", "LinkEts2Nav.Diagnostics.IModuleLoggerRegistry" or "LinkEts2Nav.Diagnostics.DiagnosticLog");
+
+    private static void CheckModuleName(OperationAnalysisContext context, string method)
+    {
+        var caller = context.Compilation.AssemblyName;
+        var expected = caller == "LinkEts2Nav" ? "Main" : caller!.Substring("LinkEts2Nav.".Length);
+        // Method groups and dynamic invocations cannot prove the bound argument is the module name.
+        var argument = (context.Operation as IInvocationOperation)?.Arguments
+            .FirstOrDefault(a => a.Parameter?.Ordinal == 0);
+        if (argument?.Value.ConstantValue is { HasValue: true, Value: string module } && module == expected)
+            return;
+        var guidance = context.Operation is IDynamicInvocationOperation ? ". Use a statically bound call." : "";
+        context.ReportDiagnostic(Diagnostic.Create(ModuleSource, context.Operation.Syntax.GetLocation(),
+            method, expected, guidance));
     }
 
     private static string Signature(IMethodSymbol method)

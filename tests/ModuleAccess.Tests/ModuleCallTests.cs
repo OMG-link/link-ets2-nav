@@ -447,6 +447,41 @@ public sealed class ModuleCallTests
     }
 
     [Theory]
+    [InlineData("GameInput", "registry.Register((dynamic)path);")]
+    [InlineData("Driver", "diagnostics.Register((dynamic)path);")]
+    [InlineData("Ui", "dynamic target = registry; target.Register(path);")]
+    [InlineData("Ui", "dynamic target = registry; target?.Register(path);")]
+    [InlineData("GameInput", "((dynamic)registry).Register(\"GameInput\");")]
+    [InlineData("GameInput", "appender.AppendData((dynamic)path, Array.Empty<byte>());")]
+    [InlineData("Driver", "recorder.AppendData(data: Array.Empty<byte>(), module: (dynamic)path);")]
+    [InlineData("Driver", "recorder.AppendData(\"Driver\", (dynamic)Array.Empty<byte>());")]
+    [InlineData("Ui", "dynamic target = appender; target.AppendData(path, Array.Empty<byte>());")]
+    [InlineData("Driver", "((dynamic)recorder).AppendData(\"Driver\", Array.Empty<byte>());")]
+    public async Task DynamicModuleNameCallsMustBeStaticallyVerifiable(string module, string body)
+    {
+        var error = Assert.Single(await Analyze(Caller(module, body)));
+        Assert.Equal("NAV004", error.Id);
+        Assert.Contains($"'{module}'", error.GetMessage());
+        Assert.Contains("Use a statically bound call.", error.GetMessage());
+    }
+
+    [Theory]
+    [InlineData("diagnostics.Register((dynamic)path);")]
+    [InlineData("recorder.AppendData((dynamic)path, Array.Empty<byte>());")]
+    public async Task DynamicArgumentsDoNotGrantPermissionToCallKnownModuleMethods(string body)
+    {
+        var error = Assert.Single(await Analyze(Caller("Ui", body)));
+        Assert.Equal("NAV001", error.Id);
+    }
+
+    [Theory]
+    [InlineData("System.Threading.CancellationToken.None.Register((dynamic)(Action)(() => { }));")]
+    [InlineData("dynamic token = System.Threading.CancellationToken.None; token.Register((Action)(() => { }), false);")]
+    [InlineData("dynamic value = path; _ = value.ToUpperInvariant();")]
+    public async Task DynamicCallsOutsideTheModuleNameCheckRemainAllowed(string body) =>
+        Assert.Empty(await Analyze(Caller("Ui", body)));
+
+    [Theory]
     [InlineData("Driver", false, false)]
     [InlineData("Main", false, false)]
     [InlineData("GameInput", false, false)]
@@ -519,6 +554,7 @@ public sealed class ModuleCallTests
     private static readonly MetadataReference[] References =
     [
         .. Runtime,
+        MetadataReference.CreateFromFile(typeof(Microsoft.CSharp.RuntimeBinder.Binder).Assembly.Location),
         MetadataReference.CreateFromFile(typeof(NavigationDriver).Assembly.Location),
         MetadataReference.CreateFromFile(typeof(GameInputSession).Assembly.Location),
         MetadataReference.CreateFromFile(typeof(LinkEts2Nav.Map.GameDataManager).Assembly.Location),
